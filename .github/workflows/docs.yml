@@ -1,7 +1,7 @@
 name: Docs
 
 # The documentation site (docs/, VitePress). Every run builds it (dead links fail the build).
-# Until the public sdk.foliwake.org, the site is served at sdk.foliwake.dev by the dev server's gateway behind
+# Until the public sdk.foliwake.org, the site is served at sdk.foliwake.org by the dev server's gateway behind
 # Basic auth (not GitHub Pages): it is copied there by hand from the built docs/.vitepress/dist.
 # The reference pages are copied from packages/*/README.md, so a README change rebuilds the site too.
 

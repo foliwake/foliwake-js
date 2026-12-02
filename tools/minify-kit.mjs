@@ -12,7 +12,7 @@ import { minify } from 'terser';
 
 /** The comment that starts the minified file. */
 const HEADER = [
-  '// Foliwake block-kit (https://docs.foliwake.dev/guide/write-a-block): the module `@foliwake/block-kit`.',
+  '// Foliwake block-kit (https://docs.foliwake.org/guide/write-a-block): the module `@foliwake/block-kit`.',
   '// Minified; the readable module is block-kit.debug.js in the package @foliwake/block-kit (dist/).',
   "// `html` is lit-html's (lit-html.js, lit-html 3.3.3):",
   '//   Copyright (c) 2017 Google LLC. All rights reserved.',

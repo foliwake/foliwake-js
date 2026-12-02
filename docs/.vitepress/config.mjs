@@ -18,7 +18,7 @@ const referenceItems = [
 export default defineConfig({
   title: 'Foliwake SDK',
   description: 'Write blocks for a Foliwake site, and embed its pages in React, Next.js or any web app.',
-  // Served at the root of sdk.foliwake.dev (public/CNAME). DOCS_BASE builds for a sub-path instead.
+  // Served at the root of sdk.foliwake.org (public/CNAME). DOCS_BASE builds for a sub-path instead.
   base: process.env.DOCS_BASE || '/',
   cleanUrls: true,
   lastUpdated: false,

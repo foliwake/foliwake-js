@@ -171,7 +171,7 @@ for (const file of ['dist/block-kit.js', 'dist/block-kit.debug.js']) {
     assert.deepEqual(importedFiles.map((imported) => imported.fileName), ['./lit-html.js']);
     assert.deepEqual(staticImportsOf(kit), [], 'no static import: lit-html.js loads on the first render only');
     assert.equal(kit.match(/\bimport\(/g).length, 1, 'one dynamic import');
-    assert.match(kit, /^\/\/ Foliwake block-kit \(https:\/\/docs\.foliwake\.dev\/guide\/write-a-block\)/);
+    assert.match(kit, /^\/\/ Foliwake block-kit \(https:\/\/docs\.foliwake\.org\/guide\/write-a-block\)/);
     assert.match(kit, /^\/\/ {3}Copyright \(c\) 2017 Google LLC\. All rights reserved\.$/m);
     assert.doesNotMatch(kit, /sourceMappingURL/);
   });
