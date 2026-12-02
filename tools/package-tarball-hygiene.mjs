@@ -39,7 +39,12 @@ const LOCAL_PATHS = /(\/Users\/[\w.-]+\/|\/home\/[\w.-]+\/|\/private\/(var|tmp)\
 /** Host names of the Foliwake deployments; only the public documentation sites and the apex domain may appear. */
 const FOLIWAKE_HOST = /\b(?:[a-z0-9-]+\.)+foliwake\.dev\b/gi;
 // The documentation hosts: .org now; .dev stays allowed because published changelog entries name it.
-const PUBLIC_FOLIWAKE_HOSTS = new Set(['docs.foliwake.org', 'sdk.foliwake.org', 'docs.foliwake.dev', 'sdk.foliwake.dev']);
+const PUBLIC_FOLIWAKE_HOSTS = new Set([
+  'docs.foliwake.org',
+  'sdk.foliwake.org',
+  'docs.foliwake.dev',
+  'sdk.foliwake.dev',
+]);
 
 /** IPv4 literals; loopback, unspecified and the documentation ranges (RFC 5737) are allowed. */
 const IPV4 = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
