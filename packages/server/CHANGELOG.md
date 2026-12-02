@@ -7,6 +7,19 @@ minor release may break; breaking changes are marked **BREAKING**.
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.10.1
+
+### Patch Changes
+
+- 55ffb45: Site code may have an `editor/` folder: data that authoring tools read, such as a palette or block metadata. The
+  code proxy (`codeRoute` / `codeHandler`) now serves its files like the other site code, and `site-check` counts it
+  as site code. Pages never load it.
+- 44822ad: The hook trims leading and trailing whitespace and newlines from the secret read from `secretEnv` and
+  `previousSecretEnv` (a secret pasted with a trailing newline used to fail every signature), warns once naming the
+  variable (never the value), and treats an all-whitespace value as unset. New: `hookSecretsFrom` in
+  `@foliwake/server/hook-endpoint`. The docs make the secret with `openssl rand -hex 32 | tr -d '\n'`.
+- @foliwake/blocks-contract@0.10.1
+
 ## 0.10.0
 
 ### Minor Changes

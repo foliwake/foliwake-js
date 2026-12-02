@@ -5,6 +5,15 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.10.1
+
+### Patch Changes
+
+- 55ffb45: Site code may have an `editor/` folder: data that authoring tools read, such as a palette or block metadata. The
+  code proxy (`codeRoute` / `codeHandler`) now serves its files like the other site code, and `site-check` counts it
+  as site code. Pages never load it.
+- @foliwake/blocks-contract@0.10.1
+
 ## 0.10.0
 
 ### Minor Changes
