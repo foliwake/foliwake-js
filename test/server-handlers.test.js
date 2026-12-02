@@ -7,6 +7,12 @@ import { createOriginClient } from '@foliwake/server/origin';
 import { codeHandler, mediaHandler } from '@foliwake/server/handlers';
 import { CD, SHA, configText, startStubOrigin } from './helpers/stub-origin.js';
 
+/** Opaque authoring-tool data under editor/: served byte for byte, never parsed. */
+const EDITOR_FILES = {
+  'editor/palette.json': Buffer.from('{"items":[{"image":"./icons/leaf.png"}]}\n'),
+  'editor/icons/leaf.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+};
+
 const SOURCE = `export const big = ${JSON.stringify('x'.repeat(20_000))};`;
 const GZ = gzipSync(SOURCE);
 const BR = brotliCompressSync('.q{color:red}'.repeat(500));
@@ -19,6 +25,12 @@ const env = { DEMO_LIVE_PASSWORD: 'lp', DEMO_PREVIEW_PASSWORD: 'pp' };
 const js = (body = 'export {}') => ({ headers: { 'content-type': 'text/javascript; charset=utf-8', etag: '"c1"' }, body });
 before(async () => {
   stub = await startStubOrigin({
+    ...Object.fromEntries(
+      Object.entries(EDITOR_FILES).map(([file, body]) => [
+        `/code/${CD}/${file}`,
+        { headers: { 'content-type': file.endsWith('.json') ? 'application/json' : 'image/png' }, body },
+      ]),
+    ),
     [`/code/${CD}/scripts/blocks.js`]: js(),
     [`/code/${CD}/components/q/q.css`]: { headers: { 'content-type': 'text/css' }, body: '.q{}' },
     [`/code/${CD}/styles/icon.svg`]: { headers: { 'content-type': 'image/svg+xml' }, body: '<svg/>' },
@@ -47,6 +59,16 @@ after(() => stub?.close());
 const get = (handler, path, init = {}) => handler(new Request(`https://app.example/x/${path.join('/')}`, { headers: { cookie: 'session=s', authorization: 'Bearer user' }, ...init }), { path });
 
 describe('codeHandler', () => {
+  test('proxies editor JSON and images with the same public code policy', async () => {
+    const handler = codeHandler(config, client, { authorizePreview: false });
+    for (const [file, bytes] of Object.entries(EDITOR_FILES)) {
+      const response = await get(handler, [CD, ...file.split('/')]);
+      assert.equal(response.status, 200, file);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+      assert.match(response.headers.get('cache-control'), /public.*immutable/);
+    }
+  });
+
   test('requires an explicit authorizePreview', () => {
     assert.throws(() => codeHandler(config, client, {}), /authorizePreview/);
     assert.throws(() => codeHandler(config, client), /authorizePreview/);

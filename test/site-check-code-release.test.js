@@ -234,6 +234,12 @@ describe('fonts and images', () => {
     for (const file of outside) assert.ok(!isCodeInput(file), file);
   });
 
+  test('editor/ data is site code: JSON and images are captured, other types are not', () => {
+    assert.ok(isCodeInput('editor/palette.json'));
+    assert.ok(isCodeInput('editor/icons/leaf.png'));
+    assert.ok(!isCodeInput('editor/notes.txt'));
+  });
+
   test('example files are captured inputs; other Markdown is not', () => {
     assert.ok(isCapturedInput('components/note/note.example.md'));
     assert.ok(!isCapturedInput('components/note/README.md'));

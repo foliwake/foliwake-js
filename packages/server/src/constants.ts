@@ -25,8 +25,11 @@ export const CODE_FILE_TYPES: Readonly<Record<string, string>> = Object.freeze({
 /** The sandbox an SVG code file is served with (release-formats `codeFileHeaders('.svg')`). */
 export const SVG_CODE_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
 
-/** First segments of a path inside a code release the proxy serves. */
-export const CODE_ROOTS: readonly string[] = Object.freeze(['components', 'scripts', 'styles', '_foliwake']);
+/**
+ * First segments of a path inside a code release the proxy serves. `editor/` holds data authoring tools read (a
+ * palette, block metadata); pages never load it, but it is served like the other site code.
+ */
+export const CODE_ROOTS: readonly string[] = Object.freeze(['components', 'scripts', 'styles', 'editor', '_foliwake']);
 
 /**
  * A media key as the engine writes it: `<sha256>.<ext>`, images only. SVG (refused in 0.1) since 2026-11-16: the

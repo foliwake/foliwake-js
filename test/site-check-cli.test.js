@@ -19,7 +19,7 @@ const VERSION = JSON.parse(readFileSync(MANIFEST, 'utf8')).version;
 const CLOSING =
   'Block examples and pages are rendered only by the engine: ' +
   '`foliwake page check` locally, or the branch preview on the platform.';
-const ROOTS = 'components/, scripts/, styles/, templates/, references/, query.yaml, access.yaml, site.yaml';
+const ROOTS = 'components/, scripts/, styles/, templates/, references/, editor/, query.yaml, access.yaml, site.yaml';
 
 const folders = [];
 after(() => Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true }))));
