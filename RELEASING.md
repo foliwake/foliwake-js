@@ -29,7 +29,8 @@ The owner releases; agents never tag or publish.
       `contents: read`, `id-token: write` for provenance), refuses a private repository, checks that the tag
       points at the checked commit on `main`, refuses a version that exists, and publishes exactly the checked
       tarballs (checksums) in dependency order with `npm publish --provenance --access public --tag <dist-tag>`
-      through npm trusted publishing (OIDC, npm 11.5.1 or newer): there is no npm token. The package list and order: `tools/packages.mjs`.
+      through npm trusted publishing (OIDC, npm 11.5.1 or newer): there is no npm token. The package list and
+      order: `tools/packages.mjs`.
   - Dry run: Actions → "Publish" → Run workflow on `main` with `dry-run` checked (the default); it runs `pack`
     only. Locally: `pnpm check:tarballs`, then `npm publish .tarballs/<tarball> --dry-run`.
 - To release: review and merge the "Version packages" pull request (update the compatibility table of `README.md` in it
