@@ -1,5 +1,53 @@
 # @foliwake/cli
 
+## 0.11.0
+
+### Minor Changes
+
+- 24e4a66: `npx foliwake` is enough for the whole quickstart, with Docker as the only other requirement.
+  
+  - `foliwake docker install | list | status | start | stop | restart | logs | link | update | backup | restore |
+    configure | remove | exec` now ship in the CLI: they drive this computer's own `docker` and `docker compose`
+    (Compose 2.24 or later) and need no engine checkout. They are the engine's commands, moved here: the same
+    flags, texts, settings folder (`~/.config/foliwake/docker/<name>/`) and labels, so instances installed by
+    either are the same.
+  - `docker install` no longer asks for the image: it uses `ghcr.io/foliwake/foliwake:main` and names it in the
+    «Ready» line; `--image` still pins a tag, digest or local build.
+  - `foliwake dev` without `--remote` works without the engine on this computer: it runs the engine's own `dev` in a
+    throwaway container of the Foliwake image (the image of the Docker instance the folder is linked to, or of the
+    only one; `--image` names another). The folder is mounted at the same path, the port is published on
+    127.0.0.1 only, the container runs as you and gets none of your environment. `--watch`, `--watch-polling`,
+    `--config`, `--site` and `--content` are passed to it. It needs an image whose engine reads
+    `FOLIWAKE_DEV_LISTEN_HOST`.
+  - Commands that need the engine now say how to run them in a Foliwake server in Docker:
+    `foliwake docker exec -- <command>`.
+- c538cc2: `foliwake publish` in a linked folder publishes a preview built with new site code together with that code
+  (foliwake/foliwake#10).
+  
+  - `foliwake preview` takes the code of the last commit; when that code is not live, it now says so: publishing
+    the preview also releases that code, which changes every page of the site. It no longer prints a
+    `publish --expect` command that the server would refuse.
+  - `foliwake publish` then asks one question that names both the code and the pages. Yes: it releases the
+    reviewed code, rebuilds the preview from the same source snapshots on that code (no new push) and publishes
+    its pages, so live holds exactly the reviewed content and code. No: nothing changes, and it prints the two
+    commands to do it by hand.
+  - New flag `--with-code`: `publish --yes` alone never releases code and refuses such a preview, naming the flag;
+    `publish --yes --with-code` does both.
+  - When a step after the code release fails, it says that the code is live but the pages are not, with the
+    command that finishes the publication and the one that rolls the code back.
+  - A refused publication no longer always says "run preview again": it names the command that works for the
+    refusal. "Published 1 page(s) did not succeed" now reads "Publishing 1 page failed".
+
+### Patch Changes
+
+- Updated dependencies [3434ce0]
+  - create-foliwake@0.11.0
+  - @foliwake/block-kit@0.11.0
+  - @foliwake/blocks-contract@0.11.0
+  - @foliwake/core-contract@0.11.0
+  - @foliwake/server@0.11.0
+  - @foliwake/site-check@0.11.0
+
 ## 0.10.2
 
 ### Patch Changes

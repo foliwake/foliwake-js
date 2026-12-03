@@ -5,6 +5,14 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.11.0
+
+### Patch Changes
+
+- 3434ce0: README: the Foliwake CLI is open; link its install steps instead of saying it is not public yet.
+- @foliwake/block-kit@0.11.0
+  - @foliwake/site-check@0.11.0
+
 ## 0.10.2
 
 ### Patch Changes
