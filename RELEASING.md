@@ -29,7 +29,8 @@ The owner releases; agents never tag or publish.
       `contents: read`, `id-token: write` for provenance), refuses a private repository, checks that the tag
       points at the checked commit on `main`, refuses a version that exists, and publishes exactly the checked
       tarballs (checksums) in dependency order with `npm publish --provenance --access public --tag <dist-tag>`
-      and the secret `NPM_TOKEN`. The package list and order: `tools/packages.mjs`.
+      through npm trusted publishing (OIDC, npm 11.5.1 or newer): there is no npm token. The package list and
+      order: `tools/packages.mjs`.
   - Dry run: Actions → "Publish" → Run workflow on `main` with `dry-run` checked (the default); it runs `pack`
     only. Locally: `pnpm check:tarballs`, then `npm publish .tarballs/<tarball> --dry-run`.
 - To release: review and merge the "Version packages" pull request (update the compatibility table of `README.md` in it
@@ -41,14 +42,13 @@ The owner releases; agents never tag or publish.
   `latest`. `pnpm changeset pre exit` in a later pull request returns to final versions. Without Changesets, a
   tag `v<version>` pushed by the owner on a `main` commit with that version still publishes it.
 - Owner setup (once, before the first publish):
-  1. npm: in the `foliwake` organisation, a **granular access token** with read and write on packages, limited
-     to the `@foliwake` scope and the unscoped package `create-foliwake` (which the first publish creates; a
-     token limited to the scope cannot publish it), with a short expiry (renew before a release). Alternative:
-     npm trusted publishing (OIDC) for this repository and `publish.yml`, which needs no token; the workflow
-     would then drop `NODE_AUTH_TOKEN`.
+  1. npm: on every package (Settings → Trusted Publisher → GitHub Actions): organisation `foliwake`, repository
+     `foliwake-js`, workflow `publish.yml`, environment `packages-publish`, **Allow npm publish** on. A package
+     that does not exist yet on npm has no settings page: publish its first version once by hand
+     (`npm publish --access public` with a short-lived token), then add the trusted publisher.
   2. GitHub: Settings → Environments → `packages-publish`: required reviewer = the owner, deployment branches
-     and tags = selected: tag rule `v*` and branch rule `main` (release.yml calls publish.yml from `main`); the
-     token as the environment secret **`NPM_TOKEN`**. Settings → Rules: a tag ruleset on `v*` that lets only the
+     and tags = selected: tag rule `v*` and branch rule `main` (release.yml calls publish.yml from `main`). No
+     npm secret. Settings → Rules: a tag ruleset on `v*` that lets only the
      owner and the GitHub Actions app (release.yml tags releases) create such tags and nobody update or delete
      them, and a branch ruleset on `main` (pull requests, the `CI` check required). Settings → Actions →
      General: allow GitHub Actions to create pull requests (the "Version packages" pull request).
