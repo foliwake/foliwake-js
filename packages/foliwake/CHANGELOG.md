@@ -1,5 +1,14 @@
 # foliwake
 
+## 0.10.2
+
+### Patch Changes
+
+- 964b5e5: Links point to the public documentation on foliwake.org (`docs.foliwake.org`, `sdk.foliwake.org`); the config
+  schemas' `$id` is under `https://foliwake.org/schemas/`.
+- Updated dependencies [964b5e5]
+  - @foliwake/cli@0.10.2
+
 ## 0.10.1
 
 ### Patch Changes

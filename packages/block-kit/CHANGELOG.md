@@ -5,6 +5,15 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.10.2
+
+### Patch Changes
+
+- 964b5e5: Links point to the public documentation on foliwake.org (`docs.foliwake.org`, `sdk.foliwake.org`); the config
+  schemas' `$id` is under `https://foliwake.org/schemas/`.
+- Updated dependencies [964b5e5]
+  - @foliwake/blocks-contract@0.10.2
+
 ## 0.10.1
 
 ### Patch Changes
