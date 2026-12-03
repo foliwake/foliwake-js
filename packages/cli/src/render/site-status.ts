@@ -25,8 +25,8 @@ function versionLines(version: NonNullable<SiteStatus['previewVersion']>): strin
   ];
   if (version.prepared_for_code) {
     lines.push(
-      `           prepared for code ${version.prepared_for_code} (preview --code): this preview cannot be published ` +
-        `(PUBLISH_PREVIEW_CHANGED); make that code live, run \`${C} preview\` again and review it.`,
+      `           prepared for code ${version.prepared_for_code} (preview --code): its pages go live only with ` +
+        `that code; in the linked folder \`${C} publish\` releases both (scripts: --yes --with-code).`,
     );
   }
   if (
