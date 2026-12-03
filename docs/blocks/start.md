@@ -54,7 +54,7 @@ See [Check a site's code](/blocks/site-check) for the CLI, exit codes and CI use
 
 The SDK does not render pages or block examples. Only the platform does.
 
-| Want to | Without the Foliwake CLI | With it (not public yet) |
+| Want to | Without the Foliwake CLI | With it ([install](https://docs.foliwake.org/guide/quickstart#install-the-cli)) |
 | --- | --- | --- |
 | See a page with your blocks | push a branch, open its branch preview | `foliwake dev --watch` |
 | See every block's examples | the block catalog on the preview | `/_dev/blocks` locally |

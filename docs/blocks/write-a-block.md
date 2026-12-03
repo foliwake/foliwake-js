@@ -303,8 +303,8 @@ and the block sends `answer` on every click and `complete` on the first right an
 
 `create-foliwake` writes `jsconfig.json` and `.foliwake/types/foliwake.d.ts` (the kit's types, git-ignored).
 Your editor then knows `defineBlock`, `ctx` and the host.
-The types of each block's own fields, events and labels come from the Foliwake CLI, which is not public yet;
-until then `fields` is a plain record.
+The types of each block's own fields, events and labels come from [the Foliwake CLI](https://docs.foliwake.org/guide/quickstart#install-the-cli) (`foliwake dev`);
+without it `fields` is a plain record.
 
 ## The host
 

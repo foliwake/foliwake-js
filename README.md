@@ -51,7 +51,7 @@ Its README shows a custom element; a Vue or Svelte adapter has the same three ca
 
 - `create-foliwake`, `@foliwake/site-check` and the types of `@foliwake/block-kit` work offline.
 - Pages and block examples are rendered by the platform only.
-  The local preview needs the Foliwake CLI, which is not public yet.
+  The local preview needs [the Foliwake CLI](https://docs.foliwake.org/guide/quickstart#install-the-cli) and a local Foliwake server.
 - The app packages need a Foliwake site to read pages from.
 
 ## Packages

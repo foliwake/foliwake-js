@@ -58,7 +58,7 @@ The SDK packages talk to it over HTTP only. [Concepts](/concepts) explains the p
 
 - `npm create foliwake@latest`, `npx @foliwake/site-check` and the types of `@foliwake/block-kit` work offline.
 - Pages and block examples are rendered by the platform only.
-  The local preview needs the Foliwake CLI, which is not public yet.
+  The local preview needs [the Foliwake CLI](https://docs.foliwake.org/guide/quickstart#install-the-cli) and a local Foliwake server.
 - The app packages (`next`, `react`, `server`, `client`) need a Foliwake site to read pages from.
 
 ## Quick start
