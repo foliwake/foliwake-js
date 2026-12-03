@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// A stand-in `docker` on PATH for the CLI tests of `foliwake dev` without the engine: the engine answers (or not,
+// with FAKE_DOCKER_DOWN=1), there are no instances, and `run` records its arguments as one JSON line in
+// $FAKE_DOCKER_LOG and exits with $FAKE_DOCKER_RUN_EXIT (default 0). Nothing is started.
+import { appendFileSync } from 'node:fs';
+
+const args = process.argv.slice(2);
+const [command] = args;
+
+if (command === 'version') {
+  if (process.env.FAKE_DOCKER_DOWN === '1') process.exit(1);
+  process.stdout.write(`${JSON.stringify({ Client: { Version: '27.0.0' }, Server: { Version: '27.0.0' } })}\n`);
+} else if (command === 'run') {
+  appendFileSync(process.env.FAKE_DOCKER_LOG, `${JSON.stringify(args)}\n`);
+  process.stdout.write('fake dev: started and stopped\n');
+  process.exit(Number(process.env.FAKE_DOCKER_RUN_EXIT ?? 0));
+} else if (command !== 'ps' && !(command === 'volume' && args[1] === 'ls')) {
+  process.stderr.write(`fake docker: unexpected call: ${args.join(' ')}\n`);
+  process.exit(125);
+}

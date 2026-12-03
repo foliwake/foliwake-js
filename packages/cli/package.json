@@ -1,7 +1,7 @@
 {
   "name": "@foliwake/cli",
   "version": "0.10.2",
-  "description": "The foliwake command without the engine: sign in to a Foliwake server and run its commands there (site status, sync, preview, publish, code deploy, branches, releases, sources, credentials, CI keys), and develop blocks against a remote preview.",
+  "description": "The foliwake command without the engine: install a Foliwake server in Docker, sign in to it and run its commands there (site status, sync, preview, publish, code deploy, branches, releases, sources, credentials, CI keys), and develop a site locally (in Docker) or against a remote preview.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -31,6 +31,7 @@
       "branch": { "description": "Branch previews" },
       "code": { "description": "Code releases: prepare, release and roll back the site's JS/CSS" },
       "credential": { "description": "Credential values the content sources name (stored on the server, never shown)" },
+      "docker": { "description": "Foliwake instances in Docker on this computer: install, list, start, update, remove" },
       "next": { "description": "Next.js apps that show Foliwake pages" },
       "migration": { "description": "Whole-site rebuilds against new code, released as one" },
       "operation": { "description": "Long operations: their state, cancellation and recovery" },
@@ -53,7 +54,8 @@
     "@oclif/core": "4.14.0",
     "chokidar": "6.0.0",
     "create-foliwake": "workspace:*",
-    "parse5": "7.3.0"
+    "parse5": "7.3.0",
+    "yaml": "2.9.1"
   },
-  "files": ["dist/", "!dist/**/*.map", "LICENSE", "README.md", "CHANGELOG.md"]
+  "files": ["dist/", "!dist/**/*.map", "config/", "LICENSE", "README.md", "CHANGELOG.md"]
 }

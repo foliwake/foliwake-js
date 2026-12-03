@@ -17,6 +17,8 @@ const WHITELIST = [
   /^vendor\/react(\.js|\.LICENSE\.txt)$/,
   // foliwake (the short name of @foliwake/cli): its one launcher.
   /^bin\/foliwake\.js$/,
+  // @foliwake/cli: the Compose templates of `foliwake docker`.
+  /^config\/docker\/compose(\.[\w-]+)?\.yaml$/,
 ];
 
 /** Files every published tarball must hold. */

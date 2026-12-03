@@ -173,8 +173,6 @@ describe('without the engine', () => {
     const run = await runCli(['site', 'status', '--config', 'x.json'], { env: home.env, cwd: home.cwd });
     assert.equal(run.code, 2);
     assert.match(unwrapped(run.stderr), /--config needs the Foliwake engine/);
-    const dev = await runCli(['dev'], { env: home.env, cwd: home.cwd });
-    assert.equal(dev.code, 2);
-    assert.match(unwrapped(dev.stderr), /needs the Foliwake engine/);
+    assert.match(unwrapped(run.stderr), /`foliwake docker exec -- <command>`/);
   });
 });
