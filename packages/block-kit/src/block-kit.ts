@@ -1,4 +1,4 @@
-// Foliwake block-kit (https://docs.foliwake.dev/guide/write-a-block): the module site blocks import,
+// Foliwake block-kit (https://docs.foliwake.org/guide/write-a-block): the module site blocks import,
 //
 //   import { defineBlock, html } from '@foliwake/block-kit';
 //

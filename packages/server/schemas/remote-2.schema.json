@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://foliwake.dev/schemas/remote-2.schema.json",
+  "$id": "https://foliwake.org/schemas/remote-2.schema.json",
   "title": "foliwake.remote.json version 2",
   "description": "Which Foliwake site an app (or `foliwake dev --remote`) reads, the NAMES of the variables holding its credentials, and the app's settings. No secrets: values are read from the environment on the server. The TypeScript parser (@foliwake/server/config) is the authority; test/packages/server-config-schema.test.js keeps both in step.",
   "type": "object",

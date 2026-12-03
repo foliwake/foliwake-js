@@ -42,10 +42,10 @@ test('the check refuses a tarball set with a missing internal dependency', async
 
 const clean = () => [
   { path: 'package.json', text: '{}' },
-  { path: 'README.md', text: 'Docs: https://sdk.foliwake.dev/reference/packages/server, https://docs.foliwake.dev' },
+  { path: 'README.md', text: 'Docs: https://sdk.foliwake.org/reference/packages/server, https://docs.foliwake.org' },
   { path: 'CHANGELOG.md', text: '# Changelog' },
   { path: 'LICENSE', text: 'Apache License' },
-  { path: 'dist/index.js', text: "if (host === '127.0.0.1') connect('https://foliwake.dev/schemas/x.json');" },
+  { path: 'dist/index.js', text: "if (host === '127.0.0.1') connect('https://foliwake.org/schemas/x.json');" },
   { path: 'schemas/remote-2.schema.json', text: '{}' },
 ];
 const problemsWith = (file) => tarballProblems([...clean(), file]);

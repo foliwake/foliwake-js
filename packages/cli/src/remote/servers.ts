@@ -80,7 +80,7 @@ export function nameOrigin(name: string, env: NodeJS.ProcessEnv = process.env): 
   }
 }
 
-/** How a server is printed: "cloud (https://foliwake.dev)" for the cloud, else its origin. */
+/** How a server is printed: "cloud (https://cloud.foliwake.org)" for the cloud, else its origin. */
 export function serverDisplay(origin: string, env: NodeJS.ProcessEnv = process.env): string {
   return serverName(origin, env) === CLOUD ? `${CLOUD} (${origin})` : origin;
 }
