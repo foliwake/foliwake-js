@@ -31,11 +31,26 @@ export function escapeAngles(text) {
     .join('');
 }
 
-/** Words of `text` in lines of at most 120 columns; lines after the first start with `indent`. */
+/**
+ * The words of `text`, a `code span` with spaces kept as one word: a span broken over two lines can start a line
+ * with `<word>`, which the documentation build (VitePress, Vue templates) reads as an unclosed HTML tag.
+ */
+function words(text) {
+  const result = [];
+  for (const word of text.split(' ')) {
+    const last = result.at(-1);
+    const openSpan = last !== undefined && (last.match(/`/g) ?? []).length % 2 === 1;
+    if (openSpan) result[result.length - 1] = `${last} ${word}`;
+    else result.push(word);
+  }
+  return result;
+}
+
+/** Words of `text` in lines of at most 120 columns (a long code span alone); later lines start with `indent`. */
 function wrap(text, indent = '') {
   const lines = [];
   let line = '';
-  for (const word of text.split(' ')) {
+  for (const word of words(text)) {
     const next = line ? `${line} ${word}` : word;
     if (next.length > 120 && line) {
       lines.push(line);

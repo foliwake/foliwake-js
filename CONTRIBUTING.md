@@ -16,8 +16,11 @@
 - Dependencies are pinned exactly (`test/packages-dist.test.js` checks it); `pnpm-lock.yaml` is committed.
 - No secrets, `.env` files, local paths or internal host names in commits or packages; the tarball hygiene
   check refuses them in what is published.
-- The packages talk to a Foliwake origin over HTTP only. Tests that need a real Foliwake engine live in the
-  engine repository and run there against the published packages; tests here use stub origins.
+- The packages talk to a Foliwake origin over HTTP only. The one exception is `@foliwake/cli`'s `foliwake docker …`
+  and `dev` without the engine: they drive this computer's own `docker` CLI (the engine itself runs in the
+  Foliwake image). Tests that need a real Foliwake engine live in the engine repository and run there against the
+  published packages; tests here use stub origins, and a fake `docker` (test/helpers/fake-docker.js,
+  test/fixtures/fake-docker-bin/).
 - `@foliwake/block-kit`: the kit is written in TypeScript (`packages/block-kit/src/block-kit.ts`, its public
   types included); tsc compiles it to one readable ES2023 module whose only import is the dynamic one of the
   vendored `./lit-html.js`, kept as `dist/block-kit.debug.js`. `dist/block-kit.js`, the file the engine copies
