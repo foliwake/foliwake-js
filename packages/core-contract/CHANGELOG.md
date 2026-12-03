@@ -1,5 +1,12 @@
 # @foliwake/core-contract
 
+## 0.10.2
+
+### Patch Changes
+
+- 964b5e5: Links point to the public documentation on foliwake.org (`docs.foliwake.org`, `sdk.foliwake.org`); the config
+  schemas' `$id` is under `https://foliwake.org/schemas/`.
+
 ## 0.10.1
 
 No changes in this release.

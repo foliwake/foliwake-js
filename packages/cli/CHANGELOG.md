@@ -1,5 +1,19 @@
 # @foliwake/cli
 
+## 0.10.2
+
+### Patch Changes
+
+- 964b5e5: Links point to the public documentation on foliwake.org (`docs.foliwake.org`, `sdk.foliwake.org`); the config
+  schemas' `$id` is under `https://foliwake.org/schemas/`.
+- Updated dependencies [964b5e5]
+  - @foliwake/block-kit@0.10.2
+  - @foliwake/blocks-contract@0.10.2
+  - @foliwake/core-contract@0.10.2
+  - create-foliwake@0.10.2
+  - @foliwake/server@0.10.2
+  - @foliwake/site-check@0.10.2
+
 ## 0.10.1
 
 ### Patch Changes
