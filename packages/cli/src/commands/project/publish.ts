@@ -8,12 +8,15 @@ export default class ProjectPublish extends Command {
     `In a folder linked to a site: with no paths, the pages the last \`foliwake preview\` of ` +
     `this folder changed, refused when the preview changed since; with paths (files or folders under content/), ` +
     `their pages. Lists them and asks in a terminal; --yes for scripts. --expect sr_… publishes a preview you ` +
-    `reviewed elsewhere. In a linked folder, \`foliwake publish\` runs this command.`;
+    `reviewed elsewhere. When the preview was built with new site code (the last commit's styles, scripts or ` +
+    `blocks, not live yet), that code goes live with the pages: the one question names both, and scripts pass ` +
+    `--yes --with-code (--yes alone refuses). In a linked folder, \`foliwake publish\` runs this command.`;
 
   static examples = [
     '<%= config.bin %> publish',
     '<%= config.bin %> publish content/index.md',
     '<%= config.bin %> publish content/lessons/ --yes',
+    '<%= config.bin %> publish --yes --with-code',
   ];
 
   static enableJsonFlag = true;
@@ -29,6 +32,9 @@ export default class ProjectPublish extends Command {
       description: 'the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made',
     }),
     yes: Flags.boolean({ description: 'do not ask (scripts)' }),
+    'with-code': Flags.boolean({
+      description: "with --yes: also release the preview's new site code (styles, scripts, blocks) with the pages",
+    }),
   };
 
   async run(): Promise<unknown> {
@@ -42,11 +48,12 @@ export default class ProjectPublish extends Command {
         paths: argv as string[],
         expect: flags.expect,
         yes: flags.yes,
+        withCode: flags['with-code'],
         confirm: json ? null : terminalConfirm(process.stdin, process.stdout),
       },
       { out: (text = '') => (json ? undefined : this.log(text)), err: (text = '') => this.logToStderr(text) },
     );
     process.exitCode = outcome.exit;
-    return { pages: outcome.pages, operation: outcome.operation };
+    return { pages: outcome.pages, operation: outcome.operation, code: outcome.code };
   }
 }

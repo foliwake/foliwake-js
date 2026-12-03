@@ -5,9 +5,10 @@
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { CoreCaller, Operation } from './core-types.js';
+import type { CoreCaller, Operation, SiteStatus } from './core-types.js';
 import { COMMAND } from './settings.js';
 import { ConnectRefused, type ConnectIO, projectCommit, signedInTo } from './connect.js';
+import { newCodeOf } from './publish-code.js';
 
 const C = COMMAND;
 const CONTENT = 'content';
@@ -84,6 +85,29 @@ async function waitFor(core: CoreCaller, operation: Operation): Promise<Operatio
   );
 }
 
+/** Remembers the preview `publish` takes when it is given none. */
+export async function saveLastPreview(cwd: string, last: LastPreview): Promise<void> {
+  await mkdir(path.dirname(lastPreviewFile(cwd)), { recursive: true });
+  await writeFile(lastPreviewFile(cwd), `${JSON.stringify(last, null, 2)}\n`);
+}
+
+/**
+ * How to publish the preview just built. With new site code (its code is not live), publishing also releases
+ * that code; `publish` asks for both, so no `--expect` command is offered that the server would refuse.
+ */
+export function publishAdvice(status: SiteStatus, siteRelease: string, commit: string): string[] {
+  const newCode = newCodeOf(status, siteRelease, commit);
+  if (!newCode)
+    return [
+      `Publish it with \`${C} publish --expect ${siteRelease} <page-id>…\` on the server, or in the admin.`,
+    ];
+  return [
+    `This preview uses new site code (${newCode.code}, commit ${commit.slice(0, 7)}). Publishing it also ` +
+      'releases that code, which changes every page of the site.',
+    `Publish both with \`${C} publish\` (it asks first), or in scripts \`${C} publish --yes --with-code\`.`,
+  ];
+}
+
 const failure = (what: string, operation: Operation): ConnectRefused =>
   new ConnectRefused(
     `${what} did not succeed ` +
@@ -152,19 +176,16 @@ export async function previewProject(
     if (previewed.state !== 'succeeded' || !result?.siteRelease) throw failure('The preview', previewed);
     const previewUrl =
       (await core.sites.list()).sites.find((candidate) => candidate.id === connection.site)?.previewUrl ?? null;
-    const last: LastPreview = {
+    await saveLastPreview(cwd, {
       server: connection.server,
       site: connection.site,
       siteRelease: result.siteRelease,
       commit: commit.commit,
       at: new Date().toISOString(),
-    };
-    await mkdir(path.dirname(lastPreviewFile(cwd)), { recursive: true });
-    await writeFile(lastPreviewFile(cwd), `${JSON.stringify(last, null, 2)}\n`);
+    });
     io.out(`Preview ${result.siteRelease} is ready${previewUrl && previewUrl !== '-' ? `: ${previewUrl}` : ''}.`);
-    io.out(
-      `Publish it with \`${C} publish --expect ${result.siteRelease} <page-id>…\` on the server, or in the admin.`,
-    );
+    const built = await core.sites.status({ site: connection.site });
+    for (const line of publishAdvice(built, result.siteRelease, commit.commit)) io.out(line);
     return { exit: 0, siteRelease: result.siteRelease, previewUrl: previewUrl === '-' ? null : previewUrl };
   } catch (error) {
     if (error instanceof ConnectRefused) {

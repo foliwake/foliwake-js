@@ -25,6 +25,7 @@ export type AddAnswer = CoreOutput<'sources.add'>;
 export type BranchList = CoreOutput<'branches.list'>;
 export type BranchHistory = CoreOutput<'branches.history'>;
 export type Changes = CoreOutput<'content.changes'>;
+export type ChannelChanges = CoreOutput<'channels.changes'>;
 export type Validation = CoreOutput<'content.validate'>;
 export type CredentialList = CoreOutput<'credentials.list'>;
 export type CredentialSetResult = CoreOutput<'credentials.set'>;

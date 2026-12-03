@@ -485,6 +485,7 @@ Preview this project's pages on its site's server (a folder linked with site cre
 Publish the pages your last preview changed (or the pages of the given files and folders) to live
 
 - `--expect <value>`: the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made
+- `--with-code`: with --yes: also release the preview's new site code (styles, scripts, blocks) with the pages
 - `--yes`: do not ask (scripts)
 
 ### `foliwake project unpublish [paths]`
