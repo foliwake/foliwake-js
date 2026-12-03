@@ -17,9 +17,13 @@ const COMMIT_WAIT_MS = 24 * 60 * 60 * 1000;
 /** Default waits start from this settle delay (the server's own is not known here). */
 const REMOTE_SETTLE_DELAY_MS = 30_000;
 
-/** What a command that needs the engine says, with exit 2. */
+/**
+ * What a command that needs the engine says, with exit 2. A Foliwake server in Docker (`docker install`) has the
+ * engine inside: `docker exec` runs a command there, with the server's own configuration.
+ */
 export const NEEDS_ENGINE =
-  `needs the Foliwake engine: the Docker image (\`${COMMAND} docker install\`) or the ` + `engine checkout.`;
+  'needs the Foliwake engine: the engine checkout on this computer, or the engine inside a Foliwake server in ' +
+  `Docker (\`${COMMAND} docker exec -- <command>\`, with the server's own configuration).`;
 
 const NO_SERVER =
   `No Foliwake server is named: pass --server, link this folder (\`${COMMAND} site link <id>\`), ` +

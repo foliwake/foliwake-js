@@ -1,16 +1,18 @@
 # @foliwake/cli
 
-The `foliwake` command without the Foliwake engine: sign in to a Foliwake server and run your site's commands
-there. Nothing renders or stores content on your computer; the server does the work, as it does for the
-dashboard.
+The `foliwake` command without the Foliwake engine: install a Foliwake server in Docker on your computer, sign in
+to a Foliwake server and run your site's commands there. This package renders and stores no content itself: the
+server does the work, as it does for the dashboard, and `dev` runs the engine's own development server in Docker.
 
 ```sh
-npx @foliwake/cli login https://foliwake.example
-npx @foliwake/cli whoami
+npx foliwake docker install            # a Foliwake server in Docker: http://localhost:8080
+npx foliwake create my-site            # a site frontend, created and linked on that server
+cd my-site && npx foliwake dev --watch # the working files at http://127.0.0.1:3000/
 ```
 
-Foliwake Cloud is not available yet: sign in to your own Foliwake server (the Docker package, or one your team
-runs). The server name `cloud` is reserved for it.
+Docker (with Compose 2.24 or later) is the only other requirement. Foliwake Cloud is not available yet: sign in to
+your own Foliwake server (`foliwake docker install`, or one your team runs). The server name `cloud` is reserved
+for it.
 
 Or install it: `npm i -g @foliwake/cli`, then `foliwake …`. Node.js 22.22 or later.
 
@@ -47,6 +49,9 @@ Each command calls one operation of the server and prints the same text and `--j
 - `operation get | list | cancel | recover`
 - `credential set | list | rm`
 - `account keys create | list | revoke`
+- `docker install | list | status | start | stop | restart | logs | link | update | backup | restore | configure |
+  remove | exec`: Foliwake servers in Docker on this computer (see [Docker](#docker))
+- `dev [--watch]`: the working files with live diagnostics, served by the engine in Docker (see [dev](#dev))
 - `dev --remote [preview|live]`, `dev --remote-url <url>`: your blocks over a deployed site's pages
 
 `foliwake <command> --help` describes each; `--debug` prints the underlying error. The full list with flags
@@ -67,12 +72,33 @@ is linked already is refused: `--force` replaces the link, `foliwake site unlink
 
 Without any of these a command stops and says so. Unlike the engine's CLI, nothing runs locally:
 `FOLIWAKE_CONFIG` and `foliwake.config.json` are not read, and `--config` or `--content` answer that they need
-the engine.
+the engine (`dev` excepted: it passes them to the engine in Docker).
 
 ## CI
 
 Create a CI key on the server (`foliwake account keys create`), then set `FOLIWAKE_SERVER` and
 `FOLIWAKE_TOKEN` in the job. The key is sent only to `FOLIWAKE_SERVER`, never to a server another flag names.
+
+## Docker
+
+`foliwake docker install` installs a Foliwake server in Docker: it asks what the flags leave open (the image is
+never asked: `--image` pins a tag, digest or local build), writes `~/.config/foliwake/docker/<name>/compose.yaml`
+and `.env` (0600), pulls `ghcr.io/foliwake/foliwake:main`, starts it, waits until it is healthy and prints the
+owner's one-time sign-in link. The `docker` commands drive this computer's own `docker` and `docker compose`
+(Docker Desktop, OrbStack, colima or the Docker engine; Compose 2.24 or later) and find instances by their
+`dev.foliwake.*` labels. Those that need the engine run it in a container of the instance's image: `link` and
+`exec` in the server container, `backup` and `restore` in a helper container on the data volume. The engine's
+Docker guide describes every command.
+
+## dev
+
+Without the engine on this computer, `foliwake dev` runs the engine's own `dev` in a throwaway container of the
+Foliwake image: the image of the Docker instance this folder is linked to (or of the only one; `--image` names
+another, the default is `ghcr.io/foliwake/foliwake:main`). The folder is mounted at the same path, the port
+(`--port`, default 3000) is published on 127.0.0.1 only, the container runs as you, gets none of your environment
+and is removed when you press Ctrl+C. `--watch`, `--watch-polling`, `--config`, `--site` and `--content` are passed
+to it. A configuration that names credentials or other hosts needs `foliwake config trust`, which only the engine
+has; the configuration `foliwake create` writes needs none.
 
 ## dev --remote
 
@@ -113,8 +139,9 @@ engine and contract.
 
 ## Limits
 
-- No command renders or stores content locally: `dev` without `--remote`, `blocks render`, `serve`, `server`,
-  `api serve`, `admin`, `docker …`, `config trust`, `account bootstrap|invite|link` need the engine.
+- No command renders or stores content locally: `blocks render`, `serve`, `server`, `api serve`, `admin`,
+  `config trust`, `account bootstrap|invite|link` need the engine (a server in Docker runs them:
+  `foliwake docker exec -- <command>`). `dev` without `--remote` runs the engine in Docker.
 - `--config`, `--content`, `preview|publish --site`, and `operation recover --break-lock` (they act on a local
   configuration or state) answer that they need the engine.
 - `--timings` prints only the total time; the phase timings are measured by the engine.
@@ -122,7 +149,8 @@ engine and contract.
   `create`. The server choice and sign-in questions are the same.
 - Commands default waits to a 30 s settle delay, as the engine CLI does against a server (the server's own delay
   is not read).
-- `dev` serves only remote content (`--remote`, `--remote-url`); serving local Markdown needs the engine.
+- `dev` without `--remote` needs Docker and an image whose engine has `FOLIWAKE_DEV_LISTEN_HOST` (older images
+  listen inside the container only, and the page does not open).
 - `dev --remote` has no block catalog: `/_dev/blocks` and `/_foliwake/blocks` answer 501 until the open block
   renderer exists (the engine's `foliwake dev` has it).
 - `dev --remote` signs in to a protected site with HTTP Basic only, not with your `foliwake login`.
@@ -321,8 +349,12 @@ uses it without a restart. The value is read from a file or stdin, never from th
 
 ### `foliwake dev`
 
-Develop blocks against a deployed site: its content, this checkout’s code (dev --remote)
+Serve working files with live diagnostics (http://127.0.0.1:3000)
 
+- `--config <value>`: project configuration (default: $FOLIWAKE_CONFIG, else ./foliwake.config.json in this folder)
+- `--content <value>`: this folder instead of the site's content sources; refused when they need the page ledger
+- `--image <value>`: without the engine on this computer: the Foliwake image dev runs in (default: the image of the
+  Docker instance this folder is linked to, or of the only one; else ghcr.io/foliwake/foliwake:main)
 - `--port <value>`: port to listen on (default 3000)
 - `--remote <[preview|live]>`: content from the deployed preview (default) or live site, local components/, scripts/ and
   styles/; endpoints from ./foliwake.remote.json. Live only when named; never a fallback
@@ -333,11 +365,160 @@ Develop blocks against a deployed site: its content, this checkout’s code (dev
   secret-free)
 - `--remote-url <value>`: remote mode with this site origin instead of foliwake.remote.json (https; http only for
   loopback)
-- `--watch`: watch local components/, scripts/, styles/ and reload open browser pages after changes (one reload per
-  burst of saves; problems are shown in the page until fixed). Without it, refresh by hand
+- `--site <value>`: site id from the project configuration (required when it lists several sites)
+- `--watch`: watch local components/, scripts/, styles/ and Markdown content and reload open browser pages after changes
+  (one reload per burst of saves; problems are shown in the page until fixed). Without it, refresh by hand
 - `--watch-polling` / --no-watch-polling: with --watch: detect code changes by polling file stats (default on macOS);
   --no-watch-polling: native file-system events (default elsewhere). Precedence: this flag, then
   FOLIWAKE_WATCH_POLLING=1|0, then CHOKIDAR_USEPOLLING, then the platform default
+
+### `foliwake docker backup [name]`
+
+Back up an instance's data volume to one .tar.gz on this computer: consistent copies of its databases,
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--out <value>`: the archive to write (default:
+  ~/.config/foliwake/docker/&lt;name&gt;/backups/&lt;name&gt;-&lt;time&gt;.tar.gz)
+
+### `foliwake docker configure [name]`
+
+Change settings of an instance, then recreate it (the data volume stays). Only the given flags change; other lines of
+its .env are kept.
+
+- `--bind <value>`: address the port is published on (127.0.0.1 or 0.0.0.0)
+- `--cache <value>`: a Varnish in front of the live sites, on a port of its own (none: remove it)
+- `--cache-port <value>`: with --cache varnish: its port (default: the first free one from 8090)
+- `--domain <value>`: sites at &lt;site&gt;.live.&lt;domain&gt; and &lt;site&gt;.preview.&lt;domain&gt;
+- `--image <value>`: the image (tag or digest)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--jaeger-port <value>`: with --traces jaeger: the UI port on 127.0.0.1
+- `--jaeger-store <value>`: with --traces jaeger: in memory (default) or on disk for a week
+- `--otlp-endpoint <value>`: with --traces external: the OTLP/HTTP endpoint (headers from $OTEL_EXPORTER_OTLP_HEADERS or
+  asked hidden)
+- `--port <value>`: port on this computer (the public address follows when it was the default
+  http://localhost:&lt;port&gt;)
+- `--public-origin <value>`: where browsers and `foliwake login` reach the server
+- `--trace-url-template <value>`: with traces to your own collector: its trace page with {traceId}
+  (FOLIWAKE_TRACE_URL_TEMPLATE; "" removes it). With Jaeger the CLI sets it
+- `--traces <value>`: traces: none, Jaeger beside the server, or your own OTLP collector
+
+### `foliwake docker exec`
+
+Run the foliwake CLI inside an instance's server container (it reads the container's settings): `docker exec [name] --
+<args>`
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+
+### `foliwake docker install [name]`
+
+Install a Foliwake instance in Docker: questions, then pull, start, and the owner's sign-in link
+
+- `--bind <value>`: address the port is published on: 127.0.0.1 (this computer only, default) or 0.0.0.0 (everywhere;
+  put HTTPS in front; FOLIWAKE_TRUST_PROXY is then not set)
+- `--cache <value>`: a Varnish in front of the live sites, on a port of its own (default: none)
+- `--cache-port <value>`: with --cache varnish: its port (default: the first free one from 8090)
+- `--domain <value>`: sites at &lt;site&gt;.live.&lt;domain&gt; and &lt;site&gt;.preview.&lt;domain&gt; (default: the
+  public origin's host)
+- `--image <value>`: the image: a tag, digest or local build (default ghcr.io/foliwake/foliwake:main; never asked)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--jaeger-port <value>`: with --traces jaeger: the UI port on 127.0.0.1 (default: the first free one from 16686)
+- `--jaeger-store <value>`: with --traces jaeger: keep traces in memory (default) or on disk for a week
+- `--open` / --no-open: open the owner's sign-in link in the browser (default: asked in a terminal, else no)
+- `--otlp-endpoint <value>`: with --traces external: the OTLP/HTTP endpoint (headers from $OTEL_EXPORTER_OTLP_HEADERS or
+  asked hidden)
+- `--owner-email <value>`: the owner account made at the first start (no mail is sent); not needed when the data volume
+  is reused
+- `--port <value>`: port on this computer (default: the first free one from 8080; a taken port is refused, never swapped
+  silently)
+- `--public-origin <value>`: where browsers and `foliwake login` reach the server (default:
+  http://localhost:&lt;port&gt;)
+- `--pull <value>`: always (default): pull the image, a failed pull stops the install; missing: use the image if it is
+  on this engine already (a local build), pull only otherwise
+- `--storage <value>`: where sites are kept: the data volume (default) or S3-compatible storage; fixed at the first
+  start
+- `--storage-bucket <value>`: with --storage s3: the bucket name of each site (default foliwake-{org}-{site})
+- `--storage-create-buckets` / --no-storage-create-buckets: with --storage s3: the key may create buckets (default yes)
+- `--storage-endpoint <value>`: with --storage s3: the S3 endpoint (https://…)
+- `--storage-region <value>`: with --storage s3: the region (default us-east-1; `auto` on R2)
+- `--trace-url-template <value>`: with --traces external: your collector's trace page with {traceId}
+  (FOLIWAKE_TRACE_URL_TEMPLATE), for links from the dashboard and `operation get`
+- `--traces <value>`: traces: none (default), Jaeger beside the server (UI on 127.0.0.1), or your own OTLP collector
+- `--yes`: do not ask «Install?» at the end of the questions
+
+### `foliwake docker link [name]`
+
+A new one-time sign-in link (15 minutes) for the owner or another account of an instance
+
+- `--email <value>`: the account's e-mail address (default: the owner of the instance)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+
+### `foliwake docker list`
+
+Foliwake instances on this Docker engine, found by their labels (removed ones whose data was kept: "data only")
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+
+### `foliwake docker logs [name]`
+
+The log of an instance's server (or its Jaeger); it holds one-time sign-in links, so keep it private
+
+- `--follow`: keep printing new lines
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--service <value>`: which service (default foliwake)
+- `--since <value>`: only lines since a time or duration (e.g. 10m, 2026-11-13T10:00:00)
+- `--tail <value>`: only the last N lines
+
+### `foliwake docker remove [name]`
+
+Stop and remove an instance's containers and network, and its settings on this computer. The data volume is kept unless
+--delete-data (then the name is typed to confirm, or --yes without a terminal).
+
+- `--delete-data`: also delete its volumes: sites, accounts, storage (cannot be undone)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--yes`: do not ask; required without a terminal
+
+### `foliwake docker restart [name]`
+
+Restart the containers of an instance
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+
+### `foliwake docker restore [name]`
+
+Restore a `docker backup` archive into an instance's data volume. The instance must be stopped.
+
+- `--from <value>`: the archive `docker backup` wrote
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--replace`: delete the data the volume holds first (cannot be undone)
+- `--yes`: do not ask before --replace; required without a terminal
+
+### `foliwake docker start [name]`
+
+Start the containers of a stopped instance
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+
+### `foliwake docker status [name]`
+
+State, health, image, ports, address, traces and data of an instance; secrets only as "set"
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+
+### `foliwake docker stop [name]`
+
+Stop the containers of an instance (data and settings stay)
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+
+### `foliwake docker update [name]`
+
+Pull the instance's image; when it changed, back up the data volume (`docker backup`), recreate the server and
+
+- `--backup` / --no-backup: back up the data volume before the switch (default; --no-backup skips it)
+- `--image <value>`: pin another image (tag, digest, or the id of a local build), kept in the settings
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--pull <value>`: always (default): pull, a failed pull stops the update; missing: use the image if it is on this
+  engine already (e.g. the id of a local build to roll back to)
 
 ### `foliwake login [server]`
 

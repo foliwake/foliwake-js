@@ -1,22 +1,20 @@
 import { Command, Errors, Flags } from '@oclif/core';
 
-import { NEEDS_ENGINE } from '../core-command.js';
 import { devProblem, isRemote, withRemoteValue } from '../dev/flags.js';
 import type { StopListeners } from '../dev/signal-stop.js';
 import { UsageError } from '../dev/start.js';
 import { type LocalRuntime, localRuntime } from '../local-runtime.js';
 
-const WITHOUT_REMOTE = `\`dev\` without --remote serves local content and ${NEEDS_ENGINE}`;
-
 /**
  * With the engine registered, the engine serves `dev`: its working files, and with --remote its own remote mode
- * (with the block catalog, which needs its renderer).
+ * (with the block catalog, which needs its renderer). Without it, local mode runs the engine's `dev` in Docker
+ * (dev/container.ts) and --remote is served by this package.
  */
 const ENGINE = localRuntime() !== null;
 
-/** A flag of local mode: with the engine, as it describes it; alone, hidden and refused with NEEDS_ENGINE. */
-const localFlag = (description: string) =>
-  ENGINE ? Flags.string({ description }) : Flags.string({ description, hidden: true });
+const IMAGE_FLAG =
+  'without the engine on this computer: the Foliwake image dev runs in (default: the image of the Docker ' +
+  'instance this folder is linked to, or of the only one; else ghcr.io/foliwake/foliwake:main)';
 
 interface EngineDevFlags {
   port?: number;
@@ -32,6 +30,14 @@ interface EngineDevFlags {
   'remote-auth-user'?: string;
 }
 
+/** --image chooses the container of local mode; null when it may be given here. */
+function imageProblem(image: string | undefined, engine: boolean, remote: boolean): string | null {
+  if (image === undefined) return null;
+  if (remote) return '--image applies to local mode (without --remote).';
+  if (engine) return '--image applies when dev runs in Docker; the engine on this computer serves dev here.';
+  return null;
+}
+
 const ENGINE_EXAMPLES = [
   '<%= config.bin %> dev',
   '<%= config.bin %> dev --watch',
@@ -40,19 +46,19 @@ const ENGINE_EXAMPLES = [
 ];
 
 export default class Dev extends Command {
-  static summary = ENGINE
-    ? 'Serve working files with live diagnostics (http://127.0.0.1:3000)'
-    : 'Develop blocks against a deployed site: its content, this checkout’s code (dev --remote)';
+  static summary = 'Serve working files with live diagnostics (http://127.0.0.1:3000)';
 
   static description = ENGINE
     ? "A server process, not a core operation: serves the working files (or the selected snapshot of the site's " +
       'source) with diagnostics, until Ctrl+C. With --remote: content from the deployed preview (default) or ' +
       'live site, code from this checkout.'
-    : 'A server process, not a core operation: content from the deployed preview (default) or live site, ' +
-      'components/, scripts/ and styles/ from this checkout, until Ctrl+C. Serving local content needs the engine.';
+    : "A server process, not a core operation: the Foliwake engine's dev in a throwaway container of the " +
+      'Foliwake image (Docker needed; this folder mounted, the port on 127.0.0.1) serves the working files with ' +
+      'diagnostics, until Ctrl+C. With --remote, without Docker: content from the deployed preview (default) or ' +
+      'live site, components/, scripts/ and styles/ from this checkout.';
 
   static examples = [
-    ...(ENGINE ? ENGINE_EXAMPLES : []),
+    ...ENGINE_EXAMPLES,
     '<%= config.bin %> dev --remote --watch            # in the frontend checkout: preview content, local code',
     '<%= config.bin %> dev --remote live --port 3001',
     '<%= config.bin %> dev --remote-url https://preview.foliwake.example --remote-auth-user owner ' +
@@ -60,15 +66,20 @@ export default class Dev extends Command {
   ];
 
   static flags = {
-    config: localFlag('project configuration (default: $FOLIWAKE_CONFIG, else ./foliwake.config.json in this folder)'),
-    site: localFlag('site id from the project configuration (required when it lists several sites)'),
-    content: localFlag(
-      "this folder instead of the site's content sources; refused when they need the page ledger",
-    ),
+    config: Flags.string({
+      description: 'project configuration (default: $FOLIWAKE_CONFIG, else ./foliwake.config.json in this folder)',
+    }),
+    site: Flags.string({
+      description: 'site id from the project configuration (required when it lists several sites)',
+    }),
+    content: Flags.string({
+      description: "this folder instead of the site's content sources; refused when they need the page ledger",
+    }),
+    image: Flags.string({ description: IMAGE_FLAG, hidden: ENGINE }),
     port: Flags.integer({ min: 0, max: 65535, description: 'port to listen on (default 3000)' }),
     watch: Flags.boolean({
       description:
-        `watch local components/, scripts/, styles/${ENGINE ? ' and Markdown content' : ''} and reload open ` +
+        'watch local components/, scripts/, styles/ and Markdown content and reload open ' +
         'browser pages after changes ' +
         '(one reload per burst of saves; problems are shown in the page until fixed). Without it, refresh by hand',
     }),
@@ -103,9 +114,13 @@ export default class Dev extends Command {
   async run(): Promise<void> {
     const { flags } = await this.parse(Dev, withRemoteValue(this.argv));
     const engine = localRuntime();
-    if (!isRemote(flags) && !engine) this.error(WITHOUT_REMOTE, { exit: 2 });
-    const problem = devProblem(flags);
+    const problem = devProblem(flags) ?? imageProblem(flags.image, engine !== null, isRemote(flags));
     if (problem) throw new UsageError(problem);
+    if (!engine && !isRemote(flags)) {
+      const code = await this.serveInDocker(flags);
+      if (code !== 0) this.exit(code);
+      return;
+    }
     if (engine) {
       const code = await this.serveWithEngine(engine, flags);
       if (code !== 0) this.exit(code);
@@ -153,6 +168,22 @@ export default class Dev extends Command {
     return engine.dev(options, io);
   }
 
+  /** Without the engine on this computer: the engine's `dev` in a throwaway container of the Foliwake image. */
+  private async serveInDocker(flags: EngineDevFlags & { image?: string }): Promise<number> {
+    const { processDockerContext } = await import('../docker/process-context.js');
+    const { runDevInContainer } = await import('../dev/container.js');
+    const request = {
+      port: flags.port,
+      watch: flags.watch,
+      polling: flags['watch-polling'],
+      content: flags.content,
+      config: flags.config,
+      site: flags.site,
+      image: flags.image,
+    };
+    return runDevInContainer(processDockerContext(false), request);
+  }
+
   /** Set by stopOnSignal(): settles when a signal has stopped the server. */
   private stopped: Promise<void> | null = null;
 
@@ -174,8 +205,10 @@ export default class Dev extends Command {
   // Printed as they are: these messages name flags, paths and variables that a wrap would break.
   protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {
     if (error instanceof Errors.CLIError || error instanceof Errors.ExitError) return super.catch(error);
-    if (!(error instanceof UsageError)) return super.catch(error);
-    this.logToStderr(error.message);
-    return this.exit(2);
+    const { dockerExit } = await import('../docker/process-context.js');
+    const exit = error instanceof UsageError ? { message: error.message, code: 2 } : dockerExit(error);
+    if (!exit) return super.catch(error);
+    this.logToStderr(exit.message);
+    return this.exit(exit.code);
   }
 }

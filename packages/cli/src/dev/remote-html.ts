@@ -69,8 +69,8 @@ export function blockCatalogStub(): string {
     title: 'Block catalog not available',
     lines: [
       'The block catalog renders the examples of your blocks (components/<name>/<name>.example.md).',
-      `Rendering them needs the Foliwake engine (\`foliwake dev\` from the engine) or the open block ` +
-        'renderer, which is not available yet.',
+      'Rendering them needs the Foliwake engine (`foliwake dev` without --remote: the engine on this ' +
+        'computer, else in Docker) or the open block renderer, which is not available yet.',
       'Pages from the remote site work as usual: open any page path.',
     ],
   });

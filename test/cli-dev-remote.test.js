@@ -809,11 +809,7 @@ describe('the dev command without the engine', () => {
   });
   after(() => home.cleanup());
 
-  test('without --remote: exit 2, it needs the engine', async () => {
-    const run = await runCli(['dev'], home);
-    assert.equal(run.code, 2);
-    assert.match(run.stderr.replace(/\s+›\s+/g, ' '), /needs the Foliwake engine/);
-  });
+  // Without --remote it runs the engine in Docker: cli-dev-docker.test.js.
 
   test('--remote without foliwake.remote.json: exit 2 with what to do', async () => {
     const run = await runCli(['dev', '--remote'], home);
