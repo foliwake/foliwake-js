@@ -15,9 +15,10 @@ The owner releases; agents never tag or publish.
     opens or updates the pull request **"Version packages"** (`changesets/action`): the next shared version in
     every `package.json`, the changesets' entries in every `CHANGELOG.md`. When that pull request is merged
     (no changeset left) and the version is neither tagged nor on npm, it tags the merge commit `v<version>` and
-    calls `publish.yml` with the tag.
-  - [`publish.yml`](.github/workflows/publish.yml), the one publish path (called by `release.yml`, or run by
-    the push of a tag `v<version>` or a dispatch):
+    dispatches `publish.yml` on that tag (its own run: npm trusted publishing checks the workflow that starts a
+    run, so `publish.yml` is never called as a reusable workflow).
+  - [`publish.yml`](.github/workflows/publish.yml), the one publish path (dispatched on the tag by `release.yml`,
+    or run by the push of a tag `v<version>` or a manual dispatch):
     - `pack` (no token, `contents: read`): checks that the versions are one 0.x version equal to the tag
       (`tools/packages-version.mjs`), builds, typechecks, runs the tests, packs the tarballs with `pnpm pack`
       (which rewrites `workspace:*` to the exact version), installs exactly those files into a throwaway
@@ -47,7 +48,7 @@ The owner releases; agents never tag or publish.
      that does not exist yet on npm has no settings page: publish its first version once by hand
      (`npm publish --access public` with a short-lived token), then add the trusted publisher.
   2. GitHub: Settings → Environments → `packages-publish`: required reviewer = the owner, deployment branches
-     and tags = selected: tag rule `v*` and branch rule `main` (release.yml calls publish.yml from `main`). No
+     and tags = selected: tag rule `v*` (publish.yml always runs on the release tag). No
      npm secret. Settings → Rules: a tag ruleset on `v*` that lets only the
      owner and the GitHub Actions app (release.yml tags releases) create such tags and nobody update or delete
      them, and a branch ruleset on `main` (pull requests, the `CI` check required). Settings → Actions →
