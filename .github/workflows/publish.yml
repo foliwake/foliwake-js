@@ -15,7 +15,7 @@ name: Publish
 #             commit on main, refuses a private repository (npm provenance needs a public one) and existing
 #             versions, then publishes exactly the checked tarballs (checksums), in dependency order, with
 #             `npm publish --provenance --access public` under the dist-tag of the version (`next` for a
-#             release candidate v0.x.y-rc.N, `latest` otherwise) and the secret NPM_TOKEN.
+#             release candidate v0.x.y-rc.N, `latest` otherwise) through npm trusted publishing (OIDC): no token.
 # The packages and their order: tools/packages.mjs.
 
 on:
@@ -116,8 +116,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Owner setup (once, RELEASING.md): environment `packages-publish` with the owner as required
-    # reviewer and the deployment rules tag `v*` and branch `main` (release.yml calls this from main); the secret
-    # NPM_TOKEN (environment secret preferred).
+    # reviewer and the deployment rules tag `v*` and branch `main` (release.yml calls this from main); on npm, each
+    # package trusts this repository, publish.yml and the environment packages-publish (trusted publishing).
     environment: packages-publish
     permissions:
       contents: read
@@ -165,6 +165,8 @@ jobs:
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
+      - name: npm with trusted publishing (11.5.1 or newer)
+        run: npm install -g npm@11.21.3
       - name: Refuse an existing version
         run: |
           set -eu
@@ -174,9 +176,7 @@ jobs:
               exit 1
             fi
           done
-      - name: Publish the checked tarballs (dependency order)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish the checked tarballs (dependency order; trusted publishing, no token)
         run: |
           set -eu
           tag=$(node tools/packages-version.mjs --dist-tag)
