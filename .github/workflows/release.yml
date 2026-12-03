@@ -76,12 +76,18 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   publish:
+    # npm trusted publishing checks the workflow that starts a run: a reusable call from here would present
+    # release.yml, while npm trusts publish.yml. So publish.yml is started as its own run on the new tag (a
+    # workflow_dispatch from GITHUB_TOKEN is allowed to start a workflow). It waits for the owner's approval there.
     needs: version
     if: needs.version.outputs.tag != ''
-    uses: ./.github/workflows/publish.yml
-    with:
-      tag: ${{ needs.version.outputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
-      contents: read
-      id-token: write
-    secrets: inherit
+      actions: write
+    steps:
+      - name: Start publish.yml on the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f dry-run=false

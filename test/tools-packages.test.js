@@ -73,12 +73,14 @@ test('publish.yml hands npm a file path, never a bare "dir/file" (npm reads that
 
 test('release.yml publishes through publish.yml, never with a copy of its steps', () => {
   const release = read('.github/workflows/release.yml');
-  assert.match(release, /uses: \.\/\.github\/workflows\/publish\.yml/);
+  // A dispatch, not a reusable call: npm trusted publishing checks the workflow that starts the run.
+  assert.match(release, /gh workflow run publish\.yml --repo "\$GITHUB_REPOSITORY" --ref "\$TAG" -f dry-run=false/);
+  assert.doesNotMatch(release, /uses: \.\/\.github\/workflows\/publish\.yml/);
   assert.match(release, /commit-message: Version packages$/m, 'the version commit carries no skip marker');
   // changesets/action 2.x names its outputs in kebab case; a camelCase name reads as empty and skips the tag.
   assert.match(release, /steps\.changesets\.outputs\.has-changesets == 'false'/, 'the tag step reads has-changesets');
   assert.doesNotMatch(release, /outputs\.hasChangesets/, 'no camelCase output names of changesets/action');
   assert.doesNotMatch(release, /npm publish/);
-  assert.match(read('.github/workflows/publish.yml'), /^  workflow_call:$/m);
+  assert.doesNotMatch(read('.github/workflows/publish.yml'), /^  workflow_call:$/m);
   assert.match(read('.github/workflows/ci.yml'), /pnpm changeset status --since="origin\/\$BASE_REF"/);
 });
