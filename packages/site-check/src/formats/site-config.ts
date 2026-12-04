@@ -14,6 +14,7 @@
 //     eventPrefix: demo
 //   head:
 //     fields: [topic_title, number]   # page fields each page names in <head> (`foliwake:field:<name>` meta)
+//     icon: styles/icons/favicon.svg  # icons, theme colour and link preview defaults (site-head.ts)
 //   chrome:                       # the pages whose bodies are every page's <header> and <footer>
 //     header: /nav
 //     footer: /footer
@@ -25,6 +26,7 @@ import { AUTHORING_DIALECTS, PAGE_FIELD_NAME_MAX_LENGTH, PAGE_FIELD_NAME_PATTERN
 import { assetPrefixProblem } from './delivery-paths.js';
 import { globProblem } from './query.js';
 import { CHROME_SLOTS, type SiteChrome, chromePathProblem } from './site-chrome.js';
+import { HEAD_SETTING_KEYS, type SiteHead, readHeadSettings } from './site-head.js';
 import {
   type FileProblem,
   type ParsedYaml,
@@ -41,6 +43,7 @@ import {
 } from './yaml.js';
 
 export type { SiteChrome } from './site-chrome.js';
+export type { SiteHead, ThemeColors } from './site-head.js';
 
 /** The release-root file name. */
 export const SITE_FILE = 'site.yaml';
@@ -69,6 +72,8 @@ export interface SiteConfig {
   blocks: BlocksEntry | null;
   /** The page fields a page names in its <head> (`head.fields`), in this order; empty: none. */
   headFields: string[];
+  /** The icons, theme colour and link preview defaults of `head` (site-head.ts); null: none. */
+  head: SiteHead | null;
   /** The fragment pages of the site's header and footer (`chrome`); null: pages have none. */
   chrome: SiteChrome | null;
 }
@@ -80,6 +85,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = Object.freeze({
   externalLinks: [],
   blocks: null,
   headFields: [],
+  head: null,
   chrome: null,
 });
 
@@ -92,7 +98,7 @@ type Pair = { key: unknown; value: unknown };
 const ROOT_KEYS = ['version', 'authoring', 'delivery', 'links', 'blocks', 'head', 'chrome'];
 const DELIVERY_KEYS = ['assetPrefix', 'csp'];
 const LINKS_KEYS = ['external'];
-const HEAD_KEYS = ['fields'];
+const HEAD_KEYS = ['fields', ...HEAD_SETTING_KEYS];
 // Front matter keys with a place of their own: never page fields, so never in `head.fields`.
 const NOT_PAGE_FIELDS = ['id', 'path', 'title', 'description', 'lang', 'template', 'authoring'];
 
@@ -242,12 +248,15 @@ function readFieldList(node: unknown, at: Recorder): string[] {
   return names;
 }
 
-function readHead(pair: Pair | undefined, at: Recorder): string[] {
-  if (!pair) return [];
+type HeadConfig = Pick<SiteConfig, 'headFields' | 'head'>;
+
+function readHead(pair: Pair | undefined, at: Recorder): HeadConfig {
+  if (!pair) return { headFields: [], head: null };
   const section = sectionOf(pair, 'head', 'a mapping', at);
-  if (section === null) return [];
-  const fields = pairsOf(section, HEAD_KEYS, 'head', at).get('fields');
-  return fields ? readFieldList(fields.value, at) : [];
+  if (section === null) return { headFields: [], head: null };
+  const pairs = pairsOf(section, HEAD_KEYS, 'head', at);
+  const fields = pairs.get('fields');
+  return { headFields: fields ? readFieldList(fields.value, at) : [], head: readHeadSettings(pairs, at) };
 }
 
 function readChromePath(pair: Pair, slot: string, at: Recorder): string | null {
@@ -281,7 +290,7 @@ function readSettings(root: { items: unknown[] }, at: Recorder): SiteConfig {
     delivery: readDelivery(fields.get('delivery'), at),
     externalLinks: readLinks(fields.get('links'), at),
     blocks: readBlocks(fields.get('blocks'), at),
-    headFields: readHead(fields.get('head'), at),
+    ...readHead(fields.get('head'), at),
     chrome: readChrome(fields.get('chrome'), at),
   };
 }

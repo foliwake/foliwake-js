@@ -358,6 +358,17 @@ sitemap:
     assert.match(errorText(both), /site\.yaml names `blocks`, but the site has a hand-written/);
   });
 
+  test('site.yaml head settings: their files must be in the release', async () => {
+    const yaml = 'version: 1\nhead:\n  icon: styles/icons/favicon.svg\n  image: styles/social.png\n';
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>\n';
+    const files = { 'styles/icons/favicon.svg': svg, 'styles/social.png': 'png' };
+    assert.deepEqual(errorsOf(await checkCodeRelease(release({ 'site.yaml': yaml, ...files }))), []);
+    const missing = await checkCodeRelease(release({ 'site.yaml': yaml, 'styles/social.png': 'png' }));
+    const [problem] = errorsOf(missing);
+    assert.deepEqual([problem.code, problem.field], ['SITE_CONFIG_INVALID', 'head.icon']);
+    assert.match(problem.message, /the site code has no file styles\/icons\/favicon\.svg/);
+  });
+
   test('site.yaml chrome and the other engine keys pass; a bad chrome path is placed at its value', async () => {
     const yaml = 'version: 1\nchrome:\n  header: /nav\n  footer: /footer\n';
     const valid = await checkCodeRelease(release({ 'site.yaml': yaml }));
