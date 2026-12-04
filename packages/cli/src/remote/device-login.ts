@@ -29,6 +29,9 @@ export class SignInCancelled extends SignInError {
   }
 }
 
+/** How long a CLI token the server could not revoke stays valid (engine: src/http/key-classes.ts). */
+export const TOKEN_LIFETIME = '90 days after its last use (30 for an account with installation authority)';
+
 /** One request is bounded: a server that hangs is a transient failure, not a stuck CLI. */
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Backoff on transient failures while polling (RFC 8628 §3.5): doubled, at most this. */

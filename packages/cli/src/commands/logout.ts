@@ -1,9 +1,10 @@
 import { Args, Command, Flags } from '@oclif/core';
 
+import { TOKEN_LIFETIME } from '../remote/device-login.js';
 import { ServerAddressError, defaultOrigin, serverDisplay, serverOrigin } from '../remote/servers.js';
 import { COMMAND } from '../settings.js';
 
-const NOT_REVOKED_HINT = 'it then stays valid until 90 days after its last use';
+const NOT_REVOKED_HINT = `it then stays valid until ${TOKEN_LIFETIME}`;
 
 export default class Logout extends Command {
   static description = 'Revoke this computer’s sign-in to a Foliwake server and forget its token';
@@ -51,7 +52,7 @@ export default class Logout extends Command {
       this.error(
         `${issuer ?? origin} could not revoke the token, so it is kept here to try again. Run ` +
           `\`${COMMAND} logout\` again later, or pass --forget-only to forget it anyway ` +
-          '(it then stays valid there until 90 days after its last use).',
+          `(it then stays valid there until ${TOKEN_LIFETIME}).`,
         { exit: 1 },
       );
     }

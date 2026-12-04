@@ -1,17 +1,31 @@
-// The device-code sign-in of `foliwake login`, shared with `site create|link` when they need one: the code
+// The device-code sign-in of `foliwake login`, shared with `create` and `connect` when they need one: the code
 // and the approval page on stderr, the browser opened in a terminal, the token kept in the credential store
-// and the server made the default. It never prints the token.
+// and the server made the default. It never prints the token, and never leaves an issued token it did not keep.
 import { COMMAND, openBrowser } from '../settings.js';
-import { type CredentialStore, storeForSignIn } from './credentials.js';
-import { SignInError, abortableSleep, revokeToken, startDeviceSignIn, waitForSignIn } from './device-login.js';
+import {
+  type CredentialStore,
+  CredentialStoreError,
+  credentialStore,
+  fileWhere,
+  storeForSignIn,
+} from './credentials.js';
+import {
+  SignInError,
+  TOKEN_LIFETIME,
+  abortableSleep,
+  revokeToken,
+  startDeviceSignIn,
+  waitForSignIn,
+} from './device-login.js';
 import { createRemoteCaller } from './remote-caller.js';
 import { CLOUD_NOTE, type Grant, cloudOrigin } from './servers.js';
-import { rehomeMovedSignIn, saveSignIn } from './session.js';
+import { type NewSignIn, rehomeMovedSignIn, saveSignIn } from './session.js';
 
 export interface SignInOptions {
   /** Open the approval page in the browser (only when `tty`). */
   browser: boolean;
   tty: boolean;
+  /** Keep the token in the 0600 file even when a system keychain works. */
   insecureStorage: boolean;
   /** Where the code, the address and warnings go. */
   log: (text: string) => void;
@@ -20,6 +34,8 @@ export interface SignInOptions {
   /** Aborting stops the wait (SignInCancelled). */
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
+  /** For tests: the platform whose keychain is used (default: this one). */
+  platform?: NodeJS.Platform;
 }
 
 export interface SignedIn {
@@ -29,8 +45,10 @@ export interface SignedIn {
   store: CredentialStore['kind'];
 }
 
+type Log = (text: string) => void;
+
 /** A sign-in by the same name issued elsewhere (the cloud moved) is kept there, or revoked there. */
-async function settleMovedSignIn(origin: string, log: (text: string) => void, env: NodeJS.ProcessEnv) {
+async function settleMovedSignIn(origin: string, log: Log, env: NodeJS.ProcessEnv) {
   const moved = rehomeMovedSignIn(origin, env);
   if (moved && 'kept' in moved) {
     const logout = `\`${COMMAND} logout ${moved.kept}\``;
@@ -44,14 +62,86 @@ async function settleMovedSignIn(origin: string, log: (text: string) => void, en
     revoked
       ? `Your earlier sign-in, made at ${issuer}, was revoked there and replaced.\n`
       : `Warning: your earlier sign-in${where} could not be revoked and is replaced here; ` +
-          'it stays valid there until 90 days after its last use.\n',
+          `it stays valid there until ${TOKEN_LIFETIME}.\n`,
   );
 }
 
-/** Signs this computer in to `origin`; throws SignInError (SignInCancelled too) or CredentialStoreError. */
+interface Saved {
+  superseded: string | null;
+  store: CredentialStore;
+}
+
+/** Saves into the 0600 file; a failure there is a CredentialStoreError naming the file. */
+function saveInFile(signIn: NewSignIn, env: NodeJS.ProcessEnv): Saved {
+  const store = credentialStore('file', env);
+  try {
+    return { superseded: saveSignIn({ ...signIn, store }, env), store };
+  } catch (error) {
+    throw new CredentialStoreError(`The token could not be saved in the file: ${(error as Error).message}`);
+  }
+}
+
+/** Saves the sign-in; a keychain that refuses it after all (after the approval) gives way to the file. */
+function saveOrFallBack(signIn: NewSignIn, log: Log, env: NodeJS.ProcessEnv, platform?: NodeJS.Platform): Saved {
+  if (signIn.store.kind === 'file') return saveInFile(signIn, env);
+  try {
+    return { superseded: saveSignIn(signIn, env), store: signIn.store };
+  } catch (error) {
+    const saved = saveInFile(signIn, env);
+    const refused = (error as Error).message.replace(/\.$/, '');
+    log(`${refused}. The token is ${fileWhere(env, platform)} instead.\n`);
+    return saved;
+  }
+}
+
+/** The issued token could not be kept here: revoke it rather than leave it valid and unknown. */
+async function revokeUnkept(origin: string, token: string, log: Log): Promise<void> {
+  const revoked = await revokeToken(origin, token);
+  log(
+    revoked
+      ? `The sign-in was not kept on this computer; ${origin} revoked its new token.\n`
+      : `The sign-in was not kept on this computer and ${origin} could not revoke its new token; ` +
+          `it expires ${TOKEN_LIFETIME}.\n`,
+  );
+}
+
+interface Issued {
+  origin: string;
+  token: string;
+  email: string | null;
+}
+
+/** Keeps an approved sign-in (the token, its grant and profile); on any failure the token is revoked. */
+type Kept = Saved & { grant: Grant };
+
+async function keepIssued(issued: Issued, store: CredentialStore, options: SignInOptions): Promise<Kept> {
+  const { origin, token, email } = issued;
+  const { log, makeDefault = false, env = process.env, platform } = options;
+  try {
+    const grant = await createRemoteCaller({ origin, token }).whoami();
+    await settleMovedSignIn(origin, log, env);
+    const saved = saveOrFallBack({ origin, token, grant, store, email, makeDefault }, log, env, platform);
+    return { ...saved, grant };
+  } catch (error) {
+    await revokeUnkept(origin, token, log);
+    throw error;
+  }
+}
+
+/** The earlier sign-in of this computer would stay valid on the server until it expired. */
+async function revokeSuperseded(origin: string, superseded: string | null, log: Log): Promise<void> {
+  if (!superseded || (await revokeToken(origin, superseded))) return;
+  log(`Warning: ${origin} could not revoke this computer's earlier token; it expires ${TOKEN_LIFETIME}.\n`);
+}
+
+/**
+ * Signs this computer in to `origin`; throws SignInError (SignInCancelled too) or CredentialStoreError.
+ * The store is chosen (and a Linux keychain probed) before the code is shown.
+ */
 export async function deviceSignIn(origin: string, options: SignInOptions): Promise<SignedIn> {
-  const { browser, tty, insecureStorage, log, signal, makeDefault = false, env = process.env } = options;
-  const store = storeForSignIn({ insecureStorage }, env);
+  const { browser, tty, insecureStorage, log, signal, env = process.env, platform } = options;
+  const choice = storeForSignIn({ insecureStorage, platform }, env);
+  if (choice.notice) log(`${choice.notice}\n`);
   const start = await startDeviceSignIn(origin).catch((error: unknown) => {
     throw cloudHint(error, origin, env);
   });
@@ -59,14 +149,9 @@ export async function deviceSignIn(origin: string, options: SignInOptions): Prom
   if (browser && tty) openBrowser(start.verificationUriComplete);
   log('Waiting for approval…\n');
   const { token, email } = await waitForSignIn(origin, start, signal ? { sleep: abortableSleep(signal) } : {});
-  const grant = await createRemoteCaller({ origin, token }).whoami();
-  await settleMovedSignIn(origin, log, env);
-  const superseded = saveSignIn({ origin, token, grant, store, email, makeDefault }, env);
-  // The earlier sign-in of this computer would stay valid on the server until it expired.
-  if (superseded && !(await revokeToken(origin, superseded))) {
-    log(`Warning: ${origin} could not revoke this computer's earlier token; it expires 90 days after its last use.\n`);
-  }
-  return { origin, grant, email, store: store.kind };
+  const kept = await keepIssued({ origin, token, email }, choice.store, options);
+  await revokeSuperseded(origin, kept.superseded, log);
+  return { origin, grant: kept.grant, email, store: kept.store.kind };
 }
 
 /** The cloud is not available yet: say so instead of only "cannot be reached". */
