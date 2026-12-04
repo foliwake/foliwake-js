@@ -20,6 +20,8 @@ import { type Diagnostic, makeDiagnostic } from './formats/diagnostics.js';
 import { jsonPointerPosition } from './formats/json-position.js';
 import type { BlocksEntry } from './formats/blocks-entry.js';
 import { DEFAULT_SITE_CONFIG, SITE_FILE, type SiteConfig, parseSiteConfig } from './formats/site-config.js';
+import { headFiles } from './formats/site-head.js';
+import type { FileProblem } from './formats/yaml.js';
 import {
   TEMPLATES_SCHEMA,
   TEMPLATE_NAME_PATTERN,
@@ -334,11 +336,22 @@ function withoutSchemaRef(definition: unknown): unknown {
   return rest;
 }
 
+// The files site.yaml `head` names that the site code lacks, at the start of the file (a release refuses them).
+async function missingHeadFiles(tree: CodeTree, config: SiteConfig): Promise<FileProblem[]> {
+  const missing: FileProblem[] = [];
+  for (const { key, file } of headFiles(config.head)) {
+    if (await tree.isFile(file)) continue;
+    missing.push({ line: 1, column: 1, field: `head.${key}`, message: `the site code has no file ${file}` });
+  }
+  return missing;
+}
+
 async function readSiteSettings(tree: CodeTree, issues: SiteCodeIssue[]): Promise<SiteConfig> {
   if (!(await tree.isFile(SITE_FILE))) return DEFAULT_SITE_CONFIG;
   const { config, problems } = parseSiteConfig(await tree.readBytes(SITE_FILE));
-  if (config) return config;
-  for (const { line, column, field, message } of problems) {
+  const missing = config ? await missingHeadFiles(tree, config) : [];
+  if (config && missing.length === 0) return config;
+  for (const { line, column, field, message } of [...(problems ?? []), ...missing]) {
     issues.push({
       code: 'SITE_CONFIG_INVALID',
       pointer: field ?? '',

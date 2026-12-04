@@ -29,6 +29,7 @@ test('a valid file gives the default dialect; no authoring key gives no default'
     externalLinks: [],
     blocks: null,
     headFields: [],
+    head: null,
     chrome: null,
   });
   const blocks = 'version: 1\nblocks:\n  entry: scripts/blocks.js\n  contract: 2\n  eventPrefix: demo\n';
@@ -125,6 +126,51 @@ test('head.fields: page field names, in order; anything else refuses the file', 
     ['version: 1\nhead:\n  fields: [number, number]\n', /"number" is listed twice/],
     [`version: 1\nhead:\n  fields: [${tooMany}]\n`, /lists 33 names; at most 32/],
   ]);
+});
+
+const HEAD_YAML = `version: 1
+head:
+  fields: [number]
+  icon: styles/icons/favicon.svg
+  appleTouchIcon: styles/icons/touch.png
+  themeColor: { light: "#fff", dark: "#0d1117" }
+  siteName: Example & Co
+  image: styles/social.jpg
+`;
+
+test('head settings: icon, appleTouchIcon, themeColor, siteName and image, as written', () => {
+  const { config } = parse(HEAD_YAML);
+  assert.deepEqual(config.headFields, ['number']);
+  assert.deepEqual(config.head, {
+    icon: 'styles/icons/favicon.svg',
+    appleTouchIcon: 'styles/icons/touch.png',
+    themeColor: { light: '#fff', dark: '#0d1117' },
+    siteName: 'Example & Co',
+    image: 'styles/social.jpg',
+  });
+  assert.deepEqual(parse('version: 1\nhead:\n  themeColor: "#1f6feb"\n').config.head, { themeColor: '#1f6feb' });
+  assert.equal(parse('version: 1\nhead:\n  fields: [number]\n').config.head, null, 'fields alone: no settings');
+});
+
+test('head settings: the engine rules, each problem at its field', () => {
+  const head = (text) => `version: 1\nhead:\n${text}`;
+  assertRefused([
+    [head('  icon: /styles/favicon.svg\n'), /head\.icon: "\/styles\/favicon\.svg" must be a file of the site code/],
+    [head('  icon: content/favicon.svg\n'), /under components\/, scripts\/, styles\/, templates\//],
+    [head('  icon: styles/../site.yaml\n'), /head\.icon/],
+    [head('  icon: styles/favicon.ico\n'), /head\.icon: "styles\/favicon\.ico" must be a \.svg, \.png file/],
+    [head('  appleTouchIcon: styles/touch.svg\n'), /head\.appleTouchIcon: .* must be a \.png file/],
+    [head('  image: styles/social.webp\n'), /head\.image: .* must be a \.png, \.jpg, \.jpeg file/],
+    [head('  themeColor: blue\n'), /head\.themeColor: "blue" must be a hex colour/],
+    [head('  themeColor: { dusk: "#000" }\n'), /head\.themeColor: unknown key "dusk"; allowed: light, dark/],
+    [head('  themeColor: { light: red }\n'), /head\.themeColor\.light: "red" must be a hex colour/],
+    [head('  themeColor: [a]\n'), /head\.themeColor: must be a hex colour or a mapping/],
+    [head('  siteName: 42\n'), /head\.siteName: 42 must be one line of text/],
+    [head(`  siteName: ${'x'.repeat(101)}\n`), /head\.siteName: .* at most 100/],
+    [head('  favicon: styles/f.svg\n'), /head: unknown key "favicon"/],
+  ]);
+  const [problem] = parse(head('  themeColor: { light: red }\n')).problems;
+  assert.deepEqual([problem.field, problem.line, problem.column], ['head.themeColor.light', 3, 24]);
 });
 
 test('chrome: page paths of header and footer; anything else refuses the file', () => {
