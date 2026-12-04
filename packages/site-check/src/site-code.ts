@@ -19,7 +19,7 @@ import { DESCRIPTOR_PATH } from './formats/descriptor.js';
 import { type Diagnostic, makeDiagnostic } from './formats/diagnostics.js';
 import { jsonPointerPosition } from './formats/json-position.js';
 import type { BlocksEntry } from './formats/blocks-entry.js';
-import { SITE_FILE, type SiteConfig, parseSiteConfig } from './formats/site-config.js';
+import { DEFAULT_SITE_CONFIG, SITE_FILE, type SiteConfig, parseSiteConfig } from './formats/site-config.js';
 import {
   TEMPLATES_SCHEMA,
   TEMPLATE_NAME_PATTERN,
@@ -334,10 +334,8 @@ function withoutSchemaRef(definition: unknown): unknown {
   return rest;
 }
 
-const NO_SETTINGS: SiteConfig = Object.freeze({ authoring: null, blocks: null });
-
 async function readSiteSettings(tree: CodeTree, issues: SiteCodeIssue[]): Promise<SiteConfig> {
-  if (!(await tree.isFile(SITE_FILE))) return NO_SETTINGS;
+  if (!(await tree.isFile(SITE_FILE))) return DEFAULT_SITE_CONFIG;
   const { config, problems } = parseSiteConfig(await tree.readBytes(SITE_FILE));
   if (config) return config;
   for (const { line, column, field, message } of problems) {
@@ -351,7 +349,7 @@ async function readSiteSettings(tree: CodeTree, issues: SiteCodeIssue[]): Promis
       column,
     });
   }
-  return NO_SETTINGS;
+  return DEFAULT_SITE_CONFIG;
 }
 
 // site.yaml `blocks` goes into the descriptor the engine generates (a site without block folders gets one with no

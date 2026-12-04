@@ -84,7 +84,7 @@ the files an author writes and are shared with the platform's delivery.
 | `formats/code-files` | the file types of site code: `CODE_FILE_EXTENSIONS`, `CODE_ASSET_TYPES`, `isCodeExtension` |
 | `formats/layout` | what a code release captures (`CODE_ROOTS`, `CODE_ROOT_FILES`, `isCapturedInput`), the required and the generated files, `CODE_LIMITS` |
 | `formats/yaml` | the strict YAML reader: no tags, anchors, aliases, merge keys, duplicate keys or extra documents |
-| `formats/site-config` | `site.yaml`: `parseSiteConfig` |
+| `formats/site-config` | `site.yaml` (`authoring`, `delivery`, `links`, `blocks`, `head`, `chrome`): `parseSiteConfig`, `DEFAULT_SITE_CONFIG` |
 | `formats/query` | `query.yaml` (`foliwake-query/1`): `parseQueryConfig`, the bounded glob grammar and matching |
 | `formats/access` | `access.yaml`: `parseAccessConfig`, `isOpenPath` |
 | `formats/templates` | page templates (`foliwake-templates/1`): definitions, the registry and the page rules |
