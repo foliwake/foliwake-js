@@ -7,8 +7,19 @@ import { Command, Flags } from '@oclif/core';
 
 import { ServerAddressError, serverOrigin } from '../remote/servers.js';
 import { COMMAND } from '../settings.js';
+import { insecureStorageFlag } from '../sign-in-flags.js';
 
 type Linked = { server: string | null; site: string; created: boolean };
+
+interface ConnectFlags {
+  create?: string;
+  link?: string;
+  server?: string;
+  force: boolean;
+  org?: string;
+  repository?: string;
+  'insecure-storage': boolean;
+}
 
 /** Whether the folder's Git repository has a commit (a new site gets its first code from it). */
 function hasCommit(cwd: string): boolean {
@@ -57,6 +68,7 @@ export default class Connect extends Command {
         'repository yet)',
     }),
     force: Flags.boolean({ description: 'replace the link of a folder that is linked already' }),
+    'insecure-storage': insecureStorageFlag(),
     interactive: Flags.boolean({
       allowNo: true,
       description: 'ask for what the flags leave open (default: only when stdin and stdout are a terminal)',
@@ -97,7 +109,7 @@ export default class Connect extends Command {
 
   private async connect(
     cwd: string,
-    flags: { create?: string; link?: string; server?: string; force: boolean; org?: string; repository?: string },
+    flags: ConnectFlags,
     interactive: boolean,
     json: boolean,
     onLinked: (linked: Linked) => void,
@@ -118,7 +130,7 @@ export default class Connect extends Command {
       org: flags.org,
       repository: flags.repository,
       prompts: { input: process.stdin, output: process.stdout },
-      signIn: signInHere,
+      signIn: (origin: string) => signInHere(origin, { insecureStorage: flags['insecure-storage'] }),
       onLinked,
     };
     return connectStep(step, io);

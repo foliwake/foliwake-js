@@ -1,6 +1,7 @@
-// Where this computer keeps the CLI token of each server: the OS keychain (macOS Keychain, Linux Secret
-// Service), or, only when asked for, a 0600 file. The service name and account keys are the engine CLI's,
-// so either CLI reads a sign-in the other made. `FOLIWAKE_TOKEN` (CI) is read by the caller and stores nothing.
+// Where this computer keeps the CLI token of each server: the OS keychain (macOS Keychain, a Linux Secret
+// Service that stores), else a 0600 file (also when asked for: --insecure-storage). The service name and account
+// keys are the engine CLI's, so either CLI reads a sign-in the other made. `FOLIWAKE_TOKEN` (CI) is read by the
+// caller and stores nothing.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -19,11 +20,16 @@ export class CredentialStoreError extends Error {}
 
 const serviceName = (env: NodeJS.ProcessEnv) => setting('KEYCHAIN_SERVICE', env) ?? 'foliwake';
 
-function run(command: string, args: string[], input?: string): { status: number | null; stdout: string } {
-  const options = { input, encoding: 'utf8' as const, stdio: 'pipe' as const, timeout: 15_000 };
-  const result = spawnSync(command, args, options);
-  if (result.error) throw new CredentialStoreError(`${command} could not run: ${result.error.message}`);
-  return { status: result.status, stdout: result.stdout };
+type Run = (command: string, args: string[], input?: string) => { status: number | null; stdout: string };
+
+/** Runs a keychain's tool with this environment (its PATH finds `secret-tool`). */
+function runner(env: NodeJS.ProcessEnv): Run {
+  return (command, args, input) => {
+    const options = { input, env: { ...process.env, ...env }, encoding: 'utf8' as const, timeout: 15_000 };
+    const result = spawnSync(command, args, { ...options, stdio: 'pipe' });
+    if (result.error) throw new CredentialStoreError(`${command} could not run: ${result.error.message}`);
+    return { status: result.status, stdout: result.stdout };
+  };
 }
 
 /** Keys and tokens hold no quotes (a key is an origin or "cloud"; a token is base64url). */
@@ -33,7 +39,7 @@ function quoted(value: string): string {
 }
 
 // Values go through `security -i` on stdin, so the token is never in a process's arguments.
-function keychain(service: string): CredentialStore {
+function keychain(service: string, run: Run): CredentialStore {
   const security = '/usr/bin/security';
   return {
     kind: 'keychain',
@@ -52,7 +58,11 @@ function keychain(service: string): CredentialStore {
   };
 }
 
-function secretService(service: string): CredentialStore {
+const SECRET_SERVICE_REFUSED =
+  'The Secret Service refused to store the token: it needs a running Secret Service (such as gnome-keyring), ' +
+  'not only libsecret-tools.';
+
+function secretService(service: string, run: Run): CredentialStore {
   return {
     kind: 'secret-service',
     get(key) {
@@ -62,7 +72,7 @@ function secretService(service: string): CredentialStore {
     set(key, token) {
       const args = ['store', `--label=Foliwake ${key}`, 'service', service, 'account', key];
       const result = run('secret-tool', args, token);
-      if (result.status !== 0) throw new CredentialStoreError('The Secret Service refused to store the token.');
+      if (result.status !== 0) throw new CredentialStoreError(SECRET_SERVICE_REFUSED);
     },
     delete(key) {
       run('secret-tool', ['clear', 'service', service, 'account', key]);
@@ -86,8 +96,13 @@ function writeFileStore(where: string, all: Record<string, string>): void {
   renameSync(temp, where);
 }
 
+/** The 0600 file of the file store. */
+export function credentialsFile(env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(configDir(env), 'credentials.json');
+}
+
 function file(env: NodeJS.ProcessEnv): CredentialStore {
-  const where = path.join(configDir(env), 'credentials.json');
+  const where = credentialsFile(env);
   return {
     kind: 'file',
     get: (key) => readFileStore(where)[key] ?? null,
@@ -101,25 +116,74 @@ function file(env: NodeJS.ProcessEnv): CredentialStore {
   };
 }
 
-const hasSecretTool = () => spawnSync('secret-tool', ['--version'], { stdio: 'ignore' }).error === undefined;
-
 /** The store of this kind, as a profile names it. */
 export function credentialStore(kind: CredentialStoreKind, env: NodeJS.ProcessEnv = process.env): CredentialStore {
-  if (kind === 'keychain') return keychain(serviceName(env));
-  if (kind === 'secret-service') return secretService(serviceName(env));
+  if (kind === 'keychain') return keychain(serviceName(env), runner(env));
+  if (kind === 'secret-service') return secretService(serviceName(env), runner(env));
   return file(env);
 }
 
-/** The store a new sign-in uses: the OS keychain, or the file only when `insecureStorage` allows it. */
-export function storeForSignIn(
-  { insecureStorage }: { insecureStorage: boolean },
-  env: NodeJS.ProcessEnv = process.env,
-): CredentialStore {
-  if (insecureStorage) return file(env);
-  if (process.platform === 'darwin') return keychain(serviceName(env));
-  if (process.platform === 'linux' && hasSecretTool()) return secretService(serviceName(env));
-  throw new CredentialStoreError(
-    'There is no system keychain here (on Linux: install libsecret-tools). Pass --insecure-storage to keep ' +
-      'the token in a 0600 file, or set FOLIWAKE_TOKEN for CI.',
-  );
+/** The store a new sign-in uses, and the line that says so when it is the file. */
+export interface StoreChoice {
+  store: CredentialStore;
+  notice: string | null;
+}
+
+export interface StoreOptions {
+  /** Use the file even when a system keychain works (`--insecure-storage`). */
+  insecureStorage: boolean;
+  /** For tests: the platform to choose for (default: this one). */
+  platform?: NodeJS.Platform;
+}
+
+const PROBE_ACCOUNT = 'foliwake-probe';
+const PROBE_VALUE = 'probe';
+
+/** Whether this Secret Service stores: a dummy item is stored, read back and cleared. */
+function secretServiceStores(store: CredentialStore): boolean {
+  try {
+    store.set(PROBE_ACCOUNT, PROBE_VALUE);
+    return store.get(PROBE_ACCOUNT) === PROBE_VALUE;
+  } catch {
+    return false;
+  } finally {
+    clearProbe(store);
+  }
+}
+
+function clearProbe(store: CredentialStore): void {
+  try {
+    store.delete(PROBE_ACCOUNT);
+  } catch {
+    // No tool to clear with: nothing was stored either.
+  }
+}
+
+/** The OS keychain of this computer, or null: macOS Keychain; a Linux Secret Service only when it stores. */
+function systemKeychain(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): CredentialStore | null {
+  if (platform === 'darwin') return credentialStore('keychain', env);
+  if (platform !== 'linux') return null;
+  const store = credentialStore('secret-service', env);
+  return secretServiceStores(store) ? store : null;
+}
+
+/** "kept in <file> (readable only by you)": 0600 means that on POSIX systems, not on Windows. */
+export function fileWhere(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const only = platform === 'win32' ? '' : ' (readable only by you)';
+  return `kept in ${credentialsFile(env)}${only}`;
+}
+
+function noKeychainNotice(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+  return `No system keychain here: the token is ${fileWhere(env, platform)}.`;
+}
+
+/**
+ * The store a new sign-in uses: the OS keychain when it works, else the 0600 file with a notice; the file
+ * also when `insecureStorage` asks for it. Never throws: probing a keychain that fails means the file.
+ */
+export function storeForSignIn(options: StoreOptions, env: NodeJS.ProcessEnv = process.env): StoreChoice {
+  const platform = options.platform ?? process.platform;
+  if (options.insecureStorage) return { store: file(env), notice: `The token is ${fileWhere(env, platform)}.` };
+  const system = systemKeychain(platform, env);
+  return system ? { store: system, notice: null } : { store: file(env), notice: noKeychainNotice(env, platform) };
 }

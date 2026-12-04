@@ -11,6 +11,7 @@ import {
   serverOrigin,
 } from '../remote/servers.js';
 import { COMMAND } from '../settings.js';
+import { insecureStorageFlag } from '../sign-in-flags.js';
 
 const NO_SERVER =
   `Name the server to sign in to: \`${COMMAND} login <origin or host>\`, e.g. https://foliwake.example.`;
@@ -48,9 +49,7 @@ export default class Login extends Command {
     default: Flags.boolean({
       description: 'make this server the default of other commands (the first sign-in always is)',
     }),
-    'insecure-storage': Flags.boolean({
-      description: 'keep the token in a 0600 file when there is no system keychain',
-    }),
+    'insecure-storage': insecureStorageFlag(),
   };
 
   async run(): Promise<unknown> {

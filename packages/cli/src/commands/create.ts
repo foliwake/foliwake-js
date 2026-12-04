@@ -4,6 +4,18 @@
 import { Args, Command, Flags } from '@oclif/core';
 import type { CreateRequest, CreateResult } from 'create-foliwake';
 
+import { insecureStorageFlag } from '../sign-in-flags.js';
+
+interface ConnectFlags {
+  'create-site': boolean;
+  'link-site'?: string;
+  relink: boolean;
+  org?: string;
+  connect?: boolean;
+  interactive?: boolean;
+  'insecure-storage': boolean;
+}
+
 export default class Create extends Command {
   static summary = 'Create a new site frontend: blocks, styles, local pages, checks and workflows';
 
@@ -95,6 +107,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
       allowNo: true,
       description: 'ask for missing values (default: only when stdin and stdout are a terminal)',
     }),
+    'insecure-storage': insecureStorageFlag(),
     help: Flags.help({ char: 'h' }),
   };
 
@@ -156,19 +169,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
     }
   }
 
-  private async connect(
-    result: CreateResult,
-    flags: {
-      'create-site': boolean;
-      'link-site'?: string;
-      relink: boolean;
-      org?: string;
-      connect?: boolean;
-      interactive?: boolean;
-    },
-    server: string | undefined,
-  ): Promise<number> {
-    const { COMMAND } = await import('../settings.js');
+  private async connect(result: CreateResult, flags: ConnectFlags, server: string | undefined): Promise<number> {
     const answers = result.answers!;
     const interactive = flags.interactive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true);
     const out =
@@ -176,12 +177,13 @@ At the end it can create or link the site on your Foliwake server (--create-site
       (text = '') =>
         void stream.write(`${text}\n`);
     const io = { out: out(process.stdout), err: out(process.stderr) };
+    const { connectStep, laterConnectCommand } = await import('../create-connect.js');
+    const { signInHere } = await import('../remote/sign-in-here.js');
+    let known = server ?? null;
     const connected =
       flags.connect === false
         ? null
-        : await (
-            await import('../create-connect.js')
-          ).connectStep(
+        : await connectStep(
             {
               target: answers.target,
               siteId: answers.siteId,
@@ -193,15 +195,17 @@ At the end it can create or link the site on your Foliwake server (--create-site
               relink: flags.relink,
               org: flags.org,
               prompts: { input: process.stdin, output: process.stdout },
-              signIn: (await import('../remote/sign-in-here.js')).signInHere,
+              signIn: (origin) => signInHere(origin, { insecureStorage: flags['insecure-storage'] }),
+              onServer: (origin) => (known = origin),
             },
             io,
           );
     if (connected === null) {
-      io.out(
-        `To publish it: sign in with \`${COMMAND} login\`, then run \`${COMMAND} site create <id>\` ` +
-          `(or \`${COMMAND} site link <id>\` for an existing site) in the folder.`,
-      );
+      const { localSiteId } = await import('create-foliwake');
+      const site = flags['link-site'] ?? localSiteId(answers.siteId, answers.target);
+      const later = { cwd: process.cwd(), target: answers.target, site, server: known };
+      io.out('To publish it, link the folder to a site on your Foliwake server (it signs in when needed):');
+      io.out(`  ${laterConnectCommand({ ...later, link: flags['link-site'] !== undefined })}`);
     }
     return connected === null || connected === 0 ? result.status : connected;
   }

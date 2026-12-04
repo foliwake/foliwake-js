@@ -20,10 +20,14 @@ Or install it: `npm i -g @foliwake/cli`, then `foliwake …`. Node.js 22.22 or l
 
 `foliwake login <server>` signs this computer in through the browser with a one-time code (`--no-browser` only
 prints the approval address; without a server it asks for one in a terminal). The token is kept in the macOS
-Keychain or the Linux Secret Service (a 0600 file only with `--insecure-storage`); the list of servers,
-without secrets, is `~/.config/foliwake/servers.json`
-(`FOLIWAKE_CONFIG_DIR` moves it). These are the same places the engine's own `foliwake` uses, so a sign-in made
-with either works for both. `foliwake logout` revokes the token on the server and forgets it here;
+Keychain, or in the Linux Secret Service when one is running (the CLI checks that it stores before it shows the
+code). Without a system keychain (a server, a container, Windows) the token is kept in
+`~/.config/foliwake/credentials.json`, a 0600 file (readable only by you, except on Windows), and the CLI says so.
+`--insecure-storage` (on `login`, `create` and `connect`) uses that file even where a keychain works. A keychain
+that refuses the token after the approval gives way to the file; a token that cannot be kept at all is revoked.
+The list of servers, without secrets, is `~/.config/foliwake/servers.json` (`FOLIWAKE_CONFIG_DIR` moves both).
+These are the same places the engine's own `foliwake` uses, so a sign-in made with either works for both.
+`foliwake logout` revokes the token on the server and forgets it here;
 `foliwake whoami` shows the server, your account and what it may do.
 
 You can be signed in to several servers. The first sign-in becomes the default server of commands that name
@@ -297,6 +301,8 @@ Link this project folder to a site on your Foliwake server: a new one or an exis
 
 - `--create <value>`: create this new site and link the folder to it
 - `--force`: replace the link of a folder that is linked already
+- `--insecure-storage`: keep the token of a sign-in in a 0600 file even when a system keychain works (without one, the
+  file is used anyway)
 - `--interactive` / --no-interactive: ask for what the flags leave open (default: only when stdin and stdout are a
   terminal)
 - `--link <value>`: link the folder to this existing site
@@ -314,6 +320,8 @@ Create a new site frontend: blocks, styles, local pages, checks and workflows
 - `--create-site`: at the end, create the site (id: --site, else the folder name) on your server, as `site create`
 - `--git` / --no-git: create a Git repository (branch main) and commit the project with your Git identity (default:
   yes); skipped inside an existing repository
+- `--insecure-storage`: keep the token of a sign-in in a 0600 file even when a system keychain works (without one, the
+  file is used anyway)
 - `--install` / --no-install: install Storybook's npm packages; default: asked in a terminal after Storybook, else no
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--keep-existing`: the folder is not empty: add the project next to its files (refused if one would be replaced)
@@ -526,7 +534,8 @@ Sign this computer in to a Foliwake server through the browser (device code)
 
 - `--browser` / --no-browser: open the approval page in the browser (--no-browser only prints its address)
 - `--default`: make this server the default of other commands (the first sign-in always is)
-- `--insecure-storage`: keep the token in a 0600 file when there is no system keychain
+- `--insecure-storage`: keep the token of a sign-in in a 0600 file even when a system keychain works (without one, the
+  file is used anyway)
 
 ### `foliwake logout [server]`
 
