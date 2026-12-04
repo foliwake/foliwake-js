@@ -17,7 +17,13 @@ export const RESERVED_PREFIXES: readonly string[] = Object.freeze([
   '/_preview',
   // Inline reference tables and their images.
   '/references',
+  // Reserved by the engine.
+  '/editor',
 ]);
+
+/** A normalized page path: `/`, or segments of lower-case letters and digits joined by single `-` or `_`. */
+export const PATH_PATTERN = /^(?:\/|(?:\/[a-z0-9]+(?:[-_][a-z0-9]+)*)+)$/;
+export const PATH_MAX_LENGTH = 200;
 
 /** Page field names (open front matter keys), also the index properties that read them (query.yaml). */
 export const PAGE_FIELD_NAME_PATTERN = /^[a-z][a-z0-9_]*$/;

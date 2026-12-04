@@ -358,4 +358,20 @@ sitemap:
     assert.match(errorText(both), /site\.yaml names `blocks`, but the site has a hand-written/);
   });
 
+  test('site.yaml chrome and the other engine keys pass; a bad chrome path is placed at its value', async () => {
+    const yaml = 'version: 1\nchrome:\n  header: /nav\n  footer: /footer\n';
+    const valid = await checkCodeRelease(release({ 'site.yaml': yaml }));
+    assert.deepEqual(errorsOf(valid), []);
+    const others = 'version: 1\ndelivery:\n  csp: strict\nlinks:\n  external: [/shop/**]\nhead:\n  fields: [number]\n';
+    assert.deepEqual(errorsOf(await checkCodeRelease(release({ 'site.yaml': others }))), []);
+    const bad = await checkCodeRelease(release({ 'site.yaml': yaml.replace('/footer', 'footer') }));
+    const [problem] = errorsOf(bad);
+    assert.deepEqual([problem.code, problem.field, problem.line, problem.column], [
+      'SITE_CONFIG_INVALID',
+      'chrome.footer',
+      4,
+      11,
+    ]);
+  });
+
 });

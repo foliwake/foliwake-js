@@ -2,21 +2,41 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { parseSiteConfig } from '@foliwake/site-check/formats/site-config';
+import { DEFAULT_SITE_CONFIG, parseSiteConfig } from '@foliwake/site-check/formats/site-config';
 import { problemText } from './helpers/site-check.js';
 
 const parse = (text) => parseSiteConfig(Buffer.from(text));
 
+/** The problems of `text`, one per line; '' when the file is valid. */
+const problemsOf = (text) => (parse(text).problems ?? []).map(problemText).join('\n');
+
+/** Asserts each file is refused with a problem matching its pattern. */
+function assertRefused(cases) {
+  for (const [text, expected] of cases) {
+    const { problems, config } = parse(text);
+    assert.equal(config, undefined, text);
+    assert.match(problems.map(problemText).join('\n'), expected, text);
+  }
+}
+
 test('a valid file gives the default dialect; no authoring key gives no default', () => {
-  assert.deepEqual(parse('version: 1\nauthoring: blocks-v3\n').config, { authoring: 'blocks-v3', blocks: null });
-  assert.deepEqual(parse('version: 1\nauthoring: blocks-v2\n').config, { authoring: 'blocks-v2', blocks: null });
-  assert.deepEqual(parse('version: 1\n').config, { authoring: null, blocks: null });
+  assert.equal(parse('version: 1\nauthoring: blocks-v3\n').config.authoring, 'blocks-v3');
+  assert.equal(parse('version: 1\nauthoring: blocks-v2\n').config.authoring, 'blocks-v2');
+  assert.deepEqual(parse('version: 1\n').config, DEFAULT_SITE_CONFIG);
+  assert.deepEqual(DEFAULT_SITE_CONFIG, {
+    authoring: null,
+    delivery: { assetPrefix: null, csp: 'off' },
+    externalLinks: [],
+    blocks: null,
+    headFields: [],
+    chrome: null,
+  });
   const blocks = 'version: 1\nblocks:\n  entry: scripts/blocks.js\n  contract: 2\n  eventPrefix: demo\n';
   assert.deepEqual(parse(blocks).config.blocks, { entry: 'scripts/blocks.js', contract: 2, eventPrefix: 'demo' });
 });
 
 test('invalid files are refused, naming the problem', () => {
-  for (const [text, expected] of [
+  assertRefused([
     ['authoring: blocks-v3\n', /version/],
     ['version: 2\nauthoring: blocks-v3\n', /version/],
     ['version: "1"\n', /version/],
@@ -28,11 +48,126 @@ test('invalid files are refused, naming the problem', () => {
     ['- a\n', /mapping/],
     ['', /mapping/],
     ['version: 1\nversion: 1\n', /./],
-  ]) {
-    const { problems, config } = parse(text);
-    assert.equal(config, undefined, text);
-    assert.match(problems.map(problemText).join('\n'), expected, text);
-  }
+  ]);
   assert.ok(parseSiteConfig(new Uint8Array([0xff, 0xfe])).problems, 'not UTF-8');
   assert.ok(parse(`version: 1\n# ${'x'.repeat(70 * 1024)}\n`).problems, 'too large');
+});
+
+const BLOCKS = 'version: 1\nblocks:\n  entry: scripts/blocks.js\n  contract: 2\n  eventPrefix: demo\n';
+
+test('blocks: bad shapes are reported with the rule', () => {
+  assertRefused([
+    ['version: 1\nblocks: scripts/blocks.js\n', /blocks: must be a mapping/],
+    ['version: 1\nblocks:\n  entry: lib/blocks.js\n  contract: 2\n  eventPrefix: demo\n', /"blocks" must be/],
+    ['version: 1\nblocks:\n  entry: scripts/blocks.js\n  contract: "2"\n  eventPrefix: demo\n', /"blocks" must be/],
+    [`${BLOCKS}  extra: 1\n`, /"blocks" must be/],
+    // A key that is not a scalar is not a key of the rule.
+    [`${BLOCKS}  ? [a]\n  : 1\n`, /"blocks" must be/],
+  ]);
+});
+
+const SETTINGS =
+  'version: 1\ndelivery:\n  assetPrefix: /news/_fw\n  csp: strict\nlinks:\n  external: [/about, /shop/**]\n';
+
+test('delivery and links: values and problems', () => {
+  const { config } = parse(SETTINGS);
+  assert.deepEqual(config.delivery, { assetPrefix: '/news/_fw', csp: 'strict' });
+  assert.deepEqual(config.externalLinks, ['/about', '/shop/**']);
+  assert.deepEqual(parse('version: 1\ndelivery:\n  csp: off\n').config.delivery, { assetPrefix: null, csp: 'off' });
+  assert.deepEqual(parse('version: 1\nlinks: {}\n').config.externalLinks, []);
+  assertRefused([
+    ['version: 1\ndelivery:\n  assetPrefix: /news\n', /delivery\.assetPrefix: must be a path of lower-case segments/],
+    ['version: 1\ndelivery:\n  csp: on\n', /delivery\.csp: unknown policy "on"; allowed: off, strict/],
+    ['version: 1\ndelivery:\n  csp: true\n', /delivery\.csp: unknown policy true/],
+    ['version: 1\ndelivery:\n  cdn: x\n', /delivery: unknown key "cdn"; allowed: assetPrefix, csp/],
+    ['version: 1\ndelivery: /news/_fw\n', /delivery: must be a mapping, found a string/],
+    ['version: 1\nlinks:\n  external: /about\n', /links\.external: must be a list of path globs/],
+    ['version: 1\nlinks:\n  external: [about]\n', /links\.external: glob "about" must start with \//],
+    ['version: 1\nlinks:\n  external: [/A]\n', /links\.external: glob "\/A" may only use/],
+    ['version: 1\nlinks:\n  external: [7]\n', /links\.external: glob 7 must be a string, found a number/],
+    ['version: 1\nlinks:\n  internal: []\n', /links: unknown key "internal"/],
+    ['version: 1\nlinks: [/about]\n', /links: must be a mapping/],
+  ]);
+  const globs = Array.from({ length: 201 }, (_, i) => `/p${i}`).join(', ');
+  assert.match(problemsOf(`version: 1\nlinks:\n  external: [${globs}]\n`), /lists 201 globs; at most 200/);
+});
+
+test('delivery.assetPrefix: page-like segments ending in one `_` segment, never under a reserved prefix', () => {
+  const prefix = (value) => `version: 1\ndelivery:\n  assetPrefix: ${value}\n`;
+  for (const good of ['/_fw', '/news/_fw', '/news/world/_assets-1']) {
+    assert.equal(problemsOf(prefix(good)), '', good);
+  }
+  for (const bad of ['/news', '/news/_fw/', 'news/_fw', '/_fw/news', '/News/_fw', '/code/_fw', '/media/_x', '42']) {
+    assert.match(problemsOf(prefix(bad)), /delivery\.assetPrefix/, bad);
+  }
+  assert.match(problemsOf(prefix('/editor/_fw')), /reserved prefix/, 'the engine reserves /editor');
+  assert.match(problemsOf(prefix(`/${'a'.repeat(100)}/_fw`)), /longer than 100 characters/);
+});
+
+test('head.fields: page field names, in order; anything else refuses the file', () => {
+  assert.deepEqual(parse('version: 1\nhead:\n  fields: [topic_title, number]\n').config.headFields, [
+    'topic_title',
+    'number',
+  ]);
+  assert.deepEqual(parse('version: 1\nhead: {}\n').config.headFields, []);
+  assert.deepEqual(parse('version: 1\n').config.headFields, [], 'no key: none');
+  const tooMany = Array.from({ length: 33 }, (_, i) => `f${i}`).join(', ');
+  assertRefused([
+    ['version: 1\nhead: [a]\n', /head: must be a mapping/],
+    ['version: 1\nhead:\n  fields: topic\n', /head\.fields: must be a list/],
+    ['version: 1\nhead:\n  meta: [a]\n', /head: unknown key "meta"/],
+    ['version: 1\nhead:\n  fields: [Topic]\n', /"Topic" is not a page field name/],
+    ['version: 1\nhead:\n  fields: [sub-topic]\n', /"sub-topic" is not a page field name/],
+    [`version: 1\nhead:\n  fields: [${'a'.repeat(33)}]\n`, /is not a page field name/],
+    ['version: 1\nhead:\n  fields: [7]\n', /7 must be a page field name/],
+    ['version: 1\nhead:\n  fields: [title]\n', /"title" is a front matter key/],
+    ['version: 1\nhead:\n  fields: [template]\n', /"template" is a front matter key/],
+    ['version: 1\nhead:\n  fields: [number, number]\n', /"number" is listed twice/],
+    [`version: 1\nhead:\n  fields: [${tooMany}]\n`, /lists 33 names; at most 32/],
+  ]);
+});
+
+test('chrome: page paths of header and footer; anything else refuses the file', () => {
+  const both = parse('version: 1\nchrome:\n  header: /nav\n  footer: /footer\n').config.chrome;
+  assert.deepEqual(both, { header: '/nav', footer: '/footer' });
+  assert.deepEqual(parse('version: 1\nchrome:\n  footer: /site/footer\n').config.chrome, { footer: '/site/footer' });
+  assert.equal(parse('version: 1\n').config.chrome, null, 'no key: no chrome');
+  assertRefused([
+    ['version: 1\nchrome: /nav\n', /chrome: must be a mapping of header and footer pages/],
+    ['version: 1\nchrome: {}\n', /chrome: names no page/],
+    ['version: 1\nchrome:\n  nav: /nav\n', /chrome: unknown key "nav"; allowed: header, footer/],
+    ['version: 1\nchrome:\n  header: nav\n', /chrome\.header: "nav" is not a page path/],
+    ['version: 1\nchrome:\n  header: /\n', /chrome\.header: "\/" cannot be the root page/],
+    ['version: 1\nchrome:\n  header: /Nav\n', /chrome\.header: "\/Nav" is not a page path/],
+    ['version: 1\nchrome:\n  footer: https://example.com/f\n', /chrome\.footer: .* is not a page path/],
+    ['version: 1\nchrome:\n  footer: [/a]\n', /chrome\.footer: null must be a page path/],
+    [`version: 1\nchrome:\n  footer: /${'a'.repeat(200)}\n`, /chrome\.footer: .* is not a page path/],
+  ]);
+});
+
+test('every key at once, and problems at the line and column of the value', () => {
+  const all = `${SETTINGS}authoring: blocks-v3\nhead:\n  fields: [number]\nchrome:\n  header: /nav\n`;
+  assert.equal(problemsOf(all), '');
+  const [problem] = parse('version: 1\nchrome:\n  header: nav\n').problems;
+  assert.deepEqual({ line: problem.line, column: problem.column, field: problem.field }, {
+    line: 3,
+    column: 11,
+    field: 'chrome.header',
+  });
+});
+
+// The site.yaml of the foliwake.org site (foliwake/foliwake-site), as committed with its site chrome.
+const FOLIWAKE_ORG_SITE_YAML = `version: 1
+# No \`authoring\` default: each page names its dialect in its front matter (\`authoring: blocks-v3\`).
+# A default here would apply to the pages of every content source of the site, and a site with a
+# Drupal or Google Docs source refuses it: their pages cannot be written in blocks-v3.
+chrome:
+  header: /nav
+  footer: /footer
+`;
+
+test('the foliwake.org site.yaml (version 1 and chrome) passes', () => {
+  const { config, problems } = parse(FOLIWAKE_ORG_SITE_YAML);
+  assert.equal(problems, undefined);
+  assert.deepEqual(config, { ...DEFAULT_SITE_CONFIG, chrome: { header: '/nav', footer: '/footer' } });
 });
