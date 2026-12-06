@@ -1,6 +1,6 @@
 // Names for the core types the commands and their renderers use, over @foliwake/core-contract: each is a
 // procedure's input or output, or a long operation's stored result (lib/result-types.ts).
-import type { CoreOutput } from '@foliwake/core-contract';
+import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
 
 export type { CoreCaller } from '@foliwake/core-contract';
 export type {
@@ -30,3 +30,14 @@ export type Validation = CoreOutput<'content.validate'>;
 export type CredentialList = CoreOutput<'credentials.list'>;
 export type CredentialSetResult = CoreOutput<'credentials.set'>;
 export type CredentialRemoveResult = CoreOutput<'credentials.remove'>;
+export type StorageSummary = CoreOutput<'sites.storageSummary'>;
+export type StorageCheck = CoreOutput<'sites.checkStorage'>;
+export type StorageTargetCheck = CoreOutput<'sites.checkStorageTarget'>;
+export type StorageTarget = CoreInput<'sites.moveStorage'>['target'];
+export type MoveStoragePlan = CoreOutput<'sites.moveStoragePlan'>;
+export type StorageMoveAnswer = CoreOutput<'sites.storageMove'>;
+export type MoveView = CoreOutput<'sites.stopStorageMove'>;
+export type MoveStorageResult = NonNullable<CoreOutput<'sites.moveStorage'>['result']>;
+export type CancelMoveResult = NonNullable<CoreOutput<'sites.cancelStorageMove'>['result']>;
+export type RemoveOldStoragePlan = CoreOutput<'sites.removePreviousStoragePlan'>;
+export type RemoveOldStorageResult = NonNullable<CoreOutput<'sites.removePreviousStorage'>['result']>;

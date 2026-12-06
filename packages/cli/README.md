@@ -715,6 +715,15 @@ Bind an existing bucket and its state to a configured site; publishes nothing (c
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 
+### `foliwake site cancel-move-storage`
+
+Cancel a site's stopped or failed storage move before its switch: the files it copied to the new storage are deleted and
+the site keeps its storage. After the switch, move back instead (`site move-storage --back`). Asks once (the
+installation's owner only; core sites.cancelStorageMove)
+
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
+- `--yes`: cancel without a question (needed without a terminal)
+
 ### `foliwake site create [id]`
 
 Create this project's site on your Foliwake server (core sites.create; admin)
@@ -760,11 +769,48 @@ Link this project folder to an existing site on your Foliwake server (developer 
 
 Configured sites with hosts, repositories and bindings (core sites.list)
 
+### `foliwake site move-storage`
+
+Move a site's storage to other storage: checks it, prints the plan, asks for the site id, then copies every file, checks
+each one, switches the site over and refreshes its caches, with progress. Publishing goes on during the copy unless
+--pause-publishing. The old storage is kept: --back moves back to it. Key variables are named, never given (the
+installation's owner only; core sites.moveStorage)
+
+- `--access-key-env <value>`: r2, s3, other: the NAME of the server environment variable that holds the access key ID
+- `--account-id <value>`: r2: the Cloudflare account ID (32 hex characters)
+- `--back`: move back to the old copy the last move kept
+- `--bucket <value>`: r2, s3, other: the bucket, empty, used by no other site
+- `--check-only`: only check the new storage (it writes and deletes test files under _probe/ only)
+- `--confirm <value>`: the site id, typed again: confirms the move without a question (needed without a terminal)
+- `--dry-run`: check the new storage and print the plan; move nothing
+- `--endpoint <value>`: other: the S3 endpoint URL
+- `--pause-publishing`: publishing, previews, rollbacks, code releases and branch previews of the site wait for the
+  whole move
+- `--region <value>`: s3, other: the region (for example eu-central-1)
+- `--resume`: run a stopped or failed move again from where it was
+- `--secret-key-env <value>`: r2, s3, other: the NAME of the server environment variable that holds the secret key
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
+- `--stop`: stop the running move between files, before its switch
+- `--to <value>`: the new storage: local (this server's disk), r2 (Cloudflare R2), s3 (Amazon S3), other (S3-compatible)
+- `--wait` / --no-wait: follow the move until it ends (--json: the last sites.storageMove); --no-wait: print its
+  operation
+- `--yes`: confirm the move without a question
+
 ### `foliwake site preview-token`
 
 A site's preview token, for an app that reads preview (HTTP Basic, user preview); site admins only, and every answer is
 written to the audit log without the value (core sites.previewToken)
 
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
+
+### `foliwake site remove-old-storage`
+
+Delete the old copy the last storage move of a site kept, every file of it. Prints what is deleted first and asks for
+the site id; the site and its current storage are not touched (the installation's owner only; core
+sites.removePreviousStorage)
+
+- `--confirm <value>`: the site id, typed again: confirms the removal without a question (needed without a terminal)
+- `--dry-run`: print what would be deleted and change nothing
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 
 ### `foliwake site reset-storage`
@@ -798,6 +844,17 @@ Live, preview, code and pending work at a glance (core sites.status)
 
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
+
+### `foliwake site storage`
+
+Where a site's releases are kept: the kind of storage, its bucket or folder and key variable names (the installation's
+owner), usage, the last check, a storage move and the old copy a move kept (core sites.storageSummary,
+sites.storageMove)
+
+- `--check`: check the storage now first: keys, reach, list, write, read, delete of its own test files, and count its
+  files (the installation's owner; core sites.checkStorage)
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
+- `--wait`: follow an unfinished move until it ends or stops, with its progress
 
 ### `foliwake site unlink`
 
