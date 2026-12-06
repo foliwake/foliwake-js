@@ -5,6 +5,24 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.13.0
+
+### Patch Changes
+
+- 6a3d8a2: `@foliwake/core-contract` exports the rule of a new site's ID, generated from the engine's contract
+  (`rules.json`): `CREATED_SITE_ID`, `CREATED_SITE_ID_MAX`, `CREATED_SITE_ID_RULE` and `createdSiteIdProblem(id)`.
+  The contract is synced from the current engine, so it also lists the procedures and error codes the engine has
+  added since the last sync (`authors.*`, `pages.tree|list|search`, `sites.access`, `sources.enable|disable`, …);
+  the API version stays 1.
+  
+  `create-foliwake` and `foliwake create | connect | site create` check a new site's ID with that rule instead of a
+  copy of their own, and say it in the server's words: "Up to 12 characters: lowercase letters, digits and single
+  hyphens; starts with a letter, ends with a letter or digit." The checks themselves are unchanged.
+- Updated dependencies [6a3d8a2]
+  - @foliwake/core-contract@0.13.0
+  - @foliwake/block-kit@0.13.0
+  - @foliwake/site-check@0.13.0
+
 ## 0.12.1
 
 ### Patch Changes

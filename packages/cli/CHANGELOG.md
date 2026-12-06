@@ -1,5 +1,37 @@
 # @foliwake/cli
 
+## 0.13.0
+
+### Patch Changes
+
+- 13383d1: A config file may no longer name one of Foliwake's own variables as a credential. `foliwake dev --remote`
+  (`foliwake.remote.json` and `--remote-auth-env`) and the `@foliwake/server` config (`passwordEnv`,
+  `privateKeyEnv`, the hook's `secretEnv`, also of `@foliwake/next`'s revalidate handler) now apply the engine's
+  rule: a variable the engine reads for itself, such as `FOLIWAKE_TOKEN` (the CI key), `FOLIWAKE_ADMIN_TOKEN` or
+  `FOLIWAKE_AUTH_SECRET`, is refused before anything is read or sent, with a message that says to use a variable
+  of the site's own instead (for example `MYSITE_PREVIEW_PASSWORD`). Before, a cloned repository's
+  `foliwake.remote.json` could name `FOLIWAKE_TOKEN`, and `foliwake dev --remote` sent its value as the Basic
+  password to the origin the same file names. The site credential defaults (`FOLIWAKE_PREVIEW_TOKEN`,
+  `FOLIWAKE_STORAGE_*`, `FOLIWAKE_S3_*`) and a site's own `FOLIWAKE_` names (`FOLIWAKE_LIVE_PASSWORD`,
+  `FOLIWAKE_HOOK_SECRET`) are still accepted.
+- 6a3d8a2: `@foliwake/core-contract` exports the rule of a new site's ID, generated from the engine's contract
+  (`rules.json`): `CREATED_SITE_ID`, `CREATED_SITE_ID_MAX`, `CREATED_SITE_ID_RULE` and `createdSiteIdProblem(id)`.
+  The contract is synced from the current engine, so it also lists the procedures and error codes the engine has
+  added since the last sync (`authors.*`, `pages.tree|list|search`, `sites.access`, `sources.enable|disable`, …);
+  the API version stays 1.
+  
+  `create-foliwake` and `foliwake create | connect | site create` check a new site's ID with that rule instead of a
+  copy of their own, and say it in the server's words: "Up to 12 characters: lowercase letters, digits and single
+  hyphens; starts with a letter, ends with a letter or digit." The checks themselves are unchanged.
+- Updated dependencies [13383d1]
+- Updated dependencies [6a3d8a2]
+  - @foliwake/server@0.13.0
+  - @foliwake/core-contract@0.13.0
+  - create-foliwake@0.13.0
+  - @foliwake/block-kit@0.13.0
+  - @foliwake/blocks-contract@0.13.0
+  - @foliwake/site-check@0.13.0
+
 ## 0.12.1
 
 ### Patch Changes
