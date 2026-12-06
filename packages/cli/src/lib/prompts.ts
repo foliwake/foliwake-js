@@ -2,6 +2,7 @@
 import type { Readable, Writable } from 'node:stream';
 
 import { isCancel, select, text } from '@clack/prompts';
+import { CREATED_SITE_ID_RULE, createdSiteIdProblem } from 'create-foliwake';
 
 export interface PromptStreams {
   input: Readable;
@@ -83,13 +84,19 @@ export async function askServer(
   return askAddress(io, origin, fallback);
 }
 
+/** "Create a new site": named by the folder's id when a server accepts it, else the id is asked next. */
+function createOption(site: string): { value: string; label: string; hint?: string } {
+  if (createdSiteIdProblem(site) === null) return { value: 'create', label: `Create a new site "${site}"` };
+  return { value: 'create', label: 'Create a new site', hint: `"${site}" does not fit a site id; you choose one next` };
+}
+
 /** After the server is chosen and signed in to: a new site (admins only), an existing one, or not now. */
 export async function askConnect(
   io: PromptStreams,
   { server, site, mayCreate, sites }: { server: string; site: string; mayCreate: boolean; sites: readonly string[] },
 ): Promise<{ create: string } | { link: string } | null> {
   const options: Array<{ value: string; label: string; hint?: string }> = [];
-  if (mayCreate) options.push({ value: 'create', label: `Create a new site "${site}"` });
+  if (mayCreate) options.push(createOption(site));
   if (sites.length)
     options.push({ value: 'link', label: 'Link an existing site', hint: `${sites.length} you may develop` });
   options.push({ value: 'no', label: 'Not now' });
@@ -99,4 +106,17 @@ export async function askConnect(
   const sitesList = sites.map((id) => ({ value: id, label: id }));
   const picked = await select<string>({ ...io, message: 'Which site?', options: sitesList });
   return isCancel(picked) ? null : { link: picked };
+}
+
+/** The folder's id does not fit a new site: the id to create it with (Enter takes the suggestion); null: cancelled. */
+export async function askNewSiteId(io: PromptStreams, rejected: string, suggestion: string): Promise<string | null> {
+  const typed = await text({
+    ...io,
+    message: `Id of the new site ("${rejected}" does not fit: ${CREATED_SITE_ID_RULE})`,
+    placeholder: suggestion,
+    defaultValue: suggestion,
+    validate: (value) => (value ? (createdSiteIdProblem(value) ?? undefined) : undefined),
+  });
+  if (isCancel(typed)) return null;
+  return typed || suggestion;
 }

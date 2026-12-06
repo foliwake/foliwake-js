@@ -1,6 +1,7 @@
 // @foliwake/cli: the remote commands against a fake server driven by the contract's manifest. The texts are the
 // engine CLI's for the same answers (checked side by side when the commands moved); --json prints the answer.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -241,5 +242,41 @@ describe('create', () => {
     assert.match(call.input.code.commit, /^[0-9a-f]{40}$/, 'the first commit is sent as a bundle');
     const link = JSON.parse(await readFile(path.join(home.cwd, 'my-site', '.foliwake', 'connection.json'), 'utf8'));
     assert.deepEqual(link, { server: fake.origin, site: 'my-site', org: 'acme-org' });
+  });
+
+  test('a folder name that is no valid new site id: refused without a terminal, nothing written', async () => {
+    const env = { ...home.env, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
+    const before = fake.rpcCalls('sites.create').length;
+    for (const extra of [[], ['--server', fake.origin, '--create-site']]) {
+      const run = await runCli(['create', 'foli-test1-site', '--no-interactive', ...extra], { env, cwd: home.cwd });
+      assert.equal(run.code, 2, `${run.stdout}\n${run.stderr}`);
+      const said = run.stderr.replace(/\s*›\s*/g, ' ');
+      assert.match(said, /The site id "foli-test1-site" cannot be used for a new site on a server: at most 12/);
+      assert.match(said, /pass --site foli-test1 \(or another valid id\)/);
+      assert.ok(!existsSync(path.join(home.cwd, 'foli-test1-site')), `${extra.join(' ')}: nothing written`);
+    }
+    assert.equal(fake.rpcCalls('sites.create').length, before, 'nothing sent');
+  });
+
+  test('--site with a long folder name: the folder keeps its name, the site gets the id', async () => {
+    const identity = { GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com' };
+    const committer = { GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
+    const env = { ...home.env, ...identity, ...committer, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
+    const args = ['create', 'foli-test1-site', '--site', 'foli-test1', '--no-interactive', '--create-site'];
+    const run = await runCli(args, { env, cwd: home.cwd });
+    assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
+    const call = fake.rpcCalls('sites.create').find((each) => each.input.site === 'foli-test1');
+    assert.ok(call, 'the site is created with the given id');
+    const config = path.join(home.cwd, 'foli-test1-site', 'foliwake.config.json');
+    assert.equal(JSON.parse(await readFile(config, 'utf8')).sites[0].id, 'foli-test1', 'the local id is the same');
+  });
+
+  test('--no-connect: no new site, so a long folder name is fine', async () => {
+    const run = await runCli(['create', 'a-long-folder-name', '--no-interactive', '--no-connect', '--no-git'], {
+      env: home.env,
+      cwd: home.cwd,
+    });
+    assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
+    assert.ok(existsSync(path.join(home.cwd, 'a-long-folder-name', 'foliwake.config.json')));
   });
 });

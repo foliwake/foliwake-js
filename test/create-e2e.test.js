@@ -92,9 +92,27 @@ describe('create-foliwake, end to end', () => {
     assert.equal(lines[1], `Checked with @foliwake/site-check ${SITE_CHECK_VERSION}: no problems.`);
     assert.equal(lines[2], `Created my-site (template minimal, create-foliwake ${CREATE_VERSION}).`);
     assert.match(lines[3], /^Git: new repository \(branch main\), first commit [0-9a-f]{7}\.$/);
-    assert.deepEqual(lines.slice(4, 7), ['', 'Next:', '  cd my-site']);
-    assert.match(lines[7], /^ {2}npx @foliwake\/site-check /);
-    assert.match(created.stdout, /foliwake dev --watch\n$/);
+    assert.deepEqual(lines.slice(4), [
+      '',
+      'Next:',
+      '  cd my-site',
+      '  npx @foliwake/site-check            re-check after every change; the platform runs the same checks',
+      '  npm i -g foliwake                   the Foliwake CLI: local preview, sign-in, sites, keys',
+      '  foliwake dev --watch                the local preview at http://127.0.0.1:3000/ (runs the engine in Docker)',
+      '  Push the repository to GitHub and link this folder to your site with `foliwake connect` ' +
+        '(README.md, "Connect to Foliwake"):',
+      "    every branch gets a preview with the site's content; " +
+        "a merge to main goes to the site's preview, then Release in the admin.",
+      '',
+    ]);
+    assert.doesNotMatch(created.stdout, /@foliwake\/cli|not public yet/, 'the install is `npm i -g foliwake`');
+  });
+
+  test('the generated README names `npm i -g foliwake` and `foliwake dev --watch`, not the old wording', async () => {
+    const readme = await readFile(path.join(w.cwd, 'my-site', 'README.md'), 'utf8');
+    assert.match(readme, /Install the Foliwake CLI: `npm i -g foliwake`/);
+    assert.match(readme, /```bash\nfoliwake dev --watch\n```/);
+    assert.doesNotMatch(readme, /npm i -g @foliwake\/cli|not public yet|engine's `foliwake`/);
   });
 
   test('the CLI: usage errors exit 2 with a message and write nothing', async () => {

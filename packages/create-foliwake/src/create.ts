@@ -32,8 +32,11 @@ import {
   CreateUsageError,
   DEFAULT_FOLDER,
   DEFAULT_TEMPLATE,
+  createdSiteIdProblem,
   folderProblem,
+  localSiteId,
   siteIdProblem,
+  suggestSiteId,
   templateProblem,
 } from './options.js';
 import {
@@ -43,6 +46,7 @@ import {
   askGit,
   askInstall,
   askReact,
+  askSiteId,
   askStorybook,
   askTemplate,
   welcome,
@@ -89,12 +93,40 @@ function nearestExisting(target: string): string {
   }
 }
 
+/** A --site that a server could not create, with a valid one to pass instead; null when it fits. */
+function newSiteFlagProblem(site: string): string | null {
+  const problem = createdSiteIdProblem(site);
+  return problem && `${problem} Pass --site ${suggestSiteId(site)} (or another valid id).`;
+}
+
 function checkRequest(request: CreateRequest): void {
   const problem =
     (request.folder !== undefined ? folderProblem(request.folder) : null) ??
     (request.template !== undefined ? templateProblem(request.template) : null) ??
-    (request.site ? siteIdProblem(request.site) : null);
+    (request.site ? siteIdProblem(request.site) : null) ??
+    (request.site && request.newSite ? newSiteFlagProblem(request.site) : null);
   if (problem) throw new CreateUsageError(problem);
+}
+
+/**
+ * The site id of the answers: --site as given; for a new site whose id would be made from a folder name that a
+ * server refuses, the id asked for in a terminal, else a refusal that names --site (nothing written yet).
+ */
+async function siteIdOf(
+  request: CreateRequest,
+  target: string,
+  ask: ((rejected: string, suggestion: string) => Promise<string>) | null,
+): Promise<string | null> {
+  if (request.site) return request.site;
+  const made = localSiteId(null, target);
+  const problem = request.newSite ? createdSiteIdProblem(made) : null;
+  if (problem === null) return null;
+  const suggestion = suggestSiteId(path.basename(target));
+  if (ask) return ask(made, suggestion);
+  throw new CreateUsageError(
+    `${problem} The folder name can stay: pass --site ${suggestion} (or another valid id) for the site. ` +
+      'Nothing was written.',
+  );
 }
 
 /** A path as a shell word (quoted only when needed). */
@@ -122,13 +154,14 @@ async function answer(
   if (interactive) welcome(prompts);
   const folder = await ask(request.folder, () => askFolder(prompts), DEFAULT_FOLDER);
   const { target, state } = await resolveDestination(io.cwd, folder);
+  const askId = (rejected: string, suggestion: string) => askSiteId(prompts, rejected, suggestion);
+  const siteId = await siteIdOf(request, target, interactive ? askId : null);
   let existing = null;
   if (state.kind === 'files') {
     existing = await ask(request.existing, () => askExisting(prompts, folder, state.entries), null);
     if (existing === null) throw notEmptyProblem(folder, state.entries);
   }
   const template = await ask(request.template, () => askTemplate(prompts), DEFAULT_TEMPLATE);
-  const siteId = request.site ? request.site : null;
   const react = await ask(request.react, () => askReact(prompts), false);
   const storybook = await ask(request.storybook, () => askStorybook(prompts), false);
   const manager = packageManagerOf(io.env);
@@ -318,12 +351,12 @@ export function nextSteps(result: CreateResult): string[] {
   if (result.shown !== '.') steps.push(`  cd ${shellWord(result.shown)}`);
   steps.push(
     '  npx @foliwake/site-check            re-check after every change; the platform runs the same checks',
+    '  npm i -g foliwake                   the Foliwake CLI: local preview, sign-in, sites, keys',
+    '  foliwake dev --watch                the local preview at http://127.0.0.1:3000/ (runs the engine in Docker)',
     '  Push the repository to GitHub and link this folder to your site with `foliwake connect` ' +
       '(README.md, "Connect to Foliwake"):',
     "    every branch gets a preview with the site's content; " +
       "a merge to main goes to the site's preview, then Release in the admin.",
-    '  Server commands (connect, keys, deploy): npm i -g @foliwake/cli',
-    "  Local preview and page checks need the Foliwake engine's CLI (not public yet): foliwake dev --watch",
   );
   if (result.answers?.storybook && !result.answers.install)
     steps.push('  npm install   (Storybook; `npm run stories` needs the Foliwake CLI)');

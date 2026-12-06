@@ -12,6 +12,7 @@ export {
 } from './create.js';
 export { type ProjectFile, projectFiles } from './files.js';
 export {
+  CREATED_SITE_ID_RULE,
   type CreateAnswers,
   type CreateRequest,
   CreateUsageError,
@@ -19,7 +20,9 @@ export {
   DEFAULT_TEMPLATE,
   TEMPLATES,
   type TemplateName,
+  createdSiteIdProblem,
   localSiteId,
+  suggestSiteId,
 } from './options.js';
 export { KIT_TYPES_PATH, LOCAL_SCHEMA_PATH, writeKitTypes, writeLocalSchema } from './editor-files.js';
 export { projectProblems } from './validate.js';

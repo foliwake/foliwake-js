@@ -12,6 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { createdSiteIdProblem, suggestSiteId } from 'create-foliwake';
+
 import { ConnectRefused, type OrgPicker, chooseOrg, chooseRepository } from './connect-choices.js';
 import { setting } from './settings.js';
 
@@ -35,8 +37,6 @@ const C = COMMAND;
 const run = promisify(execFile);
 /** At most 512 KiB of bundle (the API's body is 1 MB, base64); the same limit as core's. */
 export const MAX_BUNDLE_BYTES = 512 * 1024;
-/** core's rule on the server, checked before anything is sent. */
-const CREATED_SITE_ID = /^(?=.{1,12}$)[a-z](?:-?[a-z0-9])*$/;
 const CONNECT_WAIT_MS = 10 * 60 * 1000;
 
 export interface ConnectRequest {
@@ -497,18 +497,20 @@ export async function linkSite(
   }
 }
 
+/** The server's rule for a new site's id, checked before anything is asked or sent; the refusal suggests one. */
+function refuseNewSiteId(site: string): void {
+  const problem = createdSiteIdProblem(site);
+  if (problem) throw new ConnectRefused(`${problem} For example: ${suggestSiteId(site)}.`);
+}
+
 /** `site create <id>`: the project's site on the server. Exit 0 created, 1 refused or failed. */
 export async function createSite(request: ConnectRequest, io: ConnectIO): Promise<ConnectOutcome> {
   let server: string | null = null;
   try {
+    const site = request.site;
+    refuseNewSiteId(site);
     const signed = await signedInTo(request, io);
     server = signed.server;
-    const site = request.site;
-    if (!CREATED_SITE_ID.test(site))
-      throw new ConnectRefused(
-        `The site id "${site}" cannot be used on a server: at most 12 lowercase letters, digits and single inner ` +
-          `hyphens, starting with a letter.`,
-      );
     await checkRelink(request.cwd, { server, site }, request, io);
     const org = await chooseOrg(signed.core, request, (text) => io.out(text));
     const repository = await chooseRepository(request, (text) => io.out(text));

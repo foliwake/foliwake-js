@@ -16,6 +16,11 @@ interface ConnectFlags {
   'insecure-storage': boolean;
 }
 
+/** The last step may create the site (not --link-site, not --no-connect): its id must be one a server accepts. */
+function mayCreateSite(flags: Pick<ConnectFlags, 'link-site' | 'connect'>): boolean {
+  return flags['link-site'] === undefined && flags.connect !== false;
+}
+
 export default class Create extends Command {
   static summary = 'Create a new site frontend: blocks, styles, local pages, checks and workflows';
 
@@ -49,7 +54,10 @@ At the end it can create or link the site on your Foliwake server (--create-site
         'minimal: one page and one block (default); examples: two pages and three blocks, one with JavaScript',
     }),
     site: Flags.string({
-      description: 'the site id on your Foliwake server, if you know it (the README uses it); empty: none',
+      description:
+        'the site id on your Foliwake server, if you know it (the README uses it); empty: none. A site this ' +
+        'command creates needs at most 12 lowercase letters, digits and single inner hyphens, starting with a ' +
+        'letter; a folder name that does not fit is asked about (a valid id suggested), or refused without a terminal',
     }),
     react: Flags.boolean({
       allowNo: true,
@@ -128,6 +136,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
       react: flags.react,
       existing: flags.overwrite ? 'clear' : flags['keep-existing'] ? 'keep' : undefined,
       interactive: flags.interactive,
+      newSite: mayCreateSite(flags),
     };
     const result = await this.createProject(request);
     if (!result.created || result.answers === null) {

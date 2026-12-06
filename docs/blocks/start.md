@@ -22,6 +22,16 @@ In a terminal it asks for what you left open. Useful options:
 | `--no-git` | no Git repository and no first commit |
 
 Everything comes with the package: no network, except installing Storybook's packages when you ask for it.
+
+### The site id
+
+The site id names your site on the Foliwake server. A site the server creates for you
+(`foliwake create`, `foliwake connect`) needs an id of **at most 12 characters**: lowercase letters, digits
+and single inner hyphens, starting with a letter (`foli-test1`, not `foli-test1-site`).
+By default the id is the folder name. When the folder name does not fit, the folder keeps its name and
+`foliwake create` suggests an id cut at a hyphen (`foli-test1-site` → `foli-test1`): in a terminal it asks
+you to confirm it or type another; without a terminal it stops before writing anything and says which
+`--site <id>` to pass.
 The [`create-foliwake` reference](/reference/packages/create-foliwake) has every option and exit status.
 
 ## What you get
