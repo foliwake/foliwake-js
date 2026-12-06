@@ -2,7 +2,7 @@
 import type { Readable, Writable } from 'node:stream';
 
 import { isCancel, select, text } from '@clack/prompts';
-import { CREATED_SITE_ID_RULE, createdSiteIdProblem } from 'create-foliwake';
+import { CREATED_SITE_ID_RULE, createdSiteIdProblem } from '@foliwake/core-contract';
 
 export interface PromptStreams {
   input: Readable;
@@ -112,7 +112,7 @@ export async function askConnect(
 export async function askNewSiteId(io: PromptStreams, rejected: string, suggestion: string): Promise<string | null> {
   const typed = await text({
     ...io,
-    message: `Id of the new site ("${rejected}" does not fit: ${CREATED_SITE_ID_RULE})`,
+    message: `Id of the new site ("${rejected}" does not fit). ${CREATED_SITE_ID_RULE}`,
     placeholder: suggestion,
     defaultValue: suggestion,
     validate: (value) => (value ? (createdSiteIdProblem(value) ?? undefined) : undefined),

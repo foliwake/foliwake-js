@@ -5,7 +5,8 @@
 // same code as `site create` and `site link` in the new folder.
 import path from 'node:path';
 
-import { createdSiteIdProblem, localSiteId, suggestSiteId } from 'create-foliwake';
+import { createdSiteIdProblem } from '@foliwake/core-contract';
+import { localSiteId, suggestSiteId } from 'create-foliwake';
 
 import { connectChoices, createSite, knownServers, linkSite, type ConnectIO } from './connect.js';
 import { terminalQuestions } from './connect-prompts.js';

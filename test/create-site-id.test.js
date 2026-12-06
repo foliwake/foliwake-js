@@ -1,10 +1,13 @@
-// The id of a site a Foliwake server creates: the rule (the engine's `sites.create` rule), the id suggested for a
-// folder name that does not fit, and how `foliwake create` uses them before anything is written (newSite).
+// The id of a site a Foliwake server creates: the rule (the engine's `sites.create` rule, from
+// @foliwake/core-contract), the id suggested for a folder name that does not fit, and how `foliwake create` uses
+// them before anything is written (newSite).
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
+
+import { CREATED_SITE_ID_MAX, CREATED_SITE_ID_RULE, createdSiteIdProblem } from '@foliwake/core-contract';
 
 import {
   CreateUsageError,
@@ -17,7 +20,7 @@ import {
   workspaces,
 } from './helpers/create.js';
 
-const { createdSiteIdProblem, suggestSiteId, CREATED_SITE_ID_RULE } = createFoliwake;
+const { suggestSiteId } = createFoliwake;
 const ws = workspaces(after);
 
 /** Every answer but the folder's, so that a terminal asks only about the site id. */
@@ -40,9 +43,11 @@ describe('the rule of a new site id', () => {
     }
   });
 
-  test('the rule in one line', () => {
-    const rule = 'at most 12 lowercase letters, digits and single inner hyphens, starting with a letter';
-    assert.equal(CREATED_SITE_ID_RULE, rule);
+  test('the rule in one line, in the engine words; create-foliwake keeps no copy of its own', () => {
+    assert.equal(CREATED_SITE_ID_MAX, 12);
+    assert.match(CREATED_SITE_ID_RULE, /^Up to 12 characters: .* starts with a letter/);
+    assert.equal(createFoliwake.CREATED_SITE_ID_RULE, undefined);
+    assert.equal(createFoliwake.createdSiteIdProblem, undefined);
   });
 });
 
@@ -125,7 +130,7 @@ describe('create with newSite (`foliwake create` before it offers to create the 
     const term = terminalIO(w.cwd, w.env, [[/Site id on the server/, KEY.enter]]);
     assert.equal(await runCreate({ folder: 'foli-test1-site', newSite: true, ...GIVEN }, term.io), 0, term.err());
     assert.equal(term.answered(), 1);
-    assert.match(term.screen(), /"foli-test1-site" does not fit: at most 12 lowercase letters/);
+    assert.match(term.screen(), /"foli-test1-site" does not fit\)\. Up to 12 characters: lowercase letters/);
     assert.match(term.screen(), /foli-test1/);
     const target = path.join(w.cwd, 'foli-test1-site');
     assert.equal(json(path.join(target, 'foliwake.config.json')).sites[0].id, 'foli-test1');

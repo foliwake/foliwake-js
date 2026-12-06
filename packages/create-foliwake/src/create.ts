@@ -20,6 +20,7 @@ import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 import { cancel } from '@clack/prompts';
+import { createdSiteIdProblem } from '@foliwake/core-contract';
 
 import { nestedRepositories, pathProblems, resolveDestination, writeProject } from './destination.js';
 import { type ProjectFile, projectFiles } from './files.js';
@@ -32,7 +33,6 @@ import {
   CreateUsageError,
   DEFAULT_FOLDER,
   DEFAULT_TEMPLATE,
-  createdSiteIdProblem,
   folderProblem,
   localSiteId,
   siteIdProblem,

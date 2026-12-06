@@ -1,6 +1,7 @@
 // create-foliwake: what a run is asked to do, its defaults and the name rules.
 import path from 'node:path';
 
+import { CREATED_SITE_ID_MAX } from '@foliwake/core-contract';
 import { SITE_ID } from '@foliwake/site-check/formats/constants';
 
 export const TEMPLATES = ['minimal', 'examples'] as const;
@@ -63,24 +64,6 @@ export function siteIdProblem(value: string): string | null {
     : `"${value}" is not a site id: 1–40 lowercase letters, digits and "-", starting with a letter or digit.`;
 }
 
-/**
- * The id of a site a Foliwake server creates (`sites.create`): the engine's own rule (CREATED_SITE_ID in its
- * src/core/sites/create-schema.ts). Stricter than SITE_ID: the id must fit `<branch>--<site>--<org>` and name the
- * site's credentials `<SITE>__…`.
- */
-const CREATED_SITE_ID = /^(?=.{1,12}$)[a-z](?:-?[a-z0-9])*$/;
-const CREATED_SITE_ID_MAX = 12;
-
-/** The rule of a new site's id, in one line. */
-export const CREATED_SITE_ID_RULE =
-  'at most 12 lowercase letters, digits and single inner hyphens, starting with a letter';
-
-/** Why `value` cannot be the id of a new site on a server, or null. */
-export function createdSiteIdProblem(value: string): string | null {
-  if (CREATED_SITE_ID.test(value)) return null;
-  return `The site id "${value}" cannot be used for a new site on a server: ${CREATED_SITE_ID_RULE}.`;
-}
-
 /** The longest run of whole words (joined by "-") that fits the limit; the first word cut when it alone is longer. */
 function wordsWithin(words: readonly string[], max: number): string {
   let kept = words[0].slice(0, max);
@@ -92,8 +75,9 @@ function wordsWithin(words: readonly string[], max: number): string {
 }
 
 /**
- * A valid id for a new site, made from a name: lowercase, letters and digits, starting with a letter, cut at
- * a hyphen to at most 12 characters (`foli-test1-site` → `foli-test1`). "site" when nothing is left.
+ * A valid id for a new site (the engine's rule, from @foliwake/core-contract), made from a name: lowercase, letters
+ * and digits, starting with a letter, cut at a hyphen to at most CREATED_SITE_ID_MAX characters
+ * (`foli-test1-site` → `foli-test1`). "site" when nothing is left.
  */
 export function suggestSiteId(name: string): string {
   const words = slug(name, Infinity).replace(/^[^a-z]+/, '').split('-').filter(Boolean);
