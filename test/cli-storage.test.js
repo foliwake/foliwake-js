@@ -198,11 +198,24 @@ describe('storage commands against a server', () => {
     const head = `^The cancel of storage move ${MOVE_ID} did not finish`;
     assert.match(stuck.stdout, new RegExp(`${head} \\(operation op_cancel failed: STORAGE_CANCEL_INTERRUPTED`, 'm'));
     assert.match(stuck.stdout, /^Cancel again to go on: `foliwake site cancel-move-storage`\.$/m);
+    assert.equal(fake.rpcCalls('sites.storageMove').length, 2, 'the move is read again before it is called stuck');
     answers.moves = [cancelling, storage.moveView('cancelled')];
     answers.cancelOperation = storage.storageOperation('site.cancel-storage-move', undefined, 'running');
     const ended = await cli(['site', 'storage', '--wait']);
     assert.equal(ended.code, 0, ended.stderr);
     assert.match(ended.stdout, /^The move was cancelled; the site keeps its storage\.$/m);
+  });
+
+  test('site storage --wait: a cancel that succeeds between the two reads is a success, not stuck', async () => {
+    const cancelling = storage.moveView('cancelling', { operation: 'op_cancel' });
+    answers.moves = [cancelling, storage.moveView('cancelled', { operation: 'op_cancel' })];
+    const succeeded = storage.storageOperation('site.cancel-storage-move', storage.cancelResult);
+    answers.cancelOperation = { ...succeeded, id: 'op_cancel' };
+    const run = await cli(['site', 'storage', '--wait']);
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, /^The move was cancelled; the site keeps its storage\.$/m);
+    assert.doesNotMatch(run.stdout, /Cancel again/);
+    assert.equal(fake.rpcCalls('sites.storageMove').length, 2);
   });
 
   test('publishing: PAUSED while a paused move runs, open again while it is cancelled', async () => {

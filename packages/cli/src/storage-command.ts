@@ -14,6 +14,12 @@ export interface MoveOutcome {
 
 const UNFINISHED_OPERATION = ['queued', 'running'];
 
+/** The same move is still cancelling with the same cancel operation: its cancel ended without cancelling it. */
+function stillCancelling(before: MoveView, after: MoveView | null): boolean {
+  if (after === null || after.id !== before.id) return false;
+  return after.state === 'cancelling' && after.operation === before.operation;
+}
+
 export abstract class StorageCommand extends CoreCommand {
   /** The site's unfinished move, else its last one; null when its storage never moved. */
   protected async currentMove(site: string): Promise<MoveView | null> {
@@ -30,16 +36,26 @@ export abstract class StorageCommand extends CoreCommand {
 
   /**
    * Follows the site's move until it ends, printing its progress. Also ends on a move that is cancelling while
-   * its cancel's operation is over: the engine leaves that to another cancel request.
+   * its cancel's operation is over: the engine leaves that to another cancel request. The move is read again
+   * first, since a cancel that succeeded may have ended between the two reads.
    */
   protected async followMoveOf(site: string): Promise<MoveOutcome> {
+    const printProgress = this.progressPrinter();
+    let latest: MoveView | null = null;
     let stuckCancel: Operation | null = null;
-    const stopWhen = async (view: MoveView) => {
-      stuckCancel = await this.endedCancel(site, view);
-      return stuckCancel !== null;
+    const seen = (view: MoveView) => {
+      latest = view;
+      printProgress(view);
     };
-    const answer = await followMove(() => this.core.sites.storageMove({ site }), this.progressPrinter(), { stopWhen });
-    return { view: answer.move, stuckCancel };
+    const stopWhen = async (view: MoveView) => {
+      const cancel = await this.endedCancel(site, view);
+      if (cancel === null) return false;
+      latest = await this.currentMove(site);
+      if (stillCancelling(view, latest)) stuckCancel = cancel;
+      return stuckCancel !== null || moveEnded(latest);
+    };
+    const answer = await followMove(() => this.core.sites.storageMove({ site }), seen, { stopWhen });
+    return { view: answer.move === null ? null : latest, stuckCancel };
   }
 
   /** Prints progress; the first view of a move that still runs says that leaving the wait stops nothing. */
