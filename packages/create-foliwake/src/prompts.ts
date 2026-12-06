@@ -6,11 +6,13 @@ import type { Readable, Writable } from 'node:stream';
 import { confirm, intro, isCancel, select, text } from '@clack/prompts';
 
 import {
+  CREATED_SITE_ID_RULE,
   CreateCancelled,
   DEFAULT_FOLDER,
   DEFAULT_TEMPLATE,
   type ExistingFiles,
   type TemplateName,
+  createdSiteIdProblem,
   folderProblem,
 } from './options.js';
 
@@ -39,6 +41,20 @@ export async function askFolder(io: PromptStreams): Promise<string> {
     }),
   );
   return value === '' ? DEFAULT_FOLDER : value;
+}
+
+/** The folder name cannot be a new site's id: the id to use instead (Enter takes the suggestion). */
+export async function askSiteId(io: PromptStreams, rejected: string, suggestion: string): Promise<string> {
+  const value = answered(
+    await text({
+      ...io,
+      message: `Site id on the server ("${rejected}" does not fit: ${CREATED_SITE_ID_RULE})`,
+      placeholder: suggestion,
+      defaultValue: suggestion,
+      validate: (v) => (v ? (createdSiteIdProblem(v) ?? undefined) : undefined),
+    }),
+  );
+  return value === '' ? suggestion : value;
 }
 
 /** The folder has files: cancel, remove them (.git kept) or add next to them. */

@@ -18,6 +18,12 @@ export interface CreateRequest {
   template?: TemplateName | undefined;
   /** The site id on a Foliwake server; "" means none. */
   site?: string | undefined;
+  /**
+   * The site id (given, else made from the folder name) must be one a server can create: `foliwake create`
+   * before it offers to create the site. A folder name that does not fit is asked about in a terminal (a valid
+   * id suggested) and refused otherwise, before anything is written.
+   */
+  newSite?: boolean | undefined;
   git?: boolean | undefined;
   /** Add Storybook for the blocks (starters/storybook/); asked in a terminal, else no. */
   storybook?: boolean | undefined;
@@ -55,6 +61,44 @@ export function siteIdProblem(value: string): string | null {
   return SITE_ID.test(value)
     ? null
     : `"${value}" is not a site id: 1–40 lowercase letters, digits and "-", starting with a letter or digit.`;
+}
+
+/**
+ * The id of a site a Foliwake server creates (`sites.create`): the engine's own rule (CREATED_SITE_ID in its
+ * src/core/sites/create-schema.ts). Stricter than SITE_ID: the id must fit `<branch>--<site>--<org>` and name the
+ * site's credentials `<SITE>__…`.
+ */
+const CREATED_SITE_ID = /^(?=.{1,12}$)[a-z](?:-?[a-z0-9])*$/;
+const CREATED_SITE_ID_MAX = 12;
+
+/** The rule of a new site's id, in one line. */
+export const CREATED_SITE_ID_RULE =
+  'at most 12 lowercase letters, digits and single inner hyphens, starting with a letter';
+
+/** Why `value` cannot be the id of a new site on a server, or null. */
+export function createdSiteIdProblem(value: string): string | null {
+  if (CREATED_SITE_ID.test(value)) return null;
+  return `The site id "${value}" cannot be used for a new site on a server: ${CREATED_SITE_ID_RULE}.`;
+}
+
+/** The longest run of whole words (joined by "-") that fits the limit; the first word cut when it alone is longer. */
+function wordsWithin(words: readonly string[], max: number): string {
+  let kept = words[0].slice(0, max);
+  for (const word of words.slice(1)) {
+    if (kept.length + 1 + word.length > max) break;
+    kept = `${kept}-${word}`;
+  }
+  return kept;
+}
+
+/**
+ * A valid id for a new site, made from a name: lowercase, letters and digits, starting with a letter, cut at
+ * a hyphen to at most 12 characters (`foli-test1-site` → `foli-test1`). "site" when nothing is left.
+ */
+export function suggestSiteId(name: string): string {
+  const words = slug(name, Infinity).replace(/^[^a-z]+/, '').split('-').filter(Boolean);
+  if (words.length === 0) return 'site';
+  return wordsWithin(words, CREATED_SITE_ID_MAX);
 }
 
 export function templateProblem(value: string): string | null {

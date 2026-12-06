@@ -5,8 +5,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
+import { connectStep } from '../packages/cli/dist/create-connect.js';
 import * as answers from './fixtures/cli-answers.js';
 import { cliHome, runCli } from './helpers/cli.js';
+import { KEY, terminalIO } from './helpers/create.js';
 import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
 
 const GIT_IDENTITY = {
@@ -154,5 +156,136 @@ describe('connect --create, an account that may create sites in several organisa
     const chosen = await runCli(['connect', '--create', 'twoorgs', '--org', 'beta', '--json'], { env, cwd });
     assert.equal(chosen.code, 0, chosen.stderr);
     assert.equal(fake.rpcCalls('sites.create')[0].input.org, 'beta');
+  });
+});
+
+describe('connect: the id of a new site', () => {
+  let fake;
+  let home;
+  let env;
+  before(async () => {
+    const handlers = {
+      'sites.list': () => answers.sitesList,
+      'sites.create': (input) => ({ ...answers.operation('create', null, 'queued'), site: input.site }),
+      'operations.wait': (input) => ({
+        ...answers.operation('create', { ...answers.siteCreateResult, site: input.site }),
+        site: input.site,
+      }),
+    };
+    fake = await startFakeCoreServer({ handlers });
+    home = await cliHome();
+    env = { ...home.env, ...GIT_IDENTITY, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
+  });
+  after(async () => {
+    await fake.close();
+    await home.cleanup();
+  });
+
+  test('--create with an id a server refuses: the rule and a valid id, before sign-in; nothing sent', async () => {
+    const cwd = await project(home.root, 'foli-test1-site');
+    const signedOut = { ...home.env, ...GIT_IDENTITY };
+    const run = await runCli(['connect', '--create', 'foli-test1-site', '--server', fake.origin], {
+      env: signedOut,
+      cwd,
+    });
+    assert.equal(run.code, 1, `${run.stdout}\n${run.stderr}`);
+    const said = run.stderr.replace(/\s*›\s*/g, ' ');
+    assert.match(said, /The site id "foli-test1-site" cannot be used for a new site on a server/);
+    assert.match(said, /at most 12 lowercase letters, digits and single inner hyphens, starting with a letter/);
+    assert.match(said, /For example: foli-test1\./);
+    assert.doesNotMatch(said, /Not signed in/, 'checked before the sign-in');
+    assert.equal(fake.rpcCalls('sites.create').length, 0);
+  });
+
+  test('`site create` refuses the same way (one rule for both)', async () => {
+    const cwd = await project(home.root, 'upper');
+    const run = await runCli(['site', 'create', '1Site'], { env, cwd });
+    assert.equal(run.code, 1, `${run.stdout}\n${run.stderr}`);
+    assert.match(run.stderr, /The site id "1Site" cannot be used for a new site on a server/);
+    assert.match(run.stderr, /For example: site\./);
+    assert.equal(fake.rpcCalls('sites.create').length, 0);
+  });
+});
+
+describe('connect in a terminal: «Create a new site» with a folder name that does not fit', () => {
+  let fake;
+  let home;
+  let saved;
+  before(async () => {
+    const handlers = {
+      'sites.list': () => answers.sitesList,
+      'sites.create': (input) => ({ ...answers.operation('create', null, 'queued'), site: input.site }),
+      'operations.wait': (input) => ({
+        ...answers.operation('create', { ...answers.siteCreateResult, site: input.site }),
+        site: input.site,
+      }),
+    };
+    fake = await startFakeCoreServer({ handlers });
+    home = await cliHome();
+    // connectStep reads the server, the token and Git's identity from this process's environment.
+    saved = { ...process.env };
+    Object.assign(process.env, home.env, GIT_IDENTITY, { FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN });
+  });
+  after(async () => {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+    await fake.close();
+    await home.cleanup();
+  });
+
+  /** The connect step of `foliwake connect` in a scripted terminal; what it printed. */
+  async function connectIn(target, committed, script) {
+    const term = terminalIO(target, process.env, script);
+    const lines = [];
+    const io = { out: (text = '') => lines.push(text), err: (text = '') => lines.push(text) };
+    const step = {
+      target,
+      siteId: null,
+      committed,
+      interactive: true,
+      createSite: false,
+      linkSite: undefined,
+      server: undefined,
+      relink: false,
+      prompts: term.io.prompts,
+      signIn: async () => true,
+    };
+    const exit = await connectStep(step, io);
+    return { exit, term, said: lines.join('\n') };
+  }
+
+  test('the option names no invalid id; the suggestion is asked with the rule and Enter takes it', async () => {
+    const target = await project(home.root, 'foli-test1-site');
+    const script = [
+      [/Site on /, KEY.enter],
+      [/Id of the new site/, KEY.enter],
+    ];
+    const { exit, term, said } = await connectIn(target, true, script);
+    assert.equal(exit, 0, `${said}\n${term.screen()}`);
+    assert.match(term.screen(), /Create a new site\b(?! ")/);
+    assert.match(term.screen(), /"foli-test1-site" does not fit a site id; you choose one next/);
+    assert.match(term.screen(), /"foli-test1-site" does not fit: at most 12 lowercase letters/);
+    const [call] = fake.rpcCalls('sites.create');
+    assert.equal(call.input.site, 'foli-test1');
+    assert.match(call.input.code.commit, /^[0-9a-f]{40}$/, 'the commit is sent');
+    assert.equal((await readLink(target)).site, 'foli-test1');
+    assert.doesNotMatch(said, /no Git commit/);
+  });
+
+  test('another id can be typed; a folder without a commit is told plainly what to run', async () => {
+    const target = path.join(home.root, 'no-commit-yet-site');
+    await mkdir(target);
+    const script = [
+      [/Site on /, KEY.enter],
+      [/Id of the new site/, `own-id${KEY.enter}`],
+    ];
+    const { exit, term, said } = await connectIn(target, false, script);
+    assert.equal(exit, 0, `${said}\n${term.screen()}`);
+    assert.match(said, /This folder has no Git commit yet, so a new site would start without code\./);
+    assert.match(said, /`git add -A`, `git commit -m "Create the site"`\) and run `foliwake connect` again/);
+    assert.match(said, /`foliwake code prepare` after your first commit/);
+    const call = fake.rpcCalls('sites.create').find((each) => each.input.site === 'own-id');
+    assert.ok(call, 'created with the typed id');
+    assert.equal(call.input.code ?? null, null, 'no code without a commit');
   });
 });

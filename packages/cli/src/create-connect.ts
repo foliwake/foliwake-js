@@ -5,11 +5,11 @@
 // same code as `site create` and `site link` in the new folder.
 import path from 'node:path';
 
-import { localSiteId } from 'create-foliwake';
+import { createdSiteIdProblem, localSiteId, suggestSiteId } from 'create-foliwake';
 
 import { connectChoices, createSite, knownServers, linkSite, type ConnectIO } from './connect.js';
 import { terminalQuestions } from './connect-prompts.js';
-import { type PromptStreams, askConnect, askServer } from './lib/prompts.js';
+import { type PromptStreams, askConnect, askNewSiteId, askServer } from './lib/prompts.js';
 import { cloudConfigured, serverOrigin } from './remote/servers.js';
 import { COMMAND, setting } from './settings.js';
 
@@ -37,16 +37,16 @@ export interface ConnectStep {
   onLinked?: (linked: { server: string | null; site: string; created: boolean }) => void;
 }
 
-type Run = (server: string | null) => Promise<number>;
+type Run = (server: string | null, site?: string) => Promise<number>;
 
 function relinkOf(step: ConnectStep) {
   const ask = terminalQuestions({ input: process.stdin, output: process.stdout }, { ask: step.interactive });
   return { relink: step.relink, confirmRelink: ask.confirmRelink, pickOrg: ask.pickOrg };
 }
 
-function runner(step: ConnectStep, io: ConnectIO, site: string): Run {
+function runner(step: ConnectStep, io: ConnectIO, folderSite: string): Run {
   const base = { cwd: step.target, env: process.env, ...relinkOf(step) };
-  return async (server) => {
+  return async (server, site = folderSite) => {
     const on = server ?? undefined;
     if (step.linkSite) {
       const linked = await linkSite({ ...base, site: step.linkSite, server: on }, io);
@@ -86,6 +86,13 @@ async function choicesOn(server: string, io: ConnectIO): Promise<{ mayCreate: bo
   }
 }
 
+/** Said before a new site is offered to a folder without a commit of its own. */
+const NO_COMMIT =
+  'This folder has no Git commit yet, so a new site would start without code. To send the code with the site, ' +
+  'commit first (`git init -b main` unless the folder is a repository of its own already, `git add -A`, ' +
+  `\`git commit -m "Create the site"\`) and run \`${COMMAND} connect\` again; or connect now and run ` +
+  `\`${COMMAND} code prepare\` after your first commit.`;
+
 /** The connect step; its exit status, or null when nothing ran (not now, a failed sign-in, no answer). */
 export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<number | null> {
   const site = localSiteId(step.siteId, step.target);
@@ -102,15 +109,21 @@ export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<num
     if (!(await step.signIn(server))) return null;
   }
   if (asked) return run(server);
-  if (!step.committed) {
-    io.out(`There is no first commit: a new site gets no code until \`${COMMAND} code prepare\` on the server.`);
-  }
+  if (!step.committed) io.out(NO_COMMIT);
   const choices = await choicesOn(server, io);
   if (!choices) return null;
   const answer = await askConnect(step.prompts, { server, site, ...choices });
   if (!answer) return null;
+  const chosen = 'create' in answer ? await newSiteId(step.prompts, site) : answer.link;
+  if (chosen === null) return null;
   io.out('');
-  return 'create' in answer ? run(server) : linkWith(step, io, answer.link, server);
+  return 'create' in answer ? run(server, chosen) : linkWith(step, io, chosen, server);
+}
+
+/** The id of the new site: the folder's when a server accepts it, else the one asked for (null: cancelled). */
+async function newSiteId(prompts: PromptStreams, site: string): Promise<string | null> {
+  if (createdSiteIdProblem(site) === null) return site;
+  return askNewSiteId(prompts, site, suggestSiteId(site));
 }
 
 async function linkWith(step: ConnectStep, io: ConnectIO, site: string, server: string): Promise<number> {

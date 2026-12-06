@@ -30,9 +30,9 @@ node --test "tests/*.test.mjs"
 
 ### With the Foliwake CLI
 
-The server commands of the Foliwake CLI are open: `npm i -g @foliwake/cli` (sign-in, sites, code, branches, keys).
-The local preview and the page checks need the Foliwake engine's `foliwake` (the same command with the engine
-added), which is not public yet. Where you have it:
+Install the Foliwake CLI: `npm i -g foliwake` (Node.js 22.22 or later). It has the local preview and the server
+commands (sign-in, sites, code, branches, keys). The local preview runs the Foliwake engine in a container, so it
+needs Docker:
 
 ```bash
 foliwake dev --watch
@@ -110,7 +110,7 @@ The workflows run the open Foliwake CLI with `npx @foliwake/cli@<version>`, outs
 "foliwake": { "cli": "{{createVersion}}" }
 ```
 
-Update it there; the workflows refuse anything but an exact version (`1.2.3`, no range). It is deliberately not a `devDependency`: `npm run` puts `node_modules/.bin` first on PATH, and an installed `@foliwake/cli` (server commands only, no local preview) would replace your own `foliwake` in `npm run dev` and `npm run check:pages`. On your machine, install a CLI globally instead: `npm i -g @foliwake/cli` for the server commands (`foliwake account keys create`, `branch update`, …), or the Foliwake CLI described in "Develop" for the local preview and page checks.
+Update it there; the workflows refuse anything but an exact version (`1.2.3`, no range). It is deliberately not a `devDependency`: the project needs no `npm install` (only Storybook adds packages), and `npm run dev` and `npm run check:pages` use your own `foliwake`. On your machine, install the CLI globally instead: `npm i -g foliwake` (see "Develop").
 
 To let [Renovate](https://docs.renovatebot.com/) bump the field, add a custom manager to `renovate.json`:
 

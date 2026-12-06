@@ -21,7 +21,7 @@ Storybook's packages, Git). Without a terminal, or with `--no-interactive`, it u
 | --- | --- |
 | `[folder]` | the new project's folder (default `foliwake-site`; `.` for the current folder) |
 | `--template minimal\|examples` | `minimal`: one page, one block; `examples`: two pages, three blocks, one with JavaScript |
-| `--site <id>` | the site id on your Foliwake server, if you know it (used in the README and local configuration) |
+| `--site <id>` | the site id on your Foliwake server, if you know it (used in the README and local configuration); a site the server creates for you needs at most 12 lowercase letters, digits and single inner hyphens, starting with a letter |
 | `--react` / `--no-react` | React and ReactDOM vendored in `scripts/vendor/` (shipped with this package; nothing is downloaded) and a React example block |
 | `--storybook` / `--no-storybook` | Storybook for the blocks; `npm run stories` needs the Foliwake CLI |
 | `--install` / `--no-install` | install the npm packages (only Storybook has any) with the package manager that ran create |
@@ -53,7 +53,8 @@ tests. Push the repository to GitHub and connect it to your site in the Foliwake
 preview. For editors, create writes the types of `@foliwake/block-kit` and the JSON Schema of block definitions
 into `.foliwake/` (git-ignored). The project's `README.md` has the details.
 
-Some features need [the Foliwake CLI](https://docs.foliwake.org/guide/quickstart#install-the-cli), installed from the open repository and run with a local Foliwake server. Without it you do not get a local preview (`foliwake dev`), the local block
+Some features need [the Foliwake CLI](https://docs.foliwake.org/guide/quickstart#install-the-cli):
+`npm i -g foliwake` (its `foliwake dev` runs the engine in Docker). Without it you do not get a local preview (`foliwake dev`), the local block
 catalog (`/_dev/blocks`), `npm run stories` (Storybook renders the block examples with the CLI), the page checks
 (`foliwake page check`) or the types of each block's own fields (`.foliwake/types/blocks/`). The branch preview
 on the platform shows pages and block examples instead.

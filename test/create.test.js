@@ -84,7 +84,7 @@ test('without a terminal nothing is asked: foliwake-site, minimal, no site id, a
   );
   assert.match(run.out(), report);
   assert.match(run.out(), /\nNext:\n {2}cd foliwake-site\n {2}npx @foliwake\/site-check /);
-  assert.match(run.out(), /foliwake dev --watch\n$/);
+  assert.match(run.out(), /\n {2}npm i -g foliwake {2,}.*\n {2}foliwake dev --watch {2,}/);
   assert.doesNotMatch(run.out(), /npm install/, 'no npm packages without Storybook');
   assert.doesNotMatch(run.out(), /[◆◇│]/, 'no prompt was drawn');
   assert.equal(run.err(), '');

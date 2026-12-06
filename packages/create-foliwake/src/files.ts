@@ -92,8 +92,8 @@ function localConfig(id: string): string {
 
 /**
  * The Foliwake CLI the CI workflows run with npx: an exact version, the one of this package (the Foliwake packages
- * are released together). It is a field of its own, not a devDependency: `npm run` puts node_modules/.bin first on
- * PATH, and that `@foliwake/cli` (server commands only) would shadow the developer's `foliwake` in `npm run dev`.
+ * are released together). It is a field of its own, not a devDependency: the project needs no `npm install`
+ * (only Storybook adds packages), and `npm run dev` uses the developer's own `foliwake` (`npm i -g foliwake`).
  */
 function foliwakeField(cliVersion: string): { cli: string } {
   return { cli: cliVersion };

@@ -331,7 +331,9 @@ Create a new site frontend: blocks, styles, local pages, checks and workflows
 - `--react` / --no-react: add React support: React and ReactDOM vendored in scripts/vendor/ and the React example block
   poll; default: asked in a terminal, else no
 - `--relink`: with --create-site or --link-site in a folder already linked elsewhere: replace that link
-- `--site <value>`: the site id on your Foliwake server, if you know it (the README uses it); empty: none
+- `--site <value>`: the site id on your Foliwake server, if you know it (the README uses it); empty: none. A site this
+  command creates needs at most 12 lowercase letters, digits and single inner hyphens, starting with a letter; a folder
+  name that does not fit is asked about (a valid id suggested), or refused without a terminal
 - `--storybook` / --no-storybook: add Storybook for the blocks: .storybook/ and npm scripts; default: asked in a
   terminal, else no
 - `--template <value>`: minimal: one page and one block (default); examples: two pages and three blocks, one with
