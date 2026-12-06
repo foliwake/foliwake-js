@@ -6,7 +6,15 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { describe, test } from 'node:test';
 import Ajv2020 from 'ajv/dist/2020.js';
-import { clientSettings, configFilePath, loadFoliwakeConfig, pageAllowed, parseFoliwakeConfig, FoliwakeConfigError } from '@foliwake/server/config';
+import {
+  checkEnvName,
+  clientSettings,
+  configFilePath,
+  loadFoliwakeConfig,
+  pageAllowed,
+  parseFoliwakeConfig,
+  FoliwakeConfigError,
+} from '@foliwake/server/config';
 
 const require = createRequire(import.meta.url);
 const schema = require('@foliwake/server/schemas/remote-2.schema.json');
@@ -49,6 +57,16 @@ const REFUSED = [
   ['url with path', { ...base(), live: { url: 'https://l.example/x' } }, /origin only/],
   ['password env is a value', { ...base(), live: { url: 'https://l.example', auth: { ...auth, passwordEnv: 'hunter 2' } } }, /NAME of an environment variable/],
   ['password env is a system variable', { ...base(), live: { url: 'https://l.example', auth: { ...auth, passwordEnv: 'HOME' } } }, /system/],
+  [
+    "password env is Foliwake's own variable",
+    withLiveAuth({ ...auth, passwordEnv: 'FOLIWAKE_TOKEN' }),
+    /FOLIWAKE_TOKEN is one of Foliwake's own variables/,
+  ],
+  [
+    "service token key env is Foliwake's own variable",
+    withLiveAuth({ ...serviceAuth, privateKeyEnv: 'FOLIWAKE_AUTH_SECRET' }),
+    /FOLIWAKE_AUTH_SECRET is one of Foliwake's own variables/,
+  ],
   ['password env browser-exposed', { ...base(), live: { url: 'https://l.example', auth: { ...auth, passwordEnv: 'NEXT_PUBLIC_PW' } } }, /browser-exposed/],
   ['no pages', withApp({ pages: [] }), /page globs/],
   ['bad glob', withApp({ pages: ['/lessons/a**'] }), /\*\* inside a segment/],
@@ -85,6 +103,8 @@ const PARSER_ONLY = new Set([
   'stored private key',
   'password env is a system variable',
   'password env browser-exposed',
+  "password env is Foliwake's own variable",
+  "service token key env is Foliwake's own variable",
   'bad glob',
   'proxy under /api',
   'proxy /media',
@@ -141,10 +161,49 @@ describe('config v2', () => {
     }
   });
 
-  test('the engine rule for credential names can be added', () => {
-    const text = JSON.stringify({ ...base(), live: { url: 'https://l.example', auth: { ...auth, passwordEnv: 'FOLIWAKE_TOKEN' } } });
+  test("credential names: Foliwake's own variables are refused with what to use instead", () => {
+    const own = [
+      'FOLIWAKE_TOKEN',
+      'FOLIWAKE_ADMIN_TOKEN',
+      'FOLIWAKE_AUTH_SECRET',
+      'FOLIWAKE_PREVIEW_SECRET',
+      'FOLIWAKE_RESEND_API_KEY',
+    ];
+    for (const name of own) {
+      assert.throws(
+        () => checkEnvName(name, 'passwordEnv'),
+        (error) =>
+          error instanceof FoliwakeConfigError &&
+          error.message.includes(`passwordEnv: ${name} is one of Foliwake's own variables`) &&
+          /Use a variable of its own, such as MYSITE_PREVIEW_PASSWORD/.test(error.message),
+        name,
+      );
+    }
+  });
+
+  test('credential names: other case forms of the prefix are not variable names', () => {
+    for (const name of ['foliwake_token', 'Foliwake_TOKEN', 'FOLIWAKE_token', 'FoliWake_Token']) {
+      assert.throws(() => checkEnvName(name, 'passwordEnv'), /give the NAME of an environment variable/, name);
+    }
+  });
+
+  test("credential names: the engine's site defaults and a site's own FOLIWAKE_ names are accepted", () => {
+    const accepted = [
+      'FOLIWAKE_PREVIEW_TOKEN',
+      'FOLIWAKE_STORAGE_SECRET_ACCESS_KEY',
+      'FOLIWAKE_LIVE_PASSWORD',
+      'FOLIWAKE_HOOK_SECRET',
+      'MYSITE_PREVIEW_PASSWORD',
+      'DEMO_PW',
+    ];
+    for (const name of accepted) assert.equal(checkEnvName(name, 'passwordEnv'), name);
+  });
+
+  test('a further rule for credential names can be added', () => {
+    const text = JSON.stringify(withLiveAuth({ ...auth, passwordEnv: 'DEMO_PW' }));
     assert.ok(parseFoliwakeConfig(text));
-    assert.throws(() => parseFoliwakeConfig(text, { envNameProblem: (n) => (n === 'FOLIWAKE_TOKEN' ? 'own variable' : null) }), /own variable/);
+    const extraRule = (name) => (name === 'DEMO_PW' ? 'refused name' : null);
+    assert.throws(() => parseFoliwakeConfig(text, { envNameProblem: extraRule }), /refused name/);
   });
 
   test('page globs: /x/** matches /x, nothing outside matches', () => {
