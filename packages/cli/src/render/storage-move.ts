@@ -31,12 +31,12 @@ function servingLine(view: MoveView): string {
   return `  Live is served from ${which} (${kindName(kind)}).`;
 }
 
-function publishingLine(view: MoveView): string {
+/** Whether publishing waits for this move; once it has ended, only a pause is worth saying. */
+function publishingLines(view: MoveView): string[] {
   const ended = ['done', 'stopped', 'failed', 'cancelled'].includes(view.state);
-  if (!view.pausePublishing) return '  Publishing goes on; it waits a moment at the switch.';
-  return ended
-    ? '  Publishing was paused for this move and is open again.'
-    : '  Publishing is PAUSED until the move ends or stops.';
+  if (view.pausePublishing && ended) return ['  Publishing was paused for this move and is open again.'];
+  if (view.pausePublishing) return ['  Publishing is PAUSED until the move ends or stops.'];
+  return ended ? [] : ['  Publishing goes on; it waits a moment at the switch.'];
 }
 
 function errorLines(error: MoveView['error']): string[] {
@@ -67,7 +67,7 @@ export function moveLines(view: MoveView): string[] {
     progressLine(view),
     `  Started ${view.startedAt}, updated ${view.updatedAt}${finished}`,
     servingLine(view),
-    publishingLine(view),
+    ...publishingLines(view),
     ...errorLines(view.error),
     ...warnings,
     ...nextLines(view),
@@ -85,7 +85,7 @@ function doneLines(site: string, view: MoveView, result: MoveStorageResult | nul
     result === null ? '' : ` (${count(result.copied)} copied, ${count(result.alreadyThere)} already there)`;
   return [
     `Moved: site ${site} now uses ${kindName(view.to.kind)}; ${count(view.objects.verified)} file(s) checked${copied}.`,
-    publishingLine(view),
+    ...publishingLines(view),
     ...cacheLines(result),
     ...(view.warnings ?? []).map((warning) => `  Warning ${warning.code}: ${warning.message}`),
     `The old copy (${kindName(view.from.kind)}) is kept: remove it with \`${C} site remove-old-storage\`, or move ` +
