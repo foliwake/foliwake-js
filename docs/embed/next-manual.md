@@ -84,6 +84,9 @@ Put the secret itself in the environment of the app's server:
 export MY_SITE_PREVIEW_TOKEN='…'
 ```
 
+`passwordEnv` names a variable of the site's own: Foliwake's own variables, such as `FOLIWAKE_TOKEN`, are
+refused, so a config file cannot send them to the origin it names.
+
 A Foliwake preview host accepts HTTP Basic only with the user name `preview` and the site's preview token
 as the password; any other user name is refused.
 A site admin gets the token with `foliwake site preview-token --site <site>`, or from the site's page in the

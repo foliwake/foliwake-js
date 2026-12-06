@@ -49,7 +49,10 @@ export interface RemoteTarget {
 export const RemoteConfigError = FoliwakeConfigError;
 export type RemoteConfigError = FoliwakeConfigError;
 
-/** Validates an environment variable NAME (never a value), by the rule of @foliwake/server/config. */
+/**
+ * Validates an environment variable NAME (never a value), by the rule of @foliwake/server/config: the engine's,
+ * so Foliwake's own variables (FOLIWAKE_TOKEN, …) are refused before anything is read or sent.
+ */
 export function checkEnvName(value: unknown, where: string): string {
   return checkEnvNameV2(value, where);
 }

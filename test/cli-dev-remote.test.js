@@ -323,6 +323,15 @@ describe('remote configuration', () => {
     for (const [text, pattern] of cases) assert.throws(() => parseRemoteConfig(text, 'preview'), pattern, text);
   });
 
+  test("Foliwake's own variables are refused as the password, from the file and from --remote-auth-env", async () => {
+    const own = /FOLIWAKE_TOKEN is one of Foliwake's own variables.*Use a variable of its own/;
+    const refused = (error) => error instanceof RemoteConfigError && own.test(error.message);
+    const text = file({ url: 'https://preview.foliwake.example', auth: { ...auth, passwordEnv: 'FOLIWAKE_TOKEN' } });
+    assert.throws(() => parseRemoteConfig(text, 'preview'), refused);
+    const selection = { channel: 'preview', url: 'https://p.example', authUser: 'u', authEnv: 'FOLIWAKE_TOKEN' };
+    await assert.rejects(resolveRemoteTarget(selection, os.tmpdir(), {}), refused);
+  });
+
   test('http only for loopback hosts', () => {
     for (const url of [
       'http://127.0.0.1:1',
@@ -815,6 +824,24 @@ describe('the dev command without the engine', () => {
     const run = await runCli(['dev', '--remote'], home);
     assert.equal(run.code, 2);
     assert.match(run.stderr, /No foliwake\.remote\.json in/);
+  });
+
+  test('a file naming FOLIWAKE_TOKEN as the password: exit 2, nothing sent, the value never printed', async () => {
+    const stub = await startStubOrigin({ '/': { body: '<main>page</main>' } });
+    try {
+      const preview = { url: stub.origin, auth: { type: 'basic', username: 'u', passwordEnv: 'FOLIWAKE_TOKEN' } };
+      const config = JSON.stringify({ version: 2, site: 'demo', preview });
+      await writeFile(path.join(home.cwd, 'foliwake.remote.json'), config);
+      const fakeToken = 'fake-ci-key-for-this-test';
+      const run = await runCli(['dev', '--remote'], { ...home, env: { ...home.env, FOLIWAKE_TOKEN: fakeToken } });
+      assert.equal(run.code, 2);
+      assert.match(run.stderr, /FOLIWAKE_TOKEN is one of Foliwake's own variables/);
+      assert.ok(!`${run.stdout}${run.stderr}`.includes(fakeToken));
+      assert.equal(stub.requests.length, 0);
+    } finally {
+      await rm(path.join(home.cwd, 'foliwake.remote.json'), { force: true });
+      await stub.close();
+    }
   });
 
   test('a missing password variable stops before anything listens; the value is never needed in a file', async () => {

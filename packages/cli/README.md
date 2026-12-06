@@ -116,10 +116,11 @@ A local server on `http://127.0.0.1:3000/` shows the pages of the deployed previ
 site with the `components/`, `scripts/` and `styles/` of the folder it runs in. The endpoints come from the
 secret-free `foliwake.remote.json` of the checkout (`--remote-config` names another file) or from
 `--remote-url`; a Basic password is read from the environment variable the file or `--remote-auth-env`
-names, at start, and is never printed. Each page is fetched when the browser asks for it: only its `<main>`,
-`<title>`, description and language are kept and wrapped in a local page shell with the import map of the
-block kit (`@foliwake/block-kit`, served from this package's installed copy). Deployed JavaScript and CSS are
-never loaded. With `--watch`, open pages reload after a change to the local code and show the problems the
+names, at start, and is never printed. That variable is one of the site's own: Foliwake's own variables, such
+as `FOLIWAKE_TOKEN`, are refused before anything is read or sent. Each page is fetched when the browser asks
+for it: only its `<main>`, `<title>`, description and language are kept and wrapped in a local page shell
+with the import map of the block kit (`@foliwake/block-kit`, served from this package's installed copy).
+Deployed JavaScript and CSS are never loaded. With `--watch`, open pages reload after a change to the local code and show the problems the
 platform's checks (`@foliwake/site-check`) find in it.
 
 ## Inside the engine
