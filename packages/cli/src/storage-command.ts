@@ -1,10 +1,18 @@
 // Base of the storage commands (`site storage`, `move-storage`, `cancel-move-storage`, `remove-old-storage`):
 // the site's move, following it with progress, and the owner's confirmations.
 import { CoreCommand } from './core-command.js';
-import type { MoveStorageResult, MoveView, StorageMoveAnswer } from './core-types.js';
-import { progressLine } from './render/storage-move.js';
+import type { MoveStorageResult, MoveView, Operation } from './core-types.js';
+import { cancelStuckLines, moveEndLines, progressLine } from './render/storage-move.js';
 import { COMMAND } from './settings.js';
-import { followMove, progressReporter } from './storage-move-follow.js';
+import { followMove, moveEnded, progressReporter } from './storage-move-follow.js';
+
+/** How a waited-for move stands: its last view, and a cancel whose operation ended without cancelling it. */
+export interface MoveOutcome {
+  view: MoveView | null;
+  stuckCancel: Operation | null;
+}
+
+const UNFINISHED_OPERATION = ['queued', 'running'];
 
 export abstract class StorageCommand extends CoreCommand {
   /** The site's unfinished move, else its last one; null when its storage never moved. */
@@ -20,11 +28,50 @@ export abstract class StorageCommand extends CoreCommand {
     return move;
   }
 
-  /** Follows the site's move until it ends, printing its progress; answers the last `sites.storageMove`. */
-  protected async followMoveOf(site: string): Promise<StorageMoveAnswer> {
-    this.log(`Following the move. Leaving does not stop it; \`${COMMAND} site move-storage --stop\` does.`);
+  /**
+   * Follows the site's move until it ends, printing its progress. Also ends on a move that is cancelling while
+   * its cancel's operation is over: the engine leaves that to another cancel request.
+   */
+  protected async followMoveOf(site: string): Promise<MoveOutcome> {
+    let stuckCancel: Operation | null = null;
+    const stopWhen = async (view: MoveView) => {
+      stuckCancel = await this.endedCancel(site, view);
+      return stuckCancel !== null;
+    };
+    const answer = await followMove(() => this.core.sites.storageMove({ site }), this.progressPrinter(), { stopWhen });
+    return { view: answer.move, stuckCancel };
+  }
+
+  /** Prints progress; the first view of a move that still runs says that leaving the wait stops nothing. */
+  private progressPrinter(): (view: MoveView) => void {
+    let announced = false;
     const report = progressReporter((view) => this.log(progressLine(view)));
-    return followMove(() => this.core.sites.storageMove({ site }), report);
+    return (view) => {
+      if (moveEnded(view)) return;
+      if (!announced)
+        this.log(`Following the move. Leaving does not stop it; \`${COMMAND} site move-storage --stop\` does.`);
+      announced = true;
+      report(view);
+    };
+  }
+
+  /** The operation of the move's cancel when the move is cancelling and that operation is over; else null. */
+  private async endedCancel(site: string, view: MoveView): Promise<Operation | null> {
+    if (view.state !== 'cancelling' || view.operation === null) return null;
+    const cancel = await this.core.operations.get({ site, id: view.operation });
+    return UNFINISHED_OPERATION.includes(cancel.state) ? null : cancel;
+  }
+
+  /** Prints how the move ended; answers whether it ended in one of `okStates`. No move: nothing to wait for. */
+  protected async reportOutcome(site: string, outcome: MoveOutcome, okStates: MoveView['state'][]): Promise<boolean> {
+    const { view, stuckCancel } = outcome;
+    if (view === null) return true;
+    if (stuckCancel !== null) {
+      for (const line of cancelStuckLines(view, stuckCancel)) this.log(line);
+      return false;
+    }
+    for (const line of moveEndLines(site, view, await this.moveResult(site, view))) this.log(line);
+    return okStates.includes(view.state) && !view.stalled;
   }
 
   /** The stored result of a finished move, for its counts and caches; null before it is done. */

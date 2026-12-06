@@ -5,7 +5,7 @@ import { Flags } from '@oclif/core';
 
 import type { MoveStoragePlan, MoveView, Operation, StorageTarget } from '../../core-types.js';
 import { planLines, targetCheckLines } from '../../render/storage.js';
-import { moveEndLines, moveLines } from '../../render/storage-move.js';
+import { moveLines } from '../../render/storage-move.js';
 import { COMMAND } from '../../settings.js';
 import { StorageCommand } from '../../storage-command.js';
 import { namesTarget, type TargetFlags, targetFlags, targetFromFlags } from '../../storage-target-flags.js';
@@ -142,11 +142,9 @@ export default class SiteMoveStorage extends StorageCommand {
       this.log(`Move started (operation ${accepted.id}). Follow it: \`${COMMAND} site storage --wait\`.`);
       return accepted;
     }
-    const answer = await this.followMoveOf(site);
-    if (answer.move === null) return this.ended(answer, false);
-    const result = await this.moveResult(site, answer.move);
-    for (const line of moveEndLines(site, answer.move, result)) this.log(line);
-    return this.ended(answer, answer.move.state === 'done');
+    const outcome = await this.followMoveOf(site);
+    const done = outcome.view !== null && (await this.reportOutcome(site, outcome, ['done']));
+    return this.ended({ site, move: outcome.view }, done);
   }
 
   private ended<T>(answer: T, ok: boolean): T {

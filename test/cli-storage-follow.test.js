@@ -33,6 +33,13 @@ test('followMove reads until the move ends, waiting between reads', async () => 
   assert.deepEqual(sleeps, [5, 5]);
 });
 
+test('followMove also ends when stopWhen says so', async () => {
+  const read = async () => ({ site: 'my-site', move: moveView('cancelling') });
+  const stopWhen = async (view) => view.state === 'cancelling';
+  const answer = await followMove(read, () => {}, { stopWhen, sleep: async () => assert.fail('no wait expected') });
+  assert.equal(answer.move.state, 'cancelling');
+});
+
 test('progress is reported on a new state or step, else at most every 30 s', () => {
   let now = 0;
   const reported = [];

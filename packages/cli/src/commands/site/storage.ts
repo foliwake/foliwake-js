@@ -4,14 +4,11 @@ import { Flags } from '@oclif/core';
 
 import type { MoveView, StorageCheck } from '../../core-types.js';
 import { storageCheckLines, summaryLines } from '../../render/storage.js';
-import { moveEndLines, moveLines } from '../../render/storage-move.js';
+import { moveLines } from '../../render/storage-move.js';
 import { StorageCommand } from '../../storage-command.js';
-import { moveEnded } from '../../storage-move-follow.js';
 
-/** A check that did not pass, or a followed move that did not end done. */
-function failed(check: StorageCheck | undefined, followed: MoveView | null): boolean {
-  return check?.ok === false || (followed !== null && followed.state !== 'done');
-}
+/** With --wait, a move that ends done or cancelled is a success; one that stops, fails or stalls is not. */
+const WAIT_OK_STATES: MoveView['state'][] = ['done', 'cancelled'];
 
 export default class SiteStorage extends StorageCommand {
   static description =
@@ -32,20 +29,22 @@ export default class SiteStorage extends StorageCommand {
         'check the storage now first: keys, reach, list, write, read, delete of its own test files, and count ' +
         "its files (the installation's owner; core sites.checkStorage)",
     }),
-    wait: Flags.boolean({ description: 'follow an unfinished move until it ends or stops, with its progress' }),
+    wait: Flags.boolean({
+      description:
+        'follow an unfinished move until it ends or stops, with its progress; exit 1 unless it ends done or cancelled',
+    }),
   };
 
   async run(): Promise<unknown> {
     const { flags } = await this.parse(SiteStorage);
     const { site } = await this.siteInput(flags.site);
     const check = flags.check ? await this.checkNow(site) : undefined;
-    let move = await this.currentMove(site);
-    const follow = flags.wait && !moveEnded(move);
-    if (follow) move = await this.followToEnd(site);
+    const waited = flags.wait ? await this.waitForMove(site) : null;
+    const move = waited ? waited.move : await this.currentMove(site);
     const summary = await this.core.sites.storageSummary({ site });
     for (const line of summaryLines(summary)) this.log(line);
-    if (move !== null && !follow) for (const line of moveLines(move)) this.log(line);
-    process.exitCode = failed(check, follow ? move : null) ? 1 : 0;
+    if (waited === null && move !== null) for (const line of moveLines(move)) this.log(line);
+    process.exitCode = check?.ok === false || waited?.ok === false ? 1 : 0;
     return { ...(check ? { check } : {}), summary, move };
   }
 
@@ -55,10 +54,10 @@ export default class SiteStorage extends StorageCommand {
     return check;
   }
 
-  private async followToEnd(site: string): Promise<MoveView | null> {
-    const { move } = await this.followMoveOf(site);
-    if (move === null) return null;
-    for (const line of moveEndLines(site, move, await this.moveResult(site, move))) this.log(line);
-    return move;
+  /** --wait: the move followed to its end; one that has already ended is judged as it is. */
+  private async waitForMove(site: string): Promise<{ move: MoveView | null; ok: boolean }> {
+    const outcome = await this.followMoveOf(site);
+    const ok = await this.reportOutcome(site, outcome, WAIT_OK_STATES);
+    return { move: outcome.view, ok };
   }
 }

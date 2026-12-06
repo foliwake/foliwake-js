@@ -854,7 +854,7 @@ sites.storageMove)
 - `--check`: check the storage now first: keys, reach, list, write, read, delete of its own test files, and count its
   files (the installation's owner; core sites.checkStorage)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
-- `--wait`: follow an unfinished move until it ends or stops, with its progress
+- `--wait`: follow an unfinished move until it ends or stops, with its progress; exit 1 unless it ends done or cancelled
 
 ### `foliwake site unlink`
 

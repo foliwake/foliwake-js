@@ -31,12 +31,20 @@ function servingLine(view: MoveView): string {
   return `  Live is served from ${which} (${kindName(kind)}).`;
 }
 
-/** Whether publishing waits for this move; once it has ended, only a pause is worth saying. */
+/** The view states in which a move's run holds publishing (the engine's hold: its run is live). */
+const HOLDING_STATES: readonly MoveView['state'][] = ['running', 'stopping', 'finishing'];
+
+/**
+ * Whether publishing waits for this move. Only a live run holds it: a cancel, an end or a run that is gone
+ * holds nothing, so after a pause only "open again" is worth saying.
+ */
 function publishingLines(view: MoveView): string[] {
-  const ended = ['done', 'stopped', 'failed', 'cancelled'].includes(view.state);
-  if (view.pausePublishing && ended) return ['  Publishing was paused for this move and is open again.'];
-  if (view.pausePublishing) return ['  Publishing is PAUSED until the move ends or stops.'];
-  return ended ? [] : ['  Publishing goes on; it waits a moment at the switch.'];
+  const holding = HOLDING_STATES.includes(view.state) && !view.stalled;
+  if (holding && view.pausePublishing) return ['  Publishing is PAUSED until the move ends or stops.'];
+  if (holding) return ['  Publishing goes on; it waits a moment at the switch.'];
+  if (view.state === 'cancelling' && view.pausePublishing)
+    return ['  Publishing was paused for this move; it is open again while the move is cancelled.'];
+  return view.pausePublishing ? ['  Publishing was paused for this move and is open again.'] : [];
 }
 
 function errorLines(error: MoveView['error']): string[] {
@@ -93,10 +101,21 @@ function doneLines(site: string, view: MoveView, result: MoveStorageResult | nul
   ];
 }
 
-/** How a followed move ended: done, or what stopped it and what to do next. */
+/** How a followed move ended: done, cancelled, or what stopped it and what to do next. */
 export function moveEndLines(site: string, view: MoveView, result: MoveStorageResult | null): string[] {
   if (view.state === 'done') return doneLines(site, view, result);
+  if (view.state === 'cancelled') return ['The move was cancelled; the site keeps its storage.', ...moveLines(view)];
   return ['The move did not finish.', ...moveLines(view)];
+}
+
+/** A cancel whose operation ended while the move is still cancelling: it needs another cancel request. */
+export function cancelStuckLines(view: MoveView, cancel: Operation): string[] {
+  const error = cancel.error ? `: ${cancel.error.code}: ${cancel.error.message}` : '';
+  return [
+    `The cancel of storage move ${view.id} did not finish (operation ${cancel.id} ${cancel.state}${error}).`,
+    `Cancel again to go on: \`${C} site cancel-move-storage\`.`,
+    ...moveLines(view),
+  ];
 }
 
 /** What `site cancel-move-storage` did. */

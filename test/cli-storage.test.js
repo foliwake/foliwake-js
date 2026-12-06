@@ -50,6 +50,7 @@ function freshAnswers() {
     moveOperation: storage.storageOperation('site.move-storage', storage.moveResult),
     sideOperation: storage.storageOperation('site.cancel-storage-move', storage.cancelResult),
     removePlan: storage.removePlan,
+    cancelOperation: storage.storageOperation('site.cancel-storage-move', undefined, 'running'),
   };
 }
 
@@ -73,7 +74,7 @@ const HANDLERS = {
   'sites.cancelStorageMove': () => queued('site.cancel-storage-move'),
   'sites.removePreviousStoragePlan': () => answers.removePlan,
   'sites.removePreviousStorage': () => queued('site.remove-old-storage'),
-  'operations.get': () => answers.moveOperation,
+  'operations.get': (input) => (input.id === 'op_cancel' ? answers.cancelOperation : answers.moveOperation),
   'operations.wait': () => answers.sideOperation,
 };
 
@@ -164,6 +165,57 @@ describe('storage commands against a server', () => {
     const followed = await cli(['site', 'storage', '--wait']);
     assert.equal(followed.code, 0, followed.stderr);
     assert.match(followed.stdout, /^Moved: site my-site now uses Cloudflare R2; 1,200 file\(s\) checked/m);
+  });
+
+  test('site storage --wait judges a move that has already ended: only done or cancelled exits 0', async () => {
+    const cases = [
+      [storage.moveView('failed'), 1],
+      [storage.moveView('stopped'), 1],
+      [storage.moveView('failed', { stalled: true }), 1],
+      [storage.moveView('done'), 0],
+      [storage.moveView('cancelled'), 0],
+    ];
+    for (const [view, code] of cases) {
+      answers.moves = [view];
+      const run = await cli(['site', 'storage', '--wait']);
+      assert.equal(run.code, code, `${view.state} (stalled: ${view.stalled}): ${run.stderr}`);
+      assert.doesNotMatch(run.stdout, /Following the move/);
+    }
+  });
+
+  test('site storage --wait stops on a cancel whose operation ended without cancelling the move', async () => {
+    const cancelling = storage.moveView('cancelling', {
+      operation: 'op_cancel',
+      can: { stop: false, resume: false, cancel: true },
+    });
+    const error = { code: 'STORAGE_CANCEL_INTERRUPTED', category: 'internal', retryable: true, message: 'Gone.' };
+    answers.moves = [cancelling];
+    const failed = storage.storageOperation('site.cancel-storage-move', undefined, 'failed');
+    answers.cancelOperation = { ...failed, id: 'op_cancel', error };
+    const stuck = await cli(['site', 'storage', '--wait']);
+    assert.equal(stuck.code, 1);
+    assert.deepEqual(lastInput('operations.get'), { site: 'my-site', id: 'op_cancel' });
+    const head = `^The cancel of storage move ${MOVE_ID} did not finish`;
+    assert.match(stuck.stdout, new RegExp(`${head} \\(operation op_cancel failed: STORAGE_CANCEL_INTERRUPTED`, 'm'));
+    assert.match(stuck.stdout, /^Cancel again to go on: `foliwake site cancel-move-storage`\.$/m);
+    answers.moves = [cancelling, storage.moveView('cancelled')];
+    answers.cancelOperation = storage.storageOperation('site.cancel-storage-move', undefined, 'running');
+    const ended = await cli(['site', 'storage', '--wait']);
+    assert.equal(ended.code, 0, ended.stderr);
+    assert.match(ended.stdout, /^The move was cancelled; the site keeps its storage\.$/m);
+  });
+
+  test('publishing: PAUSED while a paused move runs, open again while it is cancelled', async () => {
+    answers.moves = [storage.moveView('running', { pausePublishing: true })];
+    const running = await cli(['site', 'storage']);
+    assert.match(running.stdout, /^ {2}Publishing is PAUSED until the move ends or stops\.$/m);
+    answers.moves = [storage.moveView('cancelling', { pausePublishing: true })];
+    const cancelling = await cli(['site', 'storage']);
+    assert.match(
+      cancelling.stdout,
+      /^ {2}Publishing was paused for this move; it is open again while the move is cancelled\.$/m,
+    );
+    assert.doesNotMatch(cancelling.stdout, /PAUSED/);
   });
 
   test('site move-storage --dry-run: checks the target and prints the plan; nothing moves', async () => {

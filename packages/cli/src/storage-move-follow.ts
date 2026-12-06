@@ -18,20 +18,24 @@ export function moveEnded(view: MoveView | null): boolean {
 export interface FollowOptions {
   pollMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Ends the wait for a view that has not ended by itself (a cancel whose operation is over). */
+  stopWhen?: (view: MoveView) => Promise<boolean>;
 }
+
+const never = async () => false;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Reads the move until it ends; `seen` gets every view read. Answers the last answer. */
+/** Reads the move until it ends or `stopWhen` says so; `seen` gets every view read. Answers the last answer. */
 export async function followMove(
   read: () => Promise<StorageMoveAnswer>,
   seen: (view: MoveView) => void,
-  { pollMs = MOVE_POLL_MS, sleep = pause }: FollowOptions = {},
+  { pollMs = MOVE_POLL_MS, sleep = pause, stopWhen = never }: FollowOptions = {},
 ): Promise<StorageMoveAnswer> {
   for (;;) {
     const answer = await read();
     if (answer.move) seen(answer.move);
-    if (moveEnded(answer.move)) return answer;
+    if (answer.move === null || moveEnded(answer.move) || (await stopWhen(answer.move))) return answer;
     await sleep(pollMs);
   }
 }
