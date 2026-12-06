@@ -191,7 +191,7 @@ describe('connect: the id of a new site', () => {
     assert.equal(run.code, 1, `${run.stdout}\n${run.stderr}`);
     const said = run.stderr.replace(/\s*›\s*/g, ' ');
     assert.match(said, /The site id "foli-test1-site" cannot be used for a new site on a server/);
-    assert.match(said, /at most 12 lowercase letters, digits and single inner hyphens, starting with a letter/);
+    assert.match(said, /Up to 12 characters: lowercase letters, digits and single hyphens; starts with a letter/);
     assert.match(said, /For example: foli-test1\./);
     assert.doesNotMatch(said, /Not signed in/, 'checked before the sign-in');
     assert.equal(fake.rpcCalls('sites.create').length, 0);
@@ -264,7 +264,7 @@ describe('connect in a terminal: «Create a new site» with a folder name that d
     assert.equal(exit, 0, `${said}\n${term.screen()}`);
     assert.match(term.screen(), /Create a new site\b(?! ")/);
     assert.match(term.screen(), /"foli-test1-site" does not fit a site id; you choose one next/);
-    assert.match(term.screen(), /"foli-test1-site" does not fit: at most 12 lowercase letters/);
+    assert.match(term.screen(), /"foli-test1-site" does not fit\)\. Up to 12 characters: lowercase letters/);
     const [call] = fake.rpcCalls('sites.create');
     assert.equal(call.input.site, 'foli-test1');
     assert.match(call.input.code.commit, /^[0-9a-f]{40}$/, 'the commit is sent');

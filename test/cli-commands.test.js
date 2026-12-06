@@ -251,7 +251,7 @@ describe('create', () => {
       const run = await runCli(['create', 'foli-test1-site', '--no-interactive', ...extra], { env, cwd: home.cwd });
       assert.equal(run.code, 2, `${run.stdout}\n${run.stderr}`);
       const said = run.stderr.replace(/\s*›\s*/g, ' ');
-      assert.match(said, /The site id "foli-test1-site" cannot be used for a new site on a server: at most 12/);
+      assert.match(said, /The site id "foli-test1-site" cannot be used for a new site on a server\. Up to 12/);
       assert.match(said, /pass --site foli-test1 \(or another valid id\)/);
       assert.ok(!existsSync(path.join(home.cwd, 'foli-test1-site')), `${extra.join(' ')}: nothing written`);
     }

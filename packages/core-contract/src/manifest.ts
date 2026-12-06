@@ -4,7 +4,7 @@
 export const CORE_API = 1;
 
 /** The digest of the contract; `GET /api/version` of a server with the same contract answers it too. */
-export const CONTRACT_DIGEST = "54c29f4310c18c30";
+export const CONTRACT_DIGEST = "faa87505afda8a37";
 
 /** Every procedure of core over HTTP and its kind. */
 export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object.freeze({
@@ -14,6 +14,11 @@ export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object
   "account.keys.revoke": 'mutation',
   "account.keys.revokeAll": 'mutation',
   "account.me": 'query',
+  "authors.editorFile": 'query',
+  "authors.locate": 'query',
+  "authors.previewPage": 'mutation',
+  "authors.view": 'query',
+  "authors.viewMedia": 'query',
   "branches.bootstrap": 'mutation',
   "branches.history": 'query',
   "branches.list": 'query',
@@ -23,6 +28,7 @@ export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object
   "channels.preview": 'mutation',
   "channels.publish": 'mutation',
   "channels.rollback": 'mutation',
+  "channels.rollbackChanges": 'query',
   "channels.unpreview": 'mutation',
   "channels.unpublish": 'mutation',
   "code.deploy": 'mutation',
@@ -50,6 +56,10 @@ export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object
   "org.members.list": 'query',
   "org.members.remove": 'mutation',
   "org.members.update": 'mutation',
+  "pages.list": 'query',
+  "pages.search": 'query',
+  "pages.tree": 'query',
+  "sites.access": 'query',
   "sites.adopt": 'mutation',
   "sites.create": 'mutation',
   "sites.delete": 'mutation',
@@ -63,6 +73,8 @@ export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object
   "sites.update": 'mutation',
   "sources.add": 'mutation',
   "sources.adoptPages": 'mutation',
+  "sources.disable": 'mutation',
+  "sources.enable": 'mutation',
   "sources.list": 'query',
   "sources.mappingsCheck": 'query',
   "sources.pending": 'query',

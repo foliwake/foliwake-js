@@ -178,6 +178,9 @@ importers:
       '@foliwake/block-kit':
         specifier: workspace:*
         version: link:../block-kit
+      '@foliwake/core-contract':
+        specifier: workspace:*
+        version: link:../core-contract
       '@foliwake/site-check':
         specifier: workspace:*
         version: link:../site-check

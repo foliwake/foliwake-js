@@ -5,7 +5,17 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { CONTRACT_DIGEST, CORE_API, ERROR_CODES, PROCEDURES, procedureType } from '@foliwake/core-contract';
+import {
+  CONTRACT_DIGEST,
+  CORE_API,
+  CREATED_SITE_ID,
+  CREATED_SITE_ID_MAX,
+  CREATED_SITE_ID_RULE,
+  ERROR_CODES,
+  PROCEDURES,
+  createdSiteIdProblem,
+  procedureType,
+} from '@foliwake/core-contract';
 
 import { ENGINE_DIR, PACKAGE_DIR, checksumsOf, generatedSources } from '../tools/core-contract-sync.mjs';
 
@@ -31,6 +41,17 @@ test('the built package answers the engine manifest', () => {
   assert.equal(procedureType('code.deploy'), 'mutation');
   assert.equal(procedureType('toString'), undefined);
   assert.equal(ERROR_CODES.PROCEDURE_UNKNOWN, 'not_found');
+});
+
+test('the built package answers the engine rules: the created site ID check comes from rules.json', () => {
+  const { createdSiteId } = JSON.parse(read(path.join(ENGINE_DIR, 'rules.json')));
+  assert.equal(CREATED_SITE_ID.source, createdSiteId.pattern);
+  assert.equal(CREATED_SITE_ID_MAX, createdSiteId.maxLength);
+  assert.equal(CREATED_SITE_ID_RULE, createdSiteId.rule);
+  assert.equal(createdSiteIdProblem('a'.repeat(CREATED_SITE_ID_MAX)), null);
+  const tooLong = 'a'.repeat(CREATED_SITE_ID_MAX + 1);
+  const refusal = `The site id "${tooLong}" cannot be used for a new site on a server. ${CREATED_SITE_ID_RULE}`;
+  assert.equal(createdSiteIdProblem(tooLong), refusal);
 });
 
 test('the declarations type a caller: every procedure of the manifest is in CoreProcedures', () => {

@@ -14,6 +14,9 @@ CLI sign-in token or a CI key as `Authorization: Bearer …`. This package says 
 - `ERROR_CATEGORIES`, `ERROR_CODES` and the type `CoreError`: a failure answers tRPC's error with
   `error.data.coreError = { code, message, category, retryable, fields? }`. The codes are not a closed list;
   handle an unknown one by its category.
+- `CREATED_SITE_ID`, `CREATED_SITE_ID_MAX`, `CREATED_SITE_ID_RULE` and `createdSiteIdProblem(id)`: the ID a
+  server accepts for a new site (`sites.create`), its maximum length, the rule in one line (the words the server
+  uses too), and why an ID does not fit (null when it does). Check an ID with them before you ask the server.
 - `CORE_API` and `CONTRACT_DIGEST`: `GET /api/version` on a server answers
   `{ api, engine, build, contract }`; the same `contract` digest means the server speaks exactly this contract.
 
@@ -36,6 +39,7 @@ client. Send `X-Foliwake-Cli: <name>/<version>` with your requests; servers log 
 
 ## Where it comes from
 
-The engine writes the contract from its router (`manifest.json`, `errors.json`, `index.d.ts`); this repository
-keeps a copy in `engine/` with their checksums, and `pnpm core-contract:sync <engine checkout>` updates it. The
-package's sources are generated from that copy; do not edit them.
+The engine writes the contract from its router (`manifest.json`, `errors.json`, `index.d.ts`) and its input rules
+(`rules.json`, not part of the digest); this repository keeps a copy in `engine/` with their checksums, and
+`pnpm core-contract:sync <engine checkout>` updates it. The package's sources are generated from that copy; do
+not edit them.

@@ -12,7 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { createdSiteIdProblem, suggestSiteId } from 'create-foliwake';
+import { createdSiteIdProblem } from '@foliwake/core-contract';
+import { suggestSiteId } from 'create-foliwake';
 
 import { ConnectRefused, type OrgPicker, chooseOrg, chooseRepository } from './connect-choices.js';
 import { setting } from './settings.js';
