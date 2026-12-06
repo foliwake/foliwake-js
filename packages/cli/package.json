@@ -1,6 +1,6 @@
 {
   "name": "@foliwake/cli",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "description": "The foliwake command without the engine: install a Foliwake server in Docker, sign in to it and run its commands there (site status, sync, preview, publish, code deploy, branches, releases, sources, credentials, CI keys), and develop a site locally (in Docker) or against a remote preview.",
   "license": "Apache-2.0",
   "type": "module",
