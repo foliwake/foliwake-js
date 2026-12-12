@@ -1,5 +1,32 @@
 # @foliwake/cli
 
+## 0.14.0
+
+### Minor Changes
+
+- ca07010: `foliwake release rollback` without a release is one step back: it undoes the latest change to live, as the
+  dashboard's Undo does. The server picks the release that was live before the current one (`channels.rollbackChanges`
+  with `before`), the command shows what changes (each page Changed, Back, Off or Moved, the shared header or footer,
+  the code), then asks in a terminal; `--yes` acts without asking (required without a terminal), and `--json` without
+  `--yes` prints the plan and changes nothing. A second step back after a rollback undoes that rollback. The rollback
+  expects the live release the plan was read for, so it is refused when live changes in between. With a release
+  (`release rollback sr_… --expect sr_…`) the command works as before.
+
+### Patch Changes
+
+- b6ee27d: `SOURCE_NOT_SYNCED` (for example `foliwake page check` on a new site, before anything was previewed) now says what
+  to run next: `foliwake preview` sends a project folder's pages to the server and checks them (`page check` then
+  checks what was sent), `foliwake dev` checks them on this computer, and other sources are read with
+  `foliwake source sync`. The site README of create-foliwake says the same for `page check` in a linked folder.
+- Updated dependencies [b6ee27d]
+- Updated dependencies [148ad76]
+  - create-foliwake@0.14.0
+  - @foliwake/block-kit@0.14.0
+  - @foliwake/blocks-contract@0.14.0
+  - @foliwake/core-contract@0.14.0
+  - @foliwake/server@0.14.0
+  - @foliwake/site-check@0.14.0
+
 ## 0.13.0
 
 ### Patch Changes
