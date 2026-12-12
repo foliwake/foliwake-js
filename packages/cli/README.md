@@ -690,8 +690,9 @@ Take the pages of the given files and folders off live
 
 ### `foliwake release rollback [to]`
 
-Make an earlier site release live again, code and pages as they were, as a new release; refused when live is not the
-release you expected (core channels.rollback)
+Make an earlier site release live again, code and pages as they were, as a new release. Without a release: one step back
+(undo the latest change to live: the release live before it), after showing what changes and asking. Refused when live
+is not the release you expected (core channels.rollback)
 
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
@@ -699,6 +700,7 @@ release you expected (core channels.rollback)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--wait-timeout <value>`: limit of the wait for this write's cache refresh, in seconds (default: settle delay + 30 s);
   still pending then: exit 3, `operation recover` finishes it
+- `--yes`: one step back without asking (required when not in a terminal; with --json: act, not only plan)
 
 ### `foliwake servers`
 
