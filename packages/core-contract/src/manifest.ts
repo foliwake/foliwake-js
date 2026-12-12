@@ -4,7 +4,7 @@
 export const CORE_API = 1;
 
 /** The digest of the contract; `GET /api/version` of a server with the same contract answers it too. */
-export const CONTRACT_DIGEST = "faa87505afda8a37";
+export const CONTRACT_DIGEST = "755f0681fbe8e951";
 
 /** Every procedure of core over HTTP and its kind. */
 export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object.freeze({
@@ -61,15 +61,26 @@ export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object
   "pages.tree": 'query',
   "sites.access": 'query',
   "sites.adopt": 'mutation',
+  "sites.cancelStorageMove": 'mutation',
+  "sites.checkStorage": 'mutation',
+  "sites.checkStorageTarget": 'mutation',
   "sites.create": 'mutation',
   "sites.delete": 'mutation',
   "sites.get": 'query',
   "sites.history": 'query',
   "sites.list": 'query',
+  "sites.moveStorage": 'mutation',
+  "sites.moveStoragePlan": 'query',
   "sites.previewToken": 'mutation',
+  "sites.removePreviousStorage": 'mutation',
+  "sites.removePreviousStoragePlan": 'query',
   "sites.resetStorage": 'mutation',
   "sites.resetStoragePlan": 'query',
+  "sites.resumeStorageMove": 'mutation',
   "sites.status": 'query',
+  "sites.stopStorageMove": 'mutation',
+  "sites.storageMove": 'query',
+  "sites.storageSummary": 'query',
   "sites.update": 'mutation',
   "sources.add": 'mutation',
   "sources.adoptPages": 'mutation',
