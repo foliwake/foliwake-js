@@ -5,6 +5,22 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.14.0
+
+### Patch Changes
+
+- b6ee27d: `SOURCE_NOT_SYNCED` (for example `foliwake page check` on a new site, before anything was previewed) now says what
+  to run next: `foliwake preview` sends a project folder's pages to the server and checks them (`page check` then
+  checks what was sent), `foliwake dev` checks them on this computer, and other sources are read with
+  `foliwake source sync`. The site README of create-foliwake says the same for `page check` in a linked folder.
+- 148ad76: The sample page (`content/index.md`, both templates) no longer tells you to run `foliwake blocks new callout`:
+  the `foliwake` npm CLI has no `blocks` command, so the step failed with "command blocks:new:callout not found".
+  It now says to copy `components/note/` to `components/callout/`, rename its files and change `note` to `callout`
+  inside them. The site README says that `foliwake blocks new` belongs to the engine's own CLI (an engine checkout).
+- @foliwake/block-kit@0.14.0
+  - @foliwake/core-contract@0.14.0
+  - @foliwake/site-check@0.14.0
+
 ## 0.13.0
 
 ### Patch Changes
