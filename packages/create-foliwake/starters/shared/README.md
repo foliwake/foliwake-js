@@ -40,7 +40,7 @@ foliwake dev --watch
 
 Open http://127.0.0.1:3000/. Edit a page in `content/`, a block or a stylesheet and save: the browser reloads. `dev` uses only local files; no server, store or account is needed. Every block and its examples are on http://127.0.0.1:3000/_dev/blocks: each example rendered with your CSS and JavaScript, its HTML and its problems. Authors see the same examples as a block catalog at `/_foliwake/blocks` on the preview.{{storybookNote}}
 
-`foliwake page check` checks every page and block example too. Run it in this folder: the CLI finds `foliwake.config.json` here by itself. The file names only the code and `content/`, so it needs no `foliwake config trust`; a file that names storage, credentials or remote addresses does (it decides where credentials are sent).
+`foliwake page check` checks every page and block example too. Run it in this folder: the CLI finds `foliwake.config.json` here by itself. The file names only the code and `content/`, so it needs no `foliwake config trust`; a file that names storage, credentials or remote addresses does (it decides where credentials are sent). With the `foliwake` npm CLI in a folder linked to a site, it checks the site's sources on the server. When this folder's pages are the source (a site made by `foliwake create` or `site create`), that is what `foliwake preview` last sent: on a new site, run `foliwake preview` first. Other sources are read with `foliwake source sync`.
 
 ### Add a block
 
@@ -57,7 +57,7 @@ Open http://127.0.0.1:3000/. Edit a page in `content/`, a block or a stylesheet 
    ```
 
    Field types: `heading`, `text`, `list`, `choices`, `quote`, `image`.
-2. Add `components/<name>/<name>.css` (and `<name>.js` if it needs JavaScript: its default export is `init(root, host, meta)`, best made with block-kit: `import { defineBlock, html } from '@foliwake/block-kit'` and `defineBlock('<name>', (fields, ctx) => …)`; the page maps that import to the kit of the code release, so nothing is installed. `jsconfig.json` gives your editor the kit's types (`.foliwake/types/foliwake.d.ts`, from `@foliwake/block-kit`, written by create) and, with the Foliwake CLI, of your blocks (`foliwake dev` writes them to `.foliwake/types/blocks/`)). With the Foliwake CLI, `foliwake blocks new <name> --js --example` writes all the files.
+2. Add `components/<name>/<name>.css` (and `<name>.js` if it needs JavaScript: its default export is `init(root, host, meta)`, best made with block-kit: `import { defineBlock, html } from '@foliwake/block-kit'` and `defineBlock('<name>', (fields, ctx) => …)`; the page maps that import to the kit of the code release, so nothing is installed. `jsconfig.json` gives your editor the kit's types (`.foliwake/types/foliwake.d.ts`, from `@foliwake/block-kit`, written by create) and, with the Foliwake CLI, of your blocks (`foliwake dev` writes them to `.foliwake/types/blocks/`)). The engine's own CLI (in a checkout of the engine, not the `foliwake` npm package) has `foliwake blocks new <name> --js --example`, which writes all the files.
 3. Use it in a page (a page with blocks names its dialect in its front matter: `authoring: blocks-v3`):
 
    ```md

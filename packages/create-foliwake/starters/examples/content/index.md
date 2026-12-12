@@ -16,7 +16,7 @@ Foliwake turns Markdown pages like this one into fast, plain HTML, and the block
 
 1. **Edit this page.** Open `content/index.md`, change a sentence and save: the browser reloads.
 2. **See your blocks.** Open [the blocks page](/blocks) of this template, or [the block catalog](/_dev/blocks): every block with its examples.
-3. **Make your own block.** With the Foliwake CLI, run `foliwake blocks new callout --js --example`, then look for it in the catalog.
+3. **Make your own block.** Copy the folder `components/note/` to `components/callout/` and rename its files to `callout.json`, `callout.css` and `callout.example.md`, change `note` to `callout` in the CSS and the examples, then look for it in the catalog. `README.md` ("Add a block") explains each file.
 
 :::note
 

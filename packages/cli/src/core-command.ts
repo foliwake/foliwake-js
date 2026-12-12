@@ -29,6 +29,15 @@ const NO_SERVER =
   `No Foliwake server is named: pass --server, link this folder (\`${COMMAND} site link <id>\`), ` +
   `set FOLIWAKE_SERVER, or sign in with \`${COMMAND} login\`.`;
 
+/**
+ * SOURCE_NOT_SYNCED, for example `page check` on a new site: nothing has been read from a source yet. A project
+ * folder's pages reach the server only with `preview`; other sources are read with `source sync`.
+ */
+const NOT_SYNCED_HINT =
+  `Pages from a project folder reach the server with \`${COMMAND} preview\` (it sends content/ and checks ` +
+  `every page; \`${COMMAND} page check\` then checks what was sent). \`${COMMAND} dev\` checks the pages on ` +
+  `this computer while you edit. Other sources: \`${COMMAND} source sync\`.`;
+
 /** Registered before oclif loads the commands, so flags read it when this module loads. */
 const ENGINE = localRuntime() !== null;
 
@@ -363,7 +372,9 @@ export abstract class CoreCommand extends Command {
               'an older @foliwake/cli that matches it (`GET /api/version` names its engine).',
           ]
         : [];
-    return [`${code}: ${message}`, ...details, ...signIn, ...older, 'Run again with --debug for details.'].join('\n');
+    const next = code === 'SOURCE_NOT_SYNCED' ? [NOT_SYNCED_HINT] : [];
+    const lines = [`${code}: ${message}`, ...details, ...signIn, ...older, ...next];
+    return [...lines, 'Run again with --debug for details.'].join('\n');
   }
 }
 
