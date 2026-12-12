@@ -40,7 +40,7 @@ foliwake dev --watch
 
 Open http://127.0.0.1:3000/. Edit a page in `content/`, a block or a stylesheet and save: the browser reloads. `dev` uses only local files; no server, store or account is needed. Every block and its examples are on http://127.0.0.1:3000/_dev/blocks: each example rendered with your CSS and JavaScript, its HTML and its problems. Authors see the same examples as a block catalog at `/_foliwake/blocks` on the preview.{{storybookNote}}
 
-`foliwake page check` checks every page and block example too. Run it in this folder: the CLI finds `foliwake.config.json` here by itself. The file names only the code and `content/`, so it needs no `foliwake config trust`; a file that names storage, credentials or remote addresses does (it decides where credentials are sent).
+`foliwake page check` checks every page and block example too. Run it in this folder: the CLI finds `foliwake.config.json` here by itself. The file names only the code and `content/`, so it needs no `foliwake config trust`; a file that names storage, credentials or remote addresses does (it decides where credentials are sent). With the `foliwake` npm CLI in a folder linked to a site, it checks on the server the pages `foliwake preview` last sent: on a new site, run `foliwake preview` first.
 
 ### Add a block
 

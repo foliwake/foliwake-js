@@ -10,7 +10,7 @@ import { PROCEDURES } from '@foliwake/core-contract';
 
 import * as answers from './fixtures/cli-answers.js';
 import { cliHome, runCli } from './helpers/cli.js';
-import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
+import { FAKE_TOKEN, failure, startFakeCoreServer } from './helpers/fake-core-server.js';
 
 const { SR, SR_OLD } = answers;
 
@@ -182,6 +182,33 @@ describe('a folder linked to a site', () => {
     assert.equal(run.code, 1);
     assert.match(run.stderr, /UNAUTHORIZED/);
     assert.match(run.stderr, new RegExp(`Sign in with \`foliwake login ${fake.origin}\``));
+  });
+});
+
+describe('page check on a site whose source was never read', () => {
+  let fake;
+  let home;
+  const message = 'A content source of this site has no selected snapshot; sync it first.';
+  const notSynced = () => {
+    throw failure('SOURCE_NOT_SYNCED', 'refused', message);
+  };
+  before(async () => {
+    fake = await startFakeCoreServer({ handlers: { ...HANDLERS, 'content.validate': notSynced } });
+    home = await cliHome();
+  });
+  after(async () => {
+    await fake.close();
+    await home.cleanup();
+  });
+
+  test('SOURCE_NOT_SYNCED names the next command: preview for a project folder, source sync otherwise', async () => {
+    const env = { ...home.env, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
+    const run = await runCli(['page', 'check', '--site', 'my-site'], { env, cwd: home.cwd });
+    assert.equal(run.code, 1);
+    const said = run.stderr.replace(/\s*›\s*/g, ' ').replace(/\s+/g, ' ');
+    assert.match(said, /SOURCE_NOT_SYNCED: A content source of this site has no selected snapshot/);
+    assert.match(said, /Pages from a project folder reach the server with `foliwake preview`/);
+    assert.match(said, /Other sources: `foliwake source sync`\./);
   });
 });
 
