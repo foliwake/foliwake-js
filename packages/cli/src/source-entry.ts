@@ -2,7 +2,7 @@
 // into the site's `sources`, checked afterwards by core (sources.probe, sources.add). A Drive folder
 // link is reduced to its folder ID here and never requested.
 export const DRIVE_PLUGIN = 'google-drive-markdown';
-export const DEFAULT_DRIVE_KEY = 'FOLIWAKE_GOOGLE_SA_KEY';
+export const DEFAULT_DRIVE_KEY = 'GOOGLE_SA_KEY';
 
 const DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;
 const FILE_LINK = /\/(?:file|document|spreadsheets|presentation)\/d\//;

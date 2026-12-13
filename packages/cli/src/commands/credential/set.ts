@@ -32,12 +32,12 @@ export default class CredentialSet extends CoreCommand {
     '(core credentials.set)';
 
   static examples = [
-    '<%= config.bin %> credential set FOLIWAKE_GOOGLE_SA_KEY --from-file key.json',
-    'printf %s "$TOKEN" | <%= config.bin %> credential set FOLIWAKE_GIT_TOKEN_DOCS --from-stdin',
+    '<%= config.bin %> credential set GOOGLE_SA_KEY --from-file key.json',
+    'printf %s "$TOKEN" | <%= config.bin %> credential set GIT_TOKEN_DOCS --from-stdin',
   ];
 
   static args = {
-    name: Args.string({ description: 'the name a source refers to, such as FOLIWAKE_GOOGLE_SA_KEY', required: true }),
+    name: Args.string({ description: 'the name a source refers to, such as GOOGLE_SA_KEY', required: true }),
   };
 
   static flags = {

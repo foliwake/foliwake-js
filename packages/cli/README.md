@@ -824,7 +824,7 @@ saves it after a confirmation; nothing is fetched (core sources.probe, sources.a
 - `--force`: save even when the connection check fails
 - `--id <value>`: the new source id (lower case, digits, "-")
 - `--identity <value>`: Google Drive: file-id (default; renames keep the page) or front-matter
-- `--key <value>`: Google Drive or Docs: the credential name of the service-account key (default FOLIWAKE_GOOGLE_SA_KEY)
+- `--key <value>`: Google Drive or Docs: the credential name of the service-account key (default GOOGLE_SA_KEY)
 - `--language <value>`: Drupal: a language code, the default first (repeatable)
 - `--list-title <value>`: Drupal: the heading of the article list page, per --language in the same order (repeatable)
 - `--mappings <value>`: a JSON file with path mapping rules (default: each file names its address)
@@ -862,7 +862,7 @@ and the page addresses they would get; a saved source (--source) or a new one de
 - `--id <value>`: the new source id (lower case, digits, "-")
 - `--identity <value>`: Google Drive: file-id (default; renames keep the page) or front-matter
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
-- `--key <value>`: Google Drive or Docs: the credential name of the service-account key (default FOLIWAKE_GOOGLE_SA_KEY)
+- `--key <value>`: Google Drive or Docs: the credential name of the service-account key (default GOOGLE_SA_KEY)
 - `--language <value>`: Drupal: a language code, the default first (repeatable)
 - `--list-title <value>`: Drupal: the heading of the article list page, per --language in the same order (repeatable)
 - `--listing`: also list the files and their page addresses (slower: reads the whole source)
