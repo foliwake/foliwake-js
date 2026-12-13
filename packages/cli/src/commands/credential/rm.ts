@@ -10,7 +10,7 @@ export default class CredentialRm extends CoreCommand {
   static examples = ['<%= config.bin %> credential rm OLD_DRIVE_KEY'];
 
   static args = {
-    name: Args.string({ description: 'the credential name, such as FOLIWAKE_GOOGLE_SA_KEY', required: true }),
+    name: Args.string({ description: 'the credential name, such as GOOGLE_SA_KEY', required: true }),
   };
 
   static flags = { ...CoreCommand.configFlag };

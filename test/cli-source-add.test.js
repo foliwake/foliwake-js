@@ -39,9 +39,17 @@ test('the entries of the flags: Drupal list titles, Google Docs pages, private h
     auth: 'service-account',
     pages: [{ documentId: DOC, tabId: 't.1', path: '/guides/intro' }],
   });
-  assert.deepEqual(docs.value.credentials, { serviceAccountKey: 'FOLIWAKE_GOOGLE_SA_KEY' });
+  assert.deepEqual(docs.value.credentials, { serviceAccountKey: 'GOOGLE_SA_KEY' });
   assert.equal(entryOf({ plugin: 'google-docs', id: 'g' }).ok, false, 'pages or a folder are needed');
   assert.equal(googleDocument('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOp/edit').ok, false);
+});
+
+test('Drive and Docs default to the key GOOGLE_SA_KEY, outside the reserved FOLIWAKE_ names', () => {
+  const folder = '1AbCdEfGhIjKlMnOpQrSt';
+  const drive = entryOf({ plugin: 'google-drive-markdown', id: 'lessons', folder });
+  assert.deepEqual(drive.value.credentials, { serviceAccountKey: 'GOOGLE_SA_KEY' });
+  const named = entryOf({ plugin: 'google-drive-markdown', id: 'lessons', folder, key: 'SITE__SA_KEY' });
+  assert.deepEqual(named.value.credentials, { serviceAccountKey: 'SITE__SA_KEY' });
 });
 
 const probeAnswer = (input, extra = {}) => ({
