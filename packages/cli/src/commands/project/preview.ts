@@ -6,9 +6,11 @@ export default class ProjectPreview extends Command {
   static summary = "Preview this project's pages on its site's server (a folder linked with site create / site link)";
 
   static description =
-    `Sends the pages and images of content/ (committed or not) and the code of the last commit ` +
+    `Sends the pages, images and data files of content/ (committed or not) and the code of the last commit ` +
     `(components/, scripts/ and styles/ must be committed) to the site this folder is linked to, rebuilds the ` +
-    `site's preview there and prints its address. In a linked folder, \`foliwake preview\` runs this command. ` +
+    `site's preview there and prints its address. Data files over 256 KiB and the files pointer files ` +
+    `(<file>.ptr) name are stored through the server's files API first; the push carries their pointers. ` +
+    `In a linked folder, \`foliwake preview\` runs this command. ` +
     `Remembers the preview in .foliwake/last-preview.json.`;
 
   static examples = ['<%= config.bin %> preview', '<%= config.bin %> project preview --json'];

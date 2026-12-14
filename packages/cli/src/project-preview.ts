@@ -2,19 +2,17 @@
 // written by `site create` / `site link`): sends the folder's pages and its last commit's
 // code to the server and rebuilds the site's preview there.
 // Pages may be uncommitted (they are content); code must be committed.
-import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { CoreCaller, Operation, SiteStatus } from './core-types.js';
 import { COMMAND } from './settings.js';
 import { ConnectRefused, type ConnectIO, projectCommit, signedInTo } from './connect.js';
 import { newCodeOf } from './publish-code.js';
+import { type PushFile, contentPush, olderEngineRefusal } from './project-files.js';
 
 const C = COMMAND;
 const CONTENT = 'content';
-const PUSHED_FILE = /\.(md|png|jpe?g|gif|webp|avif)$/i;
-const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
-const MAX_PUSH_BYTES = 500_000;
 const WAIT_MS = 10 * 60 * 1000;
 
 export interface Connection {
@@ -45,38 +43,6 @@ export async function readConnection(cwd: string): Promise<Connection | null> {
   }
 }
 
-/** The pages and images of content/: real files only, no hidden names, no links. */
-async function contentFiles(cwd: string): Promise<Array<{ path: string; data: string }>> {
-  const root = path.join(cwd, CONTENT);
-  const out: Array<{ path: string; data: string }> = [];
-  let total = 0;
-  async function walk(dir: string, rel: string[]): Promise<void> {
-    for (const entry of (await readdir(dir)).sort()) {
-      if (!SEGMENT.test(entry)) continue;
-      const file = path.join(dir, entry);
-      const info = await lstat(file);
-      if (info.isSymbolicLink()) continue;
-      if (info.isDirectory()) await walk(file, [...rel, entry]);
-      else if (info.isFile() && PUSHED_FILE.test(entry)) {
-        const bytes = await readFile(file);
-        total += bytes.length;
-        if (total > MAX_PUSH_BYTES)
-          throw new ConnectRefused(
-            `The pages and images of ${CONTENT}/ are larger than ${MAX_PUSH_BYTES / 1000} KB, more than one push ` +
-              `takes in this version.`,
-          );
-        out.push({ path: [...rel, entry].join('/'), data: bytes.toString('base64') });
-      }
-    }
-  }
-  await walk(root, []).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') throw new ConnectRefused(`This folder has no ${CONTENT}/ folder of pages.`);
-    throw error;
-  });
-  if (!out.some((file) => file.path.endsWith('.md'))) throw new ConnectRefused(`${CONTENT}/ holds no page (.md).`);
-  return out;
-}
-
 async function waitFor(core: CoreCaller, operation: Operation): Promise<Operation> {
   const { waitInSlices } = await import('./remote/wait-slices.js');
   return waitInSlices(
@@ -98,9 +64,7 @@ export async function saveLastPreview(cwd: string, last: LastPreview): Promise<v
 export function publishAdvice(status: SiteStatus, siteRelease: string, commit: string): string[] {
   const newCode = newCodeOf(status, siteRelease, commit);
   if (!newCode)
-    return [
-      `Publish it with \`${C} publish --expect ${siteRelease} <page-id>…\` on the server, or in the admin.`,
-    ];
+    return [`Publish it with \`${C} publish --expect ${siteRelease} <page-id>…\` on the server, or in the admin.`];
   return [
     `This preview uses new site code (${newCode.code}, commit ${commit.slice(0, 7)}). Publishing it also ` +
       'releases that code, which changes every page of the site.',
@@ -133,8 +97,6 @@ export async function previewProject(
         'The code has uncommitted changes (components/, scripts/, styles/ or other files outside content/): commit ' +
           'them, then preview again. Pages in content/ may stay uncommitted.',
       );
-    const files = await contentFiles(cwd);
-
     const source = (await core.sources.list({ site: connection.site })).sources.find(
       (candidate) => candidate.plugin === 'cli-push',
     );
@@ -142,19 +104,18 @@ export async function previewProject(
       throw new ConnectRefused(
         `Site ${connection.site} on ${server} takes no pages from a project folder (no cli-push source).`,
       );
+    const { tokenFor } = await import('./remote/session.js');
+    const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
+    const { files } = await contentPush(cwd, target, io);
     io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${connection.site} on ${server}…`);
-    const pushed = await whileBusy(
-      () =>
-        core.sources.push({
-          site: connection.site,
-          source: source.id,
-          files,
-          expect: { selected: source.selected?.snapshot ?? null },
-        }),
-      {
-        onWait: () => io.out('The previous push is still being read on the server; trying again…'),
-      },
-    );
+    const push = () =>
+      core.sources.push({
+        site: connection.site,
+        source: source.id,
+        files,
+        expect: { selected: source.selected?.snapshot ?? null },
+      });
+    const pushed = await pushWhileBusy(push, files, server, io);
     const synced = await waitFor(core, pushed);
     if (synced.state !== 'succeeded') throw failure('Reading the pages', synced);
 
@@ -196,6 +157,21 @@ export async function previewProject(
     if (!coreError) throw error;
     io.err(`${coreError.code}: ${coreError.message}`);
     return { exit: 1, siteRelease: null, previewUrl: null };
+  }
+}
+
+/** The push, again while the server is busy; an older engine's refusal of data files said as such. */
+async function pushWhileBusy(
+  push: () => Promise<Operation>,
+  files: readonly PushFile[],
+  server: string,
+  io: ConnectIO,
+): Promise<Operation> {
+  const onWait = () => io.out('The previous push is still being read on the server; trying again…');
+  try {
+    return await whileBusy(push, { onWait });
+  } catch (error) {
+    throw olderEngineRefusal(error, files, server) ?? error;
   }
 }
 

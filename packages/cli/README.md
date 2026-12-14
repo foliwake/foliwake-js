@@ -135,6 +135,31 @@ serves `dev` (local content, and `--remote` with its block catalog), `operation 
 local state lock, and `--timings` reports the engine's phase timings. The hook is for the engine; its shape may
 change with it.
 
+## Data files and pointers in preview
+
+`foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages
+(`.md`), images, data files (`.geojson`, `.mp3`, `.csv`, `.json`, `.txt`), companion records
+(`<file>.companions.json`), narration sidecars (`<file>.mp3.source.json`), prepared companion files
+(`.shp.zip`) and pointer files (`<file>.ptr`). Whether the site takes a kind is the server's decision (its
+`files` setting); the push names a refused kind with its code.
+
+- A pointer file stands for a file already in the site's store. It must be exactly what `foliwake asset add`
+  writes; any other spelling is refused here with `CONTENT_POINTER_INVALID`, before anything is sent.
+- When a real file sits beside its pointer, the real file is never sent: it is used only to upload the bytes the
+  pointer names when the store lacks them, and only when its size and SHA-256 are the pointer's
+  (`CONTENT_POINTER_MISMATCH` otherwise).
+- A data file larger than 256 KiB is uploaded on its own through the server's files API (one request, or parts,
+  as the server decides); the push carries a pointer in its place. Companion records, sidecars and prepared
+  companion files are never sent by pointer.
+- Before the push, one batch check asks the server which of these files it holds; the missing ones with a local
+  copy are uploaded, and a pointer whose file is neither stored nor here stops the preview.
+- Storing files needs a sign-in whose role on the site may write files (admin, developer or author); a CI key
+  may not.
+
+A folder of pages and images only makes no files API request. A server whose engine does not take data files
+from a project folder (older than file layer slice 4d, foliwake/foliwake#119) refuses such a folder; the CLI says
+which engine it needs and sends nothing.
+
 ## Compatibility
 
 The CLI speaks core over HTTP as `@foliwake/core-contract` describes it, and names itself to the server in
@@ -172,6 +197,9 @@ engine and contract.
   (`/`), it prints the `site set … owns` to run first. `--allow-private-host` is accepted only from the
   installation's owner, and only by a server that takes a new source's `operator` settings (older ones refuse
   it at the field).
+- `preview` hashes every large and pointed file of `content/` on each run: the engine's hash cache is not used.
+  One push carries at most 500 KB of inline files (pages, images, data files up to 256 KiB, records); larger
+  folders are refused.
 
 ## Command reference
 
