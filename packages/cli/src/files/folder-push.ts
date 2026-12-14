@@ -26,7 +26,7 @@ import {
   checkBlobs,
 } from './files-api.js';
 import { type FolderFile, fileDigest, pushablePath, unpushableLine } from './folder-scan.js';
-import { ENGINE_CLI, pointerBytes, readPointerFor } from './pointer.js';
+import { ENGINE_CLI, type Pointer, pointerBytes, readPointerFor } from './pointer.js';
 import { uploadFile } from './upload.js';
 
 /** Data files above this size go by pointer in a push (the engine's ASSET_THRESHOLD_BYTES). */
@@ -125,44 +125,84 @@ export async function planFolder(files: readonly FolderFile[], thresholdBytes: n
   return plan;
 }
 
-const pointerSize = (blob: AssetBlob): number => pointerBytes(blob).length;
+const pointerSize = (blob: Pointer): number => pointerBytes(blob).length;
 
-/** The bytes the push carries: inline files as they are planned, and the canonical pointer of every blob. */
-const plannedBytes = (plan: FolderPlan): number =>
-  plan.inline.reduce((sum, file) => sum + file.size, 0) + plan.blobs.reduce((sum, blob) => sum + pointerSize(blob), 0);
+/** The size of the pointer a data file would get: its bytes do not depend on the digest's digits. */
+const pointerSizeOf = (file: FolderFile, format: DataFormat): number =>
+  pointerSize({ sha256: '0'.repeat(64), bytes: file.size, type: format.contentType });
 
-/** Inline data files that may go by pointer instead, largest first. */
+/** The engine's API takes at most 1 MB per request (src/http/rpc.ts MAX_BODY_BYTES). */
+const MAX_PUSH_BODY_BYTES = 1_000_000;
+/** What the push's request holds besides its files: site, source, expected snapshot, the JSON around them. */
+const PUSH_ENVELOPE_BYTES = 2_000;
+/** The JSON around one file: `{"path":"…","data":"…"},` (a pushable path needs no escaping). */
+const ENTRY_JSON_BYTES = 22;
+
+/** The bytes one file takes in the push's JSON request: its path and its base64 data. */
+const entryBytes = (file: string, size: number): number => file.length + 4 * Math.ceil(size / 3) + ENTRY_JSON_BYTES;
+
+/** What the push would weigh: its raw file bytes (the 500 KB cap) and its JSON request (the 1 MB limit). */
+interface PushWeight {
+  raw: number;
+  body: number;
+}
+
+function weightOf(plan: FolderPlan): PushWeight {
+  const weight = { raw: 0, body: PUSH_ENVELOPE_BYTES };
+  for (const file of plan.inline) addWeight(weight, file.path, file.size);
+  for (const blob of plan.blobs) addWeight(weight, pointerPathOf(blob.path), pointerSize(blob));
+  return weight;
+}
+
+function addWeight(weight: PushWeight, file: string, size: number, sign = 1): void {
+  weight.raw += sign * size;
+  weight.body += sign * entryBytes(file, size);
+}
+
+const fits = (weight: PushWeight): boolean => weight.raw <= MAX_INLINE_BYTES && weight.body <= MAX_PUSH_BODY_BYTES;
+
+/** Inline data files that may go by pointer instead and get smaller by it, largest first. */
 function promotable(plan: FolderPlan): Array<{ file: FolderFile; format: DataFormat }> {
   const found: Array<{ file: FolderFile; format: DataFormat }> = [];
   for (const file of plan.inline) {
     const format = pointedFormatOf(file.path);
-    if (format !== null && pointerFits(file.path)) found.push({ file, format });
+    if (format === null || !pointerFits(file.path)) continue;
+    if (pointerSizeOf(file, format) < file.size) found.push({ file, format });
   }
   return found.sort((a, b) => b.file.size - a.file.size);
 }
 
-function tooLarge(bytes: number): string {
-  const limit = `${MAX_INLINE_BYTES / 1000} KB`;
+function tooLarge(weight: PushWeight): string {
+  const raw = `${MAX_INLINE_BYTES / 1000} KB of files`;
+  const body = `${MAX_PUSH_BODY_BYTES / 1_000_000} MB of request with their paths`;
   return (
-    `the pages, images and records the push carries as they are come to ${bytes} bytes, more than one push ` +
-    `takes (${limit}); data files already go by pointer, the rest cannot`
+    `the files the push carries as they are come to ${weight.raw} bytes, ${weight.body} bytes as a request; one ` +
+    `push takes ${raw} and ${body}. Data files already go by pointer where that makes them smaller; pages, ` +
+    'images and records cannot (fewer files, or shorter paths, fit)'
   );
 }
 
+/** Sends one inline data file by pointer: hashed now, its weight replaced by its pointer's. */
+async function promote(plan: FolderPlan, weight: PushWeight, file: FolderFile, format: DataFormat): Promise<void> {
+  const blob = await dataBlob(file, format);
+  plan.inline = plan.inline.filter((each) => each !== file);
+  plan.blobs.push(blob);
+  addWeight(weight, file.path, file.size, -1);
+  addWeight(weight, pointerPathOf(blob.path), pointerSize(blob));
+}
+
 /**
- * Keeps the push within MAX_INLINE_BYTES before anything is uploaded: small data files go by pointer, largest
- * first, until it fits. A problem when it cannot (too many pages, images or records).
+ * Keeps the push within MAX_INLINE_BYTES of files and MAX_PUSH_BODY_BYTES of request before anything is uploaded:
+ * small data files go by pointer, largest first, until it fits. A problem when it cannot (too many pages, images or
+ * records, or too long paths).
  */
 export async function fitInline(plan: FolderPlan): Promise<void> {
-  let bytes = plannedBytes(plan);
+  const weight = weightOf(plan);
   for (const { file, format } of promotable(plan)) {
-    if (bytes <= MAX_INLINE_BYTES) break;
-    const blob = await dataBlob(file, format);
-    plan.inline = plan.inline.filter((each) => each !== file);
-    plan.blobs.push(blob);
-    bytes += pointerSize(blob) - file.size;
+    if (fits(weight)) break;
+    await promote(plan, weight, file, format);
   }
-  if (bytes > MAX_INLINE_BYTES) plan.problems.push(tooLarge(bytes));
+  if (!fits(weight)) plan.problems.push(tooLarge(weight));
   const count = plan.inline.length + plan.blobs.length;
   if (count > MAX_PUSH_FILES) plan.problems.push(`${count} files, more than one push takes (${MAX_PUSH_FILES})`);
 }

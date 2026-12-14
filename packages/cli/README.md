@@ -154,9 +154,9 @@ names, more than 400 characters, also once `.ptr` is added) stops the preview wi
   of the code, as before.
 - A data file larger than 256 KiB is uploaded on its own through the server's files API (one request, or parts,
   as the server decides); the push carries a pointer in its place. When the files sent as they are would make the
-  push larger than 500 KB, smaller data files go by pointer too, largest first. Pages, images, companion records,
-  sidecars and prepared companion files never go by pointer: when they alone are too large, the preview stops
-  before anything is uploaded.
+  push larger than 500 KB, or its request (paths and base64 data) larger than the server's 1 MB, smaller data files
+  go by pointer too, largest first. Pages, images, companion records, sidecars and prepared companion files never
+  go by pointer: when they alone are too large, the preview stops before anything is uploaded.
 - Before the push, one batch check asks the server which of these files it holds (one entry per distinct file,
   however many paths name it); the missing ones with a local copy are uploaded, and a pointer whose file is neither
   stored nor here stops the preview. Files uploaded before a later file was refused stay stored on the server; the
@@ -166,7 +166,8 @@ names, more than 400 characters, also once `.ptr` is added) stops the preview wi
   (120 a minute): a rate-limited request waits as long as the server asks (or backs off) and is sent again, up to
   8 tries; after that the preview stops and says to wait a minute.
 - Two paths that differ in case only (`Map.csv`, `map.csv`, also their pointers) are refused before any upload,
-  as the server would refuse them. A file that changes between planning and reading stops the preview.
+  as the server would refuse them. A file that grows between planning and reading stops the preview; a file that
+  shrinks or changes at the same size in that moment is not detected (its new bytes are sent).
 
 A folder of pages and images only makes no files API request. A server whose engine does not take data files
 from a project folder (older than file layer slice 4d, foliwake/foliwake#119) is recognised in two ways: its first
@@ -214,7 +215,7 @@ engine and contract.
 - `preview` hashes every large and pointed file of `content/` on each run: the engine's hash cache (file-layer
   §8.4) is not ported, which costs time on large folders, not correctness.
 - One push carries at most 500 KB of files sent as they are (pages, images, records and the data files that still
-  fit); pages, images and records over that are refused.
+  fit), and at most 1 MB as a request with their paths; pages, images and records over either are refused.
 
 ## Command reference
 

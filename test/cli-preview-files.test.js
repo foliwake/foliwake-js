@@ -15,7 +15,7 @@ import { after, before, describe, test } from 'node:test';
 
 import { isPushedFile, isReservedDataPath, pointedFormatOf } from '../packages/cli/dist/files/data-paths.js';
 import { parsePointer, pointerBytes } from '../packages/cli/dist/files/pointer.js';
-import { FolderPushError, planFolder, pushFolder } from '../packages/cli/dist/files/folder-push.js';
+import { FolderPushError, fitInline, planFolder, pushFolder } from '../packages/cli/dist/files/folder-push.js';
 import { scanFolder } from '../packages/cli/dist/files/folder-scan.js';
 import { NEEDED_ENGINE } from '../packages/cli/dist/project-files.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
@@ -164,6 +164,43 @@ describe('the folder plan', () => {
     const retained = pushed.files.reduce((sum, file) => sum + file.bytes.buffer.byteLength, 0);
     assert.equal(pushed.files.length, 301);
     assert.ok(retained <= carried + pushed.files.length, `${retained} bytes retained for ${carried}`);
+  });
+
+  /** `count` files of `size` bytes, 15 folders deep: each path is about 390 characters. */
+  async function deepFolder(name, extension, count, size) {
+    const dir = await mkdtemp(path.join(root, `${name}-`));
+    const deep = Array.from({ length: 15 }, (_, index) => `${String(index).padStart(2, '0')}_${'x'.repeat(21)}`);
+    const files = { 'index.md': '# Hi\n' };
+    for (let index = 0; index < count; index++) {
+      const bytes = Buffer.from(`${index}`.padEnd(size, '.'));
+      files[`${deep.join('/')}/f${String(index).padStart(4, '0')}.${extension}`] = bytes;
+    }
+    await writeFiles(dir, files);
+    return (await scanFolder(dir, 'content/')).files;
+  }
+
+  test('many small pages with long paths: refused for the 1 MB request before any upload', async () => {
+    const files = await deepFolder('e', 'md', 1500, 300);
+    assert.ok(files.reduce((sum, file) => sum + file.size, 0) < 500_000);
+    const plan = await planFolder(files, 256 * KB);
+    await fitInline(plan);
+    assert.equal(plan.blobs.length, 0);
+    assert.equal(plan.problems.length, 1);
+    assert.match(plan.problems[0], /bytes as a request; one push takes 500 KB of files and 1 MB of request/);
+  });
+
+  test('many small data files with long paths: enough go by pointer that the request fits', async () => {
+    const files = await deepFolder('f', 'csv', 1500, 300);
+    const plan = await planFolder(files, 256 * KB);
+    await fitInline(plan);
+    assert.deepEqual(plan.problems, []);
+    assert.ok(plan.blobs.length > 0 && plan.blobs.length < 1500, `${plan.blobs.length} by pointer`);
+    const body = JSON.stringify(
+      [...plan.inline.map((file) => ({ path: file.path, data: Buffer.alloc(file.size).toString('base64') }))].concat(
+        plan.blobs.map((blob) => ({ path: `${blob.path}.ptr`, data: pointerBytes(blob).toString('base64') })),
+      ),
+    );
+    assert.ok(body.length < 1_000_000, `${body.length} bytes`);
   });
 });
 
@@ -493,7 +530,7 @@ describe('preview of a folder with data files and pointers', () => {
       'a.mp3': bytesOf(1024 * KB, 63),
     });
     assert.equal(run.outcome.exit, 1);
-    assert.match(run.err, /more than one push takes \(500 KB\)/);
+    assert.match(run.err, /one push takes 500 KB of files/);
     assert.equal(api.state.requests.length, before);
     assert.deepEqual(run.pushes, []);
   });

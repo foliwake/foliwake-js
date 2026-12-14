@@ -5,7 +5,8 @@
 `foliwake preview` in a linked folder now sends data files and pointer files (file layer slice 4d,
 foliwake/foliwake#119): besides pages and images, `.geojson`, `.mp3`, `.csv`, `.json` and `.txt` files, companion
 records, narration sidecars, prepared companion files (`.shp.zip`) and `<file>.ptr` pointers. Data files over
-256 KiB, the files pointers name, and smaller data files when the push would exceed 500 KB are checked in one batch
+256 KiB, the files pointers name, and smaller data files when the push would exceed 500 KB of files or the
+server's 1 MB request limit are checked in one batch
 and uploaded through the server's files API first; the push (`sources.push`) payload carries their pointers, never
 the real file beside a pointer. Invalid pointers (`CONTENT_POINTER_INVALID`, `CONTENT_POINTER_MISMATCH`; they are
 written by the Foliwake engine CLI's `asset add`), paths the push cannot carry, a symbolic-link `content/` and
