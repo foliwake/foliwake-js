@@ -162,7 +162,11 @@ names, more than 400 characters, also once `.ptr` is added) stops the preview wi
   stored nor here stops the preview. Files uploaded before a later file was refused stay stored on the server; the
   push does not happen.
 - Storing files needs a sign-in whose role on the site may write files (admin, developer or author); a CI key
-  may not. The files API is never followed through a redirect.
+  may not. The files API is never followed through a redirect. The server limits file requests per account
+  (120 a minute): a rate-limited request waits as long as the server asks (or backs off) and is sent again, up to
+  8 tries; after that the preview stops and says to wait a minute.
+- Two paths that differ in case only (`Map.csv`, `map.csv`, also their pointers) are refused before any upload,
+  as the server would refuse them. A file that changes between planning and reading stops the preview.
 
 A folder of pages and images only makes no files API request. A server whose engine does not take data files
 from a project folder (older than file layer slice 4d, foliwake/foliwake#119) is recognised in two ways: its first

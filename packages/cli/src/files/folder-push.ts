@@ -282,18 +282,21 @@ export interface FolderPush {
 }
 
 const changedWhileRead = (file: string): FolderPushError =>
-  new FolderPushError([`${file}: changed while it was read, and the push would be too large; preview again`]);
+  new FolderPushError([`${file}: changed since it was planned; preview again`]);
 
-/** At most `left + 1` bytes of the file: one more tells that the push would grow past its limit. */
-async function boundedRead(file: FolderFile, left: number): Promise<Buffer> {
+/**
+ * The file's bytes as planned: a buffer of its planned size and one byte more, which tells that it grew. Each buffer
+ * holds one file only, so the push retains about the bytes it carries.
+ */
+async function plannedRead(file: FolderFile): Promise<Buffer> {
   const handle = await open(file.absolute, 'r');
   try {
-    const bytes = Buffer.alloc(Math.max(0, left) + 1);
+    const bytes = Buffer.alloc(file.size + 1);
     let filled = 0;
     for (;;) {
       const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, filled);
       filled += bytesRead;
-      if (filled > left) throw changedWhileRead(file.path);
+      if (filled > file.size) throw changedWhileRead(file.path);
       if (bytesRead === 0) return bytes.subarray(0, filled);
     }
   } finally {
@@ -301,15 +304,13 @@ async function boundedRead(file: FolderFile, left: number): Promise<Buffer> {
   }
 }
 
-/** The inline files, read with a running bound: a file that grew since it was planned cannot overrun the push. */
-async function inlineFiles(plan: FolderPlan, pointerBytesTotal: number): Promise<PushedFile[]> {
+/**
+ * The inline files, each read no larger than planned: the plan kept their sum within MAX_INLINE_BYTES, so a file
+ * that grew since cannot overrun the push.
+ */
+async function inlineFiles(plan: FolderPlan): Promise<PushedFile[]> {
   const files: PushedFile[] = [];
-  let left = MAX_INLINE_BYTES - pointerBytesTotal;
-  for (const file of plan.inline) {
-    const bytes = await boundedRead(file, left);
-    left -= bytes.length;
-    files.push({ path: file.path, bytes });
-  }
+  for (const file of plan.inline) files.push({ path: file.path, bytes: await plannedRead(file) });
   return files;
 }
 
@@ -323,11 +324,31 @@ const byPathOrder = (a: PushedFile, b: PushedFile): number => (a.path < b.path ?
 /** The files API, asked only when the folder has blobs: a push of small files needs no key of its own. */
 export type FilesClientOf = () => FilesClient;
 
+/** Every path the push carries: inline files and the pointer of every blob. */
+const outgoingPaths = (plan: FolderPlan): string[] => [
+  ...plan.inline.map((file) => file.path),
+  ...plan.blobs.map((blob) => pointerPathOf(blob.path)),
+];
+
+/** Paths the push would carry twice once case is ignored (the engine's push schema refuses them). */
+function sameNameLines(plan: FolderPlan): string[] {
+  const seen = new Map<string, string>();
+  const lines: string[] = [];
+  for (const file of outgoingPaths(plan)) {
+    const earlier = seen.get(file.toLowerCase());
+    if (earlier !== undefined)
+      lines.push(`${earlier} and ${file}: the push takes no two paths that differ in case only`);
+    else seen.set(file.toLowerCase(), file);
+  }
+  return lines;
+}
+
 /** The plan of a push, refused whole before any upload when anything in it cannot be carried. */
 async function plannedPush(files: readonly FolderFile[], problems: readonly string[], thresholdBytes: number) {
   const plan = await planFolder(files, thresholdBytes);
   plan.problems.unshift(...problems);
   if (plan.problems.length === 0) await fitInline(plan);
+  if (plan.problems.length === 0) plan.problems.push(...sameNameLines(plan));
   if (plan.problems.length > 0) throw new FolderPushError(plan.problems);
   return plan;
 }
@@ -347,8 +368,6 @@ export async function pushFolder(
   const ensured = plan.blobs.length > 0 ? await ensureBlobs(clientOf(), plan.blobs) : { outcomes: [], sent: 0 };
   const failed = ensured.outcomes.filter((outcome) => !isStored(outcome));
   if (failed.length > 0) throw new FolderPushError(failed.map(outcomeLine));
-  const pointers = blobPointers(plan.blobs);
-  const pointerTotal = pointers.reduce((sum, file) => sum + file.bytes.length, 0);
-  const pushed = [...(await inlineFiles(plan, pointerTotal)), ...pointers].sort(byPathOrder);
+  const pushed = [...(await inlineFiles(plan)), ...blobPointers(plan.blobs)].sort(byPathOrder);
   return { files: pushed, outcomes: ensured.outcomes, sent: ensured.sent };
 }

@@ -98,10 +98,14 @@ export async function contentPush(cwd: string, target: FilesTarget, io: ConnectI
   }
 }
 
+/** How many distinct blobs (SHA-256, extension, size) the outcomes name. */
+const distinct = (outcomes: readonly AssetOutcome[]): number =>
+  new Set(outcomes.map(({ blob }) => `${blob.sha256}.${blob.ext}.${blob.bytes}`)).size;
+
 function reportBlobs(outcomes: readonly AssetOutcome[], sent: number, io: ConnectIO): void {
   if (outcomes.length === 0) return;
-  const uploaded = outcomes.filter((outcome) => outcome.state === 'uploaded').length;
-  const stored = outcomes.length - uploaded;
+  const uploaded = distinct(outcomes.filter((outcome) => outcome.state === 'uploaded'));
+  const stored = distinct(outcomes.filter((outcome) => outcome.state === 'present'));
   io.out(
     `Files sent by pointer: ${outcomes.length} (${stored} already stored, ${uploaded} uploaded, ${sent} bytes ` +
       'sent); the push carries their pointers.',

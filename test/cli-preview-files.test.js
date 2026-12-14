@@ -15,7 +15,7 @@ import { after, before, describe, test } from 'node:test';
 
 import { isPushedFile, isReservedDataPath, pointedFormatOf } from '../packages/cli/dist/files/data-paths.js';
 import { parsePointer, pointerBytes } from '../packages/cli/dist/files/pointer.js';
-import { planFolder } from '../packages/cli/dist/files/folder-push.js';
+import { FolderPushError, planFolder, pushFolder } from '../packages/cli/dist/files/folder-push.js';
 import { scanFolder } from '../packages/cli/dist/files/folder-scan.js';
 import { NEEDED_ENGINE } from '../packages/cli/dist/project-files.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
@@ -134,6 +134,37 @@ describe('the folder plan', () => {
     assert.match(problems[1], /b\.png\.ptr: CONTENT_POINTER_INVALID: b\.png\.ptr stands for no data file kind/);
     assert.match(problems[2], /c\.csv\.ptr: CONTENT_POINTER_INVALID: .*names type "text\/csv"/);
   });
+
+  const noClient = () => {
+    throw new Error('the files API was asked');
+  };
+
+  test('paths that differ in case only are refused before any upload', async () => {
+    const dir = await mkdtemp(path.join(root, 'c-'));
+    await writeFiles(dir, {
+      'index.md': '# Hi\n',
+      'one.csv': bytesOf(300 * KB, 101),
+      'two.csv': bytesOf(300 * KB, 102),
+    });
+    const scanned = (await scanFolder(dir, 'content/')).files;
+    const renamed = { 'one.csv': 'Map.csv', 'two.csv': 'map.csv' }; // two names one case-sensitive disk can hold
+    const files = scanned.map((file) => ({ ...file, path: renamed[file.path] ?? file.path }));
+    const error = await pushFolder({ files, problems: [] }, noClient).catch((thrown) => thrown);
+    assert.ok(error instanceof FolderPushError, String(error));
+    assert.match(error.message, /Map\.csv\.ptr and map\.csv\.ptr: the push takes no two paths that differ in case/);
+  });
+
+  test('inline files retain about the bytes they carry', async () => {
+    const dir = await mkdtemp(path.join(root, 'd-'));
+    const files = { 'index.md': '# Hi\n' };
+    for (let index = 0; index < 300; index++) files[`r/${index}.json`] = bytesOf(100, index % 250);
+    await writeFiles(dir, files);
+    const pushed = await pushFolder(await scanFolder(dir, 'content/'), noClient);
+    const carried = pushed.files.reduce((sum, file) => sum + file.bytes.length, 0);
+    const retained = pushed.files.reduce((sum, file) => sum + file.bytes.buffer.byteLength, 0);
+    assert.equal(pushed.files.length, 301);
+    assert.ok(retained <= carried + pushed.files.length, `${retained} bytes retained for ${carried}`);
+  });
 });
 
 /**
@@ -148,6 +179,7 @@ async function startFilesApi() {
     requests: [],
     refuse: new Set(),
     elsewhere: '',
+    limited: 0,
   };
   const send = (res, status, body) => {
     res.writeHead(status, { 'content-type': 'application/json' });
@@ -184,6 +216,11 @@ async function startFilesApi() {
     if (state.mode === 'old') return send(res, 404, { error: { code: 'NOT_FOUND', message: 'no route' } });
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(res, 401, { error: { code: 'TOKEN_INVALID' } });
     if (state.mode === 'forbidden') return send(res, 403, { error: { code: 'ROLE_FORBIDS', message: 'no' } });
+    if (state.limited > 0 && req.method === 'PUT') {
+      state.limited -= 1;
+      res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0' });
+      return res.end(JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'Too many file requests.' } }));
+    }
     if (state.mode === 'malformed') return send(res, 200, { objects: 'not a list' });
     if (state.mode === 'redirect' && req.method === 'PUT') {
       res.writeHead(307, { location: `${state.elsewhere}${url.pathname}` });
@@ -482,7 +519,7 @@ describe('preview of a folder with data files and pointers', () => {
     assert.equal(run.outcome.exit, 0, run.err);
     assert.deepEqual(pushedPaths(run.pushes[0]), ['a.mp3.ptr', 'b.mp3.ptr', 'index.md']);
     assert.ok(api.state.stored.has(`${sha256Of(shared)}.mp3`));
-    assert.match(run.out, /Files sent by pointer: 2 \(0 already stored, 2 uploaded, 307200 bytes sent\)/);
+    assert.match(run.out, /Files sent by pointer: 2 \(0 already stored, 1 uploaded, 307200 bytes sent\)/);
   });
 
   test('a redirect from the files API is not followed: the bytes stay here', async () => {
@@ -496,6 +533,32 @@ describe('preview of a folder with data files and pointers', () => {
       assert.deepEqual(other.state.requests, []);
     } finally {
       await other.close();
+    }
+  });
+  test('rate-limited uploads are sent again after the pause the server asks for', async () => {
+    const local = bytesOf(50 * KB, 111);
+    api.state.limited = 3;
+    try {
+      const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': local, 'a.mp3.ptr': pointerOf(local, 'audio/mpeg') });
+      assert.equal(run.outcome.exit, 0, run.err);
+      assert.equal(api.state.limited, 0);
+      assert.ok(api.state.stored.has(`${sha256Of(local)}.mp3`));
+    } finally {
+      api.state.limited = 0;
+    }
+  });
+
+  test('an upload still rate-limited after the bound stops with a clear error', async () => {
+    const local = bytesOf(50 * KB, 112);
+    api.state.limited = 1000;
+    try {
+      const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': local, 'a.mp3.ptr': pointerOf(local, 'audio/mpeg') });
+      assert.equal(run.outcome.exit, 1);
+      assert.match(run.err, /RATE_LIMITED.*after 8 tries; wait a minute/);
+      assert.deepEqual(run.pushes, []);
+      assert.equal(api.state.limited, 1000 - 8);
+    } finally {
+      api.state.limited = 0;
     }
   });
 });
