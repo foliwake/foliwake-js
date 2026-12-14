@@ -30,7 +30,9 @@ export type ParsedPointer = { ok: true; pointer: Pointer } | ({ ok: false } & Po
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const FIELDS = ['bytes', 'schema', 'sha256', 'type'];
 const NOT_CANONICAL = 'is not written as `foliwake asset add` writes it (canonical JSON, one trailing newline)';
-const REWRITE_FIX = 'Write the pointer again with `foliwake asset add <file>`; do not edit it by hand.';
+/** The engine's own CLI, which writes pointers (`asset add`); @foliwake/cli has no such command. */
+export const ENGINE_CLI = 'the Foliwake engine CLI (`foliwake asset add <file>`, not part of @foliwake/cli)';
+const REWRITE_FIX = `Write the pointer again with ${ENGINE_CLI}; do not edit it by hand.`;
 
 /** The bytes of a pointer file: canonical JSON (keys sorted) and one trailing newline. */
 export function pointerBytes(pointer: Pointer): Buffer {

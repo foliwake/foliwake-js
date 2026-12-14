@@ -69,10 +69,22 @@ async function answerOf(response: Response): Promise<Record<string, unknown>> {
   return isObject ? (body as Record<string, unknown>) : {};
 }
 
+// The files API never redirects. A redirect is not followed: it could carry the file's bytes to another origin.
+const isRedirect = (response: Response): boolean =>
+  response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+
+const redirected = (status: number): FilesApiError =>
+  new FilesApiError(status, 'UPLOAD_REDIRECTED', 'The server answered with a redirect; the files API never redirects.');
+
 /** One request of the files API with the key; a refusal throws FilesApiError. */
 export async function call(client: FilesClient, url: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
   const headers = { authorization: `Bearer ${client.token}`, ...(init.headers as Record<string, string>) };
-  const response = await (client.fetch ?? globalThis.fetch)(ownUrl(client, url), { ...init, headers });
+  const response = await (client.fetch ?? globalThis.fetch)(ownUrl(client, url), {
+    ...init,
+    headers,
+    redirect: 'manual',
+  });
+  if (isRedirect(response)) throw redirected(response.status);
   const body = await answerOf(response);
   if (response.ok) return body;
   const error = (body.error ?? {}) as { code?: string; message?: string; nextPart?: number };
@@ -103,6 +115,7 @@ async function checkGroup(client: FilesClient, blobs: readonly BlobId[]): Promis
 
 /** What the site's store has of each blob, in order: `present`, `missing` or `refused`. Nothing is begun. */
 export async function checkBlobs(client: FilesClient, blobs: readonly BlobId[]): Promise<CheckAnswer[]> {
+  // An empty list asks nothing (the API takes 1 to 1000 objects).
   const answers: CheckAnswer[] = [];
   for (let at = 0; at < blobs.length; at += MAX_BATCH_OBJECTS) {
     answers.push(...(await checkGroup(client, blobs.slice(at, at + MAX_BATCH_OBJECTS))));
