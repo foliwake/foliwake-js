@@ -66,6 +66,19 @@ in when needed), then whether to create a new site (as `site create`, the folder
 link one you may develop (as `site link`); without a terminal, `--create <id>` or `--link <id>`. A folder that
 is linked already is refused: `--force` replaces the link, `foliwake site unlink` removes it.
 
+A new site (`connect --create`, `site create`) takes the settings of `foliwake.config.json` that say how `content/` is
+read: `mappings`, `owns` and `displayName` of the enabled source that reads `content/`, and `media`, `sitemap`,
+`codeRelease` and `files` (or `data`) of the site. When the last commit is sent, they come from the file in that commit,
+and the output says so; with `--no-code` they come from the file in the folder.
+
+- Other enabled sources and unknown settings stop the command before anything is created, and it names them.
+  `--skip-settings` creates the site without them; the settings it can take are still taken.
+- Addresses, caches and the branch settings of `code` are the server owner's: they are named and not taken.
+- The settings are put on the site right after its creation. When the server refuses them, the command ends with exit 1,
+  but the site exists and the folder is linked to it. `connect --json` then answers `created: true` with the site,
+  `site create --json` the creation that succeeded, in `operation` and `result`. The reason and the `foliwake site set`
+  commands that set them are on stderr, also with `--json`.
+
 ## Which server a command calls
 
 1. `--server <origin or host>`;
@@ -74,9 +87,8 @@ is linked already is refused: `--force` replaces the link, `foliwake site unlink
 3. `FOLIWAKE_SERVER`;
 4. the default server (the first `login`, or the one `servers use` chose).
 
-Without any of these a command stops and says so. Unlike the engine's CLI, nothing runs locally:
-`FOLIWAKE_CONFIG` and `foliwake.config.json` are not read, and `--config` or `--content` answer that they need
-the engine (`dev` excepted: it passes them to the engine in Docker).
+Without any of these a command stops and says so. `FOLIWAKE_CONFIG` is not read, and `--config` or `--content` answer
+that they need the engine (`dev` excepted: it passes them to the engine in Docker).
 
 ## CI
 

@@ -109,7 +109,7 @@ describe('a new site and the settings of foliwake.config.json', () => {
       sources: [{ ...createdEntry('rules').sources[0], owns: ['=/', '/notes'], mappings: RULES }],
     });
     assert.deepEqual(updates('rules')[0].input.expect, { revision: 7 });
-    assert.match(run.stdout, /Settings from foliwake\.config\.json: owns, mappings \(2 rules\), media, files\./);
+    assert.match(run.stdout, /Settings from \S+ of commit [0-9a-f]{7}: owns, mappings \(2 rules\), media, files\./);
   });
 
   test('`site create` takes them too', async () => {
@@ -141,7 +141,7 @@ describe('a new site and the settings of foliwake.config.json', () => {
     assert.match(run.stderr, /source other \(local-markdown\): only content\/ is sent/);
     assert.match(run.stderr, /source drive \(google-drive\).*foliwake source add/);
     assert.match(run.stderr, /source content \(local-markdown\): operator/);
-    assert.match(run.stderr, /The server sets these itself.*: cache \(/);
+    assert.match(run.stderr, /because the server's owner sets them: cache\./);
     assert.match(run.stderr, /Nothing was created/);
     assert.match(run.stderr, /--skip-settings/);
 
@@ -158,6 +158,120 @@ describe('a new site and the settings of foliwake.config.json', () => {
     const run = await connect(cwd, 'own');
     assert.equal(run.code, 0, run.stderr);
     assert.equal(updates('own').length, 0);
+  });
+
+  const configFile = (cwd) => path.join(cwd, 'foliwake.config.json');
+  const fileWith = (id, mappings) => {
+    const sites = [site(id, { sources: [contentSource(mappings ? { mappings } : {})] })];
+    return JSON.stringify({ version: 1, sites });
+  };
+
+  test('an uncommitted change of the file is not taken: code and settings are of one commit', async () => {
+    const cwd = await project('changed', fileWith('changed', RULES));
+    await writeFile(configFile(cwd), fileWith('changed', [{ match: 'index.md', path: '/draft' }]));
+    const run = await connect(cwd, 'changed');
+    assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(entry.sources[0].mappings, RULES);
+    assert.match(run.stderr, /The settings come from \S+ of commit [0-9a-f]{7}, not from the changed file/);
+    assert.match(run.stderr, /Uncommitted changes are not sent/);
+  });
+
+  test('a file that the commit lacks stops the command; --skip-settings goes without it', async () => {
+    const cwd = await project('untracked', fileWith('untracked'));
+    const git = (args) => execFileSync('git', args, { cwd, env: { ...process.env, ...GIT_IDENTITY } });
+    git(['rm', '--quiet', '--cached', 'foliwake.config.json']);
+    git(['commit', '--quiet', '-m', 'without the file']);
+    await writeFile(configFile(cwd), fileWith('untracked', RULES));
+    const run = await connect(cwd, 'untracked');
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /it is not in commit [0-9a-f]{7}; commit it first/);
+    assert.equal(creations('untracked').length, 0);
+    const skipped = await connect(cwd, 'untracked', '--skip-settings');
+    assert.equal(skipped.code, 0, skipped.stderr);
+    assert.equal(updates('untracked').length, 0);
+  });
+
+  test('without code the settings are those of the folder, and the output says so', async () => {
+    const cwd = await project('nocode', fileWith('nocode'));
+    await writeFile(configFile(cwd), fileWith('nocode', RULES));
+    const run = await runCli(['site', 'create', 'nocode', '--no-code'], { env, cwd });
+    assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(entry.sources[0].mappings, RULES);
+    assert.match(run.stdout, /Settings from foliwake\.config\.json in this folder: mappings/);
+  });
+
+  test('a disabled source lends nothing, also with --skip-settings', async () => {
+    const off = { enabled: false, mappings: [{ match: 'x.md', path: '/off' }], owns: ['/off'], displayName: 'Off' };
+    const alone = await project('off', [site('off', { sources: [contentSource(off)] })]);
+    const refused = await connect(alone, 'off');
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /source content \(local-markdown\): it is disabled here/);
+    const skipped = await connect(alone, 'off', '--skip-settings');
+    assert.equal(skipped.code, 0, skipped.stderr);
+    assert.equal(updates('off').length, 0);
+
+    const enabled = contentSource({ id: 'pages', mappings: RULES });
+    const both = await project('both', [site('both', { sources: [contentSource(off), enabled] })]);
+    const run = await connect(both, 'both');
+    assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(entry.sources, [{ ...createdEntry('both').sources[0], mappings: RULES }]);
+  });
+
+  test('unknown settings stop the command by name, wherever they are', async () => {
+    const source = contentSource({ mapings: RULES, settings: { root: './content', deep: true } });
+    const sites = [site('unknown', { sources: [source], code: { root: '.', deployBrnch: 'main' }, medai: {} })];
+    const cwd = await project('unknown', JSON.stringify({ version: 1, sites, listners: {} }));
+    const run = await connect(cwd, 'unknown');
+    assert.equal(run.code, 1);
+    assert.equal(creations('unknown').length, 0);
+    for (const key of ['mapings', 'settings.deep', 'code.deployBrnch', 'medai', 'listners'])
+      assert.ok(run.stderr.includes(`unknown setting "${key}"`), `${key}: ${run.stderr}`);
+  });
+
+  test('after --skip-settings exactly the taken settings are sent; nothing else of the file', async () => {
+    const source = contentSource({
+      mappings: RULES,
+      operator: { allowPrivateHosts: ['10.0.0.1'] },
+      credentials: { token: 'MY_TOKEN' },
+      settings: { root: './content', within: '.' },
+    });
+    const file = {
+      version: 1,
+      listeners: { livePort: 8080 },
+      cache: { url: 'http://cache.example' },
+      sites: [
+        {
+          id: 'exact',
+          org: 'another-org',
+          code: { root: '.', repository: 'https://git.example/x', deployBranch: 'release', buildPrefix: 'b-' },
+          sources: [source],
+          media: { loading: 'eager' },
+          storage: { endpoint: 'http://127.0.0.1:1', bucket: 'local', accessKeyEnv: 'KEY', secretKeyEnv: 'SECRET' },
+          stateDir: './.foliwake',
+          previewTokenEnv: 'LOCAL_TOKEN',
+          liveHosts: ['docs.example.com'],
+          previewBaseHost: 'preview.example.com',
+          branchHostDomain: 'example.com',
+          cache: { provider: 'cloudflare', zoneIdEnv: 'ZONE', purgeTokenEnv: 'PURGE' },
+        },
+      ],
+    };
+    const cwd = await project('exact', JSON.stringify(file));
+    const run = await connect(cwd, 'exact', '--skip-settings');
+    assert.equal(run.code, 0, run.stderr);
+    const before = createdEntry('exact');
+    const sent = {
+      ...before,
+      media: { loading: 'eager' },
+      sources: [{ ...before.sources[0], mappings: RULES }],
+    };
+    assert.deepEqual(updates('exact')[0].input, { site: 'exact', expect: { revision: 7 }, entry: sent });
+    const hosts = ['liveHosts', 'previewBaseHost', 'branchHostDomain'];
+    const named = [...hosts, 'cache', 'code.deployBranch', 'code.buildPrefix'];
+    for (const key of named) assert.ok(run.stderr.includes(key), key);
+    assert.match(run.stderr, /: operator\n/);
+    assert.match(run.stderr, /: credentials\n/);
+    assert.doesNotMatch(run.stderr, /MY_TOKEN|SECRET|10\.0\.0\.1/, 'names of settings, never their values');
   });
 
   test('several sites in the file: the one with the new id, else a refusal that lists them', async () => {
@@ -179,7 +293,7 @@ describe('a new site and the settings of foliwake.config.json', () => {
     const cwd = await project('broken', '{ "version": 1, ');
     const run = await connect(cwd, 'broken');
     assert.equal(run.code, 1);
-    assert.match(run.stderr, /foliwake\.config\.json is not valid JSON/);
+    assert.match(run.stderr, /foliwake\.config\.json of commit [0-9a-f]{7} is not valid JSON/);
     assert.equal(creations('broken').length, 0);
   });
 
@@ -199,6 +313,12 @@ describe('a new site and the settings of foliwake.config.json', () => {
     const json = await connect(cwd, 'refused', '--force', '--json');
     assert.equal(json.code, 1);
     assert.deepEqual(json.json, { server: fake.origin, site: 'refused', created: true });
+    assert.match(json.stderr, /SITE_CONFIG_INVALID/, 'the reason also with --json');
+    const direct = await runCli(['site', 'create', 'refused', '--relink', '--json'], { env, cwd });
+    assert.equal(direct.code, 1);
+    assert.equal(direct.json.operation.state, 'succeeded', 'the creation itself');
+    assert.equal(direct.json.result.site, 'refused');
+    assert.match(direct.stderr, /SITE_CONFIG_INVALID[\s\S]*foliwake site set --site refused/);
     assert.ok(run.stderr.includes(`foliwake site set --site refused sources.0.mappings '${JSON.stringify(RULES)}'`));
   });
 });

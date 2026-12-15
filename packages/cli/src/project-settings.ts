@@ -2,16 +2,15 @@
 // source for the pages of content/ and its defaults; `foliwake.config.json` may say more: address rules, the owned
 // paths, how images and data files are handled. This reads the file before anything is sent, sorts each setting into
 // taken, the server's own, or impossible, and puts the taken ones on the site once it exists (`sites.update`).
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import type { CoreCaller } from './core-types.js';
 import { ConnectRefused } from './connect-choices.js';
+import { type Json, isObject, readProjectFile } from './project-file.js';
 import { COMMAND } from './settings.js';
 
 const C = COMMAND;
-const FILE = `${COMMAND}.config.json`;
 const CONTENT = 'content';
 const LOCAL_MARKDOWN = 'local-markdown';
 /** The plugin of the source a server makes for the pages of content/. */
@@ -32,14 +31,20 @@ const SITE_OF_SERVER = [
   'cache',
 ];
 const CODE_LOCAL = ['root', 'repository'];
+const CODE_OF_SERVER = ['defaultBranch', 'deployBranch', 'buildPrefix'];
+/** The file's own keys besides the sites: this computer's, and what an installation says for all its sites. */
+const FILE_LOCAL = ['version', 'sites', 'listeners'];
+const FILE_OF_SERVER = ['cache', 'addresses', 'provisioning', 'files'];
 const SOURCE_TAKEN = ['owns', 'mappings', 'displayName'];
 const SOURCE_LOCAL = ['id', 'plugin', 'settings', 'enabled'];
+/** Settings of a source that the pages of a project folder have no use for. */
+const SOURCE_WITHOUT_USE = ['operator', 'credentials'];
 /** `root` is compared with content/; `within` guards this computer's folder. */
 const LOCAL_SOURCE_SETTINGS = ['root', 'within'];
 
-type Json = Record<string, unknown>;
-
 export interface ProjectSettings {
+  /** The file they are from, for messages. */
+  from: string;
   /** Settings of the source of content/, by key. */
   source: Json;
   /** Settings of the site, by key. */
@@ -48,12 +53,9 @@ export interface ProjectSettings {
   ofServer: string[];
   /** What a new site cannot take, each as one line. */
   impossible: string[];
+  /** The folder's file differs from the committed one that was read. */
+  changed: boolean;
 }
-
-const NONE: ProjectSettings = { source: {}, site: {}, ofServer: [], impossible: [] };
-
-const isObject = (value: unknown): value is Json =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const pick = (from: Json, keys: readonly string[]): Json =>
   Object.fromEntries(keys.filter((key) => from[key] !== undefined).map((key) => [key, from[key]]));
@@ -61,31 +63,14 @@ const pick = (from: Json, keys: readonly string[]): Json =>
 const others = (from: Json, ...known: ReadonlyArray<readonly string[]>): string[] =>
   Object.keys(from).filter((key) => !known.some((keys) => keys.includes(key)));
 
-async function readProjectFile(cwd: string): Promise<Json | null> {
-  let text: string;
-  try {
-    text = await readFile(path.join(cwd, FILE), 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (isObject(parsed)) return parsed;
-  } catch {
-    throw new ConnectRefused(`${FILE} is not valid JSON, so its settings cannot be read. Nothing was created.`);
-  }
-  throw new ConnectRefused(`${FILE} does not hold a JSON object. Nothing was created.`);
-}
-
 /** The entry of the new site: the one with its id, or the only one. */
-function entryFor(file: Json, site: string): Json | null {
+function entryFor(file: Json, from: string, site: string): Json | null {
   const entries = Array.isArray(file.sites) ? file.sites.filter(isObject) : [];
   const named = entries.find((entry) => entry.id === site);
   if (named || entries.length <= 1) return named ?? entries[0] ?? null;
   const ids = entries.map((entry) => String(entry.id)).join(', ');
   throw new ConnectRefused(
-    `${FILE} lists several sites (${ids}) and none is ${site}, so it is not clear whose settings the new site takes. ` +
+    `${from} lists several sites (${ids}) and none is ${site}, so it is not clear whose settings the new site takes. ` +
       `Use one of those ids, or add an entry for ${site}. Nothing was created.`,
   );
 }
@@ -104,12 +89,27 @@ function impossibleSource(source: Json): string {
   return `${sourceName(source)}: an admin adds it to the site afterwards with \`${C} source add\``;
 }
 
+const unknownLine = (key: string): string => `unknown setting "${key}"`;
+
 /** Settings of the source of content/ that the server's source has no place for. */
 function impossibleOfContent(source: Json): string[] {
-  const keys = others(source, SOURCE_TAKEN, SOURCE_LOCAL);
-  const settings = others(source.settings as Json, LOCAL_SOURCE_SETTINGS).map((key) => `settings.${key}`);
-  const disabled = source.enabled === false ? ['enabled: false'] : [];
-  return [...keys, ...settings, ...disabled].map((key) => `${sourceName(source)}: ${key}`);
+  const unused = SOURCE_WITHOUT_USE.filter((key) => source[key] !== undefined);
+  const unknown = [
+    ...others(source, SOURCE_TAKEN, SOURCE_LOCAL, SOURCE_WITHOUT_USE),
+    ...others(source.settings as Json, LOCAL_SOURCE_SETTINGS).map((key) => `settings.${key}`),
+  ];
+  return [...unused, ...unknown.map(unknownLine)].map((what) => `${sourceName(source)}: ${what}`);
+}
+
+/**
+ * Sources a new site does not have. A disabled one is nothing to miss, and lends nothing, except when it is the only
+ * one that reads content/: the new site would read pages that the project leaves out.
+ */
+function impossibleSources(sources: readonly Json[], content: Json | undefined, reads: (source: Json) => boolean) {
+  const enabled = sources.filter((source) => source !== content && source.enabled !== false);
+  const off = content ? undefined : sources.find((source) => source.enabled === false && reads(source));
+  const line = off && `${sourceName(off)}: it is disabled here, and a new site reads ${CONTENT}/`;
+  return [...enabled.map(impossibleSource), ...(line ? [line] : [])];
 }
 
 const isLocalHost = (value: unknown): boolean => {
@@ -117,10 +117,21 @@ const isLocalHost = (value: unknown): boolean => {
   return hosts.every((host) => typeof host === 'string' && /(^|\.)localhost$/.test(host));
 };
 
-function settingsOfServer(entry: Json): string[] {
+function settingsOfServer(file: Json, entry: Json): string[] {
   const named = SITE_OF_SERVER.filter((key) => entry[key] !== undefined && !isLocalHost(entry[key]));
-  const code = isObject(entry.code) ? others(entry.code, CODE_LOCAL) : [];
-  return [...named, ...code.map((key) => `code.${key}`)];
+  const code = isObject(entry.code) ? Object.keys(pick(entry.code, CODE_OF_SERVER)) : [];
+  const top = Object.keys(pick(file, FILE_OF_SERVER)).map((key) => `the file's own ${key}`);
+  return [...named, ...code.map((key) => `code.${key}`), ...top];
+}
+
+/** Keys no version of the file has here: a typing error that would change nothing, or a newer file. */
+function unknownSettings(file: Json, entry: Json): string[] {
+  const code = isObject(entry.code) ? others(entry.code, CODE_LOCAL, CODE_OF_SERVER) : [];
+  return [
+    ...others(file, FILE_LOCAL, FILE_OF_SERVER),
+    ...others(entry, SITE_TAKEN, SITE_LOCAL, SITE_OF_SERVER),
+    ...code.map((key) => `code.${key}`),
+  ].map(unknownLine);
 }
 
 /** The source settings to take: the whole site (`owns: ["/"]`) is what a new site's source has anyway. */
@@ -129,20 +140,35 @@ function takenOfContent(source: Json): Json {
   return owns === undefined || isDeepStrictEqual(owns, ['/']) ? rest : { owns, ...rest };
 }
 
-/** The settings of the project in `cwd` for the new site `site`; none without a project file. */
-export async function readProjectSettings(cwd: string, site: string): Promise<ProjectSettings> {
-  const file = await readProjectFile(cwd);
-  const entry = file && entryFor(file, site);
-  if (!entry) return NONE;
+/**
+ * The settings of the project in `cwd` for the new site `site`: of the file in `commit` when that commit is sent, else
+ * of the file in the folder. None without a project file.
+ */
+export async function readProjectSettings(
+  cwd: string,
+  site: string,
+  commit: string | null,
+): Promise<ProjectSettings> {
+  const { file, from, notCommitted, changed } = await readProjectFile(cwd, commit);
+  const empty = { from, source: {}, site: {}, ofServer: [], changed };
+  if (notCommitted)
+    return { ...empty, impossible: [`the whole file: it is not in commit ${commit?.slice(0, 7)}; commit it first`] };
+  const entry = file && entryFor(file, from, site);
+  if (!file || !entry) return { ...empty, impossible: [] };
+  const reads = (source: Json): boolean => readsContent(cwd, source);
   const sources = Array.isArray(entry.sources) ? entry.sources.filter(isObject) : [];
-  const content = sources.find((source) => readsContent(cwd, source));
-  const left = sources.filter((source) => source !== content && source.enabled !== false);
-  const unknown = others(entry, SITE_TAKEN, SITE_LOCAL, SITE_OF_SERVER);
+  const content = sources.find((source) => source.enabled !== false && reads(source));
   return {
+    from,
     source: content ? takenOfContent(content) : {},
     site: pick(entry, SITE_TAKEN),
-    ofServer: settingsOfServer(entry),
-    impossible: [...(content ? impossibleOfContent(content) : []), ...left.map(impossibleSource), ...unknown],
+    ofServer: settingsOfServer(file, entry),
+    impossible: [
+      ...(content ? impossibleOfContent(content) : []),
+      ...impossibleSources(sources, content, reads),
+      ...unknownSettings(file, entry),
+    ],
+    changed,
   };
 }
 
@@ -151,21 +177,22 @@ export function checkProjectSettings(
   settings: ProjectSettings,
   { skip, say }: { skip: boolean; say: (line: string) => void },
 ): void {
-  const { impossible, ofServer } = settings;
+  const { from, impossible, ofServer, changed } = settings;
+  if (changed) say(`The settings come from ${from}, not from the changed file in this folder.`);
   if (ofServer.length > 0)
-    say(`The server sets these itself, not from ${FILE}: ${ofServer.join(', ')} (\`${C} site set\` changes them).`);
+    say(`Not taken from ${from}, because the server's owner sets them: ${ofServer.join(', ')}.`);
   if (impossible.length === 0) return;
   const lines = impossible.map((line) => `  ${line}`);
   if (!skip)
     throw new ConnectRefused(
       [
-        `A new site cannot take these settings of ${FILE}:`,
+        `A new site cannot take these settings of ${from}:`,
         ...lines,
         'Without them the site can show other pages or addresses than this project. Nothing was created. ' +
-          'Pass --skip-settings to create it without them.',
+          'Pass --skip-settings to create it without them; it still takes the settings it can.',
       ].join('\n'),
     );
-  for (const line of [`Not on the new site (${FILE}):`, ...lines]) say(line);
+  for (const line of [`Not on the new site (${from}):`, ...lines]) say(line);
 }
 
 interface StoredSource extends Json {
@@ -215,9 +242,9 @@ function reasonOf(error: unknown): string {
   return [`${coreError.code}: ${coreError.message}`, ...fields].join('\n');
 }
 
-function notTaken(site: string, changes: readonly Change[], reason: string): string[] {
+function notTaken(site: string, from: string, changes: readonly Change[], reason: string): string[] {
   return [
-    `The site ${site} exists and this folder is linked to it, but it does not have the settings of ${FILE} yet:`,
+    `The site ${site} exists and this folder is linked to it, but it does not have these settings of ${from}:`,
     reason,
     'Its pages can fail or get other addresses until they are set. Solve the problem, then run:',
     ...changes.map((change) => `  ${C} site set --site ${site} ${change.path} ${quoted(change.value)}`),
@@ -250,9 +277,9 @@ export async function applyProjectSettings(
     await core.sites.update({ site, expect: { revision }, entry: withSettings(settings, entry, index) });
   } catch (error) {
     const reason = error instanceof ConnectRefused ? error.message : reasonOf(error);
-    for (const line of notTaken(site, changes, reason)) say.err(line);
+    for (const line of notTaken(site, settings.from, changes, reason)) say.err(line);
     return false;
   }
-  say.out(`Settings from ${FILE}: ${changes.map((change) => change.name).join(', ')}.`);
+  say.out(`Settings from ${settings.from}: ${changes.map((change) => change.name).join(', ')}.`);
   return true;
 }

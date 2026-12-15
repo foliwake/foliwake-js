@@ -513,26 +513,22 @@ export async function createSite(request: ConnectRequest, io: ConnectIO): Promis
   try {
     const site = request.site;
     refuseNewSiteId(site);
-    const settings = await readProjectSettings(request.cwd, site);
+    const project = request.code ? await projectCommit(request.cwd, request.env) : null;
+    const sent = project && 'commit' in project ? project : null;
+    const settings = await readProjectSettings(request.cwd, site, sent?.commit ?? null);
     checkProjectSettings(settings, { skip: request.skipSettings === true, say: (line) => io.err(line) });
     const signed = await signedInTo(request, io);
     server = signed.server;
     await checkRelink(request.cwd, { server, site }, request, io);
     const org = await chooseOrg(signed.core, request, (text) => io.out(text));
     const repository = await chooseRepository(request, (text) => io.out(text));
-    let code: { bundle: string; commit: string } | null = null;
-    if (request.code) {
-      const commit = await projectCommit(request.cwd, request.env);
-      if ('none' in commit)
-        io.err(
-          `No code is sent (${commit.none}): release 1 waits for the first \`${C} code prepare\` on the server, ` +
-            `and \`${C} preview\` works only after it.`,
-        );
-      else {
-        if (commit.dirty) io.err(`Uncommitted changes are not sent: release 1 is commit ${commit.commit.slice(0, 7)}.`);
-        code = { bundle: commit.bundle, commit: commit.commit };
-      }
-    }
+    if (project && 'none' in project)
+      io.err(
+        `No code is sent (${project.none}): release 1 waits for the first \`${C} code prepare\` on the server, ` +
+          `and \`${C} preview\` works only after it.`,
+      );
+    if (sent?.dirty) io.err(`Uncommitted changes are not sent: release 1 is commit ${sent.commit.slice(0, 7)}.`);
+    const code = sent && { bundle: sent.bundle, commit: sent.commit };
     const core = signed.core;
     io.out(`Creating site ${site} on ${serverDisplay(server, request.env)}…`);
     const accepted = await core.sites.create({
