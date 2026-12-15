@@ -35,3 +35,7 @@
   engine commit and the checksums; `test/indexed-file-format.test.js` checks them. Before a release, sync from the
   engine's `main`, so that its fixes of the format code are in. `node tools/indexed-file-engine-check.mjs <built engine
   checkout>` runs the reader in Chrome against the engine's preview, live and development servers.
+- `packages/cli/src/files/data-kinds.ts` is the list of data file kinds that `foliwake preview` sends, written by
+  `pnpm data-kinds:sync <built engine checkout>` from the engine's registry; never edit it here. Before a release, run
+  `node tools/data-kinds-sync.mjs <built engine checkout> --check` against the engine's `main`. `foliwake preview` also
+  says when a server has a kind that the list lacks.

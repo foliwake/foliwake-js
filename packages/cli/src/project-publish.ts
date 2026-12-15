@@ -10,7 +10,8 @@ import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
-import type { ChannelChanges, CoreCaller, Operation } from './core-types.js';
+import type { ChannelChanges, CoreCaller, Operation, OperationResult } from './core-types.js';
+import { contentProblems, problemLines } from './render/problems.js';
 import { COMMAND } from './settings.js';
 import { frontMatterId } from './lib/front-matter.js';
 import { ConnectRefused, type ConnectIO, signedInTo } from './connect.js';
@@ -121,6 +122,8 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
       `${verbs.failed} ` +
         `(${operation.state}${operation.error ? `: ${operation.error.code}: ${operation.error.message}` : ''}).`,
     );
+    const { diagnostics = [] } = (operation.result ?? {}) as Partial<OperationResult>;
+    for (const line of problemLines(contentProblems(diagnostics), { indent: '  ' })) io.err(line);
     const advice = refusalAdvice(operation.error);
     if (advice) io.err(advice);
     return 1;

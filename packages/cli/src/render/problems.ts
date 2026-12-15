@@ -66,8 +66,14 @@ export function problemLines(
   return lines;
 }
 
+/** What a problem line needs of a diagnostic: those of `page check`, and the ones an operation stores. */
+type ContentDiagnostic = Pick<Diagnostic, 'code' | 'severity' | 'file' | 'line' | 'message' | 'fix'>;
+
 /** Problems from content diagnostics (preview, publish, page check): the file as the content root names it. */
-export function contentProblems(diagnostics: readonly Diagnostic[], page: Problem['page'] = null): Problem[] {
+export function contentProblems(
+  diagnostics: readonly ContentDiagnostic[],
+  page: Problem['page'] = null,
+): Problem[] {
   return diagnostics.map((d) =>
     problemOf({ code: d.code, severity: d.severity, file: d.file, line: d.line, message: d.message, fix: d.fix, page }),
   );

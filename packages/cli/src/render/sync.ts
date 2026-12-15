@@ -49,6 +49,15 @@ function details(result: SyncOutcome): string[] {
   return lines;
 }
 
+/** Only the problems of a sync that failed, page by page; with `verbose` its attempt and the engine's text too. */
+export function syncProblemLines(operation: Operation, { verbose = false }: { verbose?: boolean } = {}): string[] {
+  const results = (operation.result as Partial<SyncResultCore> | undefined)?.results ?? [];
+  return results.flatMap((result) => [
+    ...problemLines(problemsOf(result), { verbose, indent: '  ', dim: canDim(process.stderr) }),
+    ...(verbose ? details(result) : []),
+  ]);
+}
+
 export function syncLines(
   operation: Operation,
   validationCode: string | undefined,

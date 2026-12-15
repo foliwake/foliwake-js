@@ -7,7 +7,7 @@
 import path from 'node:path';
 
 import { ConnectRefused, type ConnectIO } from './connect.js';
-import { isPageOrImage } from './files/data-paths.js';
+import { dataExtensions, isPageOrImage, unknownKinds } from './files/data-paths.js';
 import { type FilesClient, FilesApiError } from './files/files-api.js';
 import { type AssetOutcome, FilesApiMissing, FolderPushError, pushFolder } from './files/folder-push.js';
 import { type FolderScan, FolderRootError, scanFolder } from './files/folder-scan.js';
@@ -29,6 +29,8 @@ export interface ContentPush {
   files: PushFile[];
   outcomes: AssetOutcome[];
   sent: number;
+  /** Files of content/ the push does not carry. */
+  skipped: string[];
 }
 
 /** Where the files API is: the server's origin, the site and the sign-in key (null: none on this computer). */
@@ -87,7 +89,7 @@ export async function contentPush(cwd: string, target: FilesTarget, io: ConnectI
     const pushed = await pushFolder(scan, filesClientOf(target));
     reportBlobs(pushed.outcomes, pushed.sent, io);
     const data = pushed.files.map((file) => ({ path: file.path, data: file.bytes.toString('base64') }));
-    return { files: data, outcomes: pushed.outcomes, sent: pushed.sent };
+    return { files: data, outcomes: pushed.outcomes, sent: pushed.sent, skipped: scan.skipped };
   } catch (error) {
     if (error instanceof FolderPushError) throw new ConnectRefused(error.message);
     if (error instanceof FilesApiMissing) {
@@ -96,6 +98,25 @@ export async function contentPush(cwd: string, target: FilesTarget, io: ConnectI
     if (error instanceof FilesApiError) throw filesApiRefusal(error);
     throw error;
   }
+}
+
+const MAX_NAMED = 10;
+
+/** The files a push leaves out, and the kinds of the server that this CLI cannot send because it is older. */
+export function skippedLines(skipped: readonly string[], servedKinds: readonly string[]): string[] {
+  if (skipped.length === 0) return [];
+  const more = skipped.length > MAX_NAMED ? `, and ${skipped.length - MAX_NAMED} more` : '';
+  const lines = [
+    `Not sent: ${skipped.slice(0, MAX_NAMED).join(', ')}${more}. A preview takes pages (.md), images and data files ` +
+      `(${dataExtensions().join(', ')}) of ${CONTENT}/.`,
+  ];
+  const unknown = unknownKinds(servedKinds);
+  if (unknown.length > 0)
+    lines.push(
+      `The server also takes files of the kind ${unknown.join(', ')}, which this version of ${C} does not know: ` +
+        'update it (`npm i -g foliwake`) to send them.',
+    );
+  return lines;
 }
 
 /** How many distinct blobs (SHA-256, extension, size) the outcomes name. */

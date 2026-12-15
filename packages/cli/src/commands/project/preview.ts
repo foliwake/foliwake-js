@@ -1,6 +1,6 @@
 // `foliwake project preview`, and `foliwake preview` in a folder linked to a site
 // (command-words.ts routes it here; project-preview.ts).
-import { Command } from '@oclif/core';
+import { Command, Flags } from '@oclif/core';
 
 export default class ProjectPreview extends Command {
   static summary = "Preview this project's pages on its site's server (a folder linked with site create / site link)";
@@ -17,12 +17,18 @@ export default class ProjectPreview extends Command {
 
   static enableJsonFlag = true;
 
+  static flags = {
+    verbose: Flags.boolean({
+      description: "when the server does not take the pages: also the attempt and the engine's own text",
+    }),
+  };
+
   async run(): Promise<unknown> {
-    await this.parse(ProjectPreview);
+    const { flags } = await this.parse(ProjectPreview);
     const { previewProject } = await import('../../project-preview.js');
     const json = this.jsonEnabled();
     const outcome = await previewProject(
-      { cwd: process.cwd(), env: process.env },
+      { cwd: process.cwd(), env: process.env, verbose: flags.verbose },
       { out: (text = '') => (json ? undefined : this.log(text)), err: (text = '') => this.logToStderr(text) },
     );
     process.exitCode = outcome.exit;

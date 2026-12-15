@@ -9,7 +9,8 @@ import type { CoreCaller, Operation, SiteStatus } from './core-types.js';
 import { COMMAND } from './settings.js';
 import { ConnectRefused, type ConnectIO, projectCommit, signedInTo } from './connect.js';
 import { newCodeOf } from './publish-code.js';
-import { type PushFile, contentPush, olderEngineRefusal } from './project-files.js';
+import { type PushFile, contentPush, olderEngineRefusal, skippedLines } from './project-files.js';
+import { syncProblemLines } from './render/sync.js';
 
 const C = COMMAND;
 const CONTENT = 'content';
@@ -72,15 +73,35 @@ export function publishAdvice(status: SiteStatus, siteRelease: string, commit: s
   ];
 }
 
+/**
+ * The kinds of files the server has limits for on this site. Servers with file limits name them in the status; the
+ * contract this CLI is built with does not have the field yet.
+ */
+function servedKinds(status: SiteStatus): string[] {
+  const { files } = status as SiteStatus & { files?: { limits?: Record<string, unknown> } | null };
+  return Object.keys(files?.limits ?? {});
+}
+
+/** A step that the server ended without success: its operation says why, page by page. */
+class StepFailed extends ConnectRefused {
+  constructor(
+    message: string,
+    readonly operation: Operation,
+  ) {
+    super(message);
+  }
+}
+
 const failure = (what: string, operation: Operation): ConnectRefused =>
-  new ConnectRefused(
+  new StepFailed(
     `${what} did not succeed ` +
       `(${operation.state}${operation.error ? `: ${operation.error.code}: ${operation.error.message}` : ''}).`,
+    operation,
   );
 
 /** Pushes the pages and code, previews them, prints the address. Exit 0 previewed, 1 refused or failed. */
 export async function previewProject(
-  { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv },
+  { cwd, env, verbose = false }: { cwd: string; env: NodeJS.ProcessEnv; verbose?: boolean },
   io: ConnectIO,
 ): Promise<{ exit: number; siteRelease: string | null; previewUrl: string | null }> {
   try {
@@ -106,7 +127,11 @@ export async function previewProject(
       );
     const { tokenFor } = await import('./remote/session.js');
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
-    const { files } = await contentPush(cwd, target, io);
+    const { files, skipped } = await contentPush(cwd, target, io);
+    if (skipped.length > 0) {
+      const served = servedKinds(await core.sites.status({ site: connection.site }));
+      for (const line of skippedLines(skipped, served)) io.err(line);
+    }
     io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${connection.site} on ${server}…`);
     const push = () =>
       core.sources.push({
@@ -151,6 +176,7 @@ export async function previewProject(
   } catch (error) {
     if (error instanceof ConnectRefused) {
       io.err(error.message);
+      if (error instanceof StepFailed) for (const line of syncProblemLines(error.operation, { verbose })) io.err(line);
       return { exit: 1, siteRelease: null, previewUrl: null };
     }
     const coreError = (error as { coreError?: { code: string; message: string } }).coreError;

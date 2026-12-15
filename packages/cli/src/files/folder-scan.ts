@@ -2,8 +2,8 @@
 // src/core/sources/push-schema.ts, foliwake/foliwake): at most 16 `/`-separated names of at most 100 characters
 // each, none hidden, none climbing, at most 400 characters in all. Keep them in step.
 // A hidden name (starting with ".") and a symbolic link are never walked or sent. Any other file a push would take
-// by its extension but whose path the push refuses (a folder with a space in its name, a name too long) is reported,
-// never left out without a word.
+// by its extension but whose path the push refuses (a folder with a space in its name, a name too long) is a problem.
+// Every other file is in `skipped`, so that nothing is left out without a word.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
@@ -41,6 +41,8 @@ export interface FolderFile {
 export interface FolderScan {
   files: FolderFile[];
   problems: string[];
+  /** Paths a push does not carry: files of another type, and symbolic links. */
+  skipped: string[];
 }
 
 const isHidden = (name: string): boolean => name.startsWith('.');
@@ -53,6 +55,7 @@ async function walk(dir: string, relative: string[], scan: FolderScan): Promise<
     const rel = [...relative, name];
     if (info.isDirectory()) await walk(absolute, rel, scan);
     else if (info.isFile() && isPushedFile(name)) addFile(scan, { path: rel.join('/'), absolute, size: info.size });
+    else scan.skipped.push(info.isSymbolicLink() ? `${rel.join('/')} (a symbolic link)` : rel.join('/'));
   }
 }
 
@@ -73,7 +76,7 @@ export async function scanFolder(root: string, label: string): Promise<FolderSca
   if (info.isSymbolicLink())
     throw new FolderRootError(`${label} is a symbolic link; it must be a folder of this project.`);
   if (!info.isDirectory()) throw new FolderRootError(`${label} is not a folder.`);
-  const scan: FolderScan = { files: [], problems: [] };
+  const scan: FolderScan = { files: [], problems: [], skipped: [] };
   await walk(root, [], scan);
   return scan;
 }

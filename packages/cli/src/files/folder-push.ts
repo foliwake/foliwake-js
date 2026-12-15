@@ -16,7 +16,7 @@
 import { open } from 'node:fs/promises';
 
 import { isPointerPath, pointedFormatOf, pointedPathOf, pointerPathOf } from './data-paths.js';
-import type { DataFormat } from './data-paths.js';
+import type { DataFormat } from './data-kinds.js';
 import {
   type BlobId,
   type CheckAnswer,
