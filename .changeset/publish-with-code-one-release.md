@@ -10,8 +10,8 @@ rollback took back only the pages, and the live site showed the old pages on the
   was. A role that may not release code is told before anything changes.
 - With paths, new pages that you did not choose stay off live. New code takes every live page as the preview has it, so
   the publication is refused, with the names, when a live page you did not choose has edits too.
-- `publish` never takes a preview that nobody reviewed: when a refused release had already replaced the reviewed preview,
-  and after a release with new code, the next `publish` needs a new `foliwake preview`.
+- `publish` never takes a preview that nobody reviewed: when a refused release had already replaced the reviewed
+  preview, and after a release with new code, the next `publish` needs a new `foliwake preview`.
 - When the server's answer does not arrive, the outcome is reported as unknown, and nothing is sent again. This holds
   for publications of pages and for `project unpublish` too.
 - **BREAKING** for scripts that read `--json`: a publication with new code answers `operation: null`, and `pages` is

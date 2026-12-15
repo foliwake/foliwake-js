@@ -1,40 +1,14 @@
 // `foliwake publish --with-code` when the server's answer to a step does not arrive: the outcome is unknown. Nothing is
 // sent again, and no operation of the server is taken for ours: it may be another author's, with the same code.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { after, before, describe, test } from 'node:test';
+import { describe, test } from 'node:test';
 
-import { publishProject } from '../packages/cli/dist/project-publish.js';
 import { answerOf } from '../packages/cli/dist/step-answer.js';
-import { COMMIT, FIRST_LIVE, NEW_CODE, REVIEWED, SITE, fakeReleaseCore } from './helpers/fake-release-core.js';
-
-const SERVER = 'http://127.0.0.1:9';
-const LIVE = { home: 'old home', notes: 'old notes' };
-const EDITED = { home: 'new home', notes: 'old notes', two: 'a new page' };
+import { FIRST_LIVE, NEW_CODE, fakeReleaseCore } from './helpers/fake-release-core.js';
+import { EDITED, LIVE, publish } from './helpers/publishing.js';
 
 describe('an answer that does not arrive', () => {
-  let root;
-  before(async () => {
-    root = await mkdtemp(path.join(os.tmpdir(), 'foliwake-unknown-'));
-  });
-  after(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-
-  async function publish(fake) {
-    const cwd = await mkdtemp(path.join(root, 'site-'));
-    const write = (name, value) => writeFile(path.join(cwd, '.foliwake', name), JSON.stringify(value));
-    await mkdir(path.join(cwd, '.foliwake'));
-    await write('connection.json', { server: SERVER, site: SITE, org: 'acme-org' });
-    await write('last-preview.json', { server: SERVER, site: SITE, siteRelease: REVIEWED, commit: COMMIT, at: '' });
-    const io = { out: () => {}, err: () => {}, callerFor: () => fake.core };
-    const request = { cwd, env: {}, paths: [], yes: true, withCode: true, confirm: null };
-    return publishProject(request, io);
-  }
-
-  const assertUnknown = (outcome) => {
+  const assertUnknown = ({ outcome }) => {
     assert.equal(outcome.exit, 1);
     assert.equal(outcome.outcome, 'unknown');
     assert.equal(outcome.siteRelease, null);

@@ -107,10 +107,12 @@ function codeOf(site, write) {
 }
 
 /**
- * `live` and `sources`: page ID → text. `fail`: procedure → the error code it ends with (`failMessage`: its message).
- * `lose`: procedures whose answer is lost after the server did the work; `operations.wait` too.
- * `hooks` and `after`: procedure → called with the site before and after its work.
- * `recompiles: false`: new code changes no page, as a new style does. `previewPages`: the preview was built for these pages only. `newCode: false`: it is on the live code.
+ * - `live`, `sources`: page ID → text.
+ * - `fail`: procedure → the error code it ends with; `failMessage`: its message.
+ * - `lose`: procedures whose answer is lost after the server did the work; `operations.wait` too.
+ * - `hooks`, `after`: procedure → called with the site before and after its work.
+ * - `recompiles: false`: new code changes no page, as a new style does.
+ * - `previewPages`: the preview was built for these pages only. `newCode: false`: it is on the live code.
  */
 export function fakeReleaseCore(options) {
   const site = new ReleaseSite(options);
