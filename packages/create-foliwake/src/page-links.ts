@@ -22,12 +22,11 @@ import type { ProjectFile } from './files.js';
 const MIB = 1024 * 1024;
 const MAX_MARKDOWN_BYTES = 2 * MIB;
 
-/** The files that a copy does not get. */
-export interface LeftOut {
-  has(file: string): boolean;
-  /** Their names, without folders */
-  names: readonly string[];
-}
+/**
+ * The files that a copy does not get, each with its whole path. Folders are not in it: an address that only lies below
+ * a left-out folder, such as `audio/news`, names no file of the demo. It is a page of the site.
+ */
+export type LeftOut = ReadonlySet<string>;
 
 export interface PageWithoutLinks {
   bytes: Buffer;
@@ -82,7 +81,7 @@ function addressProblem(address: string, page: string, leftOut: LeftOut): string
 }
 
 function frontMatterProblem(yaml: string, leftOut: LeftOut): string | undefined {
-  const named = leftOut.names.find((name) => yaml.includes(name));
+  const named = [...leftOut].map((file) => path.posix.basename(file)).find((name) => yaml.includes(name));
   if (named !== undefined) return `names ${named} in its front matter, and that file is left out`;
   return /[%\\]/.test(yaml) ? 'has a % or a \\ in its front matter, which can hide the name of a file' : undefined;
 }

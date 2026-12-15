@@ -84,7 +84,7 @@ Text below.
 
 It is a paragraph of its own that is only the link, with a plain relative path, and not part of a list, a quotation
 or a table. The rest of the file stays as it is, byte for byte. Navigation is never touched: `/page`, `https://…`,
-`#part`, or a name from a link table. The command reads Markdown with the parser that Foliwake uses for pages, so code
+`#part`, a name from a link table, or a relative address that is no file of the demo, such as `audio/news`. The command reads Markdown with the parser that Foliwake uses for pages, so code
 and escaped text are no links. It refuses the demo, so that no copy has a broken page, when a Markdown file
 
 - links a left-out file in any other way: inside a text, as an image, with a reference;

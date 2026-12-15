@@ -10,7 +10,7 @@ import { PACKAGE } from './helpers/create.js';
 const { cut, withoutLinksTo } = await import(path.join(PACKAGE, 'dist/page-links.js'));
 
 const LINK = '[Listen](audio/a.mp3)';
-const leftOut = { has: (file) => file === 'content/audio/a.mp3', names: ['a.mp3'] };
+const leftOut = new Set(['content/audio/a.mp3']);
 
 function edited(text, encoding = 'utf8') {
   const { bytes, problem } = withoutLinksTo({ path: 'content/page.md', bytes: Buffer.from(text, encoding) }, leftOut);
@@ -85,17 +85,15 @@ test('an address that does not say plainly which file is meant is a problem', ()
   }
 });
 
-test('navigation stays: addresses of the site, other sites, and places in the page', () => {
-  const folder = { has: (file) => /^(content|content\/audio)(\/|$)/.test(file), names: ['a.mp3'] };
+test('navigation stays: pages beside this one, addresses of the site, other sites, and places in the page', () => {
   const addresses = [
+    'audio', 'audio/', './audio', 'audio/news', 'audio/news#a', 'audio/b.mp3', '.', '..',
     '/audio', '/audio/news', '/audio/a.mp3', '/content/audio/a.mp3', '/%61', '//audio/a.mp3', '#audio', '?audio', '',
     'https://example.org/audio/a%20b.mp3', 'HTTPS:audio/a.mp3', 'mailto:audio@example.org', 'demo:audio/a.mp3',
   ];
   for (const address of addresses) {
     for (const text of [`One.\n\n[Audio](${address})\n\nTwo.\n`, `See [Audio](${address}).\n`]) {
-      const bytes = Buffer.from(text);
-      const said = withoutLinksTo({ path: 'content/page.md', bytes }, folder);
-      assert.deepEqual([said.bytes.toString(), said.problem], [text, undefined]);
+      assert.deepEqual(edited(text), { text, problem: undefined });
     }
   }
 });
@@ -170,15 +168,16 @@ test('cutting many paragraphs out takes time with their number, not with its squ
 });
 
 test('so does a page of many links, and one of many fences, closed or not', { timeout: 120_000 }, () => {
+  const isLinked = /^links content\/audio\/a\.mp3/;
   const pages = [
-    [`${LINK}\n\n`, (said) => said.text === '\n'],
-    ['~~~\n~~~\n', (said) => said.problem === undefined],
-    ['~~~ open\n', (said) => said.problem === undefined],
+    [`${LINK}\n\n`, 'One.\n', (said) => said.text === 'One.\n' && said.problem === undefined],
+    ['~~~\n~~~\n', `\nSee ${LINK}.\n`, (said) => isLinked.test(said.problem)], // after the code: a link
+    ['~~~ open\n', `\nSee ${LINK}.\n`, (said) => said.problem === undefined], // the rest of the page is code
   ];
-  for (const [part, isRight] of pages) {
+  for (const [part, end, isRight] of pages) {
     const workOf = (count) => {
-      const text = `${part.repeat(count)}\n`;
-      return () => assert.ok(isRight(edited(text)));
+      const text = `${part.repeat(count)}${end}`;
+      return () => assert.ok(isRight(edited(text)), part);
     };
     assertGrowsWithSize(workOf, 2_000);
   }

@@ -6,8 +6,6 @@
 // Both keys are optional, the file is not: it says that the demo may be taken, so a demo whose recordings must stay
 // behind cannot be copied with them by forgetting the file. An unknown key or a path that names nothing is refused
 // for the same reason.
-import path from 'node:path';
-
 import { demoConfigProblem } from './demo-config.js';
 import {
   type JsonObject,
@@ -80,9 +78,9 @@ function withoutLeftOut(name: string, files: readonly ProjectFile[], leaveOut: r
   const isLeftOut = (file: string): boolean => leaveOut.some((place) => isWithin(file, place));
   const kept = files.filter((file) => file.path !== TEMPLATE_FILE && !isLeftOut(file.path));
   if (leaveOut.length === 0) return kept; // no link can lead to a left-out file: no text is read
-  const names = files.filter((file) => isLeftOut(file.path)).map((file) => path.posix.basename(file.path));
+  const leftOut = new Set(files.map((file) => file.path).filter(isLeftOut));
   return kept.map((file) => {
-    const { bytes, problem } = withoutLinksTo(file, { has: isLeftOut, names });
+    const { bytes, problem } = withoutLinksTo(file, leftOut);
     if (problem) throw broken(name, `${file.path} ${problem}`);
     return { ...file, bytes };
   });

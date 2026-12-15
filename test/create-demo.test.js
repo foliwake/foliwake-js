@@ -25,6 +25,8 @@ import { archiveOf, serve } from './helpers/showroom.js';
 const TIMEOUT = { timeout: 60_000 };
 const LONG_NAME = `${'long-'.repeat(22)}name.txt`; // over 100 characters: Git writes it into a pax header
 const LISTEN = '[Listen to this chapter](./audio/one.mp3)';
+/** Pages of the site, whose addresses only look like the folder of the recordings. */
+const NAVIGATION = ['[Audio](audio)', '[News](audio/news)'];
 const ws = workspaces(after);
 
 async function writeDemo(root, name, changes) {
@@ -53,7 +55,7 @@ async function makeShowroom(w) {
   const root = path.join(w.dir, 'showroom');
   await writeDemo(root, 'story', {
     'template.json': '{ "leaveOut": ["content/audio"], "note": "The recordings are not for reuse." }',
-    'content/index.md': page(['# One', LISTEN, 'Text with [a link](./notes.md).', LISTEN]),
+    'content/index.md': page(['# One', LISTEN, ...NAVIGATION, 'Text with [a link](./notes.md).', LISTEN]),
     'content/notes.md': page(['# Notes']),
     'content/audio/one.mp3': 'a recording',
     'content/audio/one.mp3.source.json': '{}',
@@ -126,7 +128,7 @@ describe('create --template <demo>', () => {
     const files = await tree(target);
     assert.deepEqual(files.filter((file) => /audio|template\.json/.test(file)), ['content/audio-notes.txt']);
     const index = await readFile(path.join(target, 'content', 'index.md'), 'utf8');
-    assert.equal(index, page(['# One', 'Text with [a link](./notes.md).']));
+    assert.equal(index, page(['# One', ...NAVIGATION, 'Text with [a link](./notes.md).']));
   });
 
   test('--site and --no-git hold for a demo; one that leaves nothing out says nothing about it', TIMEOUT, async () => {
