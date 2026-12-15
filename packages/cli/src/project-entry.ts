@@ -1,6 +1,6 @@
 // One site's entry of the project file, checked as far as a new site needs it: the lists are lists, and every key is
-// one the engine knows, also inside the settings. A key it does not know would make the server refuse the settings after
-// the site exists, so it is found here, before anything is created.
+// one the engine knows, also inside the settings. A key it does not know would make the server refuse the settings
+// after the site exists, so it is found here, before anything is created.
 import { ConnectRefused } from './connect-choices.js';
 import { type Json, isObject } from './project-file.js';
 
