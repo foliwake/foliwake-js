@@ -98,6 +98,7 @@ async function checkPage(browser, name, origin) {
     assert.deepEqual([result.link.name, result.link.kind], ['games.fwix', 'indexed']);
     assert.deepEqual([result.records, result.bytes, result.missing, result.rows], [RECORDS, 1000, null, 5]);
     assert.equal(result.earlier, 1000);
+    assert.deepEqual(result.iterated, { count: RECORDS, foundAgain: RECORDS / 10, prefixed: 1000 });
     assert.equal(ranges[0], 'bytes=0-65535');
     assert.ok(ranges.length > 1 && ranges.every((range) => /^bytes=\d+-\d+$/.test(range)), ranges.join());
     const csp = response.headers()['content-security-policy'];
