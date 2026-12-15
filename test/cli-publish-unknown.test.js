@@ -8,7 +8,7 @@ import { after, before, describe, test } from 'node:test';
 
 import { publishProject } from '../packages/cli/dist/project-publish.js';
 import { answerOf } from '../packages/cli/dist/step-answer.js';
-import { COMMIT, FIRST_LIVE, REVIEWED, SITE, fakeReleaseCore } from './helpers/fake-release-core.js';
+import { COMMIT, FIRST_LIVE, NEW_CODE, REVIEWED, SITE, fakeReleaseCore } from './helpers/fake-release-core.js';
 
 const SERVER = 'http://127.0.0.1:9';
 const LIVE = { home: 'old home', notes: 'old notes' };
@@ -52,20 +52,21 @@ describe('an answer that does not arrive', () => {
     const said = assertUnknown(await publish(fake));
     assert.match(said, /This command published nothing/);
     assert.deepEqual(fake.writes(), ['migration.prepare']);
-    assert.equal(fake.live().id, FIRST_LIVE);
+    assert.equal(fake.site.live.id, FIRST_LIVE);
   });
 
-  test("another author's preparation of the same code, without a live page, is never committed", async () => {
-    const theirs = async (_state, { setPreview, newId }) => {
-      const content = { home: EDITED.home };
-      setPreview({ id: newId(), code: `cd_${'b'.repeat(64)}`, migration: true, content, base: FIRST_LIVE });
+  test("another author's preparation of the same code, made after ours, is never committed", async () => {
+    let theirs = null;
+    const other = (site) => {
+      theirs = site.prepareMigration({ code: NEW_CODE, remove: ['notes'] }).siteRelease;
     };
-    const hooks = { 'migration.prepare': theirs };
     const lose = ['migration.prepare'];
-    const fake = fakeReleaseCore({ live: LIVE, sources: EDITED, hooks, lose });
+    const fake = fakeReleaseCore({ live: LIVE, sources: EDITED, after: { 'migration.prepare': other }, lose });
     assertUnknown(await publish(fake));
     assert.deepEqual(fake.writes(), ['migration.prepare']);
-    assert.deepEqual(fake.live().pages, LIVE);
+    assert.equal(fake.site.preview.id, theirs, 'theirs is the preview of the site');
+    assert.equal(fake.site.preview.content.notes, undefined);
+    assert.deepEqual(fake.site.live.pages, LIVE);
   });
 
   test('of the commit: the release may be live; it is sent once and not claimed', async () => {

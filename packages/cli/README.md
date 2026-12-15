@@ -144,7 +144,8 @@ change with it.
 - `pages`: the IDs of the pages that went live, `[]` when none did. New code can go live with no page in the list;
 - `siteRelease`: the live release this made, else `null`;
 - `code`: the code release that went live with the pages, else `null`;
-- `operation`: the operation that published the pages on the live code. It is `null` when they went live with new code;
+- `operation`: the operation that published the pages on the live code, also when its outcome is unknown but the server
+  had accepted it. It is `null` when they went live with new code;
 - `messages`: what people get on stderr: the reason of a refusal and what to do, or a warning of a publication that
   succeeded, for example that the preview could not be built again after it.
 

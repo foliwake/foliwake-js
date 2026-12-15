@@ -67,7 +67,7 @@ describe('publish --json', () => {
     assert.deepEqual(answer, {
       outcome: 'published',
       pages: ['home', 'notes', 'two'],
-      siteRelease: fake.live().id,
+      siteRelease: fake.site.live.id,
       code: NEW_CODE,
       operation: null,
       messages: [],
@@ -79,9 +79,9 @@ describe('publish --json', () => {
     assert.equal(code, 0);
     assert.equal(answer.outcome, 'published');
     assert.deepEqual(answer.pages, ['home', 'two']);
-    assert.equal(answer.siteRelease, fake.live().id);
+    assert.equal(answer.siteRelease, fake.site.live.id);
     assert.equal(answer.code, null);
-    assert.equal(answer.operation.kind, 'content_publish');
+    assert.equal(answer.operation.kind, 'publish');
   });
 
   test('nothing to publish', async () => {
@@ -100,12 +100,29 @@ describe('publish --json', () => {
     assert.match(answer.messages.join('\n'), /--yes alone never releases code/);
   });
 
+  test('a lost answer of a publication of pages: unknown, not refused', async () => {
+    const sources = { sources: EDITED, newCode: false };
+    const sent = await publish({ ...sources, lose: ['channels.publish'] });
+    assert.equal(sent.code, 1);
+    assert.equal(sent.answer.outcome, 'unknown');
+    assert.equal(sent.answer.operation, null);
+    assert.equal(sent.answer.siteRelease, null);
+    assert.deepEqual(fake.site.live.pages, EDITED, 'the server did publish');
+    assert.match(sent.answer.messages.join('\n'), /outcome unknown[\s\S]*`foliwake operation list`/);
+
+    const waited = await publish({ ...sources, lose: ['operations.wait'] });
+    assert.equal(waited.answer.outcome, 'unknown');
+    assert.equal(waited.answer.operation.id, 'op_1', 'the accepted operation is known');
+    assert.match(waited.answer.messages.join('\n'), /`foliwake operation get op_1`/);
+    assert.deepEqual(fake.writes(), ['channels.publish'], 'sent once');
+  });
+
   test('a publication whose preview could not be built again: published, with the warning', async () => {
     const fail = { 'channels.preview': 'PREVIEW_FAILED' };
     const { code, answer } = await publish({ sources: EDITED, fail }, '--with-code');
     assert.equal(code, 0);
     assert.equal(answer.outcome, 'published');
-    assert.equal(answer.siteRelease, fake.live().id);
+    assert.equal(answer.siteRelease, fake.site.live.id);
     assert.match(answer.messages.join('\n'), /The release is live, but the preview was not built again/);
   });
 });

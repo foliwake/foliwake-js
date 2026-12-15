@@ -5,8 +5,10 @@
 //   3. that preview holds the reviewed content on the reviewed code, every chosen page and every live page, and changes
 //      no page that was not chosen;
 //   4. live and the preview are still the ones of steps 2 and 3, and `migration.commit` makes exactly that pair live;
-//   5. the preview is built again on the code that is live now. Until then it counts as new code that waits for its
-//      release as soon as live goes back to the old code, and such a preview takes no new pages.
+//   5. the preview is built again on the code that is live now, for the server only: it may hold newer sources, so the
+//      folder never takes it as reviewed, and the next publication needs a new `foliwake preview`. Without this step
+//      the preview counts as new code that waits for its release as soon as live goes back to the old code, and such a
+//      preview takes no new pages.
 // Live changes in step 4 only, in one write; a stop before it leaves live as it was, one after it changes no page.
 //
 // Between the check of step 4 and the write, live can still move: `migration.commit` takes no expected live release.
@@ -17,7 +19,7 @@ import type { CoreCaller, SiteStatus } from './core-types.js';
 import { ConnectRefused, type ConnectIO } from './connect.js';
 import { NOTHING_LIVE, type NewCode, type SourceInputs, pageCount } from './publish-code.js';
 import { COMMAND } from './settings.js';
-import { type StepAnswer, answerOf } from './step-answer.js';
+import { OutcomeUnknown, type StepAnswer, answerOf } from './step-answer.js';
 import { waitForCommit } from './remote/wait-slices.js';
 
 const C = COMMAND;
@@ -32,15 +34,7 @@ export interface OneRelease {
   pages: string[];
   /** Every page of the preview that is not on live, chosen or not. */
   newPages: string[];
-  /**
-   * Called after the release with the preview built on it, to remember it as the folder's last one. Never before: after
-   * a refusal the folder still expects the preview that was reviewed, so publishing again asks for a new review.
-   */
-  onPreview: (siteRelease: string) => Promise<void>;
 }
-
-/** The server did not say how a step ended. */
-export class OutcomeUnknown extends ConnectRefused {}
 
 export interface LiveRelease {
   siteRelease: string | null;
@@ -208,6 +202,7 @@ function reportRelease(request: OneRelease, live: StepAnswer, io: ConnectIO): vo
   const left = newPages.filter((page) => !pages.includes(page));
   if (left.length > 0) io.out(`Not published: ${left.join(', ')} (not chosen).`);
   io.out(`\`${C} release rollback\` takes back the code and the pages together.`);
+  io.out(`The next change needs a new \`${C} preview\`.`);
   if (live.refreshPending)
     io.out(`The cache refresh is still running; \`${C} operation recover\` on the server finishes it.`);
 }
@@ -220,7 +215,6 @@ async function refreshPreview(core: CoreCaller, request: OneRelease, prepared: s
     const result = operation.result as { siteRelease?: string | null } | undefined;
     if (operation.state !== 'succeeded' || !result?.siteRelease)
       throw new Error(operation.error ? `${operation.error.code}: ${operation.error.message}` : operation.state);
-    await request.onPreview(result.siteRelease);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     io.err(`The release is live, but the preview was not built again (${reason}): run \`${C} preview\`.`);

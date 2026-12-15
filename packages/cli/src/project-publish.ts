@@ -19,7 +19,6 @@ import {
   type LastPreview,
   lastPreviewFile,
   readConnection,
-  saveLastPreview,
 } from './project-preview.js';
 import {
   type CodeChoice,
@@ -34,8 +33,9 @@ import {
   refusalAdvice,
   waitingLine,
 } from './publish-code.js';
-import { OutcomeUnknown, publishOneRelease } from './publish-one-release.js';
-import { waitForCommit } from './remote/wait-slices.js';
+import { followPublication } from './follow-publication.js';
+import { publishOneRelease } from './publish-one-release.js';
+import { OutcomeUnknown } from './step-answer.js';
 
 const C = COMMAND;
 
@@ -157,8 +157,7 @@ const nothingDone = (exit: number): PublishOutcome => ({
 function operationOutcome(operation: Operation, pages: string[], exit: number): PublishOutcome {
   if (operation.state === 'succeeded')
     return { ...nothingDone(exit), outcome: 'published', pages, operation, siteRelease: releaseOf(operation) };
-  const decided = operation.state === 'failed' || operation.state === 'cancelled';
-  return { ...nothingDone(exit), outcome: decided ? 'refused' : 'unknown', operation };
+  return { ...nothingDone(exit), operation };
 }
 
 /** Runs a command with its stderr lines kept for the answer; what it throws becomes its outcome. */
@@ -172,8 +171,8 @@ async function answered(io: ConnectIO, run: (io: ConnectIO) => Promise<PublishOu
   try {
     return { ...(await run(recording)), messages };
   } catch (error) {
-    const outcome = nothingDone(failure(error, recording));
-    return { ...outcome, ...(error instanceof OutcomeUnknown ? { outcome: 'unknown' } : {}), messages };
+    const outcome = { ...nothingDone(failure(error, recording)), messages };
+    return error instanceof OutcomeUnknown ? { ...outcome, outcome: 'unknown', operation: error.operation } : outcome;
   }
 }
 
@@ -243,7 +242,6 @@ interface Publication {
   preview: string;
   pages: string[];
   changed: ChangedPages;
-  last: LastPreview | null;
 }
 
 const newPagesOf = (changed: ChangedPages): string[] =>
@@ -270,7 +268,7 @@ async function publishWithCode(
   newCode: NewCode,
   io: ConnectIO,
 ): Promise<PublishOutcome> {
-  const { core, site, preview, pages, changed, last } = publication;
+  const { core, site, preview, pages, changed } = publication;
   const choice = await decideCode(request, publication, newCode);
   if (choice === 'pages') {
     io.out(waitingLine(newCode));
@@ -285,10 +283,7 @@ async function publishWithCode(
     for (const line of byHandLines(newCode, chosen)) io.out(line);
     return nothingDone(0);
   }
-  const onPreview = async (siteRelease: string): Promise<void> => {
-    if (last?.siteRelease === preview) await saveLastPreview(request.cwd, { ...last, siteRelease });
-  };
-  const release = { site, reviewed: preview, newCode, pages, newPages, onPreview };
+  const release = { site, reviewed: preview, newCode, pages, newPages };
   const live = await publishOneRelease(core, release, io);
   return { ...nothingDone(0), outcome: 'published', pages, code: newCode.code, siteRelease: live.siteRelease };
 }
@@ -305,7 +300,7 @@ async function publishPages(request: PublishRequest, publication: Publication, i
     io.out('Nothing was published.');
     return nothingDone(0);
   }
-  const operation = await waitForCommit(core, await core.channels.publish({ site, pages, expect: { preview } }));
+  const operation = await followPublication(core, () => core.channels.publish({ site, pages, expect: { preview } }));
   const verbs = {
     done: `Published ${pageCount(pages.length)}`,
     failed: `Publishing ${pageCount(pages.length)} failed`,
@@ -321,7 +316,7 @@ export function publishProject(request: PublishRequest, stdio: ConnectIO): Promi
     const { core } = await signedInTo({ server: connection.server, env: request.env }, io);
     const changed = await changedPagesOf(core, connection.site, preview);
     const pages = await chosenPages(request, changed, io);
-    const publication = { core, site: connection.site, preview, pages, changed, last };
+    const publication = { core, site: connection.site, preview, pages, changed };
     const commit = last?.siteRelease === preview ? last.commit : null;
     const newCode = newCodeOf(await core.sites.status({ site: connection.site }), preview, commit);
     if (newCode) return await publishWithCode(request, publication, newCode, io);
@@ -343,9 +338,8 @@ export function unpublishProject(request: PublishRequest, stdio: ConnectIO): Pro
       io.out('Nothing was changed.');
       return nothingDone(0);
     }
-    const operation = await waitForCommit(
-      core,
-      await core.channels.unpublish({ site: connection.site, pages, expect: { live } }),
+    const operation = await followPublication(core, () =>
+      core.channels.unpublish({ site: connection.site, pages, expect: { live } }),
     );
     const verbs = {
       done: `Took ${pageCount(pages.length)} off live`,

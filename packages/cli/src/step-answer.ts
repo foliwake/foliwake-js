@@ -1,12 +1,27 @@
 // The answer of a step the server runs inside one request (`migration.prepare`, `migration.commit`). When no answer
 // arrives, the outcome is unknown: the server may have finished the step, refused it or never seen it, and nothing it
 // records tells this request from the same one of another person. So the step is neither sent again nor looked up.
-import type { OperationResult } from './core-types.js';
+import type { Operation, OperationResult } from './core-types.js';
+import { ConnectRefused } from './connect-choices.js';
 import { succeeded } from './render/operation-result.js';
 
 const REFUSED: ReadonlySet<string> = new Set(['failed', 'conflict', 'superseded']);
 /** No answer, or one that does not say how the step ended. */
 const UNDECIDED: ReadonlySet<string> = new Set(['SERVER_UNREACHABLE', 'SERVER_FAILED', 'INTERNAL']);
+
+/** Whether an error of core leaves open what the server did with the request. */
+export const isUndecided = (code: string): boolean => UNDECIDED.has(code);
+
+/** The server did not say how a step ended. */
+export class OutcomeUnknown extends ConnectRefused {
+  constructor(
+    message: string,
+    /** The operation, when the server had accepted it. */
+    readonly operation: Operation | null = null,
+  ) {
+    super(message);
+  }
+}
 
 export interface StepAnswer {
   outcome: 'succeeded' | 'refused' | 'unknown';
@@ -54,7 +69,7 @@ export async function answerOf(send: () => Promise<OperationResult>): Promise<St
   } catch (error) {
     const coreError = (error as { coreError?: { code: string; message: string } } | null)?.coreError;
     if (!coreError) throw error;
-    const outcome = UNDECIDED.has(coreError.code) ? 'unknown' : 'refused';
+    const outcome = isUndecided(coreError.code) ? 'unknown' : 'refused';
     return without(outcome, coreError.code, coreError.message);
   }
 }
