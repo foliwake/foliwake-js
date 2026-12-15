@@ -2,9 +2,9 @@
 // object, and what was left out or refused is in it and on stderr.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { after, before, describe, test } from 'node:test';
+import { after, before, beforeEach, describe, test } from 'node:test';
 
 import * as answers from './fixtures/cli-answers.js';
 import { cliHome, runCli } from './helpers/cli.js';
@@ -12,6 +12,7 @@ import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
 
 const RELEASE = `sr_${'1'.repeat(32)}`;
 const REFUSED = { code: 'CONTENT_REFUSED', message: 'The pages were refused.', category: 'refused', retryable: false };
+const UNAVAILABLE = { code: 'UNAVAILABLE', message: 'Try again.', category: 'unavailable', retryable: true };
 const DIAGNOSTIC = {
   code: 'CONTENT_DATA_INVALID',
   severity: 'error',
@@ -27,6 +28,10 @@ describe('--json of the project commands', () => {
   let home;
   let env;
   let failing = null;
+  /** The sync's own answer for a test, and the number of the status request that fails (0: none). */
+  let synced = null;
+  let failingStatus = 0;
+  let statuses = 0;
   before(async () => {
     const answer = (kind) =>
       failing === kind
@@ -37,16 +42,26 @@ describe('--json of the project commands', () => {
     const handlers = {
       'sources.list': () => ({ site: 'my-site', sources: [source] }),
       'sources.push': () => answer('sync'),
-      'sites.status': () => answers.siteStatus,
+      'sites.status': () => {
+        statuses += 1;
+        if (statuses === failingStatus) throw { coreError: UNAVAILABLE };
+        return answers.siteStatus;
+      },
       'sites.list': () => answers.sitesList,
       'channels.preview': () => answer('preview'),
       'channels.changes': () => changed,
       'channels.publish': () => answer('publish'),
-      'operations.wait': ({ id }) => answer(id),
+      'operations.wait': ({ id }) => (id === 'sync' && synced) || answer(id),
     };
     fake = await startFakeCoreServer({ handlers });
     home = await cliHome();
     env = { ...home.env, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
+  });
+  beforeEach(() => {
+    failing = null;
+    synced = null;
+    failingStatus = 0;
+    statuses = 0;
   });
   after(async () => {
     await fake?.close();
@@ -71,7 +86,6 @@ describe('--json of the project commands', () => {
   }
 
   test('a preview that leaves a file out: exit 0, the file in notSent and on stderr', async () => {
-    failing = null;
     const run = await runCli(['preview', '--json'], { env, cwd: await project('left-out') });
     assert.equal(run.code, 0, run.stderr);
     assert.equal(run.json.siteRelease, RELEASE);
@@ -92,7 +106,6 @@ describe('--json of the project commands', () => {
   });
 
   test('a preview stopped before anything was sent: one problem says why', async () => {
-    failing = null;
     const cwd = await project('dirty');
     await writeFile(path.join(cwd, 'styles.css'), 'body{color:red}\n');
     const run = await runCli(['preview', '--json'], { env, cwd });
@@ -101,6 +114,44 @@ describe('--json of the project commands', () => {
     assert.equal(run.json.problems[0].code, 'PREVIEW_REFUSED');
     assert.match(run.json.problems[0].message, /uncommitted changes/);
     assert.match(run.stderr, /uncommitted changes/);
+  });
+
+  test('only the last status request fails: the preview stands, exit 0 with a warning and no error', async () => {
+    failingStatus = 3; // the kinds, the preview before, the advice after
+    const run = await runCli(['preview', '--json'], { env, cwd: await project('advice') });
+    assert.equal(statuses, 3);
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(run.json.siteRelease, RELEASE);
+    assert.deepEqual(run.json.problems.map(({ code, severity }) => [code, severity]), [
+      ['PREVIEW_DETAILS_UNKNOWN', 'warning'],
+    ]);
+    assert.match(run.stderr, /how to publish it could not be read \(UNAVAILABLE/);
+  });
+
+  test('a refused sync without diagnostics: the reason of the source, not the general one', async () => {
+    const source = { source: 'content', status: 'failed', accepted: false, items: [], diagnostics: [], problems: [] };
+    const result = { ...source, code: 'SOURCE_DISABLED', message: 'source "content" is disabled', attempt: null };
+    synced = { ...answers.operation('sync', { results: [result] }, 'failed'), id: 'sync', error: REFUSED };
+    const cwd = await project('disabled');
+    const json = await runCli(['preview', '--json'], { env, cwd });
+    assert.equal(json.code, 1);
+    const [problem] = json.json.problems;
+    assert.deepEqual([problem.code, problem.message], ['SOURCE_DISABLED', 'source "content" is disabled']);
+    const plain = await runCli(['preview'], { env, cwd });
+    assert.match(plain.stderr, /source "content" is disabled\s+\[SOURCE_DISABLED\]/);
+  });
+
+  test('no page at all: the files left out are named with the refusal', async () => {
+    const cwd = await project('no-page');
+    await rm(path.join(cwd, 'content', 'index.md'));
+    await symlink(path.join(cwd, 'styles.css'), path.join(cwd, 'content', 'index.md'));
+    const run = await runCli(['preview', '--json'], { env, cwd });
+    assert.equal(run.code, 1);
+    assert.match(run.json.problems[0].message, /holds no page/);
+    assert.deepEqual(run.json.notSent, [
+      { path: 'index.md', reason: 'symlink' },
+      { path: 'plan.docx', reason: 'type' },
+    ]);
   });
 
   test('a refused publication: the diagnostics in the operation, the problems on stderr', async () => {

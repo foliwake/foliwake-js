@@ -43,15 +43,16 @@ export interface FilesTarget {
 }
 
 async function contentFolderScan(cwd: string): Promise<FolderScan> {
-  const scan = await scanFolder(path.join(cwd, CONTENT), `${CONTENT}/`).catch((error: NodeJS.ErrnoException) => {
+  return scanFolder(path.join(cwd, CONTENT), `${CONTENT}/`).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') throw new ConnectRefused(`This folder has no ${CONTENT}/ folder of pages.`);
     if (error instanceof FolderRootError) throw new ConnectRefused(error.message);
     throw error;
   });
-  if (!scan.files.some((file) => file.path.endsWith('.md'))) {
-    throw new ConnectRefused(`${CONTENT}/ holds no page (.md).`);
-  }
-  return scan;
+}
+
+function requirePage(scan: FolderScan): void {
+  if (scan.files.some((file) => file.path.endsWith('.md'))) return;
+  throw new ConnectRefused(`${CONTENT}/ holds no page (.md).`);
 }
 
 function filesClientOf(target: FilesTarget): () => FilesClient {
@@ -95,6 +96,7 @@ export async function contentPush(
 ): Promise<ContentPush> {
   const scan = await contentFolderScan(cwd);
   await onSkipped(scan.skipped);
+  requirePage(scan);
   try {
     const pushed = await pushFolder(scan, filesClientOf(target));
     reportBlobs(pushed.outcomes, pushed.sent, io);
