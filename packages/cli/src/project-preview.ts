@@ -9,15 +9,17 @@ import type { CoreCaller, Operation, SiteStatus } from './core-types.js';
 import { COMMAND } from './settings.js';
 import { ConnectRefused, type ConnectIO, projectCommit, signedInTo } from './connect.js';
 import { newCodeOf } from './publish-code.js';
-import type { SkippedPath } from './files/folder-scan.js';
+import { unknownKinds } from './files/data-paths.js';
+import type { FolderScan, SkippedPath } from './files/folder-scan.js';
 import { type Problem, problemOf } from './lib/problems.js';
 import {
   type FilesTarget,
   type PushFile,
   contentPush,
-  kindsNotKnown,
+  contentScan,
   kindsNotKnownLine,
   olderEngineRefusal,
+  requirePage,
   skippedLines,
 } from './project-files.js';
 import { operationProblemLines, operationProblems } from './render/operation-problems.js';
@@ -146,22 +148,32 @@ async function committedCode(cwd: string, env: NodeJS.ProcessEnv): Promise<Commi
   return commit;
 }
 
-/** Names every path left out, and the kinds this CLI cannot tell. */
-async function reportSkipped({ core, site, io, outcome }: PreviewRun, skipped: readonly SkippedPath[]): Promise<void> {
-  if (skipped.length === 0) return;
-  outcome.notSent = [...skipped];
-  for (const line of skippedLines(skipped)) io.err(line);
-  outcome.unknownKinds = kindsNotKnown(skipped, servedKinds(await core.sites.status({ site })));
-  if (outcome.unknownKinds.length > 0) io.err(kindsNotKnownLine(outcome.unknownKinds));
+/** Reads content/, names every path left out, and refuses a folder without a page. Asks nothing of the server. */
+async function localContent(cwd: string, io: ConnectIO, outcome: PreviewOutcome): Promise<FolderScan> {
+  const scan = await contentScan(cwd);
+  outcome.notSent = [...scan.skipped];
+  for (const line of skippedLines(scan.skipped)) io.err(line);
+  requirePage(scan);
+  return scan;
+}
+
+/** Names the kinds of data files that only the server knows, when a file was left out for its type. */
+async function reportUnknownKinds(run: PreviewRun, { skipped }: FolderScan): Promise<void> {
+  if (!skipped.some((each) => each.reason === 'type')) return;
+  const status = await optional(() => run.core.sites.status({ site: run.site }), KINDS, run);
+  if (!status) return;
+  run.outcome.unknownKinds = unknownKinds(servedKinds(status));
+  if (run.outcome.unknownKinds.length > 0) run.io.err(kindsNotKnownLine(run.outcome.unknownKinds));
 }
 
 /** Sends content/ to the source of the site and waits until the server has read it. */
 async function sendContent(
   run: PreviewRun,
-  { cwd, target, source }: { cwd: string; target: FilesTarget; source: { id: string; snapshot: string | null } },
+  { scan, target, source }: { scan: FolderScan; target: FilesTarget; source: { id: string; snapshot: string | null } },
 ): Promise<void> {
   const { core, site, io } = run;
-  const { files } = await contentPush(cwd, target, io, (skipped) => reportSkipped(run, skipped));
+  await reportUnknownKinds(run, scan);
+  const { files } = await contentPush(scan, target, io);
   io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${site} on ${target.origin}…`);
   const push = () => core.sources.push({ site, source: source.id, files, expect: { selected: source.snapshot } });
   const synced = await waitFor(core, await pushWhileBusy(push, files, target.origin, io));
@@ -179,20 +191,24 @@ async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Com
   const previewed = await waitFor(core, await core.channels.preview({ site, pages: null, expect, code }));
   const result = previewed.result as PreviewResult;
   if (previewed.state !== 'succeeded' || !result?.siteRelease) throw failure('The preview', previewed);
-  outcome.problems = operationProblems(previewed);
+  outcome.problems.push(...operationProblems(previewed));
   for (const line of operationProblemLines(previewed)) io.err(line);
   if (result.message) io.out(result.message);
   return result.siteRelease;
 }
 
-/** A request whose answer only helps the reader: the preview stands without it, so a failure is a warning. */
+const KINDS = 'The kinds of data files of this server';
+const ADDRESS = 'The preview is built, but its address';
+const ADVICE = 'The preview is built, but how to publish it';
+
+/** A request whose answer only helps the reader: the preview does not need it, so a failure is a warning. */
 async function optional<T>(request: () => Promise<T>, what: string, { io, outcome }: PreviewRun): Promise<T | null> {
   try {
     return await request();
   } catch (error) {
     const coreError = coreErrorOf(error);
     if (!coreError) throw error;
-    const message = `The preview is built, but ${what} could not be read (${coreError.code}: ${coreError.message}).`;
+    const message = `${what} could not be read (${coreError.code}: ${coreError.message}).`;
     io.err(message);
     outcome.problems.push(problemOf({ code: 'PREVIEW_DETAILS_UNKNOWN', severity: 'warning', message }));
     return null;
@@ -203,11 +219,11 @@ async function optional<T>(request: () => Promise<T>, what: string, { io, outcom
 async function reportPreview(run: PreviewRun, siteRelease: string, commit: Commit): Promise<void> {
   const { core, site, io, outcome } = run;
   Object.assign(outcome, { exit: 0, siteRelease });
-  const listed = await optional(() => core.sites.list(), 'its address', run);
+  const listed = await optional(() => core.sites.list(), ADDRESS, run);
   const url = listed?.sites.find((candidate) => candidate.id === site)?.previewUrl;
   outcome.previewUrl = url && url !== '-' ? url : null;
   io.out(`Preview ${siteRelease} is ready${outcome.previewUrl ? `: ${outcome.previewUrl}` : ''}.`);
-  const built = await optional(() => core.sites.status({ site }), 'how to publish it', run);
+  const built = await optional(() => core.sites.status({ site }), ADVICE, run);
   if (built) for (const line of publishAdvice(built, siteRelease, commit.commit)) io.out(line);
 }
 
@@ -224,7 +240,8 @@ function reportFailure(error: unknown, outcome: PreviewOutcome, io: ConnectIO, v
   if (error instanceof StepFailed)
     for (const line of operationProblemLines(error.operation, { verbose })) io.err(line);
   const refusal = { code: coreError?.code ?? 'PREVIEW_REFUSED', message: coreError?.message ?? message };
-  outcome.problems = stored.length > 0 ? stored : [problemOf({ ...refusal, severity: 'error' })];
+  const errors = stored.length > 0 ? stored : [problemOf({ ...refusal, severity: 'error' })];
+  outcome.problems.unshift(...errors);
 }
 
 /** Pushes the pages and code, previews them, prints the address. Exit 0 previewed, 1 refused or failed. */
@@ -242,6 +259,7 @@ export async function previewProject(
       );
     const { core, server } = await signedInTo({ server: connection.server, env }, io);
     const commit = await committedCode(cwd, env);
+    const scan = await localContent(cwd, io, outcome);
     const source = (await core.sources.list({ site: connection.site })).sources.find(
       (candidate) => candidate.plugin === 'cli-push',
     );
@@ -252,7 +270,7 @@ export async function previewProject(
     const { tokenFor } = await import('./remote/session.js');
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
     const run = { core, site: connection.site, io, outcome };
-    await sendContent(run, { cwd, target, source: { id: source.id, snapshot: source.selected?.snapshot ?? null } });
+    await sendContent(run, { scan, target, source: { id: source.id, snapshot: source.selected?.snapshot ?? null } });
     const siteRelease = await buildPreview(run, commit);
     await saveLastPreview(cwd, {
       server: connection.server,

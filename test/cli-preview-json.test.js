@@ -32,6 +32,8 @@ describe('--json of the project commands', () => {
   let synced = null;
   let failsAfterPreview = false;
   let previewAsked = false;
+  /** Procedures that are unavailable in a test. */
+  let unavailable = [];
   before(async () => {
     const answer = (kind) =>
       failing === kind
@@ -55,7 +57,14 @@ describe('--json of the project commands', () => {
       'channels.publish': () => answer('publish'),
       'operations.wait': ({ id }) => (id === 'sync' && synced) || answer(id),
     };
-    fake = await startFakeCoreServer({ handlers });
+    const guarded = Object.entries(handlers).map(([procedure, handler]) => {
+      const answerOrFail = (input) => {
+        if (unavailable.includes(procedure)) throw { coreError: UNAVAILABLE };
+        return handler(input);
+      };
+      return [procedure, answerOrFail];
+    });
+    fake = await startFakeCoreServer({ handlers: Object.fromEntries(guarded) });
     home = await cliHome();
     env = { ...home.env, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
   });
@@ -64,6 +73,7 @@ describe('--json of the project commands', () => {
     synced = null;
     failsAfterPreview = false;
     previewAsked = false;
+    unavailable = [];
   });
   after(async () => {
     await fake?.close();
@@ -129,6 +139,29 @@ describe('--json of the project commands', () => {
     assert.match(run.stderr, /how to publish it could not be read \(UNAVAILABLE/);
   });
 
+  test('only the address cannot be read: the preview stands, without its address', async () => {
+    unavailable = ['sites.list'];
+    const run = await runCli(['preview', '--json'], { env, cwd: await project('address') });
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(run.json.siteRelease, RELEASE);
+    assert.equal(run.json.previewUrl, null);
+    assert.deepEqual(run.json.problems.map(({ code, severity }) => [code, severity]), [
+      ['PREVIEW_DETAILS_UNKNOWN', 'warning'],
+    ]);
+    assert.match(run.stderr, /its address could not be read \(UNAVAILABLE/);
+  });
+
+  test('the kinds of the server cannot be read: a warning beside the reason, never instead of it', async () => {
+    const REFUSAL = /CONTENT_REFUSED/;
+    unavailable = ['sites.status'];
+    failing = 'sync';
+    const run = await runCli(['preview', '--json'], { env, cwd: await project('kinds') });
+    assert.equal(run.code, 1);
+    assert.deepEqual(run.json.problems.map(({ severity }) => severity), ['error', 'warning']);
+    assert.equal(run.json.problems[0].code, DIAGNOSTIC.code);
+    assert.match(run.stderr, REFUSAL);
+  });
+
   test('a refused sync without diagnostics: the reason of the source, not the general one', async () => {
     const source = { source: 'content', status: 'failed', accepted: false, items: [], diagnostics: [], problems: [] };
     const result = { ...source, code: 'SOURCE_DISABLED', message: 'source "content" is disabled', attempt: null };
@@ -146,9 +179,11 @@ describe('--json of the project commands', () => {
     const cwd = await project('no-page');
     await rm(path.join(cwd, 'content', 'index.md'));
     await symlink(path.join(cwd, 'styles.css'), path.join(cwd, 'content', 'index.md'));
+    unavailable = ['sites.status', 'sources.list'];
     const run = await runCli(['preview', '--json'], { env, cwd });
     assert.equal(run.code, 1);
-    assert.match(run.json.problems[0].message, /holds no page/);
+    assert.equal(run.json.problems.length, 1);
+    assert.match(run.json.problems[0].message, /holds no page/, 'known here, whatever the server answers');
     assert.deepEqual(run.json.notSent, [
       { path: 'index.md', reason: 'symlink' },
       { path: 'plan.docx', reason: 'type' },
