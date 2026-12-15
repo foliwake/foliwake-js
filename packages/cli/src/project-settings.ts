@@ -140,8 +140,8 @@ function unknownSettings(file: Json, entry: Json): string[] {
 
 /** The site settings to take, without the keys the engine does not know. */
 function takenOfSite(entry: Json): Json {
-  const taken = Object.entries(pick(entry, SITE_TAKEN));
-  return Object.fromEntries(taken.map(([key, setting]) => [key, knownSetting(key, setting).value]));
+  const known = SITE_TAKEN.map((key) => [key, knownSetting(key, entry[key]).value] as const);
+  return Object.fromEntries(known.filter(([, value]) => value !== undefined));
 }
 
 /**

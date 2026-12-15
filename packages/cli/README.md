@@ -71,9 +71,12 @@ read: `mappings`, `owns` and `displayName` of the enabled source that reads `con
 `codeRelease` and `files` (or `data`) of the site. When the last commit is sent, they come from the file in that commit,
 and the output says so; with `--no-code` they come from the file in the folder.
 
-- Other enabled sources and unknown settings, also inside `media`, `files` and the address rules, stop the command
-  before anything is created, and it names them. `--skip-settings` creates the site without them; the settings it can take are
-  still taken. Address rules with an unknown key are left out together.
+- Other enabled sources and unknown settings, also inside `media`, `sitemap`, `files` and the address rules, stop the
+  command before anything is created, and it names them. `--skip-settings` creates the site without them; the settings
+  it can take are still taken. Address rules with an unknown key are left out together, and so is what is not valid
+  without the unknown key, such as a sitemap without its `origin`.
+- Values are the server's to judge, and so are the names of the file kinds in `files.limits`: which kinds there are
+  depends on the version of the server. A wrong one is refused after the site was created (see below).
 - A file that is no JSON, or has no list of `sites` or `sources`, always stops the command.
 - Addresses, caches and the branch settings of `code` are the server owner's: they are named and not taken.
 - The settings are put on the site right after its creation. When the server refuses them, the command ends with exit 1,
@@ -218,6 +221,8 @@ engine and contract.
   one chosen (`--org`, or asked in a terminal); a server still answers a call without `org` with its own default.
   The repository defaults to the folder's Git `origin` as an https:// address; there is no check that the server
   can fetch it until the first `code deploy --rev`.
+- `site create` / `connect --create` check the names of the settings they take, not their values, nor the file kinds in
+  `files.limits`, which depend on the server: what the server refuses there is known only after the site exists.
 - `site delete` keeps the site's bucket: the operator empties it before a site with the same id can be created.
   Organisations cannot be renamed or deleted, and only the installation's owner creates them.
 - `org list` / `org create` / `site delete` need a server with core `org.create` and `sites.delete`

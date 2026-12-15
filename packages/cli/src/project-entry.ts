@@ -16,6 +16,7 @@ const RULE_KEYS = ['match', 'path', 'metadata', 'ignore', 'note'];
 
 /** A setting without the keys the engine does not know, and the names of those keys. */
 export interface Known {
+  /** Undefined: nothing is left to take. */
   value: unknown;
   unknown: string[];
 }
@@ -30,22 +31,42 @@ function only(value: unknown, keys: readonly string[], name: string): Known {
   };
 }
 
+const isEmpty = (value: unknown): boolean => isObject(value) && Object.keys(value).length === 0;
+
 /** `files.limits`: a limit for each kind of file. Which kinds there are is the server's to judge. */
 function knownLimits(files: Json): Known {
   if (!isObject(files.limits)) return { value: files, unknown: [] };
   const kinds = Object.entries(files.limits).map(
     ([kind, limit]) => [kind, only(limit, LIMIT_KEYS, `files.limits.${kind}`)] as const,
   );
-  const limits = Object.fromEntries(kinds.map(([kind, limit]) => [kind, limit.value]));
-  return { value: { ...files, limits }, unknown: kinds.flatMap(([, limit]) => limit.unknown) };
+  const left = kinds.filter(([, { value, unknown }]) => unknown.length === 0 || !isEmpty(value));
+  const { limits: _given, ...rest } = files;
+  const limits = Object.fromEntries(left.map(([kind, limit]) => [kind, limit.value]));
+  const value = left.length === 0 && kinds.length > 0 ? rest : { ...rest, limits };
+  return { value, unknown: kinds.flatMap(([, limit]) => limit.unknown) };
 }
 
-/** A site setting (`media`, `files`, …) without its unknown keys. */
+/**
+ * What a setting still says once its unknown keys are gone; undefined when that is nothing the server would take: a
+ * sitemap needs its origin, and a CDN that resizes and its address need each other. (`files` without keys is valid: it
+ * turns data files on.)
+ */
+function valid(name: string, left: Json): Json | undefined {
+  if (name === 'sitemap') return left.origin === undefined ? undefined : left;
+  if (name !== 'media') return left;
+  const { resize, cdnBase, ...rest } = left;
+  const whole = (resize === 'cdn') === (cdnBase !== undefined);
+  const media = whole ? left : rest;
+  return isEmpty(media) ? undefined : media;
+}
+
+/** A site setting (`media`, `files`, …) without its unknown keys, and without what is not valid without them. */
 export function knownSetting(name: string, setting: unknown): Known {
   const keys = NESTED[name];
   if (!keys) return { value: setting, unknown: [] };
   const own = only(setting, keys, name);
-  if (name !== 'files' || !isObject(own.value)) return own;
+  if (!isObject(own.value)) return own;
+  if (name !== 'files') return own.unknown.length === 0 ? own : { ...own, value: valid(name, own.value) };
   const limits = knownLimits(own.value);
   return { value: limits.value, unknown: [...own.unknown, ...limits.unknown] };
 }

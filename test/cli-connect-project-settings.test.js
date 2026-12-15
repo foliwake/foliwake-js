@@ -1,109 +1,34 @@
 // `foliwake connect --create` and `site create` with the project's own settings (foliwake.config.json): the new site
 // takes the ones that say how content/ is read, and what it cannot take stops the command before anything is sent.
-// Against a fake server that keeps the entry of the site it creates.
+// Settings nobody knows: cli-connect-unknown-settings.test.js.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { after, before, beforeEach, describe, test } from 'node:test';
+import { describe, test } from 'node:test';
 
-import * as answers from './fixtures/cli-answers.js';
-import { cliHome, runCli } from './helpers/cli.js';
-import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
-
-const GIT_IDENTITY = {
-  GIT_AUTHOR_NAME: 'Test',
-  GIT_AUTHOR_EMAIL: 'test@example.com',
-  GIT_COMMITTER_NAME: 'Test',
-  GIT_COMMITTER_EMAIL: 'test@example.com',
-};
-const RULES = [{ match: 'index.md', path: '/' }, { match: '{page}.md', path: '/notes/{page}' }];
-const contentSource = (extra = {}) => ({
-  id: 'content',
-  plugin: 'local-markdown',
-  owns: ['/'],
-  settings: { root: './content' },
-  ...extra,
-});
-
-/** The entry a server gives a new site (the fields an organisation admin sees). */
-const createdEntry = (id) => ({
-  id,
-  org: 'acme-org',
-  sources: [
-    { id: 'content', displayName: 'Project pages', plugin: 'cli-push', owns: ['/'], settings: { root: 'pushed' } },
-  ],
-  previewTokenEnv: 'X__PREVIEW_TOKEN',
-});
+import { runCli } from './helpers/cli.js';
+import {
+  GIT_IDENTITY,
+  RULES,
+  connect,
+  contentSource,
+  createdEntry,
+  creations,
+  newSite,
+  project,
+  site,
+  updates,
+} from './helpers/new-site.js';
 
 describe('a new site and the settings of foliwake.config.json', () => {
-  let fake;
-  let home;
-  let env;
-  let entry;
-  let refuseUpdate;
-  const created = (id) => ({ ...answers.siteCreateResult, site: id });
-  before(async () => {
-    const handlers = {
-      'sites.list': () => answers.sitesList,
-      'sites.create': ({ site }) => {
-        entry = createdEntry(site);
-        return { ...answers.operation('create', null, 'queued'), site };
-      },
-      'operations.wait': ({ site }) => ({ ...answers.operation('create', created(site)), site }),
-      'sites.get': ({ site }) => ({
-        site,
-        org: 'acme-org',
-        revision: 7,
-        updatedAt: '2026-12-15T00:00:00Z',
-        entry,
-        serverFields: 'hidden',
-      }),
-      'sites.update': (input) => {
-        if (refuseUpdate) throw { coreError: refuseUpdate };
-        entry = input.entry;
-        return { site: input.site, revision: 8 };
-      },
-    };
-    fake = await startFakeCoreServer({ handlers });
-    home = await cliHome();
-    env = { ...home.env, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
-  });
-  beforeEach(() => {
-    entry = null;
-    refuseUpdate = null;
-  });
-  after(async () => {
-    await fake?.close();
-    await home?.cleanup();
-  });
-
-  /** A project with one commit; `config`: foliwake.config.json as text or as sites. */
-  async function project(name, config) {
-    const cwd = path.join(home.root, name);
-    await mkdir(path.join(cwd, 'content'), { recursive: true });
-    await writeFile(path.join(cwd, 'content', 'index.md'), '---\nid: home\n---\n\n# Home\n');
-    const text = typeof config === 'string' ? config : JSON.stringify({ version: 1, sites: config });
-    await writeFile(path.join(cwd, 'foliwake.config.json'), text);
-    const git = (args) => execFileSync('git', args, { cwd, env: { ...process.env, ...GIT_IDENTITY } });
-    git(['init', '--quiet', '--initial-branch', 'main']);
-    git(['add', '.']);
-    git(['commit', '--quiet', '-m', 'first']);
-    return cwd;
-  }
-
-  const site = (id, extra) => ({ id, code: { root: '.' }, ...extra });
-  const updates = (id) => fake.rpcCalls('sites.update').filter((call) => call.input.site === id);
-  const creations = (id) => fake.rpcCalls('sites.create').filter((call) => call.input.site === id);
-  const connect = (cwd, id, ...flags) => runCli(['connect', '--create', id, ...flags], { env, cwd });
-
   test('the address rules, owned paths and site settings are on the new site, and the output says so', async () => {
     const settings = { media: { loading: 'eager' }, files: { allow: ['text'] } };
     const sources = [contentSource({ mappings: RULES, owns: ['=/', '/notes'] })];
     const cwd = await project('rules', [site('rules', { sources, ...settings })]);
     const run = await connect(cwd, 'rules');
     assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
-    assert.deepEqual(entry, {
+    assert.deepEqual(newSite.entry, {
       ...createdEntry('rules'),
       ...settings,
       sources: [{ ...createdEntry('rules').sources[0], owns: ['=/', '/notes'], mappings: RULES }],
@@ -114,9 +39,9 @@ describe('a new site and the settings of foliwake.config.json', () => {
 
   test('`site create` takes them too', async () => {
     const cwd = await project('direct', [site('direct', { sources: [contentSource({ mappings: RULES })] })]);
-    const run = await runCli(['site', 'create', 'direct'], { env, cwd });
+    const run = await runCli(['site', 'create', 'direct'], { env: newSite.env, cwd });
     assert.equal(run.code, 0, run.stderr);
-    assert.deepEqual(entry.sources[0].mappings, RULES);
+    assert.deepEqual(newSite.entry.sources[0].mappings, RULES);
   });
 
   test('a project without settings of its own changes nothing on the new site', async () => {
@@ -124,7 +49,7 @@ describe('a new site and the settings of foliwake.config.json', () => {
     const run = await connect(cwd, 'plain');
     assert.equal(run.code, 0, run.stderr);
     assert.equal(updates('plain').length, 0);
-    assert.equal(fake.rpcCalls('sites.get').filter((call) => call.input.site === 'plain').length, 0);
+    assert.equal(newSite.fake.rpcCalls('sites.get').filter((call) => call.input.site === 'plain').length, 0);
     assert.doesNotMatch(run.stdout, /Settings from/);
   });
 
@@ -147,7 +72,7 @@ describe('a new site and the settings of foliwake.config.json', () => {
 
     const skipped = await connect(cwd, 'several', '--skip-settings');
     assert.equal(skipped.code, 0, skipped.stderr);
-    assert.deepEqual(entry.sources[0].mappings, RULES, 'what it can take is still taken');
+    assert.deepEqual(newSite.entry.sources[0].mappings, RULES, 'what it can take is still taken');
     assert.match(skipped.stderr, /Not on the new site/);
   });
 
@@ -171,7 +96,7 @@ describe('a new site and the settings of foliwake.config.json', () => {
     await writeFile(configFile(cwd), fileWith('changed', [{ match: 'index.md', path: '/draft' }]));
     const run = await connect(cwd, 'changed');
     assert.equal(run.code, 0, run.stderr);
-    assert.deepEqual(entry.sources[0].mappings, RULES);
+    assert.deepEqual(newSite.entry.sources[0].mappings, RULES);
     assert.match(run.stderr, /The settings come from \S+ of commit [0-9a-f]{7}, not from the changed file/);
     assert.match(run.stderr, /Uncommitted changes are not sent/);
   });
@@ -194,9 +119,9 @@ describe('a new site and the settings of foliwake.config.json', () => {
   test('without code the settings are those of the folder, and the output says so', async () => {
     const cwd = await project('nocode', fileWith('nocode'));
     await writeFile(configFile(cwd), fileWith('nocode', RULES));
-    const run = await runCli(['site', 'create', 'nocode', '--no-code'], { env, cwd });
+    const run = await runCli(['site', 'create', 'nocode', '--no-code'], { env: newSite.env, cwd });
     assert.equal(run.code, 0, run.stderr);
-    assert.deepEqual(entry.sources[0].mappings, RULES);
+    assert.deepEqual(newSite.entry.sources[0].mappings, RULES);
     assert.match(run.stdout, /Settings from foliwake\.config\.json in this folder: mappings/);
   });
 
@@ -214,70 +139,7 @@ describe('a new site and the settings of foliwake.config.json', () => {
     const both = await project('both', [site('both', { sources: [contentSource(off), enabled] })]);
     const run = await connect(both, 'both');
     assert.equal(run.code, 0, run.stderr);
-    assert.deepEqual(entry.sources, [{ ...createdEntry('both').sources[0], mappings: RULES }]);
-  });
-
-  test('unknown settings stop the command by name, wherever they are', async () => {
-    const source = contentSource({ mapings: RULES, settings: { root: './content', deep: true } });
-    const sites = [site('unknown', { sources: [source], code: { root: '.', deployBrnch: 'main' }, medai: {} })];
-    const cwd = await project('unknown', JSON.stringify({ version: 1, sites, listners: {} }));
-    const run = await connect(cwd, 'unknown');
-    assert.equal(run.code, 1);
-    assert.equal(creations('unknown').length, 0);
-    for (const key of ['mapings', 'settings.deep', 'code.deployBrnch', 'medai', 'listners'])
-      assert.ok(run.stderr.includes(`unknown setting "${key}"`), `${key}: ${run.stderr}`);
-  });
-
-  test('unknown keys inside a setting: refused before creation, left out alone with --skip-settings', async () => {
-    const extra = {
-      media: { loading: 'eager', reszie: 'engine' },
-      sitemap: { origin: 'https://docs.example', orign: 'x' },
-      files: { allow: ['text'], alow: [], limits: { audio: { maxBytes: 5, max: 6 } } },
-    };
-    const cwd = await project('nested', [site('nested', { sources: [contentSource({ mappings: RULES })], ...extra })]);
-    const run = await connect(cwd, 'nested');
-    assert.equal(run.code, 1);
-    assert.equal(creations('nested').length, 0);
-    for (const key of ['media.reszie', 'sitemap.orign', 'files.alow', 'files.limits.audio.max'])
-      assert.ok(run.stderr.includes(`unknown setting "${key}"`), `${key}: ${run.stderr}`);
-    const skipped = await connect(cwd, 'nested', '--skip-settings');
-    assert.equal(skipped.code, 0, skipped.stderr);
-    assert.deepEqual(entry.sources[0].mappings, RULES);
-    assert.deepEqual(entry.media, { loading: 'eager' });
-    assert.deepEqual(entry.sitemap, { origin: 'https://docs.example' });
-    assert.deepEqual(entry.files, { allow: ['text'], limits: { audio: { maxBytes: 5 } } });
-  });
-
-  test('address rules with an unknown key are refused, and skipped together', async () => {
-    const mappings = [...RULES, { match: 'x.md', pth: '/x' }];
-    const sources = [contentSource({ mappings, owns: ['=/', '/notes'] })];
-    const cwd = await project('rule-key', [site('rule-key', { sources })]);
-    const run = await connect(cwd, 'rule-key');
-    assert.equal(run.code, 1);
-    assert.match(run.stderr, /unknown setting "mappings\[2\]\.pth"/);
-    const skipped = await connect(cwd, 'rule-key', '--skip-settings');
-    assert.equal(skipped.code, 0, skipped.stderr);
-    assert.equal(entry.sources[0].mappings, undefined);
-    assert.deepEqual(entry.sources[0].owns, ['=/', '/notes']);
-  });
-
-  test('a file without a usable list of sites or sources stops the command, also with --skip-settings', async () => {
-    const files = {
-      'no-sites': [{ version: 1, siets: [{ id: 'demo' }] }, /has no list "sites".*unknown settings siets/],
-      'map-sites': [{ version: 1, sites: { id: 'x' } }, /has no list "sites"/],
-      'odd-sites': [{ version: 1, sites: ['x'] }, /has no list "sites"/],
-      'none-sites': [{ version: 1, sites: [] }, /has no list "sites"/],
-      'no-sources': [{ version: 1, sites: [site('x', { souces: [] })] }, /site x, has no list "sources".*souces/],
-    };
-    for (const [name, [file, said]] of Object.entries(files)) {
-      const cwd = await project(name, JSON.stringify(file));
-      for (const flags of [[], ['--skip-settings']]) {
-        const run = await connect(cwd, name, ...flags);
-        assert.equal(run.code, 1, name);
-        assert.match(run.stderr, said);
-      }
-      assert.equal(creations(name).length, 0, name);
-    }
+    assert.deepEqual(newSite.entry.sources, [{ ...createdEntry('both').sources[0], mappings: RULES }]);
   });
 
   test('after --skip-settings exactly the taken settings are sent; nothing else of the file', async () => {
@@ -338,19 +200,11 @@ describe('a new site and the settings of foliwake.config.json', () => {
     assert.equal(creations('third').length, 0);
     const known = await connect(cwd, 'second');
     assert.equal(known.code, 0, known.stderr);
-    assert.deepEqual(entry.sources[0].mappings, RULES);
-  });
-
-  test('a file that is no JSON is refused before anything is sent', async () => {
-    const cwd = await project('broken', '{ "version": 1, ');
-    const run = await connect(cwd, 'broken');
-    assert.equal(run.code, 1);
-    assert.match(run.stderr, /foliwake\.config\.json of commit [0-9a-f]{7} is not valid JSON/);
-    assert.equal(creations('broken').length, 0);
+    assert.deepEqual(newSite.entry.sources[0].mappings, RULES);
   });
 
   test('settings the server refuses: exit 1, the site is there, and the commands that set them', async () => {
-    refuseUpdate = {
+    newSite.refuseUpdate = {
       code: 'SITE_CONFIG_INVALID',
       category: 'invalid',
       retryable: false,
@@ -364,9 +218,9 @@ describe('a new site and the settings of foliwake.config.json', () => {
     assert.match(run.stderr, /SITE_CONFIG_INVALID.*"match" is wrong/s);
     const json = await connect(cwd, 'refused', '--force', '--json');
     assert.equal(json.code, 1);
-    assert.deepEqual(json.json, { server: fake.origin, site: 'refused', created: true });
+    assert.deepEqual(json.json, { server: newSite.fake.origin, site: 'refused', created: true });
     assert.match(json.stderr, /SITE_CONFIG_INVALID/, 'the reason also with --json');
-    const direct = await runCli(['site', 'create', 'refused', '--relink', '--json'], { env, cwd });
+    const direct = await runCli(['site', 'create', 'refused', '--relink', '--json'], { env: newSite.env, cwd });
     assert.equal(direct.code, 1);
     assert.equal(direct.json.operation.state, 'succeeded', 'the creation itself');
     assert.equal(direct.json.result.site, 'refused');
