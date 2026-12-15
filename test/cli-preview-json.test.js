@@ -28,7 +28,7 @@ describe('--json of the project commands', () => {
   let home;
   let env;
   let failing = null;
-  /** The sync's own answer for a test; the write after which status requests fail, and the writes that were asked for. */
+  /** The sync's own answer for a test; the write after which status requests fail; the writes asked for so far. */
   let synced = null;
   let statusFailsAfter = null;
   let asked = [];
