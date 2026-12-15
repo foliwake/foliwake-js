@@ -1,0 +1,601 @@
+// `foliwake preview` sends data files and pointers (file layer slice 4d, foliwake/foliwake#119): the path rules
+// ported from the engine (reserved data paths, what a push takes), the pointer format (canonical bytes only, the
+// engine's codes), the folder plan (a real file beside its pointer is never sent; large data files go by upload),
+// and a preview against a fake core and a fake files API (check batch, whole-file PUT, an upload session in parts),
+// with the refusals: a missing blob, a local file that is not its pointer's, no files.write grant, an older engine.
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { after, before, describe, test } from 'node:test';
+
+import { isPushedFile, isReservedDataPath, pointedFormatOf } from '../packages/cli/dist/files/data-paths.js';
+import { parsePointer, pointerBytes } from '../packages/cli/dist/files/pointer.js';
+import { FolderPushError, fitInline, planFolder, pushFolder } from '../packages/cli/dist/files/folder-push.js';
+import { scanFolder } from '../packages/cli/dist/files/folder-scan.js';
+import { NEEDED_ENGINE } from '../packages/cli/dist/project-files.js';
+import { previewProject } from '../packages/cli/dist/project-preview.js';
+import { operation } from './fixtures/cli-answers.js';
+
+const run = promisify(execFile);
+const KB = 1024;
+const SITE = 'my-site';
+const TOKEN = 'fwk_test-token-0123456789';
+const PART_BYTES = 128 * KB;
+
+const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const pointerOf = (bytes, type) => pointerBytes({ sha256: sha256Of(bytes), bytes: bytes.length, type });
+/** Bytes that differ per seed, so two files never share a SHA-256. */
+const bytesOf = (size, seed) => Buffer.alloc(size, seed);
+
+describe('path rules mirrored from the engine', () => {
+  test('reserved data paths never stand behind a pointer', () => {
+    for (const file of ['x.geojson.companions.json', 'a/t.mp3.source.json', 'a/T.MP3.source.json', 'x.shp.zip']) {
+      assert.equal(isReservedDataPath(file), true, file);
+      assert.equal(pointedFormatOf(file), null, file);
+    }
+    assert.equal(isReservedDataPath('a.mp3.ptr'), true);
+    assert.equal(isReservedDataPath('notes.source.json'), false);
+  });
+
+  test('data kinds and their media types', () => {
+    assert.equal(pointedFormatOf('a/t.mp3').contentType, 'audio/mpeg');
+    assert.equal(pointedFormatOf('x.GeoJSON').ext, '.geojson');
+    assert.equal(pointedFormatOf('d.csv').contentType, 'text/csv; charset=utf-8');
+    assert.equal(pointedFormatOf('d.json').contentType, 'application/json');
+    assert.equal(pointedFormatOf('img.png'), null);
+    assert.equal(pointedFormatOf('x.zip'), null);
+  });
+
+  test('what a push takes: the engine push schema rule', () => {
+    for (const file of ['a.md', 'img/a.png', 'x.geojson', 't.mp3', 't.mp3.ptr', 'x.csv', 'x.shp.zip', 'r.json']) {
+      assert.equal(isPushedFile(file), true, file);
+    }
+    for (const file of ['a.html', 'a.js', 'a.svg', 'a.exe']) assert.equal(isPushedFile(file), false, file);
+  });
+});
+
+describe('the pointer format', () => {
+  const sha256 = 'a'.repeat(64);
+
+  test('canonical bytes: sorted keys, no spaces, one newline', () => {
+    const bytes = pointerBytes({ sha256, bytes: 12, type: 'audio/mpeg' });
+    const sorted = { bytes: 12, schema: 'foliwake-pointer/1', sha256, type: 'audio/mpeg' };
+    assert.equal(bytes.toString('utf8'), `${JSON.stringify(sorted)}\n`);
+    assert.deepEqual(parsePointer(bytes, 'p').pointer, { sha256, bytes: 12, type: 'audio/mpeg' });
+  });
+
+  test('any other spelling is refused with the engine code', () => {
+    const record = { schema: 'foliwake-pointer/1', sha256, bytes: 12, type: 'audio/mpeg' };
+    for (const text of [JSON.stringify(record), `${JSON.stringify(record, null, 1)}\n`, '{}\n', 'x']) {
+      const parsed = parsePointer(Buffer.from(text), 'p');
+      assert.equal(parsed.ok, false, text);
+      assert.equal(parsed.code, 'CONTENT_POINTER_INVALID');
+    }
+    assert.match(parsePointer(Buffer.alloc(1025, 32), 'p').message, /larger than 1024 bytes/);
+  });
+});
+
+async function writeFiles(root, files) {
+  for (const [file, bytes] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), bytes);
+  }
+}
+
+describe('the folder plan', () => {
+  let root;
+  before(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'foliwake-plan-'));
+  });
+  after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test('pointers and large data files are blobs; the real file beside its pointer is never inline', async () => {
+    const dir = await mkdtemp(path.join(root, 'a-'));
+    const narration = bytesOf(300 * KB, 1);
+    await writeFiles(dir, {
+      'index.md': '# Hi\n',
+      'a/t.mp3': narration,
+      'a/t.mp3.ptr': pointerOf(narration, 'audio/mpeg'),
+      'a/big.geojson': bytesOf(300 * KB, 2),
+      'a/small.geojson': '{}',
+      'a/big.geojson.companions.json': bytesOf(300 * KB, 3),
+      'page.html': '<p>',
+    });
+    const plan = await planFolder((await scanFolder(dir, 'content/')).files, 256 * KB);
+    assert.deepEqual(plan.problems, []);
+    const inline = plan.inline.map((file) => file.path);
+    assert.deepEqual(inline, ['a/big.geojson.companions.json', 'a/small.geojson', 'index.md']);
+    const blobs = plan.blobs.map((blob) => [blob.path, blob.pointed, blob.local !== null, blob.ext]);
+    assert.deepEqual(blobs, [
+      ['a/big.geojson', false, true, 'geojson'],
+      ['a/t.mp3', true, true, 'mp3'],
+    ]);
+  });
+
+  test('a pointer whose local file differs, of no data kind, or of the wrong type is a problem', async () => {
+    const dir = await mkdtemp(path.join(root, 'b-'));
+    await writeFiles(dir, {
+      'index.md': '# Hi\n',
+      'a.mp3': 'other bytes',
+      'a.mp3.ptr': pointerOf(Buffer.from('the bytes'), 'audio/mpeg'),
+      'b.png.ptr': pointerOf(Buffer.from('x'), 'image/png'),
+      'c.csv.ptr': pointerOf(Buffer.from('x'), 'text/csv'),
+    });
+    const { problems } = await planFolder((await scanFolder(dir, 'content/')).files, 256 * KB);
+    assert.equal(problems.length, 3);
+    assert.match(problems[0], /^CONTENT_POINTER_MISMATCH: a\.mp3 is not the file its pointer names/);
+    assert.match(problems[1], /b\.png\.ptr: CONTENT_POINTER_INVALID: b\.png\.ptr stands for no data file kind/);
+    assert.match(problems[2], /c\.csv\.ptr: CONTENT_POINTER_INVALID: .*names type "text\/csv"/);
+  });
+
+  const noClient = () => {
+    throw new Error('the files API was asked');
+  };
+
+  test('paths that differ in case only are refused before any upload', async () => {
+    const dir = await mkdtemp(path.join(root, 'c-'));
+    await writeFiles(dir, {
+      'index.md': '# Hi\n',
+      'one.csv': bytesOf(300 * KB, 101),
+      'two.csv': bytesOf(300 * KB, 102),
+    });
+    const scanned = (await scanFolder(dir, 'content/')).files;
+    const renamed = { 'one.csv': 'Map.csv', 'two.csv': 'map.csv' }; // two names one case-sensitive disk can hold
+    const files = scanned.map((file) => ({ ...file, path: renamed[file.path] ?? file.path }));
+    const error = await pushFolder({ files, problems: [] }, noClient).catch((thrown) => thrown);
+    assert.ok(error instanceof FolderPushError, String(error));
+    assert.match(error.message, /Map\.csv\.ptr and map\.csv\.ptr: the push takes no two paths that differ in case/);
+  });
+
+  test('inline files retain about the bytes they carry', async () => {
+    const dir = await mkdtemp(path.join(root, 'd-'));
+    const files = { 'index.md': '# Hi\n' };
+    for (let index = 0; index < 300; index++) files[`r/${index}.json`] = bytesOf(100, index % 250);
+    await writeFiles(dir, files);
+    const pushed = await pushFolder(await scanFolder(dir, 'content/'), noClient);
+    const carried = pushed.files.reduce((sum, file) => sum + file.bytes.length, 0);
+    const retained = pushed.files.reduce((sum, file) => sum + file.bytes.buffer.byteLength, 0);
+    assert.equal(pushed.files.length, 301);
+    assert.ok(retained <= carried + pushed.files.length, `${retained} bytes retained for ${carried}`);
+  });
+
+  /** `count` files of `size` bytes, 15 folders deep: each path is about 390 characters. */
+  async function deepFolder(name, extension, count, size) {
+    const dir = await mkdtemp(path.join(root, `${name}-`));
+    const deep = Array.from({ length: 15 }, (_, index) => `${String(index).padStart(2, '0')}_${'x'.repeat(21)}`);
+    const files = { 'index.md': '# Hi\n' };
+    for (let index = 0; index < count; index++) {
+      const bytes = Buffer.from(`${index}`.padEnd(size, '.'));
+      files[`${deep.join('/')}/f${String(index).padStart(4, '0')}.${extension}`] = bytes;
+    }
+    await writeFiles(dir, files);
+    return (await scanFolder(dir, 'content/')).files;
+  }
+
+  test('many small pages with long paths: refused for the 1 MB request before any upload', async () => {
+    const files = await deepFolder('e', 'md', 1500, 300);
+    assert.ok(files.reduce((sum, file) => sum + file.size, 0) < 500_000);
+    const plan = await planFolder(files, 256 * KB);
+    await fitInline(plan);
+    assert.equal(plan.blobs.length, 0);
+    assert.equal(plan.problems.length, 1);
+    assert.match(plan.problems[0], /bytes as a request; one push takes 500 KB of files and 1 MB of request/);
+  });
+
+  test('many small data files with long paths: enough go by pointer that the request fits', async () => {
+    const files = await deepFolder('f', 'csv', 1500, 300);
+    const plan = await planFolder(files, 256 * KB);
+    await fitInline(plan);
+    assert.deepEqual(plan.problems, []);
+    assert.ok(plan.blobs.length > 0 && plan.blobs.length < 1500, `${plan.blobs.length} by pointer`);
+    const body = JSON.stringify(
+      [...plan.inline.map((file) => ({ path: file.path, data: Buffer.alloc(file.size).toString('base64') }))].concat(
+        plan.blobs.map((blob) => ({ path: `${blob.path}.ptr`, data: pointerBytes(blob).toString('base64') })),
+      ),
+    );
+    assert.ok(body.length < 1_000_000, `${body.length} bytes`);
+  });
+});
+
+/**
+ * A fake of the engine's files API (docs/contracts/files-api.md): a check and an upload batch, a whole-file PUT up to
+ * PART_BYTES and a session in parts above it. `mode`: 'ok', 'old' (no files API: 404), 'forbidden' (403).
+ */
+async function startFilesApi() {
+  const state = {
+    mode: 'ok',
+    stored: new Map(),
+    sessions: new Map(),
+    requests: [],
+    refuse: new Set(),
+    elsewhere: '',
+    limited: 0,
+  };
+  const send = (res, status, body) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  const bodyOf = async (req) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    return Buffer.concat(chunks);
+  };
+  const base = `/api/sites/${SITE}/files`;
+  let origin = '';
+  function answerFor(object, operation) {
+    const key = `${object.sha256}.${object.ext}`;
+    if (state.refuse.has(object.ext)) {
+      return { sha256: object.sha256, status: 'refused', code: 'FILE_KIND_NOT_ALLOWED', message: 'not allowed' };
+    }
+    if (state.stored.has(key)) return { sha256: object.sha256, status: 'present' };
+    if (operation === 'check') return { sha256: object.sha256, status: 'missing' };
+    if (object.bytes <= PART_BYTES) {
+      return { sha256: object.sha256, status: 'missing', upload: { href: `${origin}${base}/${key}`, method: 'PUT' } };
+    }
+    const id = `up_${state.sessions.size + 1}`;
+    const parts = Math.ceil(object.bytes / PART_BYTES);
+    state.sessions.set(id, { key, sha256: object.sha256, chunks: [] });
+    const href = `${origin}${base}/uploads/${id}`;
+    const upload = { href, partBytes: PART_BYTES, nextPart: 1, parts, expiresAt: 'x' };
+    return { sha256: object.sha256, status: 'missing', upload };
+  }
+  async function handle(req, res) {
+    const url = new URL(req.url, origin);
+    const body = await bodyOf(req);
+    state.requests.push(`${req.method} ${url.pathname}`);
+    if (state.mode === 'old') return send(res, 404, { error: { code: 'NOT_FOUND', message: 'no route' } });
+    if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(res, 401, { error: { code: 'TOKEN_INVALID' } });
+    if (state.mode === 'forbidden') return send(res, 403, { error: { code: 'ROLE_FORBIDS', message: 'no' } });
+    if (state.limited > 0 && req.method === 'PUT') {
+      state.limited -= 1;
+      res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0' });
+      return res.end(JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'Too many file requests.' } }));
+    }
+    if (state.mode === 'malformed') return send(res, 200, { objects: 'not a list' });
+    if (state.mode === 'redirect' && req.method === 'PUT') {
+      res.writeHead(307, { location: `${state.elsewhere}${url.pathname}` });
+      return res.end();
+    }
+    if (req.method === 'POST' && url.pathname === `${base}/batch`) {
+      const { operation, objects } = JSON.parse(body.toString('utf8'));
+      return send(res, 200, { objects: objects.map((object) => answerFor(object, operation)) });
+    }
+    const session = /\/uploads\/(up_\d+)(?:\/parts\/(\d+)|\/(complete))?$/.exec(url.pathname);
+    if (session && state.mode === 'session-gone') {
+      return send(res, 404, { error: { code: 'UPLOAD_UNKNOWN', message: 'There is no such upload.' } });
+    }
+    if (session) {
+      const record = state.sessions.get(session[1]);
+      if (session[2]) record.chunks.push(body);
+      if (session[3]) {
+        const whole = Buffer.concat(record.chunks);
+        if (sha256Of(whole) !== record.sha256) return send(res, 422, { error: { code: 'UPLOAD_HASH_MISMATCH' } });
+        state.stored.set(record.key, whole);
+        return send(res, 200, { status: 'present', created: true });
+      }
+      return send(res, 200, { nextPart: record.chunks.length + 1 });
+    }
+    if (req.method === 'PUT' && url.pathname.startsWith(`${base}/`)) {
+      const key = url.pathname.slice(base.length + 1);
+      if (sha256Of(body) !== key.split('.')[0]) return send(res, 422, { error: { code: 'UPLOAD_HASH_MISMATCH' } });
+      state.stored.set(key, body);
+      return send(res, 200, { status: 'present', created: true });
+    }
+    return send(res, 404, { error: { code: 'NOT_FOUND' } });
+  }
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((error) => send(res, 500, { error: { message: String(error) } }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+  return { state, origin, close: () => new Promise((resolve) => server.close(resolve)) };
+}
+
+/** A fake core: one cli-push source, the push recorded (or refused with `pushError`), every operation succeeded. */
+function fakeCore({ pushError = null } = {}) {
+  const pushes = [];
+  const core = {
+    sources: {
+      list: async () => ({ sources: [{ id: 'content', plugin: 'cli-push', selected: { snapshot: 'ss_1' } }] }),
+      push: async (input) => {
+        if (pushError) throw { coreError: pushError };
+        pushes.push(input);
+        return operation('sync', {});
+      },
+    },
+    operations: { wait: async () => operation('preview', { siteRelease: `sr_${'1'.repeat(32)}`, diagnostics: [] }) },
+    sites: {
+      status: async () => ({ live: null, preview: null, previewVersion: null }),
+      list: async () => ({ sites: [{ id: SITE, previewUrl: '-' }] }),
+    },
+    channels: { preview: async () => operation('preview', { siteRelease: `sr_${'1'.repeat(32)}` }) },
+  };
+  return { core, pushes };
+}
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 'Test',
+  GIT_AUTHOR_EMAIL: 'test@example.invalid',
+  GIT_COMMITTER_NAME: 'Test',
+  GIT_COMMITTER_EMAIL: 'test@example.invalid',
+};
+
+async function project(root, origin, content) {
+  const cwd = await mkdtemp(path.join(root, 'site-'));
+  await writeFile(path.join(cwd, 'styles.css'), 'body{}\n');
+  await run('git', ['init', '--quiet'], { cwd, env: GIT_ENV });
+  await run('git', ['add', 'styles.css'], { cwd, env: GIT_ENV });
+  await run('git', ['commit', '--quiet', '-m', 'code'], { cwd, env: GIT_ENV });
+  await writeFiles(path.join(cwd, 'content'), content);
+  await mkdir(path.join(cwd, '.foliwake'));
+  const connection = { server: origin, site: SITE, org: 'acme-org' };
+  await writeFile(path.join(cwd, '.foliwake', 'connection.json'), JSON.stringify(connection));
+  return cwd;
+}
+
+describe('preview of a folder with data files and pointers', () => {
+  let root;
+  let api;
+  before(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'foliwake-preview-files-'));
+    api = await startFilesApi();
+  });
+  after(async () => {
+    try {
+      await api.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  async function preview(content, fake = fakeCore(), mode = 'ok') {
+    api.state.mode = mode;
+    const cwd = await project(root, api.origin, content);
+    const out = [];
+    const err = [];
+    const io = { out: (text = '') => out.push(text), err: (text = '') => err.push(text), callerFor: () => fake.core };
+    const env = { ...GIT_ENV, FOLIWAKE_SERVER: api.origin, FOLIWAKE_TOKEN: TOKEN, FOLIWAKE_CONFIG_DIR: root };
+    const outcome = await previewProject({ cwd, env }, io);
+    return { outcome, out: out.join('\n'), err: err.join('\n'), pushes: fake.pushes };
+  }
+
+  const pushedPaths = (push) => push.files.map((file) => file.path);
+  const pushedText = (push, file) =>
+    Buffer.from(push.files.find((each) => each.path === file).data, 'base64').toString('utf8');
+
+  test('large files are uploaded (one PUT, a session in parts), pointers pushed in their place', async () => {
+    const whole = bytesOf(100 * KB, 11);
+    const inParts = bytesOf(300 * KB, 12);
+    const stored = bytesOf(50 * KB, 13);
+    api.state.stored.set(`${sha256Of(stored)}.mp3`, stored);
+    const run = await preview({
+      'index.md': '# Hi\n',
+      'img/a.png': 'png',
+      'data/places.geojson': '{"type":"FeatureCollection","features":[]}',
+      'data/big.geojson': inParts,
+      'audio/stored.mp3.ptr': pointerOf(stored, 'audio/mpeg'),
+      'audio/local.mp3': whole,
+      'audio/local.mp3.ptr': pointerOf(whole, 'audio/mpeg'),
+      'audio/local.mp3.source.json': '{"sha256":"x"}',
+    });
+    assert.equal(run.outcome.exit, 0, run.err);
+    const [push] = run.pushes;
+    assert.deepEqual(pushedPaths(push), [
+      'audio/local.mp3.ptr',
+      'audio/local.mp3.source.json',
+      'audio/stored.mp3.ptr',
+      'data/big.geojson.ptr',
+      'data/places.geojson',
+      'img/a.png',
+      'index.md',
+    ]);
+    assert.equal(pushedText(push, 'data/big.geojson.ptr'), pointerOf(inParts, 'application/geo+json').toString());
+    assert.equal(api.state.stored.get(`${sha256Of(whole)}.mp3`).length, whole.length);
+    assert.equal(api.state.stored.get(`${sha256Of(inParts)}.geojson`).length, inParts.length);
+    assert.match(run.out, /Files sent by pointer: 3 \(1 already stored, 2 uploaded, 409600 bytes sent\)/);
+    const checks = api.state.requests.filter((request) => request.endsWith('/batch'));
+    assert.ok(checks.length >= 1);
+  });
+
+  test('a pointer to a blob the store lacks, with no local copy, stops the preview before the push', async () => {
+    const run = await preview({ 'index.md': '# Hi\n', 'a.mp3.ptr': pointerOf(bytesOf(10, 21), 'audio/mpeg') });
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /a\.mp3: its pointer names a file the site's store does not hold/);
+    assert.deepEqual(run.pushes, []);
+  });
+
+  test('a kind the site refuses is named with its code', async () => {
+    api.state.refuse.add('csv');
+    try {
+      const run = await preview({ 'index.md': '# Hi\n', 'd.csv': bytesOf(300 * KB, 65) });
+      assert.equal(run.outcome.exit, 1);
+      assert.match(run.err, /d\.csv: refused \(FILE_KIND_NOT_ALLOWED\)/);
+      assert.deepEqual(run.pushes, []);
+    } finally {
+      api.state.refuse.delete('csv');
+    }
+  });
+
+  test('an invalid pointer is refused locally with the engine code', async () => {
+    const run = await preview({ 'index.md': '# Hi\n', 'a.mp3.ptr': '{"bytes": 1}\n' });
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /a\.mp3\.ptr: CONTENT_POINTER_INVALID: Pointer a\.mp3\.ptr must have exactly the fields/);
+  });
+
+  test('no files.write grant: the refusal says which sign-in may store files', async () => {
+    const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': bytesOf(300 * KB, 31) }, fakeCore(), 'forbidden');
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /The files API refused \(ROLE_FORBIDS\)/);
+    assert.match(run.err, /admin, developer or author; not a CI key/);
+  });
+
+  test('an engine without a files API: the needed engine is named, nothing is pushed', async () => {
+    const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': bytesOf(300 * KB, 41) }, fakeCore(), 'old');
+    assert.equal(run.outcome.exit, 1);
+    assert.ok(run.err.includes(NEEDED_ENGINE), run.err);
+    assert.deepEqual(run.pushes, []);
+  });
+
+  test('an engine whose push takes pages and images only: the refusal names the files and the engine', async () => {
+    const pushError = {
+      code: 'INVALID_INPUT',
+      category: 'invalid',
+      message: 'The input of this operation is not valid.',
+      fields: [{ path: 'files.0.path', message: 'is not valid' }],
+    };
+    const run = await preview({ 'index.md': '# Hi\n', 'data.geojson': '{}' }, fakeCore({ pushError }));
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /cannot take data files or pointers from a project folder \(data\.geojson\)/);
+    assert.ok(run.err.includes(NEEDED_ENGINE), run.err);
+  });
+
+  test('pages and images only: no files API request at all', async () => {
+    const before = api.state.requests.length;
+    const run = await preview({ 'index.md': '# Hi\n', 'a.png': 'png' }, fakeCore(), 'old');
+    assert.equal(run.outcome.exit, 0, run.err);
+    assert.equal(api.state.requests.length, before);
+    assert.deepEqual(pushedPaths(run.pushes[0]), ['a.png', 'index.md']);
+  });
+  test('a pointer name the push cannot carry stops the preview; its real file is never inline', async () => {
+    const name = `${'n'.repeat(94)}.csv`;
+    const before = api.state.requests.length;
+    const run = await preview({ 'index.md': '# Hi\n', [name]: 'a,b\n', [`${name}.ptr`]: 'x' });
+    assert.equal(run.outcome.exit, 1);
+    assert.ok(run.err.includes(`${name}.ptr: the push cannot carry this path`), run.err);
+    assert.deepEqual(run.pushes, []);
+    assert.equal(api.state.requests.length, before);
+  });
+
+  test('a data file under a folder whose name the push refuses is reported, not left out', async () => {
+    const run = await preview({ 'index.md': '# Hi\n', 'my data/places.geojson': '{}', 'my data/notes.html': '<p>' });
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /my data\/places\.geojson: the push cannot carry this path/);
+    assert.doesNotMatch(run.err, /notes\.html/);
+    assert.deepEqual(run.pushes, []);
+  });
+
+  test('more than 16 names or 400 characters is refused here, not taken for an older engine', async () => {
+    const deep = `${Array.from({ length: 16 }, (_, index) => `d${index}`).join('/')}/x.csv`;
+    const run = await preview({ 'index.md': '# Hi\n', [deep]: 'a\n' });
+    assert.equal(run.outcome.exit, 1);
+    assert.ok(run.err.includes(`${deep}: the push cannot carry this path`), run.err);
+    assert.ok(!run.err.includes(NEEDED_ENGINE), run.err);
+    assert.deepEqual(run.pushes, []);
+  });
+
+  test('a symbolic link as content/ is refused before it is walked', async () => {
+    const elsewhere = await mkdtemp(path.join(root, 'other-'));
+    await writeFiles(elsewhere, { 'index.md': '# Other\n', 'secret.csv': 'a\n' });
+    const cwd = await project(root, api.origin, {});
+    await rm(path.join(cwd, 'content'), { recursive: true, force: true });
+    await symlink(elsewhere, path.join(cwd, 'content'));
+    const fake = fakeCore();
+    const err = [];
+    const io = { out: () => {}, err: (text = '') => err.push(text), callerFor: () => fake.core };
+    const env = { ...GIT_ENV, FOLIWAKE_SERVER: api.origin, FOLIWAKE_TOKEN: TOKEN, FOLIWAKE_CONFIG_DIR: root };
+    const outcome = await previewProject({ cwd, env }, io);
+    assert.equal(outcome.exit, 1);
+    assert.match(err.join('\n'), /content\/ is a symbolic link/);
+    assert.deepEqual(fake.pushes, []);
+  });
+
+  test('an upload session the server does not know (UPLOAD_UNKNOWN) is its error, not an older engine', async () => {
+    const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': bytesOf(300 * KB, 51) }, fakeCore(), 'session-gone');
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /The files API refused \(UPLOAD_UNKNOWN\): There is no such upload/);
+    assert.ok(!run.err.includes(NEEDED_ENGINE), run.err);
+  });
+
+  test('a malformed check answer is a protocol error, not an older engine', async () => {
+    const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': bytesOf(300 * KB, 52) }, fakeCore(), 'malformed');
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /UPLOAD_UNEXPECTED_ANSWER/);
+    assert.ok(!run.err.includes(NEEDED_ENGINE), run.err);
+  });
+
+  test('a push too large for its pages and images is refused before any upload or large read', async () => {
+    const before = api.state.requests.length;
+    const run = await preview({
+      'index.md': '# Hi\n',
+      'big.png': bytesOf(600 * KB, 61),
+      'map.shp.zip': bytesOf(700 * KB, 62),
+      'a.mp3': bytesOf(1024 * KB, 63),
+    });
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /one push takes 500 KB of files/);
+    assert.equal(api.state.requests.length, before);
+    assert.deepEqual(run.pushes, []);
+  });
+
+  test('small data files go by pointer when the inline files would be too large', async () => {
+    const files = { 'index.md': '# Hi\n' };
+    for (const seed of [71, 72, 73]) files[`d${seed}.csv`] = bytesOf(200 * KB, seed);
+    const run = await preview(files);
+    assert.equal(run.outcome.exit, 0, run.err);
+    const paths = pushedPaths(run.pushes[0]);
+    // 3 × 200 KiB is over 500 KB; one goes by pointer, and the push fits.
+    assert.equal(paths.filter((file) => file.endsWith('.csv.ptr')).length, 1);
+    assert.equal(paths.filter((file) => file.endsWith('.csv')).length, 2);
+    for (const file of paths.filter((each) => each.endsWith('.ptr'))) {
+      const bytes = files[file.slice(0, -4)];
+      assert.equal(api.state.stored.get(`${sha256Of(bytes)}.csv`).length, bytes.length);
+    }
+  });
+
+  test('two paths of one blob: the local copy of one stores it for both', async () => {
+    const shared = bytesOf(300 * KB, 81);
+    const run = await preview({ 'index.md': '# Hi\n', 'a.mp3.ptr': pointerOf(shared, 'audio/mpeg'), 'b.mp3': shared });
+    assert.equal(run.outcome.exit, 0, run.err);
+    assert.deepEqual(pushedPaths(run.pushes[0]), ['a.mp3.ptr', 'b.mp3.ptr', 'index.md']);
+    assert.ok(api.state.stored.has(`${sha256Of(shared)}.mp3`));
+    assert.match(run.out, /Files sent by pointer: 2 \(0 already stored, 1 uploaded, 307200 bytes sent\)/);
+  });
+
+  test('a redirect from the files API is not followed: the bytes stay here', async () => {
+    const other = await startFilesApi();
+    api.state.elsewhere = other.origin;
+    try {
+      const run = await preview({ 'index.md': '# Hi\n', 'b.json': bytesOf(260 * KB, 92) }, fakeCore(), 'redirect');
+      assert.equal(run.outcome.exit, 1);
+      assert.match(run.err, /UPLOAD_REDIRECTED/);
+      assert.deepEqual(run.pushes, []);
+      assert.deepEqual(other.state.requests, []);
+    } finally {
+      await other.close();
+    }
+  });
+  test('rate-limited uploads are sent again after the pause the server asks for', async () => {
+    const local = bytesOf(50 * KB, 111);
+    api.state.limited = 3;
+    try {
+      const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': local, 'a.mp3.ptr': pointerOf(local, 'audio/mpeg') });
+      assert.equal(run.outcome.exit, 0, run.err);
+      assert.equal(api.state.limited, 0);
+      assert.ok(api.state.stored.has(`${sha256Of(local)}.mp3`));
+    } finally {
+      api.state.limited = 0;
+    }
+  });
+
+  test('an upload still rate-limited after the bound stops with a clear error', async () => {
+    const local = bytesOf(50 * KB, 112);
+    api.state.limited = 1000;
+    try {
+      const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': local, 'a.mp3.ptr': pointerOf(local, 'audio/mpeg') });
+      assert.equal(run.outcome.exit, 1);
+      assert.match(run.err, /RATE_LIMITED.*after 8 tries; wait a minute/);
+      assert.deepEqual(run.pushes, []);
+      assert.equal(api.state.limited, 1000 - 8);
+    } finally {
+      api.state.limited = 0;
+    }
+  });
+});

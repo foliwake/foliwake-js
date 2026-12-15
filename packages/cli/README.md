@@ -135,6 +135,46 @@ serves `dev` (local content, and `--remote` with its block catalog), `operation 
 local state lock, and `--timings` reports the engine's phase timings. The hook is for the engine; its shape may
 change with it.
 
+## Data files and pointers in preview
+
+`foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages
+(`.md`), images, data files (`.geojson`, `.mp3`, `.csv`, `.json`, `.txt`), companion records
+(`<file>.companions.json`), narration sidecars (`<file>.mp3.source.json`), prepared companion files
+(`.shp.zip`) and pointer files (`<file>.ptr`). Whether the site takes a kind is the server's decision (its
+`files` setting); the preview names a refused kind with its code. `content/` must be a real folder, not a symbolic
+link. A file of these types whose path the push cannot carry (a folder or file name with a space, more than 16
+names, more than 400 characters, also once `.ptr` is added) stops the preview with its path; it is never left out.
+
+- A pointer file stands for a file already in the site's store. It must be exactly what the Foliwake engine CLI's
+  `foliwake asset add` writes (`@foliwake/cli` has no `asset` commands); any other spelling is refused here with
+  `CONTENT_POINTER_INVALID`, before anything is sent.
+- When a real file sits beside its pointer, the real file is not in the push (`sources.push`) payload: it is used
+  only to upload the bytes the pointer names when the store lacks them, and only when its size and SHA-256 are the
+  pointer's (`CONTENT_POINTER_MISMATCH` otherwise). Committed files of `content/` still travel in the Git bundle
+  of the code, as before.
+- A data file larger than 256 KiB is uploaded on its own through the server's files API (one request, or parts,
+  as the server decides); the push carries a pointer in its place. When the files sent as they are would make the
+  push larger than 500 KB, or its request (paths and base64 data) larger than the server's 1 MB, smaller data files
+  go by pointer too, largest first. Pages, images, companion records, sidecars and prepared companion files never
+  go by pointer: when they alone are too large, the preview stops before anything is uploaded.
+- Before the push, one batch check asks the server which of these files it holds (one entry per distinct file,
+  however many paths name it); the missing ones with a local copy are uploaded, and a pointer whose file is neither
+  stored nor here stops the preview. Files uploaded before a later file was refused stay stored on the server; the
+  push does not happen.
+- Storing files needs a sign-in whose role on the site may write files (admin, developer or author); a CI key
+  may not. The files API is never followed through a redirect. The server limits file requests per account
+  (120 a minute): a rate-limited request waits as long as the server asks (or backs off) and is sent again, up to
+  8 tries; after that the preview stops and says to wait a minute.
+- Two paths that differ in case only (`Map.csv`, `map.csv`, also their pointers) are refused before any upload,
+  as the server would refuse them. A file that grows between planning and reading stops the preview; a file that
+  shrinks or changes at the same size in that moment is not detected (its new bytes are sent).
+
+A folder of pages and images only makes no files API request. A server whose engine does not take data files
+from a project folder (older than file layer slice 4d, foliwake/foliwake#119) is recognised in two ways: its first
+batch check finds no files API, and then nothing is pushed or uploaded; or, for a folder without large or pointed
+files, it receives the push and refuses its data paths, and the preview does not change. Either way the CLI names
+the engine it needs.
+
 ## Compatibility
 
 The CLI speaks core over HTTP as `@foliwake/core-contract` describes it, and names itself to the server in
@@ -172,6 +212,10 @@ engine and contract.
   (`/`), it prints the `site set … owns` to run first. `--allow-private-host` is accepted only from the
   installation's owner, and only by a server that takes a new source's `operator` settings (older ones refuse
   it at the field).
+- `preview` hashes every large and pointed file of `content/` on each run: the engine's hash cache (file-layer
+  §8.4) is not ported, which costs time on large folders, not correctness.
+- One push carries at most 500 KB of files sent as they are (pages, images, records and the data files that still
+  fit), and at most 1 MB as a request with their paths; pages, images and records over either are refused.
 
 ## Command reference
 
