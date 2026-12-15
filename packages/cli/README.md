@@ -74,9 +74,20 @@ is linked already is refused: `--force` replaces the link, `foliwake site unlink
 3. `FOLIWAKE_SERVER`;
 4. the default server (the first `login`, or the one `servers use` chose).
 
-Without any of these a command stops and says so. Unlike the engine's CLI, nothing runs locally:
-`FOLIWAKE_CONFIG` and `foliwake.config.json` are not read, and `--config` or `--content` answer that they need
-the engine (`dev` excepted: it passes them to the engine in Docker).
+Without any of these a command stops and says so. Every command that goes to a server names the server, the site and
+what chose them, on stderr: `Site docs (--site) on https://foliwake.example (FOLIWAKE_SERVER)`.
+
+A folder with a `foliwake.config.json` that is not linked to a site is a local project. There, 4 does not apply to a
+command for one site (with `--site`): it never picks a site of the server you are signed in to.
+
+- `page check` checks the files of the project. Without the engine on this computer it runs the engine in Docker, with
+  the same image as `dev`, this folder mounted and no network. A content folder outside the project, or a missing one,
+  is refused, because its pages would not be read.
+- The other commands for one site stop and ask for `foliwake connect` or `--server`.
+- Commands for the whole server, such as `site list` and `whoami`, still use the default server.
+
+`FOLIWAKE_CONFIG` is not read, and `--config` or `--content` answer that they need the engine (`dev` excepted: it passes
+them to the engine in Docker).
 
 ## CI
 
@@ -186,7 +197,8 @@ engine and contract.
 
 - No command renders or stores content locally: `blocks render`, `serve`, `server`, `api serve`, `admin`,
   `config trust`, `account bootstrap|invite|link` need the engine (a server in Docker runs them:
-  `foliwake docker exec -- <command>`). `dev` without `--remote` runs the engine in Docker.
+  `foliwake docker exec -- <command>`). `dev` without `--remote`, and `page check` of a project that is not linked to a
+  site, run the engine in Docker.
 - `--config`, `--content`, `preview|publish --site`, and `operation recover --break-lock` (they act on a local
   configuration or state) answer that they need the engine.
 - `--timings` prints only the total time; the phase timings are measured by the engine.

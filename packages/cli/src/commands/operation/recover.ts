@@ -1,6 +1,7 @@
 import { Flags } from '@oclif/core';
 
-import { CoreCommand, NEEDS_ENGINE } from '../../core-command.js';
+import { CoreCommand } from '../../core-command.js';
+import { NEEDS_ENGINE } from '../../core-flags.js';
 import { localRuntime } from '../../local-runtime.js';
 import { recoveryLines } from '../../render/recovery.js';
 

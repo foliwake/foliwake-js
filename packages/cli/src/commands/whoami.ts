@@ -5,6 +5,8 @@ const membershipText = (m: Membership): string =>
   `${m.org} (${m.role}${m.live ? ', live' : ''}${m.sites ? `: ${m.sites.join(', ')}` : ''})`;
 
 export default class Whoami extends CoreCommand {
+  protected static readonly printsServer = true;
+
   static description = 'Show the server, who this command acts as and what it may do (core whoami)';
 
   static examples = [

@@ -6,56 +6,22 @@ import { Command, Errors, Flags } from '@oclif/core';
 import type { CoreCaller } from '@foliwake/core-contract';
 
 import { type LocalCore, localRuntime } from './local-runtime.js';
-import { type CoreError, CoreFailure, toCoreFailure } from './remote/core-failure.js';
+import { debugStack, errorText, failureOf } from './command-error.js';
+import { ENGINE, NEEDS_ENGINE, SERVER_FLAG, SITE_FLAG, localFlag } from './core-flags.js';
+import type { CoreError } from './remote/core-failure.js';
+import type { SiteFrom } from './project-folder.js';
 import type { Target } from './remote/servers.js';
 import { type Operation, waitInSlices } from './remote/wait-slices.js';
 import { COMMAND } from './settings.js';
-import { cliVersion } from './version.js';
 
 /** Commit or end: a long sync or publication finishes long before; the wait stops nothing. */
 const COMMIT_WAIT_MS = 24 * 60 * 60 * 1000;
 /** Default waits start from this settle delay (the server's own is not known here). */
 const REMOTE_SETTLE_DELAY_MS = 30_000;
 
-/**
- * What a command that needs the engine says, with exit 2. A Foliwake server in Docker (`docker install`) has the
- * engine inside: `docker exec` runs a command there, with the server's own configuration.
- */
-export const NEEDS_ENGINE =
-  'needs the Foliwake engine: the engine checkout on this computer, or the engine inside a Foliwake server in ' +
-  `Docker (\`${COMMAND} docker exec -- <command>\`, with the server's own configuration).`;
-
 const NO_SERVER =
   `No Foliwake server is named: pass --server, link this folder (\`${COMMAND} site link <id>\`), ` +
   `set FOLIWAKE_SERVER, or sign in with \`${COMMAND} login\`.`;
-
-/**
- * SOURCE_NOT_SYNCED, for example `page check` on a new site: nothing has been read from a source yet. A project
- * folder's pages reach the server only with `preview`; other sources are read with `source sync`.
- */
-const NOT_SYNCED_HINT =
-  `Pages from a project folder reach the server with \`${COMMAND} preview\` (it sends content/ and checks ` +
-  `every page; \`${COMMAND} page check\` then checks what was sent). \`${COMMAND} dev\` checks the pages on ` +
-  `this computer while you edit. Other sources: \`${COMMAND} source sync\`.`;
-
-/** Registered before oclif loads the commands, so flags read it when this module loads. */
-const ENGINE = localRuntime() !== null;
-
-/** With the engine: a flag of local mode. Alone: accepted, hidden, and answered with NEEDS_ENGINE. */
-const localFlag = (name: string, description: string, alone: string) =>
-  ENGINE
-    ? Flags.string({ description, name })
-    : Flags.string({ description: `${alone} (${NEEDS_ENGINE.replace(/\.$/, '')})`, hidden: true, name });
-
-const SERVER_DEFAULT = "default: the folder's .foliwake/connection.json, then $FOLIWAKE_SERVER, then the last `login`";
-
-const SERVER_FLAG = ENGINE
-  ? `call this Foliwake server (origin or host) instead of the local configuration (${SERVER_DEFAULT})`
-  : `call this Foliwake server (origin or host; ${SERVER_DEFAULT})`;
-
-const SITE_FLAG = ENGINE
-  ? 'site id (default: the site this folder is linked to, else the only site of the configuration or server)'
-  : 'site id (default: the site this folder is linked to, else the only site on the server)';
 
 /** The entry name of a command's trace: its words joined by dots (`code:deploy` → `code.deploy`). */
 const commandSpanName = (id: string | undefined): string => (id ?? 'command').replaceAll(':', '.');
@@ -149,6 +115,16 @@ export abstract class CoreCommand extends Command {
     }),
   };
 
+  /** True for a command whose work a local project folder allows (`page check`): see project-folder.ts. */
+  protected static readonly worksOnProject: boolean = false;
+  /** True for a command whose own output names the server. */
+  protected static readonly printsServer: boolean = false;
+
+  /** This run is for the project in this folder, not for a server: `core` and `target` are not set. */
+  protected onProject = false;
+  /** The site line is printed once, whatever asks for the site. */
+  private saidSite = false;
+
   protected core!: CoreCaller;
   /** The server this command's calls go to; unset when it runs locally (`local`). */
   protected target!: Target;
@@ -186,7 +162,10 @@ export abstract class CoreCommand extends Command {
     if (text('content') !== undefined) {
       this.error('--content reads a folder on this computer; it does not apply to a server.', { exit: 2 });
     }
-    this.target = await this.serverTarget(choice === 'local' ? null : choice);
+    const named = choice === 'local' ? null : choice;
+    if (!engine && (await this.staysInProject(named))) return;
+    this.target = await this.serverTarget(named);
+    await this.sayServer();
     const { SignInMovedError, remoteCallerFor } = await import('./remote/session.js');
     try {
       this.core = remoteCallerFor(this.target.origin);
@@ -194,6 +173,44 @@ export abstract class CoreCommand extends Command {
       if (error instanceof SignInMovedError) this.error(error.message, { exit: 1 });
       throw error;
     }
+  }
+
+  private get own(): typeof CoreCommand {
+    return this.constructor as typeof CoreCommand;
+  }
+
+  /** Whether the command is for one site: it has the shared `--site` (an own flag of that name means another thing). */
+  private get forOneSite(): boolean {
+    return (this.own.flags as Record<string, unknown> | undefined)?.site === CoreCommand.siteFlags.site;
+  }
+
+  /** In an unlinked project folder: true when the command works on the project; one for a server's site is refused. */
+  private async staysInProject(target: Target | null): Promise<boolean> {
+    if (!this.forOneSite) return false;
+    const { isLocalProject, notLinked } = await import('./project-folder.js');
+    if (!isLocalProject(target)) return false;
+    if (!this.own.worksOnProject) this.error(notLinked((this.id ?? '').replaceAll(':', ' '), target), { exit: 2 });
+    this.onProject = true;
+    return true;
+  }
+
+  /** On stderr, also with `--json` (where oclif's own logToStderr is silent): the answer on stdout stays as it is. */
+  protected say(line: string): void {
+    process.stderr.write(`${line}\n`);
+  }
+
+  /** A command for one site says the server with the site. */
+  private async sayServer(): Promise<void> {
+    if (this.forOneSite || this.own.printsServer) return;
+    const { serverLine } = await import('./project-folder.js');
+    this.say(serverLine(this.target));
+  }
+
+  private async saySite(site: string, from: SiteFrom): Promise<void> {
+    if (this.local || this.saidSite) return;
+    this.saidSite = true;
+    const { siteLine } = await import('./project-folder.js');
+    this.say(siteLine(site, from, this.target));
   }
 
   /** Runs `choose`; a server address or flag combination it refuses exits 2 with its message. */
@@ -216,9 +233,16 @@ export abstract class CoreCommand extends Command {
 
   protected async resolveInput<TInput>(rawInput: string | undefined, fromFlags: () => TInput | Promise<TInput>) {
     if (rawInput == null) return fromFlags();
+    const input = this.parsedInput(rawInput) as TInput;
+    const { site } = (input ?? {}) as { site?: unknown };
+    if (typeof site === 'string') await this.saySite(site, '--input');
+    return input;
+  }
+
+  private parsedInput(rawInput: string): unknown {
     try {
       // The untyped boundary: the operation's own schema checks what the JSON holds.
-      return JSON.parse(rawInput) as TInput;
+      return JSON.parse(rawInput);
     } catch {
       this.error('--input is not valid JSON.');
     }
@@ -226,13 +250,18 @@ export abstract class CoreCommand extends Command {
 
   /** The site: `--site`, else the folder's linked site on this server, else the server's (or configuration's) only. */
   protected async siteInput(site: string | undefined): Promise<{ site: string }> {
-    if (site != null) return { site };
-    if (this.local) return this.onlyLocalSite(this.local);
-    const linked = await this.linkedSite();
-    if (linked !== null) return { site: linked };
+    if (site == null && this.local) return this.onlyLocalSite(this.local);
+    const linked = site == null ? await this.linkedSite() : null;
+    const chosen = site ?? linked ?? (await this.onlySite());
+    await this.saySite(chosen, site != null ? '--site' : linked !== null ? null : 'the only one there');
+    return { site: chosen };
+  }
+
+  private async onlySite(): Promise<string> {
     const { sites } = await this.core.sites.list();
-    if (sites.length !== 1) this.error(`${sites.length} sites are available on this server; choose one with --site.`);
-    return { site: sites[0].id };
+    const { origin } = this.target;
+    if (sites.length !== 1) this.error(`${sites.length} sites are available on ${origin}; choose one with --site.`);
+    return sites[0].id;
   }
 
   private async onlyLocalSite(local: LocalCore): Promise<{ site: string }> {
@@ -357,35 +386,8 @@ export abstract class CoreCommand extends Command {
     if (error instanceof Errors.CLIError) return super.catch(error);
     const failure = await failureOf(error);
     this.coreError = failure.coreError;
-    if (process.argv.includes('--debug')) this.logToStderr(String(debugStack(failure)));
-    return super.catch(new Errors.CLIError(this.errorText(failure.coreError), { exit: 1 }));
-  }
-
-  private errorText({ code, message, category, fields = [] }: CoreError): string {
-    const details = fields.map((field) => (field.path ? `${field.path}: ${field.message}` : field.message));
     const origin = this.local ? undefined : this.target?.origin;
-    const signIn = origin && category === 'unauthorized' ? [`Sign in with \`${COMMAND} login ${origin}\`.`] : [];
-    const older =
-      code === 'PROCEDURE_UNKNOWN' && origin
-        ? [
-            `The server is older than this CLI (@foliwake/cli ${cliVersion()}): update the server, or use ` +
-              'an older @foliwake/cli that matches it (`GET /api/version` names its engine).',
-          ]
-        : [];
-    const next = code === 'SOURCE_NOT_SYNCED' ? [NOT_SYNCED_HINT] : [];
-    const lines = [`${code}: ${message}`, ...details, ...signIn, ...older, ...next];
-    return [...lines, 'Run again with --debug for details.'].join('\n');
+    if (process.argv.includes('--debug')) this.logToStderr(String(debugStack(failure)));
+    return super.catch(new Errors.CLIError(errorText(failure.coreError, origin), { exit: 1 }));
   }
-}
-
-/** What a command threw, as a CoreFailure: the engine maps its own failures; a server's arrive as they are. */
-async function failureOf(error: unknown): Promise<CoreFailure> {
-  const engine = localRuntime();
-  if (error instanceof CoreFailure || !engine) return toCoreFailure(error);
-  const { coreError, cause } = await engine.failure(error);
-  return new CoreFailure(coreError, cause);
-}
-
-function debugStack(failure: CoreFailure): string | undefined {
-  return (failure.cause instanceof Error ? failure.cause : failure).stack;
 }

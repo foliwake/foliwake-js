@@ -208,8 +208,8 @@ export interface Target {
 
 /**
  * `--server`, then the folder's `.foliwake/connection.json`, then `FOLIWAKE_SERVER`, then the last `login`.
- * Null: nothing names a server. Unlike the engine's CLI, nothing here is local: FOLIWAKE_CONFIG and
- * foliwake.config.json are not read.
+ * Null: nothing names a server. FOLIWAKE_CONFIG is the engine's and not read here;
+ * what a foliwake.config.json in the folder means without the engine: project-folder.ts.
  */
 export function resolveTarget(
   { server }: { server?: string | undefined },
