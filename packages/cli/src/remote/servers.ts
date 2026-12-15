@@ -46,7 +46,7 @@ export interface ServerProfile {
 }
 
 export interface Profiles {
-  /** The server (its name) commands call when nothing else names one: the last `login`. */
+  /** The server (its name) commands call when nothing else names one: the first `login`, or what `servers use` chose. */
   default: string | null;
   servers: Record<string, ServerProfile>;
   /** Servers this computer signed out of (offered again by `create`); no secrets. */
@@ -194,7 +194,7 @@ export function useServer(origin: string, env: NodeJS.ProcessEnv = process.env):
   return true;
 }
 
-/** The origin of the default server (the last `login`), or null. */
+/** The origin of the default server (`servers use` changes it), or null. */
 export function defaultOrigin(env: NodeJS.ProcessEnv = process.env): string | null {
   const name = readProfiles(env).default;
   return name ? nameOrigin(name, env) : null;
@@ -207,7 +207,7 @@ export interface Target {
 }
 
 /**
- * `--server`, then the folder's `.foliwake/connection.json`, then `FOLIWAKE_SERVER`, then the last `login`.
+ * `--server`, then the folder's `.foliwake/connection.json`, then `FOLIWAKE_SERVER`, then the default server.
  * Null: nothing names a server. FOLIWAKE_CONFIG is the engine's and not read here;
  * what a foliwake.config.json in the folder means without the engine: project-folder.ts.
  */

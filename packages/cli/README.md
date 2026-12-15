@@ -100,8 +100,8 @@ them: `Site docs (--site) on https://foliwake.example (FOLIWAKE_SERVER)`.
 **What a pass of `page check` means.** With `--server`, `FOLIWAKE_SERVER` or in a linked folder it checks the server's
 copy of the pages: what was last sent or synced, not the files of this checkout. A CI job that must know whether its checkout
 is right needs the local check, which needs Docker and a folder without a link. The local check refuses a folder it
-cannot read completely: a source or `code.root` that is missing, outside the project, or behind a symbolic link that
-leaves it.
+cannot read completely: a source or `code.root` that is missing, cannot be read, is outside the project, or is reached
+through a symbolic link (name the real folder instead).
 
 `page check --json` prints one JSON object on stdout:
 
@@ -111,7 +111,7 @@ leaves it.
 | Checked, errors found | the same, `errors` above 0 | 1 |
 | The engine or the server refused | `{ "error": { "code", "message", … } }` | 1 |
 | Not checked: the folder was refused, or Docker does not answer | `{ "error": { "code": "PROJECT_NOT_CHECKED", … } }` | 2 |
-| Not checked: no `docker` command, or Docker could not run the engine | the same code, with Docker's message | 1 |
+| Not checked: no `docker` command, Docker could not run the engine, or its answer is no finished check | the same | 1 |
 
 ## Docker
 

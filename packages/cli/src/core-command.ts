@@ -163,7 +163,7 @@ export abstract class CoreCommand extends Command {
     const named = choice === 'local' ? null : choice;
     if (!engine && (await this.staysInProject(named))) return;
     this.target = await this.serverTarget(named);
-    await this.sayServer();
+    if (!this.forOneSite) await this.sayServer();
     const { SignInMovedError, remoteCallerFor } = await import('./remote/session.js');
     try {
       this.core = remoteCallerFor(this.target.origin);
@@ -197,9 +197,8 @@ export abstract class CoreCommand extends Command {
     process.stderr.write(`${line}\n`);
   }
 
-  /** A command for one site says the server with the site. */
+  /** Before the first request: a command for one site says the server with the site, as soon as that is known. */
   private async sayServer(): Promise<void> {
-    if (this.forOneSite) return;
     const { serverLine } = await import('./project-folder.js');
     this.say(serverLine(this.target));
   }
@@ -234,6 +233,7 @@ export abstract class CoreCommand extends Command {
     const input = this.parsedInput(rawInput) as TInput;
     const { site } = (input ?? {}) as { site?: unknown };
     if (typeof site === 'string') await this.saySite(site, '--input');
+    else if (!this.local) await this.sayServer();
     return input;
   }
 
@@ -256,6 +256,7 @@ export abstract class CoreCommand extends Command {
   }
 
   private async onlySite(): Promise<string> {
+    await this.sayServer();
     const { sites } = await this.core.sites.list();
     const { origin } = this.target;
     if (sites.length !== 1) this.error(`${sites.length} sites are available on ${origin}; choose one with --site.`);

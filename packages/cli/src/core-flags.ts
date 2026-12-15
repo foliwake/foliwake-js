@@ -22,7 +22,8 @@ export const localFlag = (name: string, description: string, alone: string) =>
     ? Flags.string({ description, name })
     : Flags.string({ description: `${alone} (${NEEDS_ENGINE.replace(/\.$/, '')})`, hidden: true, name });
 
-const SERVER_DEFAULT = "default: the folder's .foliwake/connection.json, then $FOLIWAKE_SERVER, then the last `login`";
+const SERVER_DEFAULT =
+  "default: the folder's .foliwake/connection.json, then $FOLIWAKE_SERVER, then your default server";
 
 export const SERVER_FLAG = ENGINE
   ? `call this Foliwake server (origin or host) instead of the local configuration (${SERVER_DEFAULT})`

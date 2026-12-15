@@ -132,7 +132,7 @@ export interface KnownServer {
   signedIn: boolean;
   /** The signed-in account's e-mail address, when the server said it. */
   account: string | null;
-  /** The server of the last `login` (the default of other commands). */
+  /** The default server: the first `login`, or the one `servers use` chose. */
   lastUsed: boolean;
   /** How it is named in a list instead of its origin ("Foliwake Cloud (cloud)"). */
   title?: string;
@@ -203,7 +203,7 @@ export type ServerPicker = (servers: KnownServer[]) => Promise<string | null>;
 /**
  * Where a connect goes: --server, then FOLIWAKE_SERVER, then the only server this computer is
  * signed in to. Signed in to several: asked with `pick` (a terminal), else refused with the list:
- * never silently the last login.
+ * never silently the default server.
  */
 export async function chooseServer(
   request: Pick<ConnectRequest, 'server' | 'env'>,

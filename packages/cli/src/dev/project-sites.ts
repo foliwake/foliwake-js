@@ -1,8 +1,7 @@
 // What the local check of a project must see before it runs in a container: which site of `foliwake.config.json` the
 // engine will check, and that each of its folders is there, inside the project. The engine says nothing about a content
 // folder that is missing in the container, so whatever cannot be confirmed here is refused.
-import { lstatSync, readlinkSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { DockerUsageError } from '../docker/context.js';
@@ -10,8 +9,6 @@ import { PROJECT_FILE } from '../project-folder.js';
 
 /** The id the engine gives a local site that names none. */
 const DEFAULT_SITE_ID = 'site';
-/** Links in a row before they count as a loop. */
-const MAX_LINKS = 40;
 
 interface LocalSource {
   id?: unknown;
@@ -75,48 +72,48 @@ function foldersOf(site: LocalSite): LocalFolder[] {
   return all.filter((folder): folder is LocalFolder => typeof folder.root === 'string');
 }
 
-/** The names below `cwd` that lead to `target`, or null when it is outside. */
-function namesInside(cwd: string, target: string): string[] | null {
-  const relative = path.relative(cwd, target);
-  if (path.isAbsolute(relative) || relative.split(path.sep)[0] === '..') return null;
-  return relative === '' ? [] : relative.split(path.sep);
+/** Whether `target` is `folder` or below it. */
+function isInside(folder: string, target: string): boolean {
+  const relative = path.relative(folder, target);
+  return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..';
+}
+
+/** Where the file system itself ends up for a path, or why it ends nowhere. */
+async function resolved(target: string): Promise<{ real: string } | { reason: string }> {
+  try {
+    const real = await realpath(target);
+    return (await stat(real)).isDirectory() ? { real } : { reason: 'which is not a folder' };
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    return { reason: code === 'ENOENT' ? 'which does not exist' : `which cannot be read (${code ?? message})` };
+  }
 }
 
 /**
- * Whether a path leads through symbolic links that the container cannot follow: one that leaves the project at any
- * step, or any link where the folder has another path in the container.
+ * Why the container would not read a folder of the project, or null. A folder whose real path is another one is refused
+ * also when it ends inside: a symbolic link on the way can leave the project and come back, and the container has
+ * nothing of what lies between (nor another letter case of a name, which this computer may accept).
  */
-function linkProblem(cwd: string, names: readonly string[], samePath: boolean): string | null {
-  let at = cwd;
-  let links = 0;
-  const left = [...names];
-  for (let name = left.shift(); name !== undefined; name = left.shift()) {
-    at = path.join(at, name);
-    const info = lstatSync(at, { throwIfNoEntry: false });
-    if (!info) return 'which does not exist';
-    if (!info.isSymbolicLink()) continue;
-    links += 1;
-    const target = namesInside(cwd, path.resolve(path.dirname(at), readlinkSync(at)));
-    if (target === null || !samePath || links > MAX_LINKS)
-      return `through the symbolic link ${path.relative(cwd, at)}, which the container cannot follow`;
-    left.unshift(...target);
-    at = cwd;
-  }
-  return statSync(at).isDirectory() ? null : 'which is not a folder';
+async function folderProblem(cwd: string, { name, root }: LocalFolder): Promise<string | null> {
+  const at = `${name} reads ${root}`;
+  const target = path.resolve(cwd, root);
+  if (!isInside(cwd, target)) return `${at}, outside this folder`;
+  const found = await resolved(target);
+  if ('reason' in found) return `${at}, ${found.reason}`;
+  if (!isInside(cwd, found.real)) return `${at}, which a symbolic link leads outside this folder`;
+  if (path.relative(cwd, found.real) !== path.relative(cwd, target))
+    return `${at}, whose real path is ${path.relative(cwd, found.real) || '.'}: name that one`;
+  return null;
 }
 
-function folderProblem(cwd: string, { name, root }: LocalFolder, samePath: boolean): string | null {
-  const names = namesInside(cwd, path.resolve(cwd, root));
-  const problem = names === null ? 'outside this folder' : linkProblem(cwd, names, samePath);
-  return problem && `${name} reads ${root}, ${problem}`;
-}
-
-/** Refuses a check that would not read every folder of the site; `samePath`: the folder has its own path inside. */
-export async function refuseUnseenFolders(cwd: string, site: string | undefined, samePath: boolean): Promise<void> {
+/** Refuses a check that would not read every folder of the site. */
+export async function refuseUnseenFolders(cwd: string, site: string | undefined): Promise<void> {
   const sites = await localSites(cwd);
   if (sites === null) return;
+  const project = await realpath(cwd);
   const folders = checkedSites(sites, site).flatMap(foldersOf);
-  const problems = folders.flatMap((folder) => folderProblem(cwd, folder, samePath) ?? []);
+  const found = await Promise.all(folders.map((folder) => folderProblem(project, folder)));
+  const problems = found.filter((problem) => problem !== null);
   if (problems.length === 0) return;
   const lines = problems.map((problem) => `  ${problem}`);
   const why = 'The engine checks this folder in Docker and sees nothing outside it, so these pages would not be read:';

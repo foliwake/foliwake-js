@@ -2,7 +2,7 @@
 // on the project, with the engine in Docker; a command for a site of a server refuses to pick one. Every command that
 // goes to a server says which server and which site. Docker is a stand-in (fixtures/fake-docker-bin).
 import assert from 'node:assert/strict';
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -112,7 +112,20 @@ describe('a project folder, signed in to a server with one other site', () => {
     const cut = await check(answering('{"pages": 1', 0));
     const silent = await check(answering('', 0));
     const down = await check({ ...env, FAKE_DOCKER_DOWN: '1' });
-    for (const [run, code] of [[notStarted, 1], [cut, 1], [silent, 1], [down, 2]]) {
+    const error = { code: 'CONFIG_UNTRUSTED', message: 'not trusted' };
+    const unusable = [
+      [{}, 0],
+      [[], 0],
+      [{ error }, 0],
+      [{ error: {} }, 1],
+      [broken, 0],
+      [PAGES, 1],
+      [{ ...PAGES, errors: '0' }, 0],
+      [{ pages: 1, errors: 0 }, 0],
+    ];
+    const answers = [];
+    for (const [answer, exit] of unusable) answers.push([await check(answering(answer, exit)), 1]);
+    for (const [run, code] of [[notStarted, 1], [cut, 1], [silent, 1], [down, 2], ...answers]) {
       assert.equal(run.code, code, run.stdout);
       assert.equal(run.json.error.code, 'PROJECT_NOT_CHECKED', run.stdout);
       assert.ok(run.stderr.includes(run.json.error.message), run.stderr);
@@ -171,31 +184,57 @@ describe('a project folder, signed in to a server with one other site', () => {
     assert.equal(broken.started, false);
   });
 
-  test('symbolic links: one that leaves the project is refused, one inside it is followed', async () => {
+  test('folders are resolved by the file system: what does not end at its own path inside is refused', async () => {
     const outside = path.join(home.root, 'outside');
-    await mkdir(outside);
-    const at = async (name, make) => {
-      const cwd = await project(name, [{ ...CONTENT, settings: { root: './pages' } }]);
-      await make(cwd);
-      return runsOf(() => runCli(['page', 'check'], { env, cwd }));
+    await mkdir(path.join(outside, 'subdir'), { recursive: true });
+    await mkdir(path.join(outside, 'content'));
+    const pages = { ...CONTENT, settings: { root: './pages' } };
+    const cases = {
+      leaving: [(cwd) => symlink(outside, path.join(cwd, 'pages')), /a symbolic link leads outside this folder/],
+      bridge: [
+        async (cwd) => {
+          await symlink(path.join(outside, 'subdir'), path.join(cwd, 'bridge'));
+          await symlink('bridge/../content', path.join(cwd, 'pages'));
+        },
+        /a symbolic link leads outside this folder/,
+      ],
+      nowhere: [(cwd) => symlink('missing/../content', path.join(cwd, 'pages')), /which does not exist/],
+      around: [
+        async (cwd) => {
+          await symlink(path.join(cwd, 'content'), path.join(outside, 'back'));
+          await symlink(path.join(outside, 'back'), path.join(cwd, 'pages'));
+        },
+        /whose real path is content: name that one/,
+      ],
+      inside: [(cwd) => symlink('content', path.join(cwd, 'pages')), /whose real path is content: name that one/],
+      loop: [(cwd) => symlink('pages', path.join(cwd, 'pages')), /which cannot be read \(ELOOP\)/],
+      file: [(cwd) => writeFile(path.join(cwd, 'pages'), 'x'), /which is not a folder/],
     };
-    const leaving = await at('leaving', (cwd) => symlink(outside, path.join(cwd, 'pages')));
-    assert.equal(leaving.result.code, 2);
-    assert.match(leaving.result.stderr, /through the symbolic link pages, which the container cannot follow/);
-    assert.equal(leaving.started, false);
+    for (const [name, [make, said]] of Object.entries(cases)) {
+      const cwd = await project(`link-${name}`, [pages]);
+      await make(cwd);
+      const { result, started } = await runsOf(() => runCli(['page', 'check', '--json'], { env, cwd }));
+      assert.equal(result.code, 2, `${name}: ${result.stderr}`);
+      assert.equal(result.json.error.code, 'PROJECT_NOT_CHECKED', name);
+      assert.match(result.json.error.message, said, name);
+      assert.equal(started, false, name);
+    }
+  });
 
-    const around = await at('around', async (cwd) => {
-      await symlink(path.join(cwd, 'content'), path.join(outside, 'back'));
-      await symlink(path.join(outside, 'back'), path.join(cwd, 'pages'));
-    });
-    assert.equal(around.result.code, 2, 'out and back in again');
-
-    const inside = await at('inside', (cwd) => symlink('content', path.join(cwd, 'pages')));
-    assert.equal(inside.result.code, 0, inside.result.stderr);
-    assert.equal(inside.started, true);
-
-    const loop = await at('loop', (cwd) => symlink('pages', path.join(cwd, 'pages')));
-    assert.equal(loop.result.code, 2);
+  const asRoot = process.getuid?.() === 0;
+  test('a folder this computer may not open is refused like the others', { skip: asRoot }, async () => {
+    const cwd = await project('closed', [{ ...CONTENT, settings: { root: './locked/pages' } }]);
+    const locked = path.join(cwd, 'locked');
+    await mkdir(path.join(locked, 'pages'), { recursive: true });
+    await chmod(locked, 0o000);
+    try {
+      const run = await runCli(['page', 'check', '--json'], { env, cwd });
+      assert.equal(run.code, 2, run.stderr);
+      assert.equal(run.json.error.code, 'PROJECT_NOT_CHECKED');
+      assert.match(run.json.error.message, /\.\/locked\/pages, which cannot be read \(EACCES\)/);
+    } finally {
+      await chmod(locked, 0o700);
+    }
   });
 
   test('without Docker the check fails and says what to do; the server is not used instead', async () => {
@@ -277,6 +316,25 @@ describe('a project folder, signed in to a server with one other site', () => {
     const who = await runCli(['whoami', '--json'], { env, cwd: home.root });
     assert.ok(who.json, who.stdout);
     assert.ok(who.stderr.includes(`Server ${fake.origin} (your default server)`), who.stderr);
+  });
+
+  test('the server is named before the first request, also when finding the site fails', async () => {
+    const down = await startFakeCoreServer({
+      handlers: {
+        'sites.list': () => {
+          throw { coreError: { code: 'UNAVAILABLE', message: 'no', category: 'unavailable', retryable: true } };
+        },
+      },
+    });
+    try {
+      const args = ['site', 'status', '--server', down.origin, '--json'];
+      const run = await runCli(args, { env: { ...env, FOLIWAKE_TOKEN: FAKE_TOKEN }, cwd: home.root });
+      assert.equal(run.code, 1);
+      assert.equal(run.json.error.code, 'UNAVAILABLE');
+      assert.ok(run.stderr.includes(`Server ${down.origin} (--server)`), run.stderr);
+    } finally {
+      await down.close();
+    }
   });
 
   test('a command for the whole server works in a project folder and names the server', async () => {
