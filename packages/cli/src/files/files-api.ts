@@ -1,5 +1,5 @@
-// The engine's files API as a push from a project folder uses it (file-layer §6.1, slices 4c and 4d; the engine's
-// docs/contracts/files-api.md): one request with the sign-in key, and the `check` batch (what the site's store has;
+// The engine's files API as a push from a project folder uses it (the engine's files API
+// contract, foliwake/foliwake): one request with the sign-in key, and the `check` batch (what the site's store has;
 // nothing begun). Ported from the engine's src/files/upload/client.ts (`call`, `ownUrl`) and
 // src/files/local/server-files.ts (`checkBlobs`), which this package cannot import. Keep them in step.
 

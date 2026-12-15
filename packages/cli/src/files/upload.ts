@@ -1,4 +1,4 @@
-// Uploading one file through the engine's files API (docs/contracts/files-api.md there): an `upload` batch, then the
+// Uploading one file through the engine's files API (its contract in foliwake/foliwake): an `upload` batch, then the
 // whole file in one PUT or its parts in order into the session the server begins (it decides: one PUT up to its part
 // size, multipart or spooled beyond), resumed from the part the server expects, then the completion. It holds at
 // most one part in memory. A file another caller is uploading now is waited for; a file already stored sends nothing.
