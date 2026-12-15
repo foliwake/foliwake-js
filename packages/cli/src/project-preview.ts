@@ -72,13 +72,6 @@ export function publishAdvice(status: SiteStatus, siteRelease: string, commit: s
   ];
 }
 
-/** A site made without code (`--no-code`, or a Git history too large to send) has no release 1 to preview on. */
-const noFirstRelease = (site: string, server: string): string =>
-  `Site ${site} on ${server} has no release 1 yet: it was created without code, and a preview needs it. ` +
-  `\`${C} code prepare\` on the server makes it, where the server has the site's repository. Without one, create ` +
-  `another site with \`${C} connect --create <id> --force\` from a commit that can be sent (at most 512 KiB of Git ` +
-  'history). Nothing was sent.';
-
 const failure = (what: string, operation: Operation): ConnectRefused =>
   new ConnectRefused(
     `${what} did not succeed ` +
@@ -168,6 +161,13 @@ export async function previewProject(
     return { exit: 1, siteRelease: null, previewUrl: null };
   }
 }
+
+/** A site made without code (`--no-code`, or a Git history too large to send) has no release 1 to preview on. */
+const noFirstRelease = (site: string, server: string): string =>
+  `Site ${site} on ${server} has no release 1 yet: it was created without code, and a preview needs it. ` +
+  `\`${C} code prepare\` on the server makes it, where the server has the site's repository. Without one, create ` +
+  `another site with \`${C} connect --create <id> --force\` from a commit that can be sent (at most 512 KiB of Git ` +
+  'history). Nothing was sent.';
 
 /** The push, again while the server is busy; an older engine's refusal of data files said as such. */
 async function pushWhileBusy(
