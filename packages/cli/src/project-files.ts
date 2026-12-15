@@ -7,9 +7,9 @@
 import path from 'node:path';
 
 import { ConnectRefused, type ConnectIO } from './connect.js';
-import { dataExtensions, isPageOrImage, unknownKinds } from './files/data-paths.js';
-import { type FilesClient, FilesApiError } from './files/files-http.js';
+import { dataExtensions, isPageOrImage } from './files/data-paths.js';
 import { type AssetOutcome, FilesApiMissing } from './files/ensure-blobs.js';
+import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FolderPushError, pushFolder } from './files/folder-push.js';
 import { type FolderScan, FolderRootError, type SkippedPath, scanFolder } from './files/folder-scan.js';
 import { COMMAND } from './settings.js';
@@ -31,8 +31,6 @@ export interface ContentPush {
   files: PushFile[];
   outcomes: AssetOutcome[];
   sent: number;
-  /** Files of content/ the push does not carry. */
-  skipped: SkippedPath[];
 }
 
 /** Where the files API is: the server's origin, the site and the sign-in key (null: none on this computer). */
@@ -43,7 +41,8 @@ export interface FilesTarget {
   fetch?: typeof globalThis.fetch;
 }
 
-async function contentFolderScan(cwd: string): Promise<FolderScan> {
+/** The files of content/, and the paths it has that a push leaves out. */
+export async function contentScan(cwd: string): Promise<FolderScan> {
   return scanFolder(path.join(cwd, CONTENT), `${CONTENT}/`).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') throw new ConnectRefused(`This folder has no ${CONTENT}/ folder of pages.`);
     if (error instanceof FolderRootError) throw new ConnectRefused(error.message);
@@ -51,7 +50,8 @@ async function contentFolderScan(cwd: string): Promise<FolderScan> {
   });
 }
 
-function requirePage(scan: FolderScan): void {
+/** Refuses a folder without a page; needs no server, so it comes before any request. */
+export function requirePage(scan: FolderScan): void {
   if (scan.files.some((file) => file.path.endsWith('.md'))) return;
   throw new ConnectRefused(`${CONTENT}/ holds no page (.md).`);
 }
@@ -86,25 +86,14 @@ function filesApiRefusal(error: FilesApiError): ConnectRefused {
   return new ConnectRefused(line);
 }
 
-/**
- * Reads content/, stores its large and pointed files, and returns what the push carries. `onSkipped` is told the paths
- * left out before anything is stored, so that they are known also when the push is refused.
- */
-export async function contentPush(
-  cwd: string,
-  target: FilesTarget,
-  io: ConnectIO,
-  onSkipped: (skipped: readonly SkippedPath[]) => Promise<void> = async () => {},
-): Promise<ContentPush> {
-  const scan = await contentFolderScan(cwd);
-  await onSkipped(scan.skipped);
-  requirePage(scan);
+/** Stores the large and pointed files of content/, and returns what the push carries. */
+export async function contentPush(scan: FolderScan, target: FilesTarget, io: ConnectIO): Promise<ContentPush> {
   try {
     const pushed = await pushFolder(scan, filesClientOf(target, io)).finally(() => io.transfers?.clear());
     io.transfers?.finish();
     reportBlobs(pushed.outcomes, pushed.sent, io);
     const data = pushed.files.map((file) => ({ path: file.path, data: file.bytes.toString('base64') }));
-    return { files: data, outcomes: pushed.outcomes, sent: pushed.sent, skipped: scan.skipped };
+    return { files: data, outcomes: pushed.outcomes, sent: pushed.sent };
   } catch (error) {
     if (error instanceof FolderPushError) throw new ConnectRefused(error.message);
     if (error instanceof FilesApiMissing) {
@@ -128,13 +117,9 @@ export function skippedLines(skipped: readonly SkippedPath[]): string[] {
 }
 
 /**
- * The kinds of data files the server knows and this CLI does not, when a file was left out for its type. Whether such a
- * file is of one of these kinds cannot be known here: the server names its kinds without their extensions.
+ * Said when a file was left out for its type. Whether such a file is of one of these kinds cannot be known here: the
+ * server names its kinds without their extensions.
  */
-export function kindsNotKnown(skipped: readonly SkippedPath[], servedKinds: readonly string[]): string[] {
-  return skipped.some((each) => each.reason === 'type') ? unknownKinds(servedKinds) : [];
-}
-
 export function kindsNotKnownLine(kinds: readonly string[]): string {
   return (
     `This server has kinds of data files that ${C} ${cliVersion()} does not know: ${kinds.join(', ')}. ` +
