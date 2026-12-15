@@ -1,6 +1,7 @@
 // create-foliwake --template <demo> with an archive that is hostile, damaged or not there: the run is refused with the
 // reason, and nothing is written, neither in the new folder nor beside it. Each archive is a good demo with one fault.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { CreateUsageError, PACKAGE, json, plainIO, projectFiles, runCreate, workspaces } from './helpers/create.js';
 import { demoArchive, serve, tarOf } from './helpers/showroom.js';
 
+const { demoConfigProblem } = await import(path.join(PACKAGE, 'dist/demo-config.js'));
 const { fetchShowroom } = await import(path.join(PACKAGE, 'dist/showroom.js'));
 
 const TIMEOUT = { timeout: 60_000 };
@@ -195,6 +197,8 @@ test('a template.json that this version does not understand, or that does not fi
     ['{ "leaveOut": ["../other"] }', /"leaveOut" in its template\.json is no list of paths/],
     ['{ "leaveOut": ["content/audio"] }', /it wants to leave out content\/audio, which it does not have/],
     ['{ "note": "a\\u001b[2Jb" }', /"note" in its template\.json is no line/],
+    ['{ "note": "a\\u2028b" }', /"note" in its template\.json is no line/],
+    ['{ "note": "a\\u202eb" }', /"note" in its template\.json is no line/],
     ['[]', /its template\.json is no JSON object/],
     ['{', /its template\.json is no JSON object/],
   ];
@@ -213,6 +217,12 @@ test('a text that still links a left-out file', TIMEOUT, async () => {
   assert.match(said, /content\/more\/index\.md links content\/audio\/one\.mp3, which is left out/);
 });
 
+/** Most of them lead to content/ when they are normalized first; the engine gets them as they are written. */
+const BAD_ROOTS = [
+  '../up', './tests', '', '.', './', '/content', 'content/', './content/', '././content', 'content/.', './/content',
+  'x/../content', 'a\0/../content', `${'./'.repeat(2048)}content`, '.\\content', 'con%74ent', ' content', 7,
+];
+
 /** Rules that the engine refuses, or that are more than a demo needs. */
 const RULE = { match: '{page}.md', path: '/{page}' };
 const mappingFaults = [
@@ -224,6 +234,9 @@ const mappingFaults = [
   [{ ...RULE, match: '{Page}.md' }, /mappings\[0\]: "match" must be/],
   [{ ...RULE, match: '{page}/{page}.md' }, /mappings\[0\]: "match" names \{page\} twice/],
   [{ ...RULE, match: `${'a'.repeat(298)}.md` }, /mappings\[0\]: "match" must be/],
+  [{ ...RULE, match: '../{page}.md' }, /mappings\[0\]: "match" must be/],
+  [{ ...RULE, match: 'a//{page}.md' }, /mappings\[0\]: "match" must be/],
+  [{ ...RULE, match: '{page}.md/x' }, /mappings\[0\]: "match" must be/],
   [{ match: 'index.md' }, /mappings\[0\]: "path" must be/],
   [{ ...RULE, path: 'page' }, /mappings\[0\]: "path" must be/],
   [{ ...RULE, path: '/Page' }, /mappings\[0\]: "path" must be/],
@@ -267,13 +280,50 @@ test('a local configuration that could not show the demo', TIMEOUT, async () => 
     [(config, site, source) => (source.mappings = []), /sources\[0\]: "mappings" must be a list of 1 to 50/],
     ...mappingFaults.map(([rule, reason]) => [(config, site, source) => (source.mappings = [].concat(rule)), reason]),
     [(config, site, source) => (source.settings = undefined), /sources\[0\]: "settings\.root" must be a folder/],
-    [(config, site, source) => (source.settings.root = '../up'), /sources\[0\]: "settings\.root" must be a folder/],
-    [(config, site, source) => (source.settings.root = './tests'), /sources\[0\]: "settings\.root" must be a folder/],
+    ...BAD_ROOTS.map((root) => [
+      (config, site, source) => (source.settings.root = root),
+      /sources\[0\]: "settings\.root" must be a folder/,
+    ]),
   ];
   for (const [change, reason] of faults) {
     const text = configOf(change);
     assert.match(await refusalOf(demoArchive(demoWith({ 'foliwake.config.json': text }))), reason, text);
   }
+});
+
+const configWith = (root) => {
+  const source = { id: 'a', plugin: 'local-markdown', owns: ['/'], settings: { root } };
+  return { version: 1, sites: [{ id: 'x', code: { root: '.' }, sources: [source] }] };
+};
+
+test('the folder of pages has a short plain name, also when the demo has such a folder', () => {
+  const problemOf = (root) => demoConfigProblem(configWith(root), [`${root}/index.md`]);
+  for (const root of ['content', 'my-site/pages_2.0']) assert.equal(problemOf(root), undefined, root);
+  for (const root of ['.hidden', 'a/.b', 'a b', 'a'.repeat(201)]) {
+    assert.match(problemOf(root) ?? 'nothing', /"settings\.root" must be a folder/, root);
+  }
+});
+
+test('a long rule with a fault at its end is refused at once', { timeout: 30_000 }, () => {
+  // In a process of its own: an expression that backtracks without end could not be stopped here.
+  const rules = [
+    { match: `${'a/'.repeat(147)}x.txt`, path: '/' },
+    { match: `${'{a}/'.repeat(70)}x.txt`, path: '/' },
+    { match: 'x.md', path: `${'/a-a'.repeat(49)}!` },
+    { match: 'x.md', path: `/${'a-'.repeat(99)}` },
+  ];
+  const script = `
+    const { demoConfigProblem } = await import(process.argv[1]);
+    for (const rule of ${JSON.stringify(rules)}) {
+      const config = ${JSON.stringify(configWith('content'))};
+      config.sites[0].sources[0].mappings = [rule];
+      console.log(demoConfigProblem(config, ['content/x.md']));
+    }`;
+  const module = path.join(PACKAGE, 'dist/demo-config.js');
+  const args = ['--input-type=module', '-e', script, module];
+  const said = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 10_000 });
+  assert.equal(said.status, 0, said.stderr || 'it took more than 10 seconds');
+  assert.equal(said.stdout.match(/mappings\[0\]: "(match|path)" must be/g).length, rules.length);
 });
 
 test('more entries, or a larger JSON file, than a showroom has', TIMEOUT, async () => {

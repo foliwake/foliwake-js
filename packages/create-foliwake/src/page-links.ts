@@ -1,6 +1,8 @@
 // create-foliwake: what leaving a file out means for the Markdown that links it. Foliwake refuses a page that links a
 // missing file, so one form of link goes with the file: a paragraph of its own that is only that link, not inside a
-// list, a quotation or a table. Any other link to the file is a problem, and the demo is refused.
+// list, a quotation or a table, with a plain relative path. Navigation (`/page`, `https://…`, `#part`) is never
+// touched. Any other link to the file is a problem, and the demo is refused; so is whatever leaves a doubt. The demos
+// are ours, so a refusal too many costs a small edit there, and a wrong cut would cost a reader a page.
 //
 // The file is read with the engine's parser, set up as the engine does it for a page (its src/content/page.ts), so
 // both agree on what is a link and what is code or plain text. The parser only says where things are: whole lines are
@@ -49,15 +51,17 @@ function* nodesIn(node: Nodes): Generator<Nodes> {
   for (const child of node.children) yield* nodesIn(child);
 }
 
-/** The file that an address of the page leads to. The parser has resolved escapes and entities already. */
-function targetOf(address: string, page: string): string {
-  const file = address.replace(/[?#].*$/s, '');
-  const inFolder = (name: string): string => path.posix.join(path.posix.dirname(page), name);
-  try {
-    return inFolder(decodeURIComponent(file));
-  } catch {
-    return inFolder(file);
-  }
+/** Navigation and no file of the demo: a path of the site, a scheme, `//host`, a place in the page. */
+const ELSEWHERE = /^(?:[a-z][a-z0-9+.-]*:|[/#?]|$)/i;
+/** The only addresses whose link is ever cut out: `audio/a.mp3`, `./audio/a.mp3`, `../audio/a.mp3`. */
+const PLAIN_FILE = /^(?:\.\/|(?:\.\.\/)+)?[\w@+-][\w.@+-]*(?:\/[\w@+-][\w.@+-]*)*$/;
+/** Escapes and spaces: what a file is called then is for the engine to say. */
+const UNCLEAR = /[%\\\s\p{Cc}]/u;
+
+/** The file that a relative address leads to; undefined for any other address. */
+function targetOf(address: string, page: string): string | undefined {
+  if (ELSEWHERE.test(address)) return undefined;
+  return path.posix.join(path.posix.dirname(page), address.replace(/[?#].*$/s, ''));
 }
 
 /** Whether raw HTML is nothing but comments. */
@@ -67,17 +71,35 @@ function isComment(html: string): boolean {
   return rest.trim() === '' && parts.every((part) => part.trimStart().startsWith('<!--'));
 }
 
+function addressProblem(address: string, page: string, leftOut: LeftOut): string | undefined {
+  const target = targetOf(address, page);
+  if (target === undefined) return undefined;
+  if (UNCLEAR.test(address)) {
+    return `has the address ${JSON.stringify(address)}, which does not say plainly which file it means`;
+  }
+  if (!leftOut.has(target)) return undefined;
+  return `links ${target}, which is left out. Only a paragraph that is nothing but a plain link goes with the file`;
+}
+
+function frontMatterProblem(yaml: string, leftOut: LeftOut): string | undefined {
+  const named = leftOut.names.find((name) => yaml.includes(name));
+  if (named !== undefined) return `names ${named} in its front matter, and that file is left out`;
+  return /[%\\]/.test(yaml) ? 'has a % or a \\ in its front matter, which can hide the name of a file' : undefined;
+}
+
+function nodeProblem(node: Nodes, page: string, leftOut: LeftOut): string | undefined {
+  if ('url' in node) return addressProblem(node.url, page, leftOut);
+  if (node.type === 'yaml') return frontMatterProblem(node.value, leftOut);
+  if (node.type === 'html' && !isComment(node.value)) return 'has raw HTML, whose links are not read';
+  return undefined;
+}
+
 /** What is wrong with the nodes that stay. */
 function problemIn(nodes: readonly RootContent[], page: string, leftOut: LeftOut): string | undefined {
   for (const top of nodes) {
     for (const node of nodesIn(top)) {
-      const target = 'url' in node ? targetOf(node.url, page) : undefined;
-      if (target !== undefined && leftOut.has(target)) {
-        return `links ${target}, which is left out. Only a paragraph that is nothing but the link goes with the file`;
-      }
-      if (node.type === 'html' && !isComment(node.value)) return 'has raw HTML, whose links are not read';
-      const named = node.type === 'yaml' ? leftOut.names.find((name) => node.value.includes(name)) : undefined;
-      if (named !== undefined) return `names ${named} in its front matter, and that file is left out`;
+      const problem = nodeProblem(node, page, leftOut);
+      if (problem !== undefined) return problem;
     }
   }
   return undefined;
@@ -87,20 +109,23 @@ function problemIn(nodes: readonly RootContent[], page: string, leftOut: LeftOut
 const linesOf = (text: string): string[] => text.match(/[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+$/g) ?? [];
 const isBlank = (line: string | undefined): boolean => line !== undefined && line.trim() === '';
 
-/** The bytes without the lines of these paragraphs, each with one blank line: the one below it, else the one above. */
-function cut(bytes: Buffer, paragraphs: readonly RootContent[]): Buffer {
-  const lines: Array<string | undefined> = linesOf(bytes.toString('latin1')); // one character for each byte
+/**
+ * The bytes without the lines of these paragraphs, each with one blank line: the one below it, else the one above.
+ * The paragraphs are in the order of the text, so one pass over the lines is enough.
+ */
+export function cut(bytes: Buffer, paragraphs: ReadonlyArray<Pick<RootContent, 'position'>>): Buffer {
+  const lines = linesOf(bytes.toString('latin1')); // one character for each byte
+  const kept: string[] = [];
+  let next = 0;
   for (const { position } of paragraphs) {
     if (!position) throw new TypeError('the Markdown parser gave a paragraph without a position');
-    const first = position.start.line - 1;
-    const below = position.end.line;
-    lines.fill(undefined, first, below);
-    let above = first - 1;
-    while (above > 0 && lines[above] === undefined) above -= 1;
-    if (isBlank(lines[below])) lines[below] = undefined;
-    else if (isBlank(lines[above])) lines[above] = undefined;
+    for (; next < position.start.line - 1; next++) kept.push(lines[next]);
+    next = position.end.line;
+    if (isBlank(lines[next])) next += 1;
+    else if (isBlank(kept.at(-1))) kept.pop();
   }
-  return Buffer.from(lines.filter((line) => line !== undefined).join(''), 'latin1');
+  for (; next < lines.length; next++) kept.push(lines[next]);
+  return Buffer.from(kept.join(''), 'latin1');
 }
 
 /** The nodes as text, without their places. */
@@ -118,7 +143,9 @@ export function withoutLinksTo(file: ProjectFile, leftOut: LeftOut): PageWithout
   const isOffer = (node: RootContent): boolean => {
     if (node.type !== 'paragraph' || node.children.length !== 1) return false;
     const [only] = node.children;
-    return only.type === 'link' && leftOut.has(targetOf(only.url, page));
+    if (only.type !== 'link' || !PLAIN_FILE.test(only.url)) return false;
+    const target = targetOf(only.url, page);
+    return target !== undefined && leftOut.has(target);
   };
   const offers = all.filter(isOffer);
   const stays = all.filter((node) => !isOffer(node));

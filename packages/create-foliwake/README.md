@@ -82,19 +82,22 @@ Text above.
 Text below.
 ```
 
-It is a paragraph of its own that is only the link, and not part of a list, a quotation or a table. The rest of the
-file stays as it is, byte for byte. The command reads Markdown with the parser that Foliwake uses for pages, so code
+It is a paragraph of its own that is only the link, with a plain relative path, and not part of a list, a quotation
+or a table. The rest of the file stays as it is, byte for byte. Navigation is never touched: `/page`, `https://…`,
+`#part`, or a name from a link table. The command reads Markdown with the parser that Foliwake uses for pages, so code
 and escaped text are no links. It refuses the demo, so that no copy has a broken page, when a Markdown file
 
 - links a left-out file in any other way: inside a text, as an image, with a reference;
-- has raw HTML other than comments, or names a left-out file in its front matter;
+- has a relative address with a `%`, a backslash or a space, which does not say plainly which file it means;
+- has raw HTML other than comments;
+- names a left-out file in its front matter, or has a `%` or a backslash there;
 - would read differently without the paragraph, for example because two lists would become one;
 - is larger than 2 MiB.
 
 None of this applies to a demo that leaves nothing out.
 
 The `foliwake.config.json` of a demo may use one site with `code` `{ "root": "." }`, one `local-markdown` source that
-owns `/`, `mappings` with `match` and `path` (at most one `{name}` in each part of `match`), and `files.allow`. Any
+owns `/`, its `settings.root` written as `content` or `./content`, `mappings` with `match` and `path` (at most one `{name}` in each part of `match`), and `files.allow`. Any
 other key is refused.
 
 ### Limitations

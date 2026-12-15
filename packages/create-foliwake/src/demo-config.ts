@@ -3,8 +3,6 @@
 // part of the format is accepted, every key of it checked, and all of it valid for the engine: one site, its code in
 // the folder, all pages from one local Markdown folder, and simple rules for their addresses. Such a file can name no
 // server, storage, credential or outside folder. A demo that needs more needs a change here first.
-import path from 'node:path';
-
 import { type JsonObject, isObject } from './demo-files.js';
 
 const FILE_KINDS = ['indexed', 'text'];
@@ -14,15 +12,16 @@ const PLUGIN = 'local-markdown';
 const MAX_RULES = 50;
 const MAX_MATCH = 300;
 const MAX_ADDRESS = 200;
+const MAX_ROOT = 200;
 /** A capture: what stands in its place in a file's path can be used in the address. */
 const NAME = '\\{[a-z][a-z0-9_]{0,31}\\}';
-/** One part of a path: plain text with at most one capture. */
-const PART = `(?=[^/])[\\w.-]*(?:${NAME})?[\\w.-]*`;
-const MATCH = new RegExp(`^${PART}(?:/${PART})*(?<=\\.md)$`);
-const WORD = '[a-z0-9]+(?:[-_][a-z0-9]+)*';
-const ADDRESS = new RegExp(`^(?:/|(?:/(?:${WORD}|${NAME}))+)$`);
-/** The engine's own routes. */
-const RESERVED = /^\/(?:media|components|scripts|styles|code|references|editor)(?:\/|$)/;
+// Paths are split at "/" and each part is checked alone, as it is written: nothing is normalized first, because the
+// engine gets the text as it is. No expression can match one part in two ways, so a long wrong text fails at once.
+const FOLDER_PART = /^[\w-][\w.-]*$/;
+const MATCH_PART = new RegExp(`^(?!\\.)(?:[\\w.-]+|[\\w.-]*${NAME}[\\w.-]*)$`);
+const ADDRESS_PART = new RegExp(`^(?:[a-z0-9]+(?:[-_][a-z0-9]+)*|${NAME})$`);
+/** The first parts of the engine's own routes. */
+const RESERVED = ['media', 'components', 'scripts', 'styles', 'code', 'references', 'editor'];
 
 type Problem = string | undefined;
 
@@ -35,15 +34,25 @@ function unknownKey(value: JsonObject, known: readonly string[], where = ''): Pr
 const isAtMost = (value: unknown, length: number): value is string =>
   typeof value === 'string' && value.length <= length;
 
+const isMatch = (value: unknown): value is string =>
+  isAtMost(value, MAX_MATCH) && value.endsWith('.md') && value.split('/').every((part) => MATCH_PART.test(part));
+
+function isAddress(value: unknown): value is string {
+  if (!isAtMost(value, MAX_ADDRESS) || !value.startsWith('/')) return false;
+  if (value === '/') return true;
+  const parts = value.slice(1).split('/');
+  return !RESERVED.includes(parts[0]) && parts.every((part) => ADDRESS_PART.test(part));
+}
+
 const capturesIn = (text: string): string[] => text.match(new RegExp(NAME, 'g')) ?? [];
 
 function ruleProblem(rule: unknown, where: string): Problem {
   if (!isObject(rule)) return `${where} must be an object`;
   const { match, path: address } = rule;
-  if (!isAtMost(match, MAX_MATCH) || !MATCH.test(match)) {
+  if (!isMatch(match)) {
     return `${where}: "match" must be the path of Markdown files, such as "{page}.md"`;
   }
-  if (!isAtMost(address, MAX_ADDRESS) || !ADDRESS.test(address) || RESERVED.test(address)) {
+  if (!isAddress(address)) {
     return `${where}: "path" must be a page address, such as "/{page}"`;
   }
   const captures = capturesIn(match);
@@ -71,11 +80,12 @@ function mappingsProblem(mappings: unknown, where: string): Problem {
   return undefined;
 }
 
-/** Whether `root` is a folder of the project with a page in it. */
+/** Whether `root` is a folder of the project, written `content` or `./content`, with a page in it. */
 function holdsPages(root: unknown, files: readonly string[]): boolean {
-  if (typeof root !== 'string' || root === '') return false;
-  const folder = path.posix.join(root, '/');
-  return files.some((file) => file.startsWith(folder) && file.endsWith('.md'));
+  if (!isAtMost(root, MAX_ROOT)) return false;
+  const folder = root.startsWith('./') ? root.slice(2) : root;
+  if (!folder.split('/').every((part) => FOLDER_PART.test(part))) return false;
+  return files.some((file) => file.startsWith(`${folder}/`) && file.endsWith('.md'));
 }
 
 function sourceProblem(source: unknown, files: readonly string[]): Problem {

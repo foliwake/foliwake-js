@@ -59,7 +59,7 @@ const isPathList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string' && isSafePath(item));
 
 const isNote = (value: unknown): value is string =>
-  typeof value === 'string' && value.length <= MAX_NOTE && !/\p{Cc}/u.test(value);
+  typeof value === 'string' && value.length <= MAX_NOTE && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value);
 
 function templateDataOf(name: string, files: readonly ProjectFile[]): TemplateData {
   const data = jsonOf(name, files, TEMPLATE_FILE);
