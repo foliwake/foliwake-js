@@ -114,18 +114,20 @@ class Reader<Value> implements IndexedFile<Value> {
     const { limit, signal } = options;
     pageLimit(limit);
     const read = (after = options.after, left?: number) => {
-      const page: PageOptions = { budget: { requests: 1 } };
+      const page: PageOptions = {};
       if (after !== undefined) page.after = after;
       if (left !== undefined) page.limit = left;
       if (signal !== undefined) page.signal = signal;
-      return this.entryPage(range, page);
+      // Block by block: a block that cannot be read never hides the records before it.
+      return this.entryPage(range, page, true);
     };
     return iterate(read, limit, signal);
   }
 
-  private async entryPage(range: KeyRange, options: PageOptions): Promise<EntryPage<Value>> {
-    const { after, budget, limit, signal } = options;
-    const request = { range: rangeAfter(range, after), limit: pageLimit(limit), budget: readBudget(budget), signal };
+  private async entryPage(range: KeyRange, options: PageOptions, isOneBlock = false): Promise<EntryPage<Value>> {
+    const { signal } = options;
+    const bounds = { limit: pageLimit(options.limit), budget: readBudget(options.budget), isOneBlock };
+    const request = { range: rangeAfter(range, options.after), signal, ...bounds };
     try {
       const { records, complete } = await readPage(this.reads, request);
       const entries = records.map((record) => ({ encodedKey: record.key.slice(), value: this.valueOf(record) }));

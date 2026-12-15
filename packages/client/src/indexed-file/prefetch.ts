@@ -99,7 +99,7 @@ export class Prefetcher {
   async range(range: KeyRange, signal: AbortSignal | undefined): Promise<void> {
     const job = this.job(signal);
     const blocks = this.blocksIn(job, range);
-    await work(job, this.parallel, async () => {
+    await work(job, Math.min(this.parallel, this.reads.opened.header.blockCount), async () => {
       // An index page that cannot be read ends the range: the blocks under it are unknown.
       const next = await blocks.next().catch(silent);
       if (next === undefined || next.done === true) return false;

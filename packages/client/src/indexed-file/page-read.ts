@@ -10,6 +10,8 @@ export interface PageRequest {
   range: KeyRange;
   limit: number;
   budget: Required<ReadBudget>;
+  /** Ends the page with the block that gave its first record, also when the next one is in memory. */
+  isOneBlock: boolean;
   signal: AbortSignal | undefined;
 }
 
@@ -33,9 +35,9 @@ class PageState {
     return this.records.length >= this.request.limit;
   }
 
-  /** Whether the page may read `span`; counts the read. Until it has its first record, a page always may. */
+  /** Whether the page may go on to `span`; counts the read. Until it has its first record, a page always may. */
   admits(span: Span): boolean {
-    if (this.isFull) return false;
+    if (this.isFull || (this.request.isOneBlock && this.records.length > 0)) return false;
     if (this.reads.isAtHand(span)) return true;
     const { budget } = this.request;
     const fits = this.requests + 1 <= budget.requests && this.bytes + span.size <= budget.bytes;

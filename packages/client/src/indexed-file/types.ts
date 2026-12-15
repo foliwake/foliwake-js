@@ -22,7 +22,7 @@ export interface OpenIndexedFileOptions {
   cacheBlocks?: number;
   /** The most memory they may take, in bytes (estimated). Default 32 MiB. */
   cacheBytes?: number;
-  /** Background reads `prefetch` runs at once. Default 4. */
+  /** Background reads `prefetch` runs at once, 1 to 16. Default 4. */
   parallel?: number;
   /** The most bytes one `prefetch` call may request; the first read that does not fit ends it. Default 256 KiB. */
   prefetchBudgetBytes?: number;

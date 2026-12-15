@@ -25,7 +25,7 @@ function wholePart(component: KeyComponent, value: KeyValue): number[] {
   return component.type === 'string' ? [...openStringPart(bytes), ...STRING_END] : Array.from(bytes);
 }
 
-function checkedPrefix(bytes: number[]): Uint8Array {
+function checkedPrefix(bytes: ArrayLike<number>): Uint8Array {
   if (bytes.length > MAX_KEY_BYTES) throw invalidArgument(`a key prefix is longer than ${MAX_KEY_BYTES} bytes`);
   return Uint8Array.from(bytes);
 }
@@ -46,6 +46,6 @@ export function keyTextPrefix(spec: KeySpec, parts: readonly KeyValue[], text: s
   if (component?.type !== 'string') throw invalidArgument('startsWith needs a string key part after the prefix');
   const bytes = partBytes(component, text);
   // A key of one string part is its text as it is.
-  if (spec.length === 1) return bytes;
+  if (spec.length === 1) return checkedPrefix(bytes);
   return checkedPrefix([...leadingParts(spec, parts), ...openStringPart(bytes)]);
 }

@@ -122,7 +122,14 @@ describe('opening and lookups', () => {
 
   test('bad options are refused before the request', TIMEOUT, async () => {
     await withServer(timetableFile(), async (server) => {
-      for (const options of [{ cacheBlocks: 0 }, { cacheBytes: 1.5 }, { parallel: 0 }, { accept: 'timetable/1' }]) {
+      const refused = [
+        { cacheBlocks: 0 },
+        { cacheBytes: 1.5 },
+        { parallel: 0 },
+        { parallel: 17 },
+        { accept: 'timetable/1' },
+      ];
+      for (const options of refused) {
         await assert.rejects(openIndexedFile(server.url, options), invalid);
       }
       assert.equal(server.requests.length, 0);
@@ -234,6 +241,53 @@ describe('ranges', () => {
   });
 });
 
+describe('an iteration whose next block fails', () => {
+  /** Iterates until the failure; returns how many records came first. */
+  async function countUntilFailure(entries) {
+    let count = 0;
+    const loop = async () => {
+      for await (const entry of entries) if (entry) count += 1;
+    };
+    await assert.rejects(loop(), { code: 'HTTP', status: 503 });
+    return count;
+  }
+  const failing = () => ({ status: 503, headers: {}, body: Buffer.alloc(0) });
+
+  test('every record of the opening comes first, without a request', TIMEOUT, async () => {
+    for (const bytes of [flatTimetableFile(), timetableFile()]) {
+      await withFile(bytes, async (file, { server, cost }) => {
+        server.misbehaviour = failing;
+        const first = await cost(() => file.scanEach().next());
+        assert.equal(hex(first.result.value.value), hex(DEPARTURES[0].payload));
+        assert.equal(first.requests, 0);
+        const { result, requests } = await cost(() => countUntilFailure(file.scanEach()));
+        assert.ok(result >= 70 && result % 7 === 0, `${result} records: whole blocks`);
+        assert.equal(requests, 1);
+      });
+    }
+  });
+
+  test('every record of the blocks in memory comes first', TIMEOUT, async () => {
+    await withFile(flatTimetableFile(), async (file, { server }) => {
+      const from = DEPARTURES[490].parts; // the first record of a block
+      await file.scan({ from, limit: 21 });
+      server.misbehaviour = failing;
+      assert.equal(await countUntilFailure(file.scanEach({ from })), 21);
+    });
+  });
+
+  test('an iteration asks for the next block only when its first record is wanted', TIMEOUT, async () => {
+    await withFile(flatTimetableFile(), async (file, { cost }) => {
+      const entries = file.scanEach({ from: DEPARTURES[490].parts });
+      const take = (count) => cost(async () => {
+        for (let i = 0; i < count; i += 1) await entries.next();
+      });
+      assert.equal((await take(7)).requests, 1);
+      assert.equal((await take(1)).requests, 1);
+    });
+  });
+});
+
 describe('prefixes at the limits of a key', () => {
   const startsWith = async (file, parts, text) => (await file.prefix(parts, { startsWith: text })).rows.length;
 
@@ -262,6 +316,16 @@ describe('prefixes at the limits of a key', () => {
       assert.equal(await startsWith(file, ['a'], '\u0000'), 1);
       assert.equal(await startsWith(file, ['a'], `${long}b`), 0, 'longer than any key can hold, not too long to ask');
       await assert.rejects(file.prefix(['a'], { startsWith: 'b'.repeat(1025) }), invalid);
+    });
+  });
+
+  test('the limit counts bytes, not characters, also in a key of one string part', TIMEOUT, async () => {
+    const meta = { key: [{ name: 'id', type: 'string' }], payload: 'bytes', tag: 'one/1' };
+    const longest = 'é'.repeat(512);
+    const records = [bytesRecord(meta, [longest], Buffer.from('1'))];
+    await withFile(buildFile({ meta, blocks: [records] }), async (file) => {
+      assert.equal(await startsWith(file, [], longest), 1);
+      await assert.rejects(file.prefix([], { startsWith: 'é'.repeat(513) }), invalid);
     });
   });
 

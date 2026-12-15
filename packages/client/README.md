@@ -792,7 +792,7 @@ interface OpenIndexedFileOptions
 | `accept?` | `readonly string[]` | The tags the caller understands; a file with another tag is `INCOMPATIBLE_TAG`. Default: any tag. |
 | `cacheBlocks?` | `number` | The most blocks and index pages kept in memory. Default 256. |
 | `cacheBytes?` | `number` | The most memory they may take, in bytes (estimated). Default 32 MiB. |
-| `parallel?` | `number` | Background reads `prefetch` runs at once. Default 4. |
+| `parallel?` | `number` | Background reads `prefetch` runs at once, 1 to 16. Default 4. |
 | `prefetchBudgetBytes?` | `number` | The most bytes one `prefetch` call may request; the first read that does not fit ends it. Default 256 KiB. |
 | `whole?` | `boolean` | Reads the whole file with one plain GET and answers every call from memory. Default false. |
 | `maxWholeBytes?` | `number` | The largest file `whole` accepts. Default 8 MiB. A Foliwake site refuses a plain GET of a larger indexed file (`HTTP`, status 403), so raise it only for files served by something else. |

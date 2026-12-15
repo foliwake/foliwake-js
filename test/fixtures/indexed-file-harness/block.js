@@ -9,7 +9,15 @@ async function read() {
   const [value, missing] = [await file.get([last]), await file.get([last + 1])];
   const page = await file.scan({ from: [last - 4] });
   const earlier = await file.get([last - 200]);
-  return { link, records: last + 1, bytes: value.length, missing, rows: page.rows.length, earlier: earlier.length, stats: file.stats };
+  return {
+    link,
+    records: last + 1,
+    bytes: value.length,
+    missing,
+    rows: page.rows.length,
+    earlier: earlier.length,
+    stats: file.stats,
+  };
 }
 
 const report = (result) => (document.documentElement.dataset.indexedFile = JSON.stringify(result));

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import { Prefetcher } from '../packages/client/dist/indexed-file/prefetch.js';
 import { DEPARTURES, flatTimetableFile, HASHES, hashesFile, timetableFile } from './helpers/indexed-file-fixtures.js';
 import { withFile } from './helpers/open-indexed-file.js';
 
@@ -72,6 +73,22 @@ describe('cache and background reads', () => {
       assert.equal((await cost(() => file.prefetch([FAR, small]))).requests, 0);
       assert.equal((await cost(() => file.prefetch([small]))).requests, 1);
     }, { parallel: 1, prefetchBudgetBytes: 1500 });
+  });
+
+  test('a range starts no more workers than the file has blocks', TIMEOUT, async () => {
+    for (const blockCount of [0, 1, 3]) {
+      let workers = 0;
+      const signal = {
+        // Each worker looks at the signal once before it finds that there is nothing to read.
+        get aborted() {
+          workers += 1;
+          return false;
+        },
+      };
+      const reads = { lists: [], opened: { header: { blockCount } } };
+      await new Prefetcher(reads, 16, 1000).range({ low: new Uint8Array(0), high: null }, signal);
+      assert.equal(workers, blockCount);
+    }
   });
 
   test('prefetch runs at most `parallel` reads at once, over all its calls', TIMEOUT, async () => {
