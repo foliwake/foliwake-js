@@ -185,19 +185,38 @@ async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Com
   return result.siteRelease;
 }
 
-/** Prints the address of the preview and how to publish it. */
-async function reportPreview({ core, site, io, outcome }: PreviewRun, siteRelease: string, commit: Commit) {
-  const listed = (await core.sites.list()).sites.find((candidate) => candidate.id === site);
-  const previewUrl = listed?.previewUrl && listed.previewUrl !== '-' ? listed.previewUrl : null;
-  Object.assign(outcome, { exit: 0, siteRelease, previewUrl });
-  io.out(`Preview ${siteRelease} is ready${previewUrl ? `: ${previewUrl}` : ''}.`);
-  const built = await core.sites.status({ site });
-  for (const line of publishAdvice(built, siteRelease, commit.commit)) io.out(line);
+/** A request whose answer only helps the reader: the preview stands without it, so a failure is a warning. */
+async function optional<T>(request: () => Promise<T>, what: string, { io, outcome }: PreviewRun): Promise<T | null> {
+  try {
+    return await request();
+  } catch (error) {
+    const coreError = coreErrorOf(error);
+    if (!coreError) throw error;
+    const message = `The preview is built, but ${what} could not be read (${coreError.code}: ${coreError.message}).`;
+    io.err(message);
+    outcome.problems.push(problemOf({ code: 'PREVIEW_DETAILS_UNKNOWN', severity: 'warning', message }));
+    return null;
+  }
 }
+
+/** Prints the address of the preview and how to publish it. */
+async function reportPreview(run: PreviewRun, siteRelease: string, commit: Commit): Promise<void> {
+  const { core, site, io, outcome } = run;
+  Object.assign(outcome, { exit: 0, siteRelease });
+  const listed = await optional(() => core.sites.list(), 'its address', run);
+  const url = listed?.sites.find((candidate) => candidate.id === site)?.previewUrl;
+  outcome.previewUrl = url && url !== '-' ? url : null;
+  io.out(`Preview ${siteRelease} is ready${outcome.previewUrl ? `: ${outcome.previewUrl}` : ''}.`);
+  const built = await optional(() => core.sites.status({ site }), 'how to publish it', run);
+  if (built) for (const line of publishAdvice(built, siteRelease, commit.commit)) io.out(line);
+}
+
+const coreErrorOf = (error: unknown): { code: string; message: string } | undefined =>
+  (error as { coreError?: { code: string; message: string } }).coreError;
 
 /** A refusal here or an error of the server, printed and kept in the outcome. */
 function reportFailure(error: unknown, outcome: PreviewOutcome, io: ConnectIO, verbose: boolean): void {
-  const coreError = (error as { coreError?: { code: string; message: string } }).coreError;
+  const coreError = coreErrorOf(error);
   if (!(error instanceof ConnectRefused) && !coreError) throw error;
   const message = coreError ? `${coreError.code}: ${coreError.message}` : (error as Error).message;
   io.err(message);
