@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import type { CoreCaller } from './core-types.js';
 import { ConnectRefused } from './connect-choices.js';
+import { knownSetting, objectsOf, unknownInRules } from './project-entry.js';
 import { type Json, isObject, readProjectFile } from './project-file.js';
 import { COMMAND } from './settings.js';
 
@@ -30,6 +31,7 @@ const SITE_OF_SERVER = [
   'branchHostDomain',
   'cache',
 ];
+const SITE_KEYS = [SITE_TAKEN, SITE_LOCAL, SITE_OF_SERVER];
 const CODE_LOCAL = ['root', 'repository'];
 const CODE_OF_SERVER = ['defaultBranch', 'deployBranch', 'buildPrefix'];
 /** The file's own keys besides the sites: this computer's, and what an installation says for all its sites. */
@@ -64,10 +66,10 @@ const others = (from: Json, ...known: ReadonlyArray<readonly string[]>): string[
   Object.keys(from).filter((key) => !known.some((keys) => keys.includes(key)));
 
 /** The entry of the new site: the one with its id, or the only one. */
-function entryFor(file: Json, from: string, site: string): Json | null {
-  const entries = Array.isArray(file.sites) ? file.sites.filter(isObject) : [];
+function entryFor(file: Json, from: string, site: string): Json {
+  const entries = objectsOf(file, 'sites', from, others(file, FILE_LOCAL, FILE_OF_SERVER));
   const named = entries.find((entry) => entry.id === site);
-  if (named || entries.length <= 1) return named ?? entries[0] ?? null;
+  if (named || entries.length === 1) return named ?? entries[0];
   const ids = entries.map((entry) => String(entry.id)).join(', ');
   throw new ConnectRefused(
     `${from} lists several sites (${ids}) and none is ${site}, so it is not clear whose settings the new site takes. ` +
@@ -97,6 +99,7 @@ function impossibleOfContent(source: Json): string[] {
   const unknown = [
     ...others(source, SOURCE_TAKEN, SOURCE_LOCAL, SOURCE_WITHOUT_USE),
     ...others(source.settings as Json, LOCAL_SOURCE_SETTINGS).map((key) => `settings.${key}`),
+    ...unknownInRules(source.mappings),
   ];
   return [...unused, ...unknown.map(unknownLine)].map((what) => `${sourceName(source)}: ${what}`);
 }
@@ -129,14 +132,25 @@ function unknownSettings(file: Json, entry: Json): string[] {
   const code = isObject(entry.code) ? others(entry.code, CODE_LOCAL, CODE_OF_SERVER) : [];
   return [
     ...others(file, FILE_LOCAL, FILE_OF_SERVER),
-    ...others(entry, SITE_TAKEN, SITE_LOCAL, SITE_OF_SERVER),
+    ...others(entry, ...SITE_KEYS),
     ...code.map((key) => `code.${key}`),
+    ...SITE_TAKEN.flatMap((key) => knownSetting(key, entry[key]).unknown),
   ].map(unknownLine);
 }
 
-/** The source settings to take: the whole site (`owns: ["/"]`) is what a new site's source has anyway. */
+/** The site settings to take, without the keys the engine does not know. */
+function takenOfSite(entry: Json): Json {
+  const taken = Object.entries(pick(entry, SITE_TAKEN));
+  return Object.fromEntries(taken.map(([key, setting]) => [key, knownSetting(key, setting).value]));
+}
+
+/**
+ * The source settings to take. The whole site (`owns: ["/"]`) is what a new site's source has anyway; address rules
+ * with an unknown key are left out together.
+ */
 function takenOfContent(source: Json): Json {
-  const { owns, ...rest } = pick(source, SOURCE_TAKEN);
+  const keys = SOURCE_TAKEN.filter((key) => key !== 'mappings' || unknownInRules(source.mappings).length === 0);
+  const { owns, ...rest } = pick(source, keys);
   return owns === undefined || isDeepStrictEqual(owns, ['/']) ? rest : { owns, ...rest };
 }
 
@@ -153,15 +167,15 @@ export async function readProjectSettings(
   const empty = { from, source: {}, site: {}, ofServer: [], changed };
   if (notCommitted)
     return { ...empty, impossible: [`the whole file: it is not in commit ${commit?.slice(0, 7)}; commit it first`] };
-  const entry = file && entryFor(file, from, site);
-  if (!file || !entry) return { ...empty, impossible: [] };
+  if (!file) return { ...empty, impossible: [] };
+  const entry = entryFor(file, from, site);
   const reads = (source: Json): boolean => readsContent(cwd, source);
-  const sources = Array.isArray(entry.sources) ? entry.sources.filter(isObject) : [];
+  const sources = objectsOf(entry, 'sources', `${from}, site ${String(entry.id)},`, others(entry, ...SITE_KEYS));
   const content = sources.find((source) => source.enabled !== false && reads(source));
   return {
     from,
     source: content ? takenOfContent(content) : {},
-    site: pick(entry, SITE_TAKEN),
+    site: takenOfSite(entry),
     ofServer: settingsOfServer(file, entry),
     impossible: [
       ...(content ? impossibleOfContent(content) : []),
