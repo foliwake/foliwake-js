@@ -45,9 +45,7 @@ export default class AssetPush extends AssetCommand {
     return { ...pushed, hashed: cache.bytesRead() };
   }
 
-  /** With --json the answer holds the problems; nothing is printed beside it. */
   private async sayProblems(client: FilesClient, pushed: Pushed): Promise<void> {
-    if (this.jsonEnabled()) return;
     const { isStored, outcomeLine } = await import('../../files/ensure-blobs.js');
     const failed = pushed.outcomes.filter((outcome) => !isStored(outcome));
     for (const line of [...failed.map(outcomeLine), ...pushed.problems]) this.say(line);

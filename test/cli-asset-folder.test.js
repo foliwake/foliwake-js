@@ -175,6 +175,9 @@ describe('the folder commands of foliwake asset', { timeout: 180_000 }, () => {
       const none = await project.asset(['fetch', '--file', 'content/c.mp3']);
       assert.equal(none.code, 1);
       assert.match(none.stderr, /content\/c\.mp3: no pointer stands for it/);
+      const json = await project.asset(['fetch', '--file', 'content/c.mp3', '--json']);
+      assert.equal(json.stderr, none.stderr, 'the problems are on stderr with --json too');
+      assert.deepEqual(json.json.problems, ['content/c.mp3: no pointer stands for it']);
       await writeFiles(project.cwd, { 'content/a.mp3': 'mine' });
       const kept = await project.asset(['fetch', '--beside', '--file', 'content/a.mp3']);
       assert.equal(kept.code, 1);

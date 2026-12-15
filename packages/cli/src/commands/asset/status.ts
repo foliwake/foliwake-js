@@ -26,7 +26,7 @@ export default class AssetStatus extends AssetCommand {
     const { assetStatus } = await import('../../files/assets.js');
     const report = await assetStatus(await this.filesClient(flags), args.folder);
     for (const state of report.states) this.log(stateLine(state));
-    for (const problem of report.problems) this.logToStderr(problem);
+    for (const problem of report.problems) this.say(problem);
     if (report.problems.length > 0) process.exitCode = 1;
     if (report.states.length === 0) this.log('No pointers in this folder.');
     return report;
