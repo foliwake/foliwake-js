@@ -6,6 +6,8 @@
 // Both keys are optional, the file is not: it says that the demo may be taken, so a demo whose recordings must stay
 // behind cannot be copied with them by forgetting the file. An unknown key or a path that names nothing is refused
 // for the same reason.
+import path from 'node:path';
+
 import { demoConfigProblem } from './demo-config.js';
 import {
   type JsonObject,
@@ -26,7 +28,6 @@ import type { TarArchive } from './tar.js';
 const LOCKFILE = 'package-lock.json';
 const TEMPLATE_KEYS = ['leaveOut', 'note'];
 const MAX_NOTE = 300;
-const LINK_RULE = 'Only a line of its own, [text](path) and nothing else, goes with the file';
 
 interface TemplateData {
   leaveOut: string[];
@@ -79,9 +80,10 @@ function withoutLeftOut(name: string, files: readonly ProjectFile[], leaveOut: r
   const isLeftOut = (file: string): boolean => leaveOut.some((place) => isWithin(file, place));
   const kept = files.filter((file) => file.path !== TEMPLATE_FILE && !isLeftOut(file.path));
   if (leaveOut.length === 0) return kept; // no link can lead to a left-out file: no text is read
+  const names = files.filter((file) => isLeftOut(file.path)).map((file) => path.posix.basename(file.path));
   return kept.map((file) => {
-    const { bytes, stillLinked } = withoutLinksTo(file, isLeftOut);
-    if (stillLinked) throw broken(name, `${file.path} links ${stillLinked}, which is left out. ${LINK_RULE}`);
+    const { bytes, problem } = withoutLinksTo(file, { has: isLeftOut, names });
+    if (problem) throw broken(name, `${file.path} ${problem}`);
     return { ...file, bytes };
   });
 }

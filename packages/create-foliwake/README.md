@@ -52,8 +52,8 @@ folder's name. An unknown name is answered with the list of demos.
 
 - `--react`, `--storybook` and `--install` are refused: a demo comes as it is.
 - A demo must pass the checks of this version of the command, and its `foliwake.config.json` must be one that
-  `foliwake dev` can show without an account: one site, its code in the folder, pages in local Markdown folders.
-  Otherwise nothing is written.
+  `foliwake dev` can show without an account (the part of the format that is accepted is below). Otherwise nothing is
+  written.
 - Only plain files are taken: no links, no path outside the new folder, no path twice, at most 1,000 files and 50 MiB
   for a demo. All of this is checked before a folder is touched. Nothing of the download is run.
 - The download may take 120 seconds and 50 MiB. Reading it afterwards is bounded by size, not by time.
@@ -82,10 +82,20 @@ Text above.
 Text below.
 ```
 
-The line holds only `[text](path)`, starts in the first column, and has a blank line above and below. Any other link to
-a left-out file makes the command refuse the demo, so that no copy has a broken page: a link inside a text, in a list
-or with a title, `<path>`, an image, a reference definition. Examples belong in fenced code, which is never changed or
-refused. Everything else in the file stays as it is, byte for byte.
+It is a paragraph of its own that is only the link, and not part of a list, a quotation or a table. The rest of the
+file stays as it is, byte for byte. The command reads Markdown with the parser that Foliwake uses for pages, so code
+and escaped text are no links. It refuses the demo, so that no copy has a broken page, when a Markdown file
+
+- links a left-out file in any other way: inside a text, as an image, with a reference;
+- has raw HTML other than comments, or names a left-out file in its front matter;
+- would read differently without the paragraph, for example because two lists would become one;
+- is larger than 2 MiB.
+
+None of this applies to a demo that leaves nothing out.
+
+The `foliwake.config.json` of a demo may use one site with `code` `{ "root": "." }`, one `local-markdown` source that
+owns `/`, `mappings` with `match` and `path` (at most one `{name}` in each part of `match`), and `files.allow`. Any
+other key is refused.
 
 ### Limitations
 

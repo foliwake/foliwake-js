@@ -24,7 +24,15 @@
     "@clack/prompts": "1.8.1",
     "@foliwake/block-kit": "workspace:*",
     "@foliwake/core-contract": "workspace:*",
-    "@foliwake/site-check": "workspace:*"
+    "@foliwake/site-check": "workspace:*",
+    "mdast-util-gfm-table": "2.0.0",
+    "micromark-extension-gfm-table": "2.1.2",
+    "remark-frontmatter": "5.0.0",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5"
+  },
+  "devDependencies": {
+    "@types/mdast": "4.0.4"
   },
   "files": ["dist/", "!dist/**/*.map", "starters/", "vendor/", "LICENSE", "README.md", "CHANGELOG.md"]
 }

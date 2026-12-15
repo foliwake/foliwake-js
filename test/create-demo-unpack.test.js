@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 
-import { CreateUsageError, PACKAGE, plainIO, projectFiles, runCreate, workspaces } from './helpers/create.js';
+import { CreateUsageError, PACKAGE, json, plainIO, projectFiles, runCreate, workspaces } from './helpers/create.js';
 import { demoArchive, serve, tarOf } from './helpers/showroom.js';
 
 const { fetchShowroom } = await import(path.join(PACKAGE, 'dist/showroom.js'));
@@ -213,6 +213,26 @@ test('a text that still links a left-out file', TIMEOUT, async () => {
   assert.match(said, /content\/more\/index\.md links content\/audio\/one\.mp3, which is left out/);
 });
 
+/** Rules that the engine refuses, or that are more than a demo needs. */
+const RULE = { match: '{page}.md', path: '/{page}' };
+const mappingFaults = [
+  [{}, /mappings\[0\]: "match" must be/],
+  [{ ...RULE, typo: true }, /unknown key "sources\[0\]\.mappings\[0\]\.typo"/],
+  [{ ...RULE, match: '*' }, /mappings\[0\]: "match" must be/],
+  [{ ...RULE, match: '/{page}.md' }, /mappings\[0\]: "match" must be/],
+  [{ ...RULE, match: '{a}{b}.md' }, /mappings\[0\]: "match" must be/],
+  [{ ...RULE, match: '{Page}.md' }, /mappings\[0\]: "match" must be/],
+  [{ ...RULE, match: '{page}/{page}.md' }, /mappings\[0\]: "match" names \{page\} twice/],
+  [{ ...RULE, match: `${'a'.repeat(298)}.md` }, /mappings\[0\]: "match" must be/],
+  [{ match: 'index.md' }, /mappings\[0\]: "path" must be/],
+  [{ ...RULE, path: 'page' }, /mappings\[0\]: "path" must be/],
+  [{ ...RULE, path: '/Page' }, /mappings\[0\]: "path" must be/],
+  [{ ...RULE, path: '/{page}/' }, /mappings\[0\]: "path" must be/],
+  [{ ...RULE, path: '/media/{page}' }, /mappings\[0\]: "path" must be/],
+  [{ ...RULE, path: '/{other}' }, /mappings\[0\]: "path" uses \{other\}, which "match" does not name/],
+  [[RULE, { ...RULE, path: '/' }], /mappings\[1\]: "match" is the same as in an earlier rule/],
+];
+
 test('a local configuration that could not show the demo', TIMEOUT, async () => {
   const configOf = (change) => {
     const config = JSON.parse(starter.find((file) => file.path === 'foliwake.config.json').bytes);
@@ -230,13 +250,22 @@ test('a local configuration that could not show the demo', TIMEOUT, async () => 
     [(config, site) => delete site.code, /"code" must be \{ "root": "\." \}/],
     [(config, site) => (site.code = { root: '/etc' }), /"code" must be \{ "root": "\." \}/],
     [(config, site) => (site.files = true), /"files" must be an object/],
-    [(config, site) => delete site.sources, /"sources" must be a list/],
-    [(config, site) => (site.sources = []), /"sources" must be a list/],
+    [(config, site) => (site.files = { allow: 'indexed' }), /"files\.allow" must be a list of/],
+    [(config, site) => (site.files = { allow: ['exe'] }), /"files\.allow" must be a list of/],
+    [(config, site) => (site.files = { typo: 1 }), /unknown key "files\.typo"/],
+    [(config, site) => delete site.sources, /"sources" must list exactly one source/],
+    [(config, site) => (site.sources = []), /"sources" must list exactly one source/],
+    [(config, site, source) => site.sources.push(source), /"sources" must list exactly one source/],
     [(config, site) => (site.sources = [null]), /sources\[0\] must be an object/],
-    [(config, site, source) => delete source.id, /sources\[0\]: "id" must be a text/],
+    [(config, site, source) => delete source.id, /sources\[0\]: "id" must be/],
+    [(config, site, source) => (source.id = 'BAD ID'), /sources\[0\]: "id" must be/],
+    [(config, site, source) => (source.id = 'a'.repeat(41)), /sources\[0\]: "id" must be/],
+    [(config, site, source) => (source.typo = true), /unknown key "sources\[0\]\.typo"/],
+    [(config, site, source) => (source.settings.typo = true), /unknown key "sources\[0\]\.settings\.typo"/],
     [(config, site, source) => (source.plugin = 'google-docs'), /sources\[0\]: "plugin" must be "local-markdown"/],
-    [(config, site, source) => (source.owns = ['x']), /sources\[0\]: "owns" must be a list of addresses/],
-    [(config, site, source) => (source.mappings = [{}]), /sources\[0\]: "mappings" must be a list of/],
+    [(config, site, source) => (source.owns = ['x']), /sources\[0\]: "owns" must be \["\/"\]/],
+    [(config, site, source) => (source.mappings = []), /sources\[0\]: "mappings" must be a list of 1 to 50/],
+    ...mappingFaults.map(([rule, reason]) => [(config, site, source) => (source.mappings = [].concat(rule)), reason]),
     [(config, site, source) => (source.settings = undefined), /sources\[0\]: "settings\.root" must be a folder/],
     [(config, site, source) => (source.settings.root = '../up'), /sources\[0\]: "settings\.root" must be a folder/],
     [(config, site, source) => (source.settings.root = './tests'), /sources\[0\]: "settings\.root" must be a folder/],
@@ -255,6 +284,24 @@ test('more entries, or a larger JSON file, than a showroom has', TIMEOUT, async 
   assert.match(await refusalOf(large), /template\.json is larger than 1 MiB/);
   const pax = { path: 'pax', type: 'x', body: 'x'.repeat(65 * 1024) };
   assert.match(await refusalOf(demoArchive(demoWith(), [pax])), /a pax header is too large/);
+});
+
+test('a configuration with every part that a demo may use', TIMEOUT, async () => {
+  const w = await ws();
+  const config = JSON.parse(starter.find((file) => file.path === 'foliwake.config.json').bytes);
+  const start = { match: 'index.md', path: '/' };
+  const notes = { match: 'notes/{year}/a-{page}.md', path: '/notes/{year}/{page}' };
+  config.sites[0].files = { allow: ['indexed', 'text'] };
+  config.sites[0].sources[0].mappings = [start, notes, RULE];
+  const server = await serve(demoArchive(demoWith({ 'foliwake.config.json': JSON.stringify(config) })));
+  try {
+    const run = plainIO(w.cwd, { ...w.env, FOLIWAKE_SHOWROOM_ARCHIVE: server.address });
+    assert.equal(await runCreate({ folder: 'site', template: 'evil' }, run.io), 0, run.err());
+    const written = json(path.join(w.cwd, 'site', 'foliwake.config.json'));
+    assert.deepEqual(written.sites, [{ ...config.sites[0], id: 'site' }]);
+  } finally {
+    await server.close();
+  }
 });
 
 test('a lockfile that is no JSON object', TIMEOUT, async () => {
