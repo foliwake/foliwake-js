@@ -16,7 +16,7 @@ rollback took back only the pages, and the live site showed the old pages on the
   for publications of pages and for `project unpublish` too.
 - **BREAKING** for scripts that read `--json`: a publication with new code answers `operation: null`, and `pages` is
   empty when nothing went live. New fields: `outcome` (`published`, `nothing`, `refused`, `unknown`), `siteRelease` and
-  `messages`.
+  `messages`. `project unpublish --json` answers the same fields, with the outcome `unpublished`.
 - Where new code already waits in the preview (`migration prepare`), `publish --with-code` releases it with the pages;
   without the flag only the pages go live, as before.
 - The hint after `foliwake preview` names the publish commands that work in the linked folder.

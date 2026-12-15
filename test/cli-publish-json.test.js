@@ -16,6 +16,7 @@ const PROCEDURES = [
   'channels.changes',
   'channels.preview',
   'channels.publish',
+  'channels.unpublish',
   'migration.prepare',
   'migration.commit',
   'operations.wait',
@@ -45,17 +46,23 @@ describe('publish --json', () => {
     await home?.cleanup();
   });
 
-  /** Runs `publish --yes --json` in a linked folder whose last preview is the reviewed one; its one JSON answer. */
-  async function publish(options, ...flags) {
+  const publish = (options, ...flags) => answerOf(options, ['publish', ...flags]);
+  const unpublish = (options, ...flags) =>
+    answerOf({ sources: LIVE, newCode: false, ...options }, ['project', 'unpublish', 'content/notes.md', ...flags]);
+
+  /** Runs a command with `--yes --json` in a linked folder whose last preview is the reviewed one; its JSON answer. */
+  async function answerOf(options, args) {
     fake = fakeReleaseCore({ live: LIVE, ...options });
     folders += 1;
     const cwd = path.join(home.root, `site-${folders}`);
     await mkdir(path.join(cwd, '.foliwake'), { recursive: true });
+    await mkdir(path.join(cwd, 'content'));
+    await writeFile(path.join(cwd, 'content', 'notes.md'), '---\nid: notes\n---\n\n# Notes\n');
     const write = (name, value) => writeFile(path.join(cwd, '.foliwake', name), JSON.stringify(value));
     await write('connection.json', { server: server.origin, site: SITE, org: 'acme-org' });
     const last = { server: server.origin, site: SITE, siteRelease: REVIEWED, commit: COMMIT, at: '' };
     await write('last-preview.json', last);
-    const run = await runCli(['publish', '--yes', '--json', ...flags], { env, cwd });
+    const run = await runCli([...args, '--yes', '--json'], { env, cwd });
     assert.ok(run.json, `one JSON answer: ${run.stdout}${run.stderr}`);
     assert.deepEqual(Object.keys(run.json).sort(), FIELDS);
     return { code: run.code, answer: run.json };
@@ -113,8 +120,36 @@ describe('publish --json', () => {
     const waited = await publish({ ...sources, lose: ['operations.wait'] });
     assert.equal(waited.answer.outcome, 'unknown');
     assert.equal(waited.answer.operation.id, 'op_1', 'the accepted operation is known');
+    assert.equal(waited.answer.operation.state, 'running', 'as it was when it was accepted');
+    assert.equal(waited.answer.operation.result, undefined);
+    assert.deepEqual(fake.site.live.pages, EDITED, 'the server went on');
     assert.match(waited.answer.messages.join('\n'), /`foliwake operation get op_1`/);
     assert.deepEqual(fake.writes(), ['channels.publish'], 'sent once');
+  });
+
+  test('project unpublish: the same answer, with unpublished when the pages went off live', async () => {
+    const { code, answer } = await unpublish({});
+    assert.equal(code, 0);
+    assert.equal(answer.outcome, 'unpublished');
+    assert.deepEqual(answer.pages, ['notes']);
+    assert.equal(answer.siteRelease, fake.site.live.id);
+    assert.deepEqual(fake.site.live.pages, { home: LIVE.home });
+  });
+
+  test('project unpublish: a lost answer is unknown, a refusal is refused, each with its reason', async () => {
+    const sent = await unpublish({ lose: ['channels.unpublish'] });
+    assert.deepEqual([sent.code, sent.answer.outcome, sent.answer.operation], [1, 'unknown', null]);
+    assert.match(sent.answer.messages.join('\n'), /outcome unknown/);
+    const waited = await unpublish({ lose: ['operations.wait'] });
+    assert.deepEqual([waited.code, waited.answer.outcome, waited.answer.operation.id], [1, 'unknown', 'op_1']);
+    assert.equal(waited.answer.operation.state, 'running');
+
+    const stale = await unpublish({}, '--expect', `sr_${'9'.repeat(32)}`);
+    assert.deepEqual([stale.code, stale.answer.outcome], [1, 'refused']);
+    assert.match(stale.answer.messages.join('\n'), /PUBLISH_SUPERSEDED/);
+    const failed = await unpublish({ fail: { 'channels.unpublish': 'PUBLISH_FAILED' } });
+    assert.deepEqual([failed.code, failed.answer.outcome, failed.answer.pages], [1, 'refused', []]);
+    assert.match(failed.answer.messages.join('\n'), /Taking 1 page off live failed/);
   });
 
   test('a publication whose preview could not be built again: published, with the warning', async () => {

@@ -130,7 +130,7 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
 export interface PublishOutcome {
   exit: number;
   /** `unknown`: the server did not say whether live changed. */
-  outcome: 'published' | 'nothing' | 'refused' | 'unknown';
+  outcome: 'published' | 'unpublished' | 'nothing' | 'refused' | 'unknown';
   /** The pages that went live (or off live); empty when none did. */
   pages: string[];
   /** The operation that changed the pages; null when they went live with new code (a release of its own kind). */
@@ -154,9 +154,12 @@ const nothingDone = (exit: number): PublishOutcome => ({
 });
 
 /** How a finished operation on pages ended. */
-function operationOutcome(operation: Operation, pages: string[], exit: number): PublishOutcome {
+function operationOutcome(
+  operation: Operation,
+  { done, pages, exit }: { done: 'published' | 'unpublished'; pages: string[]; exit: number },
+): PublishOutcome {
   if (operation.state === 'succeeded')
-    return { ...nothingDone(exit), outcome: 'published', pages, operation, siteRelease: releaseOf(operation) };
+    return { ...nothingDone(exit), outcome: done, pages, operation, siteRelease: releaseOf(operation) };
   return { ...nothingDone(exit), operation };
 }
 
@@ -305,7 +308,7 @@ async function publishPages(request: PublishRequest, publication: Publication, i
     done: `Published ${pageCount(pages.length)}`,
     failed: `Publishing ${pageCount(pages.length)} failed`,
   };
-  return operationOutcome(operation, pages, await finish(operation, io, verbs));
+  return operationOutcome(operation, { done: 'published', pages, exit: await finish(operation, io, verbs) });
 }
 
 export function publishProject(request: PublishRequest, stdio: ConnectIO): Promise<PublishOutcome> {
@@ -345,7 +348,7 @@ export function unpublishProject(request: PublishRequest, stdio: ConnectIO): Pro
       done: `Took ${pageCount(pages.length)} off live`,
       failed: `Taking ${pageCount(pages.length)} off live failed`,
     };
-    return operationOutcome(operation, pages, await finish(operation, io, verbs));
+    return operationOutcome(operation, { done: 'unpublished', pages, exit: await finish(operation, io, verbs) });
   });
 }
 

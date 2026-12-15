@@ -74,6 +74,21 @@ describe('publish with new site code', () => {
     assert.equal(fake.site.live.pages.notes, LIVE.notes);
   });
 
+  test('a page that the reviewed partial preview did not show: the next publish does not take it', async () => {
+    const sources = { home: 'new home', notes: LIVE.notes, two: 'never shown' };
+    const fake = fakeReleaseCore({ live: LIVE, sources, previewPages: ['home'] });
+    const run = await publish(fake);
+    assert.equal(run.outcome.exit, 0, run.err);
+    assert.deepEqual(fake.site.live.pages, { home: 'new home', notes: LIVE.notes });
+    assert.equal(fake.site.preview.content.two, 'never shown', 'the preview built after the release has it');
+    assert.equal(fake.site.snapshot, 'ss_1', 'from the same snapshots');
+
+    const again = await publish(fake, { cwd: run.cwd });
+    assert.equal(again.outcome.exit, 1);
+    assert.match(again.err, /The preview changed since/);
+    assert.equal(fake.site.live.pages.two, undefined);
+  });
+
   test('a preview that cannot be built again is a note: the release stands', async () => {
     const fail = { 'channels.preview': 'PREVIEW_FAILED' };
     const fake = fakeReleaseCore({ live: LIVE, sources: EDITED, fail });

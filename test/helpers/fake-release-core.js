@@ -13,8 +13,11 @@ const refusal = (code, message, category = 'conflict') =>
 /** What the CLI gets when a proxy or the network drops the answer of a call the server goes on with. */
 const lostAnswer = () => refusal('SERVER_UNREACHABLE', 'The server did not answer.', 'unavailable');
 
-/** A long operation's answer (`operations.get`). */
-const asOperation = ({ id, kind, result, error }) => ({
+/** What a long operation answers when it is accepted: its work goes on, and nothing tells yet how it ends. */
+const asAccepted = ({ id, kind }) => ({ id, kind, site: SITE, state: 'running', delivery: { state: 'pending' } });
+
+/** A long operation that has ended, as `operations.wait` answers it. */
+const asFinished = ({ id, kind, result, error }) => ({
   id,
   kind,
   site: SITE,
@@ -72,15 +75,21 @@ function channelsOf(site, write) {
   };
   const preview = async (input) => {
     const build = { kind: 'preview', code: site.live.code, work: () => site.buildPreview() };
-    return asOperation(write('channels.preview', input, build));
+    return asAccepted(write('channels.preview', input, build));
   };
   const publish = async (input) => {
     requirePreview(input.expect.preview);
     const chosen = Object.fromEntries(input.pages.map((id) => [id, site.preview.content[id]]));
     const work = () => site.goLive(site.live.code, { ...site.live.pages, ...chosen });
-    return asOperation(write('channels.publish', input, { kind: 'publish', code: site.live.code, work }));
+    return asAccepted(write('channels.publish', input, { kind: 'publish', code: site.live.code, work }));
   };
-  return { changes, preview, publish };
+  const unpublish = async (input) => {
+    if (input.expect.live !== site.live.id) throw refusal('PUBLISH_SUPERSEDED', 'Live changed.');
+    const left = Object.entries(site.live.pages).filter(([id]) => !input.pages.includes(id));
+    const work = () => site.goLive(site.live.code, Object.fromEntries(left), 'unpublish');
+    return asAccepted(write('channels.unpublish', input, { kind: 'unpublish', code: site.live.code, work }));
+  };
+  return { changes, preview, publish, unpublish };
 }
 
 function migrationOf(site, write) {
@@ -101,7 +110,7 @@ function migrationOf(site, write) {
 function codeOf(site, write) {
   const release = async (input) => {
     const work = () => site.goLive(input.code, site.live.pages, 'code_release');
-    return asOperation(write('code.release', input, { kind: 'code_release', code: input.code, work }));
+    return asAccepted(write('code.release', input, { kind: 'code_release', code: input.code, work }));
   };
   return { release };
 }
@@ -119,7 +128,7 @@ export function fakeReleaseCore(options) {
   const { calls, rows, write } = writer(site, options);
   const wait = async ({ id }) => {
     if (options.lose?.includes('operations.wait')) throw lostAnswer();
-    return asOperation(rows.find((row) => row.id === id));
+    return asFinished(rows.find((row) => row.id === id));
   };
   const core = {
     channels: channelsOf(site, write),
