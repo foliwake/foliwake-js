@@ -28,10 +28,10 @@ describe('--json of the project commands', () => {
   let home;
   let env;
   let failing = null;
-  /** The sync's own answer for a test; whether status requests fail once the preview was asked for. */
+  /** The sync's own answer for a test; the write after which status requests fail, and the writes that were asked for. */
   let synced = null;
-  let failsAfterPreview = false;
-  let previewAsked = false;
+  let statusFailsAfter = null;
+  let asked = [];
   /** Procedures that are unavailable in a test. */
   let unavailable = [];
   before(async () => {
@@ -43,14 +43,17 @@ describe('--json of the project commands', () => {
     const changed = { preview: RELEASE, live: null, pages: [{ id: 'd', path: '/d', change: 'new' }], onlyLive: [] };
     const handlers = {
       'sources.list': () => ({ site: 'my-site', sources: [source] }),
-      'sources.push': () => answer('sync'),
+      'sources.push': () => {
+        asked.push('push');
+        return answer('sync');
+      },
       'sites.status': () => {
-        if (failsAfterPreview && previewAsked) throw { coreError: UNAVAILABLE };
+        if (asked.includes(statusFailsAfter)) throw { coreError: UNAVAILABLE };
         return answers.siteStatus;
       },
       'sites.list': () => answers.sitesList,
       'channels.preview': () => {
-        previewAsked = true;
+        asked.push('preview');
         return answer('preview');
       },
       'channels.changes': () => changed,
@@ -71,8 +74,8 @@ describe('--json of the project commands', () => {
   beforeEach(() => {
     failing = null;
     synced = null;
-    failsAfterPreview = false;
-    previewAsked = false;
+    statusFailsAfter = null;
+    asked = [];
     unavailable = [];
   });
   after(async () => {
@@ -129,7 +132,7 @@ describe('--json of the project commands', () => {
   });
 
   test('only the last status request fails: the preview stands, exit 0 with a warning and no error', async () => {
-    failsAfterPreview = true;
+    statusFailsAfter = 'preview';
     const run = await runCli(['preview', '--json'], { env, cwd: await project('advice') });
     assert.equal(run.code, 0, run.stderr);
     assert.equal(run.json.siteRelease, RELEASE);
@@ -153,7 +156,7 @@ describe('--json of the project commands', () => {
 
   test('the kinds of the server cannot be read: a warning beside the reason, never instead of it', async () => {
     const REFUSAL = /CONTENT_REFUSED/;
-    unavailable = ['sites.status'];
+    statusFailsAfter = 'push';
     failing = 'sync';
     const run = await runCli(['preview', '--json'], { env, cwd: await project('kinds') });
     assert.equal(run.code, 1);
