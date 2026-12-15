@@ -13,7 +13,7 @@ const C = COMMAND;
 type SyncOutcome = SyncResultCore['results'][number];
 
 // Results stored before `problems` existed: made from their diagnostics (no page facts: the rules are not at hand).
-const problemsOf = (result: SyncOutcome): Problem[] =>
+export const resultProblems = (result: SyncOutcome): Problem[] =>
   result.problems ?? syncProblems(result.diagnostics as SourceDiagnostic[]);
 
 function header(result: SyncOutcome, problems: readonly Problem[]): string {
@@ -34,7 +34,7 @@ function header(result: SyncOutcome, problems: readonly Problem[]): string {
   return headerLine([`${name}: new changes not accepted`, kept, 'preview and published pages unchanged'], problems);
 }
 
-function details(result: SyncOutcome): string[] {
+export function resultDetails(result: SyncOutcome): string[] {
   const lines = [
     `  status ${result.status}${result.code ? ` (${result.code})` : ''}` +
       (result.attempt === null ? '' : `, attempt ${result.attempt}`),
@@ -49,15 +49,6 @@ function details(result: SyncOutcome): string[] {
   return lines;
 }
 
-/** Only the problems of a sync that failed, page by page; with `verbose` its attempt and the engine's text too. */
-export function syncProblemLines(operation: Operation, { verbose = false }: { verbose?: boolean } = {}): string[] {
-  const results = (operation.result as Partial<SyncResultCore> | undefined)?.results ?? [];
-  return results.flatMap((result) => [
-    ...problemLines(problemsOf(result), { verbose, indent: '  ', dim: canDim(process.stderr) }),
-    ...(verbose ? details(result) : []),
-  ]);
-}
-
 export function syncLines(
   operation: Operation,
   validationCode: string | undefined,
@@ -70,13 +61,13 @@ export function syncLines(
     ];
   const lines: string[] = [];
   for (const result of results) {
-    const problems = problemsOf(result);
+    const problems = resultProblems(result);
     lines.push(header(result, problems));
     // A failure without any diagnostic (a refused or failed attempt): its reason is the engine's message.
     if (!result.accepted && result.status !== 'skipped' && problems.length === 0 && !verbose)
       lines.push(`  ${result.message}`);
     lines.push(...problemLines(problems, { verbose, indent: '  ', dim }));
-    if (verbose) lines.push(...details(result));
+    if (verbose) lines.push(...resultDetails(result));
   }
   lines.push('Sync changes neither preview nor live.');
   if (validationCode)

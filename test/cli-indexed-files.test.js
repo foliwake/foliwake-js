@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { DATA_KINDS } from '../packages/cli/dist/files/data-kinds.js';
@@ -21,12 +22,43 @@ const SITE = 'my-site';
 const SERVER = 'http://127.0.0.1:9';
 const RELEASE = `sr_${'1'.repeat(32)}`;
 const KINDS_FILE = new URL('../packages/cli/src/files/data-kinds.ts', import.meta.url);
+const SYNC_TOOL = fileURLToPath(new URL('../tools/data-kinds-sync.mjs', import.meta.url));
 const VECTOR = new URL('./fixtures/indexed-file/vectors/two-levels.fwix', import.meta.url);
 const LIMITS = { geojson: {}, audio: {}, text: {}, indexed: {}, image: {} };
 
 describe('the kinds', () => {
-  test('the list is what the sync tool writes, never edited by hand', async () => {
+  test('the list has the form the sync tool writes', async () => {
     assert.equal(await readFile(KINDS_FILE, 'utf8'), kindsModule(DATA_KINDS));
+  });
+
+  test('--check tells a registry with other kinds from the same one, and writes nothing', async () => {
+    const checkout = await mkdtemp(path.join(os.tmpdir(), 'foliwake-registry-'));
+    try {
+      const registry = path.join(checkout, 'dist/files/kinds.js');
+      await mkdir(path.dirname(registry), { recursive: true });
+      const check = async (kinds) => {
+        const source = `export const DATA_KINDS = ${JSON.stringify(kinds)};\n`;
+        await writeFile(registry, source);
+        return run(process.execPath, [SYNC_TOOL, checkout, '--check']).then(
+          () => 0,
+          (error) => error.code,
+        );
+      };
+      const before = await readFile(KINDS_FILE, 'utf8');
+      const video = { id: 'video', formats: [{ ext: '.mp4', contentType: 'video/mp4' }] };
+      const otherType = DATA_KINDS.map((kind) => ({
+        ...kind,
+        formats: kind.formats.map((each) => ({ ...each, contentType: 'application/octet-stream' })),
+      }));
+      await writeFile(path.join(checkout, 'package.json'), '{"type":"module"}');
+      assert.equal(await check(DATA_KINDS), 0);
+      assert.equal(await check([...DATA_KINDS, video]), 1);
+      assert.equal(await check(DATA_KINDS.slice(1)), 1);
+      assert.equal(await check(otherType), 1);
+      assert.equal(await readFile(KINDS_FILE, 'utf8'), before);
+    } finally {
+      await rm(checkout, { recursive: true, force: true });
+    }
   });
 
   test('an indexed file is pushed, and goes by pointer when it is large', () => {
@@ -40,13 +72,14 @@ describe('the kinds', () => {
   });
 });
 
-/** A fake core of one site; `limits`: the kinds its status names; `sync`, `publish`: those operations' answers. */
-function fakeCore({ limits = LIMITS, sync, publish } = {}) {
+/** A fake core of one site; `limits`: the kinds its status names; `sync`, `built`, `publish`: the answers of the
+ * sync, the preview and the publication. */
+function fakeCore({ limits = LIMITS, sync, built, publish } = {}) {
   const pushes = [];
   const previewed = operation('preview', { siteRelease: RELEASE, diagnostics: [] });
   const operations = new Map([
     ['sync', sync ?? operation('sync', { results: [] })],
-    ['preview', previewed],
+    ['preview', built ?? previewed],
     ['publish', publish],
   ]);
   const core = {
@@ -116,20 +149,37 @@ describe('preview and publish of a linked folder', () => {
     assert.doesNotMatch(result.err, /Not sent/);
   });
 
-  test('files of other types and symbolic links are named, not left out without a word', async () => {
-    const cwd = await project({ 'index.md': '# Home\n', 'plan.docx': 'x', 'a.geojson': '{}', '.hidden': 'x' });
+  test('every file left out is named once, however many there are', async () => {
+    const others = Array.from({ length: 12 }, (_, i) => `doc-${String(i).padStart(2, '0')}.docx`);
+    const files = Object.fromEntries(others.map((file) => [file, 'x']));
+    const cwd = await project({ 'index.md': '# Home\n', 'a.geojson': '{}', '.hidden': 'x', ...files });
     await symlink(path.join(cwd, 'styles.css'), path.join(cwd, 'content', 'b.csv'));
     const result = await preview(cwd, fakeCore());
     assert.equal(result.outcome.exit, 0, result.err);
-    assert.match(result.err, /Not sent: b\.csv \(a symbolic link\), plan\.docx\. A preview takes .*\.geojson.*\.fwix/);
+    for (const file of others) assert.equal(result.err.split(file).length, 2, file);
+    assert.match(result.err, /b\.csv \(a symbolic link\)/);
+    assert.equal(result.err.split('Not sent').length, 2, 'the explanation once');
     assert.doesNotMatch(result.err, /hidden|does not know/);
+    const expected = [
+      { path: 'b.csv', reason: 'symlink' },
+      ...others.map((file) => ({ path: file, reason: 'type' })),
+    ];
+    assert.deepEqual(result.outcome.notSent, expected);
   });
 
-  test('a kind of the server that this CLI does not know: named, with the way to get it', async () => {
+  test('kinds only the server knows: a fact, no promise, and nothing when only a link was left out', async () => {
+    const limits = { ...LIMITS, video: {} };
     const cwd = await project({ 'index.md': '# Home\n', 'clip.mp4': 'x' });
-    const result = await preview(cwd, fakeCore({ limits: { ...LIMITS, video: {} } }));
-    assert.match(result.err, /Not sent: clip\.mp4/);
-    assert.match(result.err, /files of the kind video, which this version of foliwake does not know: update it/);
+    const result = await preview(cwd, fakeCore({ limits }));
+    assert.match(result.err, /kinds of data files that foliwake \S+ does not know: video\. It cannot tell/);
+    assert.doesNotMatch(result.err, /update/i);
+    assert.deepEqual(result.outcome.unknownKinds, ['video']);
+
+    const linked = await project({ 'index.md': '# Home\n' });
+    await symlink(path.join(linked, 'styles.css'), path.join(linked, 'content', 'b.csv'));
+    const onlyLink = await preview(linked, fakeCore({ limits }));
+    assert.deepEqual(onlyLink.outcome.unknownKinds, []);
+    assert.doesNotMatch(onlyLink.err, /video/);
   });
 
   const problem = { code: 'CONTENT_DATA_INVALID', severity: 'error', line: 3, message: 'stops.fwix is not valid.' };
@@ -155,6 +205,19 @@ describe('preview and publish of a linked folder', () => {
     assert.doesNotMatch(plain.err, /the engine text/);
     const verbose = await preview(cwd, fakeCore({ sync }), { verbose: true });
     assert.match(verbose.err, /attempt 4[\s\S]*engine: the engine text/);
+  });
+
+  test('a preview the server cannot build: each problem with its line, code and fix', async () => {
+    const diagnostics = [{ ...problem, file: 'data.md', column: 1, fix: 'Build the file again.' }];
+    const built = { ...operation('preview', { diagnostics }, 'failed'), error: refusal };
+    const cwd = await project({ 'index.md': '# Home\n', 'plan.docx': 'x' });
+    const result = await preview(cwd, fakeCore({ built }));
+    assert.equal(result.outcome.exit, 1);
+    assert.match(result.err, /data\.md\n.*line 3: stops\.fwix is not valid\.\s+\[CONTENT_DATA_INVALID\]/);
+    assert.match(result.err, /Build the file again/);
+    assert.equal(result.outcome.problems[0].code, problem.code);
+    assert.equal(result.outcome.problems[0].hint, 'Build the file again.');
+    assert.deepEqual(result.outcome.notSent, [{ path: 'plan.docx', reason: 'type' }], 'known after a refusal too');
   });
 
   test('a refused publication names the file, the line and the reason', async () => {

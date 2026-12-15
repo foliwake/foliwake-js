@@ -144,8 +144,20 @@ change with it.
 `files` setting); the preview names a refused kind with its code. `content/` must be a real folder, not a symbolic
 link. A file of these types whose path the push cannot carry (a folder or file name with a space, more than 16
 names, more than 400 characters, also once `.ptr` is added) stops the preview with its path; it is never left out.
-Files of other types and symbolic links are not sent, and the preview names them. When the server has a kind of data
-file that this version does not know, the preview says so.
+Files of other types and symbolic links are not sent, and the preview names every one of them. Names that start with a
+dot are never sent and not listed. When a file was left out for its type and the server has kinds of data files that
+this version does not know, the preview names those kinds; it cannot tell whether the file is one of them.
+
+`preview --json` answers one object, also when it is refused (exit 1):
+
+- `siteRelease`, `previewUrl`: the preview, or `null`;
+- `notSent`: every path of `content/` that was left out, `{ "path", "reason" }` with the reason `type` or `symlink`;
+- `unknownKinds`: the kinds of data files that only the server knows (see above);
+- `problems`: what the server found in the pages (`code`, `severity`, `file`, `line`, `message`, `hint` and so on), or one
+  problem that says why the preview stopped.
+
+`publish --json` answers the problems of refused pages in `operation.result.diagnostics`. Both commands print the same
+problems on stderr, also with `--json`.
 
 - A pointer file stands for a file already in the site's store. It must be exactly what the Foliwake engine CLI's
   `foliwake asset add` writes (`@foliwake/cli` has no `asset` commands); any other spelling is refused here with

@@ -37,12 +37,18 @@ export interface FolderFile {
   size: number;
 }
 
+/** A path a push does not carry: a file of another type, or a symbolic link (never followed). */
+export interface SkippedPath {
+  path: string;
+  reason: 'type' | 'symlink';
+}
+
 /** The pushable files of a folder, and the files of a pushed type whose path the push refuses. */
 export interface FolderScan {
   files: FolderFile[];
   problems: string[];
-  /** Paths a push does not carry: files of another type, and symbolic links. */
-  skipped: string[];
+  /** Every path left out, once; hidden names (starting with ".") are not listed. */
+  skipped: SkippedPath[];
 }
 
 const isHidden = (name: string): boolean => name.startsWith('.');
@@ -55,7 +61,7 @@ async function walk(dir: string, relative: string[], scan: FolderScan): Promise<
     const rel = [...relative, name];
     if (info.isDirectory()) await walk(absolute, rel, scan);
     else if (info.isFile() && isPushedFile(name)) addFile(scan, { path: rel.join('/'), absolute, size: info.size });
-    else scan.skipped.push(info.isSymbolicLink() ? `${rel.join('/')} (a symbolic link)` : rel.join('/'));
+    else scan.skipped.push({ path: rel.join('/'), reason: info.isSymbolicLink() ? 'symlink' : 'type' });
   }
 }
 

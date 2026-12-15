@@ -9,8 +9,18 @@ import type { CoreCaller, Operation, SiteStatus } from './core-types.js';
 import { COMMAND } from './settings.js';
 import { ConnectRefused, type ConnectIO, projectCommit, signedInTo } from './connect.js';
 import { newCodeOf } from './publish-code.js';
-import { type PushFile, contentPush, olderEngineRefusal, skippedLines } from './project-files.js';
-import { syncProblemLines } from './render/sync.js';
+import type { SkippedPath } from './files/folder-scan.js';
+import { type Problem, problemOf } from './lib/problems.js';
+import {
+  type FilesTarget,
+  type PushFile,
+  contentPush,
+  kindsNotKnown,
+  kindsNotKnownLine,
+  olderEngineRefusal,
+  skippedLines,
+} from './project-files.js';
+import { operationProblemLines, operationProblems } from './render/operation-problems.js';
 
 const C = COMMAND;
 const CONTENT = 'content';
@@ -99,11 +109,112 @@ const failure = (what: string, operation: Operation): ConnectRefused =>
     operation,
   );
 
+/** What `preview` answers; `--json` prints it without `exit` (README, "Data files and pointers in preview"). */
+export interface PreviewOutcome {
+  exit: number;
+  siteRelease: string | null;
+  previewUrl: string | null;
+  /** Every path of content/ that was left out; also when the preview was refused later. */
+  notSent: SkippedPath[];
+  /** Kinds of data files of the server that this CLI does not know, when a file was left out for its type. */
+  unknownKinds: string[];
+  /** The problems the server found, or the one that stopped the preview here (`PREVIEW_REFUSED`). */
+  problems: Problem[];
+}
+
+/** One preview of a linked folder: the site, the caller and what was found so far. */
+interface PreviewRun {
+  core: CoreCaller;
+  site: string;
+  io: ConnectIO;
+  outcome: PreviewOutcome;
+}
+
+interface Commit {
+  bundle: string;
+  commit: string;
+}
+
+async function committedCode(cwd: string, env: NodeJS.ProcessEnv): Promise<Commit> {
+  const commit = await projectCommit(cwd, env, { codeOnly: true });
+  if ('none' in commit) throw new ConnectRefused(`The code is not sent: ${commit.none}.`);
+  if (commit.dirty)
+    throw new ConnectRefused(
+      'The code has uncommitted changes (components/, scripts/, styles/ or other files outside content/): commit ' +
+        'them, then preview again. Pages in content/ may stay uncommitted.',
+    );
+  return commit;
+}
+
+/** Names every path left out, and the kinds this CLI cannot tell. */
+async function reportSkipped({ core, site, io, outcome }: PreviewRun, skipped: readonly SkippedPath[]): Promise<void> {
+  if (skipped.length === 0) return;
+  outcome.notSent = [...skipped];
+  for (const line of skippedLines(skipped)) io.err(line);
+  outcome.unknownKinds = kindsNotKnown(skipped, servedKinds(await core.sites.status({ site })));
+  if (outcome.unknownKinds.length > 0) io.err(kindsNotKnownLine(outcome.unknownKinds));
+}
+
+/** Sends content/ to the source of the site and waits until the server has read it. */
+async function sendContent(
+  run: PreviewRun,
+  { cwd, target, source }: { cwd: string; target: FilesTarget; source: { id: string; snapshot: string | null } },
+): Promise<void> {
+  const { core, site, io } = run;
+  const { files } = await contentPush(cwd, target, io, (skipped) => reportSkipped(run, skipped));
+  io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${site} on ${target.origin}…`);
+  const push = () => core.sources.push({ site, source: source.id, files, expect: { selected: source.snapshot } });
+  const synced = await waitFor(core, await pushWhileBusy(push, files, target.origin, io));
+  if (synced.state !== 'succeeded') throw failure('Reading the pages', synced);
+}
+
+type PreviewResult = { siteRelease?: string | null; message?: string | null } | undefined;
+
+/** Builds the preview from what the server read, on the committed code; its release. */
+async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Commit): Promise<string> {
+  const status = await core.sites.status({ site });
+  io.out(`Building the preview with code ${commit.commit.slice(0, 7)}…`);
+  const expect = { preview: status.preview?.site_release ?? null };
+  const code = { bundle: commit.bundle, commit: commit.commit };
+  const previewed = await waitFor(core, await core.channels.preview({ site, pages: null, expect, code }));
+  const result = previewed.result as PreviewResult;
+  if (previewed.state !== 'succeeded' || !result?.siteRelease) throw failure('The preview', previewed);
+  outcome.problems = operationProblems(previewed);
+  for (const line of operationProblemLines(previewed)) io.err(line);
+  if (result.message) io.out(result.message);
+  return result.siteRelease;
+}
+
+/** Prints the address of the preview and how to publish it. */
+async function reportPreview({ core, site, io, outcome }: PreviewRun, siteRelease: string, commit: Commit) {
+  const listed = (await core.sites.list()).sites.find((candidate) => candidate.id === site);
+  const previewUrl = listed?.previewUrl && listed.previewUrl !== '-' ? listed.previewUrl : null;
+  Object.assign(outcome, { exit: 0, siteRelease, previewUrl });
+  io.out(`Preview ${siteRelease} is ready${previewUrl ? `: ${previewUrl}` : ''}.`);
+  const built = await core.sites.status({ site });
+  for (const line of publishAdvice(built, siteRelease, commit.commit)) io.out(line);
+}
+
+/** A refusal here or an error of the server, printed and kept in the outcome. */
+function reportFailure(error: unknown, outcome: PreviewOutcome, io: ConnectIO, verbose: boolean): void {
+  const coreError = (error as { coreError?: { code: string; message: string } }).coreError;
+  if (!(error instanceof ConnectRefused) && !coreError) throw error;
+  const message = coreError ? `${coreError.code}: ${coreError.message}` : (error as Error).message;
+  io.err(message);
+  const stored = error instanceof StepFailed ? operationProblems(error.operation) : [];
+  if (error instanceof StepFailed)
+    for (const line of operationProblemLines(error.operation, { verbose })) io.err(line);
+  const refusal = { code: coreError?.code ?? 'PREVIEW_REFUSED', message: coreError?.message ?? message };
+  outcome.problems = stored.length > 0 ? stored : [problemOf({ ...refusal, severity: 'error' })];
+}
+
 /** Pushes the pages and code, previews them, prints the address. Exit 0 previewed, 1 refused or failed. */
 export async function previewProject(
   { cwd, env, verbose = false }: { cwd: string; env: NodeJS.ProcessEnv; verbose?: boolean },
   io: ConnectIO,
-): Promise<{ exit: number; siteRelease: string | null; previewUrl: string | null }> {
+): Promise<PreviewOutcome> {
+  const empty = { siteRelease: null, previewUrl: null, notSent: [], unknownKinds: [], problems: [] };
+  const outcome: PreviewOutcome = { exit: 1, ...empty };
   try {
     const connection = await readConnection(cwd);
     if (!connection)
@@ -111,13 +222,7 @@ export async function previewProject(
         `This folder is not linked to a site: run \`${C} site create <id>\` or \`${C} site link <id>\` first.`,
       );
     const { core, server } = await signedInTo({ server: connection.server, env }, io);
-    const commit = await projectCommit(cwd, env, { codeOnly: true });
-    if ('none' in commit) throw new ConnectRefused(`The code is not sent: ${commit.none}.`);
-    if (commit.dirty)
-      throw new ConnectRefused(
-        'The code has uncommitted changes (components/, scripts/, styles/ or other files outside content/): commit ' +
-          'them, then preview again. Pages in content/ may stay uncommitted.',
-      );
+    const commit = await committedCode(cwd, env);
     const source = (await core.sources.list({ site: connection.site })).sources.find(
       (candidate) => candidate.plugin === 'cli-push',
     );
@@ -127,63 +232,21 @@ export async function previewProject(
       );
     const { tokenFor } = await import('./remote/session.js');
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
-    const { files, skipped } = await contentPush(cwd, target, io);
-    if (skipped.length > 0) {
-      const served = servedKinds(await core.sites.status({ site: connection.site }));
-      for (const line of skippedLines(skipped, served)) io.err(line);
-    }
-    io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${connection.site} on ${server}…`);
-    const push = () =>
-      core.sources.push({
-        site: connection.site,
-        source: source.id,
-        files,
-        expect: { selected: source.selected?.snapshot ?? null },
-      });
-    const pushed = await pushWhileBusy(push, files, server, io);
-    const synced = await waitFor(core, pushed);
-    if (synced.state !== 'succeeded') throw failure('Reading the pages', synced);
-
-    const status = await core.sites.status({ site: connection.site });
-    io.out(`Building the preview with code ${commit.commit.slice(0, 7)}…`);
-    const previewed = await waitFor(
-      core,
-      await core.channels.preview({
-        site: connection.site,
-        pages: null,
-        expect: { preview: status.preview?.site_release ?? null },
-        code: { bundle: commit.bundle, commit: commit.commit },
-      }),
-    );
-    const result = previewed.result as
-      { siteRelease?: string | null; diagnostics?: Array<{ file: string; line: number; message: string }> } | undefined;
-    for (const diagnostic of result?.diagnostics ?? [])
-      io.err(`  ${diagnostic.file}:${diagnostic.line}: ${diagnostic.message}`);
-    if (previewed.state !== 'succeeded' || !result?.siteRelease) throw failure('The preview', previewed);
-    const previewUrl =
-      (await core.sites.list()).sites.find((candidate) => candidate.id === connection.site)?.previewUrl ?? null;
+    const run = { core, site: connection.site, io, outcome };
+    await sendContent(run, { cwd, target, source: { id: source.id, snapshot: source.selected?.snapshot ?? null } });
+    const siteRelease = await buildPreview(run, commit);
     await saveLastPreview(cwd, {
       server: connection.server,
       site: connection.site,
-      siteRelease: result.siteRelease,
+      siteRelease,
       commit: commit.commit,
       at: new Date().toISOString(),
     });
-    io.out(`Preview ${result.siteRelease} is ready${previewUrl && previewUrl !== '-' ? `: ${previewUrl}` : ''}.`);
-    const built = await core.sites.status({ site: connection.site });
-    for (const line of publishAdvice(built, result.siteRelease, commit.commit)) io.out(line);
-    return { exit: 0, siteRelease: result.siteRelease, previewUrl: previewUrl === '-' ? null : previewUrl };
+    await reportPreview(run, siteRelease, commit);
   } catch (error) {
-    if (error instanceof ConnectRefused) {
-      io.err(error.message);
-      if (error instanceof StepFailed) for (const line of syncProblemLines(error.operation, { verbose })) io.err(line);
-      return { exit: 1, siteRelease: null, previewUrl: null };
-    }
-    const coreError = (error as { coreError?: { code: string; message: string } }).coreError;
-    if (!coreError) throw error;
-    io.err(`${coreError.code}: ${coreError.message}`);
-    return { exit: 1, siteRelease: null, previewUrl: null };
+    reportFailure(error, outcome, io, verbose);
   }
+  return outcome;
 }
 
 /** The push, again while the server is busy; an older engine's refusal of data files said as such. */
