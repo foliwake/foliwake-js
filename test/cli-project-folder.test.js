@@ -124,28 +124,13 @@ describe('a project folder, signed in to a server with one other site', () => {
     const silent = await check(answering('', 0));
     const down = await check({ ...env, FAKE_DOCKER_DOWN: '1' });
     const error = { code: 'CONFIG_UNTRUSTED', message: 'not trusted' };
+    // Every form of an unusable answer: cli-engine-answer.test.js. Here: that the command takes none for a check.
     const unusable = [
-      [{}, 0],
       [[], 0],
       [{ error }, 0],
-      [{ error: {} }, 1],
       [broken, 0],
-      [PAGES, 1],
-      [{ ...PAGES, errors: '0' }, 0],
-      [{ pages: 1, errors: 0 }, 0],
-      // a result and a refusal at once
       [{ ...PAGES, error }, 0],
-      [{ ...broken, error }, 1],
-      // diagnostics that are none, or say something else than the counts
       [{ ...PAGES, diagnostics: [null] }, 0],
-      [{ ...PAGES, diagnostics: [{ ...DIAGNOSTIC, severity: 'fatal' }] }, 0],
-      [{ ...PAGES, diagnostics: [{ ...DIAGNOSTIC, file: undefined }] }, 0],
-      [{ ...PAGES, diagnostics: [DIAGNOSTIC] }, 0],
-      [{ ...PAGES, errors: 1 }, 1],
-      [{ ...PAGES, warnings: 1 }, 0],
-      // refusals without a code, or with an exit code that the engine does not refuse with
-      [{ error: { message: 'failed' } }, 1],
-      [{ error }, 2],
       [{ error }, 42],
     ];
     const answers = [];

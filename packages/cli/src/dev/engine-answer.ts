@@ -11,7 +11,9 @@ const isObject = (value: unknown): value is Json =>
 const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
-/** One diagnostic of a check: what is wrong, how bad, and where. */
+const isTextOrNull = (value: unknown): boolean => value === null || typeof value === 'string';
+
+/** One diagnostic of a check, as the contract declares it: what is wrong, how bad, where, and how to fix it. */
 const isDiagnostic = (value: unknown): value is Json =>
   isObject(value) &&
   isText(value.code) &&
@@ -19,6 +21,7 @@ const isDiagnostic = (value: unknown): value is Json =>
   typeof value.file === 'string' &&
   isCount(value.line) &&
   isCount(value.column) &&
+  [value.component, value.field, value.fix].every(isTextOrNull) &&
   (value.severity === 'error' || value.severity === 'warning');
 
 /** Why a finished check cannot be trusted, or null. */
