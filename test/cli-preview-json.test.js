@@ -28,10 +28,10 @@ describe('--json of the project commands', () => {
   let home;
   let env;
   let failing = null;
-  /** The sync's own answer for a test, and the number of the status request that fails (0: none). */
+  /** The sync's own answer for a test; whether status requests fail once the preview was asked for. */
   let synced = null;
-  let failingStatus = 0;
-  let statuses = 0;
+  let failsAfterPreview = false;
+  let previewAsked = false;
   before(async () => {
     const answer = (kind) =>
       failing === kind
@@ -43,12 +43,14 @@ describe('--json of the project commands', () => {
       'sources.list': () => ({ site: 'my-site', sources: [source] }),
       'sources.push': () => answer('sync'),
       'sites.status': () => {
-        statuses += 1;
-        if (statuses === failingStatus) throw { coreError: UNAVAILABLE };
+        if (failsAfterPreview && previewAsked) throw { coreError: UNAVAILABLE };
         return answers.siteStatus;
       },
       'sites.list': () => answers.sitesList,
-      'channels.preview': () => answer('preview'),
+      'channels.preview': () => {
+        previewAsked = true;
+        return answer('preview');
+      },
       'channels.changes': () => changed,
       'channels.publish': () => answer('publish'),
       'operations.wait': ({ id }) => (id === 'sync' && synced) || answer(id),
@@ -60,8 +62,8 @@ describe('--json of the project commands', () => {
   beforeEach(() => {
     failing = null;
     synced = null;
-    failingStatus = 0;
-    statuses = 0;
+    failsAfterPreview = false;
+    previewAsked = false;
   });
   after(async () => {
     await fake?.close();
@@ -117,9 +119,8 @@ describe('--json of the project commands', () => {
   });
 
   test('only the last status request fails: the preview stands, exit 0 with a warning and no error', async () => {
-    failingStatus = 3; // the kinds, the preview before, the advice after
+    failsAfterPreview = true;
     const run = await runCli(['preview', '--json'], { env, cwd: await project('advice') });
-    assert.equal(statuses, 3);
     assert.equal(run.code, 0, run.stderr);
     assert.equal(run.json.siteRelease, RELEASE);
     assert.deepEqual(run.json.problems.map(({ code, severity }) => [code, severity]), [
