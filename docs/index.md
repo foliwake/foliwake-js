@@ -72,6 +72,7 @@ npx @foliwake/site-check
 ```
 
 Then follow [Start a site's code](/blocks/start) and [Write a block](/blocks/write-a-block).
+A block can also show records of a dataset: see [Data files on a page](/data/datasets).
 
 Next.js App Router apps:
 

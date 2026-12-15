@@ -49,6 +49,13 @@ export default defineConfig({
         ],
       },
       {
+        text: 'Data files (datasets)',
+        items: [
+          { text: 'Data files on a page', link: '/data/datasets' },
+          { text: 'Read an indexed file', link: '/data/indexed-files' },
+        ],
+      },
+      {
         text: 'Embed pages',
         items: [
           { text: 'Next.js', link: '/embed/next' },
