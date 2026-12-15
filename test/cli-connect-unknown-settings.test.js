@@ -65,14 +65,16 @@ describe('unknown settings of foliwake.config.json', () => {
 
   test('a setting that needs another one is left out with it: a resizing CDN without its address', async () => {
     const pairs = {
-      'no-cdn-base': { resize: 'cdn', cdnBsae: 'https://media.example', loading: 'eager' },
-      'no-resize': { reszie: 'cdn', cdnBase: 'https://media.example', loading: 'eager' },
+      'no-cdn-base': [{ resize: 'cdn', cdnBsae: 'https://media.example' }, /media\.resize: needs media\.cdnBase/],
+      'no-resize': [{ reszie: 'cdn', cdnBase: 'https://media.example' }, /media\.cdnBase: needs media\.resize "cdn"/],
     };
-    for (const [name, media] of Object.entries(pairs)) {
+    for (const [name, [pair, leftOut]] of Object.entries(pairs)) {
+      const media = { ...pair, loading: 'eager' };
       const cwd = await project(name, [site(name, { sources: [contentSource({ mappings: RULES })], media })]);
       const run = await connect(cwd, name, '--skip-settings');
       assert.equal(run.code, 0, run.stderr);
       assert.deepEqual(newSite.entry.media, { loading: 'eager' }, name);
+      assert.match(run.stderr, leftOut, 'the known setting that is lost is named too');
       assert.deepEqual(newSite.entry.sources[0].mappings, RULES);
     }
   });
@@ -107,6 +109,7 @@ describe('unknown settings of foliwake.config.json', () => {
     const skipped = await connect(cwd, 'rule-key', '--skip-settings');
     assert.equal(skipped.code, 0, skipped.stderr);
     assert.equal(newSite.entry.sources[0].mappings, undefined);
+    assert.match(skipped.stderr, /mappings: an address rule has an unknown setting, so none is taken/);
     assert.deepEqual(newSite.entry.sources[0].owns, ['=/', '/notes']);
   });
 

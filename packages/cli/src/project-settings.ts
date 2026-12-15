@@ -96,12 +96,14 @@ const unknownLine = (key: string): string => `unknown setting "${key}"`;
 /** Settings of the source of content/ that the server's source has no place for. */
 function impossibleOfContent(source: Json): string[] {
   const unused = SOURCE_WITHOUT_USE.filter((key) => source[key] !== undefined);
+  const inRules = unknownInRules(source.mappings);
   const unknown = [
     ...others(source, SOURCE_TAKEN, SOURCE_LOCAL, SOURCE_WITHOUT_USE),
     ...others(source.settings as Json, LOCAL_SOURCE_SETTINGS).map((key) => `settings.${key}`),
-    ...unknownInRules(source.mappings),
+    ...inRules,
   ];
-  return [...unused, ...unknown.map(unknownLine)].map((what) => `${sourceName(source)}: ${what}`);
+  const lost = inRules.length > 0 ? ['mappings: an address rule has an unknown setting, so none is taken'] : [];
+  return [...unused, ...unknown.map(unknownLine), ...lost].map((what) => `${sourceName(source)}: ${what}`);
 }
 
 /**
@@ -127,15 +129,17 @@ function settingsOfServer(file: Json, entry: Json): string[] {
   return [...named, ...code.map((key) => `code.${key}`), ...top];
 }
 
-/** Keys no version of the file has here: a typing error that would change nothing, or a newer file. */
+/** Keys no version of the file has here (a typing error, or a newer file), and the known settings lost with them. */
 function unknownSettings(file: Json, entry: Json): string[] {
   const code = isObject(entry.code) ? others(entry.code, CODE_LOCAL, CODE_OF_SERVER) : [];
-  return [
+  const settings = SITE_TAKEN.map((key) => knownSetting(key, entry[key]));
+  const unknown = [
     ...others(file, FILE_LOCAL, FILE_OF_SERVER),
     ...others(entry, ...SITE_KEYS),
     ...code.map((key) => `code.${key}`),
-    ...SITE_TAKEN.flatMap((key) => knownSetting(key, entry[key]).unknown),
-  ].map(unknownLine);
+    ...settings.flatMap((setting) => setting.unknown),
+  ];
+  return [...unknown.map(unknownLine), ...settings.flatMap((setting) => setting.lost ?? [])];
 }
 
 /** The site settings to take, without the keys the engine does not know. */

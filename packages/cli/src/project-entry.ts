@@ -19,6 +19,8 @@ export interface Known {
   /** Undefined: nothing is left to take. */
   value: unknown;
   unknown: string[];
+  /** Known settings that are lost with them, and why, one line each. */
+  lost?: string[];
 }
 
 /** `value` with `keys` only; anything but an object is the server's to judge. */
@@ -46,18 +48,24 @@ function knownLimits(files: Json): Known {
   return { value, unknown: kinds.flatMap(([, limit]) => limit.unknown) };
 }
 
-/**
- * What a setting still says once its unknown keys are gone; undefined when that is nothing the server would take: a
- * sitemap needs its origin, and a CDN that resizes and its address need each other. (`files` without keys is valid: it
- * turns data files on.)
- */
-function valid(name: string, left: Json): Json | undefined {
-  if (name === 'sitemap') return left.origin === undefined ? undefined : left;
-  if (name !== 'media') return left;
+/** `media` without a half of its one pair: a CDN that resizes and its address need each other. */
+function validMedia(left: Json): Pick<Known, 'value' | 'lost'> {
   const { resize, cdnBase, ...rest } = left;
-  const whole = (resize === 'cdn') === (cdnBase !== undefined);
-  const media = whole ? left : rest;
-  return isEmpty(media) ? undefined : media;
+  if (resize === 'cdn' && cdnBase === undefined) return { value: rest, lost: ['media.resize: needs media.cdnBase'] };
+  if (resize !== 'cdn' && cdnBase !== undefined) {
+    const engine = resize === undefined ? {} : { resize };
+    return { value: { ...engine, ...rest }, lost: ['media.cdnBase: needs media.resize "cdn"'] };
+  }
+  return { value: left };
+}
+
+/**
+ * What a setting still says once its unknown keys are gone; nothing when the server would not take the rest: a sitemap
+ * needs its origin. (`files` without keys is valid: it turns data files on.)
+ */
+function valid(name: string, left: Json): Pick<Known, 'value' | 'lost'> {
+  const media = name === 'media' ? validMedia(left) : { value: left };
+  return name !== 'data' && isEmpty(media.value) ? { ...media, value: undefined } : media;
 }
 
 /** A site setting (`media`, `files`, …) without its unknown keys, and without what is not valid without them. */
@@ -66,7 +74,7 @@ export function knownSetting(name: string, setting: unknown): Known {
   if (!keys) return { value: setting, unknown: [] };
   const own = only(setting, keys, name);
   if (!isObject(own.value)) return own;
-  if (name !== 'files') return own.unknown.length === 0 ? own : { ...own, value: valid(name, own.value) };
+  if (name !== 'files') return own.unknown.length === 0 ? own : { ...own, ...valid(name, own.value) };
   const limits = knownLimits(own.value);
   return { value: limits.value, unknown: [...own.unknown, ...limits.unknown] };
 }
