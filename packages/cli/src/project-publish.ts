@@ -4,8 +4,8 @@
 // files or folders under content/ choose pages by their front matter id. The API
 // always requires expect; this only fills it in. A terminal asks before anything
 // goes live; scripts pass --yes. A preview built with new site code (the last commit's
-// code, not live yet) goes live with that code: one question for both, or --yes --with-code
-// (publish-code.ts).
+// code, not live yet) goes live with that code in one release: one question for both, or
+// --yes --with-code (publish-code.ts, publish-one-release.ts).
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
@@ -22,19 +22,22 @@ import {
   saveLastPreview,
 } from './project-preview.js';
 import {
+  type CodeChoice,
   type NewCode,
   byHandLines,
   codeChoice,
   codeLine,
   codeQuestion,
+  codeRoleRefusal,
   newCodeOf,
   pageCount,
-  publishPair,
   refusalAdvice,
+  waitingLine,
 } from './publish-code.js';
+import { publishOneRelease } from './publish-one-release.js';
+import { waitForCommit } from './remote/wait-slices.js';
 
 const C = COMMAND;
-const WAIT_MS = 10 * 60 * 1000;
 
 export interface PublishRequest {
   cwd: string;
@@ -89,14 +92,6 @@ async function pagesOf(cwd: string, paths: readonly string[]): Promise<Array<{ f
   return found;
 }
 
-async function waitFor(core: CoreCaller, operation: Operation): Promise<Operation> {
-  const { waitInSlices } = await import('./remote/wait-slices.js');
-  return waitInSlices(
-    (sliceMs) => core.operations.wait({ site: operation.site, id: operation.id, until: 'commit', timeoutMs: sliceMs }),
-    { until: 'commit', timeoutMs: WAIT_MS },
-  );
-}
-
 async function confirmed(request: PublishRequest, question: string): Promise<boolean> {
   if (request.yes) return true;
   if (!request.confirm)
@@ -134,12 +129,26 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
 export interface PublishOutcome {
   exit: number;
   pages: string[];
+  /** The operation that changed the pages; null when they went live with new code (a release of its own kind). */
   operation: Operation | null;
   /** The code release that went live with the pages (`--with-code` or a yes to the question), if any. */
   code: string | null;
+  /** The live release this made (sr_…); null when live did not change. */
+  siteRelease: string | null;
 }
 
-const nothingDone = (exit: number): PublishOutcome => ({ exit, pages: [], operation: null, code: null });
+const nothingDone = (exit: number): PublishOutcome => ({
+  exit,
+  pages: [],
+  operation: null,
+  code: null,
+  siteRelease: null,
+});
+
+const releaseOf = (operation: Operation): string | null =>
+  operation.state === 'succeeded'
+    ? ((operation.result as { siteRelease?: string | null } | undefined)?.siteRelease ?? null)
+    : null;
 
 async function linkedConnection(cwd: string): Promise<Connection> {
   const connection = await readConnection(cwd);
@@ -207,7 +216,24 @@ interface Publication {
   last: LastPreview | null;
 }
 
-/** The reviewed preview has new site code: one question for code and pages, then the three steps. */
+const newPagesOf = (changed: ChangedPages): string[] =>
+  [...changed.values()].filter((page) => page.change === 'new').map((page) => page.id);
+
+/** The decision about new code; throws when the flags or the caller's role refuse it. */
+async function decideCode(
+  request: PublishRequest,
+  { core, site }: Publication,
+  newCode: NewCode,
+): Promise<Exclude<CodeChoice, object>> {
+  const terminal = request.confirm !== null;
+  const choice = codeChoice(newCode, { yes: request.yes, withCode: request.withCode === true, terminal });
+  if (typeof choice === 'object') throw new ConnectRefused(choice.refused);
+  const roleRefusal = choice === 'pages' ? null : await codeRoleRefusal(core, site);
+  if (roleRefusal) throw new ConnectRefused(roleRefusal);
+  return choice;
+}
+
+/** The reviewed preview has new site code: one question for code and pages, then one release of both. */
 async function publishWithCode(
   request: PublishRequest,
   publication: Publication,
@@ -215,27 +241,26 @@ async function publishWithCode(
   io: ConnectIO,
 ): Promise<PublishOutcome> {
   const { core, site, preview, pages, changed, last } = publication;
+  const choice = await decideCode(request, publication, newCode);
+  if (choice === 'pages') {
+    io.out(waitingLine(newCode));
+    return publishPages(request, publication, io);
+  }
   listPages(io, preview, pages, changed);
   io.out(codeLine(newCode));
-  const terminal = request.confirm !== null;
-  const choice = codeChoice(newCode, { yes: request.yes, withCode: request.withCode === true, terminal });
-  if (typeof choice === 'object') throw new ConnectRefused(choice.refused);
+  const newPages = newPagesOf(changed);
   if (choice === 'ask' && !(await request.confirm?.(codeQuestion(pages.length)))) {
     io.out('Nothing was published.');
-    for (const line of byHandLines(newCode)) io.out(line);
+    const chosen = newPages.filter((page) => pages.includes(page));
+    for (const line of byHandLines(newCode, chosen)) io.out(line);
     return nothingDone(0);
   }
-  const onRebuilt = async (siteRelease: string): Promise<void> => {
+  const onPreview = async (siteRelease: string): Promise<void> => {
     if (last?.siteRelease === preview) await saveLastPreview(request.cwd, { ...last, siteRelease });
   };
-  const pair = { site, reviewed: preview, newCode, pages, paths: request.paths, onRebuilt };
-  const outcome = await publishPair(core, pair, io);
-  return {
-    exit: outcome.exit,
-    pages: outcome.operation ? pages : [],
-    operation: outcome.operation,
-    code: outcome.released ? newCode.code : null,
-  };
+  const release = { site, reviewed: preview, newCode, pages, newPages, onPreview };
+  const live = await publishOneRelease(core, release, io);
+  return { exit: 0, pages, operation: null, code: newCode.code, siteRelease: live.siteRelease };
 }
 
 /** The pages of the reviewed preview on the live code. */
@@ -250,12 +275,13 @@ async function publishPages(request: PublishRequest, publication: Publication, i
     io.out('Nothing was published.');
     return nothingDone(0);
   }
-  const operation = await waitFor(core, await core.channels.publish({ site, pages, expect: { preview } }));
+  const operation = await waitForCommit(core, await core.channels.publish({ site, pages, expect: { preview } }));
   const verbs = {
     done: `Published ${pageCount(pages.length)}`,
     failed: `Publishing ${pageCount(pages.length)} failed`,
   };
-  return { exit: await finish(operation, io, verbs), pages, operation, code: null };
+  const exit = await finish(operation, io, verbs);
+  return { exit, pages, operation, code: null, siteRelease: releaseOf(operation) };
 }
 
 export async function publishProject(request: PublishRequest, io: ConnectIO): Promise<PublishOutcome> {
@@ -290,7 +316,7 @@ export async function unpublishProject(request: PublishRequest, io: ConnectIO): 
       io.out('Nothing was changed.');
       return nothingDone(0);
     }
-    const operation = await waitFor(
+    const operation = await waitForCommit(
       core,
       await core.channels.unpublish({ site: connection.site, pages, expect: { live } }),
     );
@@ -298,7 +324,8 @@ export async function unpublishProject(request: PublishRequest, io: ConnectIO): 
       done: `Took ${pageCount(pages.length)} off live`,
       failed: `Taking ${pageCount(pages.length)} off live failed`,
     };
-    return { exit: await finish(operation, io, verbs), pages, operation, code: null };
+    const exit = await finish(operation, io, verbs);
+    return { exit, pages, operation, code: null, siteRelease: releaseOf(operation) };
   } catch (error) {
     return nothingDone(failure(error, io));
   }
