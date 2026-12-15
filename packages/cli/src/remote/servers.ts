@@ -46,7 +46,7 @@ export interface ServerProfile {
 }
 
 export interface Profiles {
-  /** The server (its name) commands call when nothing else names one: the first `login`, or what `servers use` chose. */
+  /** The server (its name) commands call when nothing else names one: the first `login`, or that of `servers use`. */
   default: string | null;
   servers: Record<string, ServerProfile>;
   /** Servers this computer signed out of (offered again by `create`); no secrets. */
