@@ -98,10 +98,11 @@ Commands that go to a server name it on stderr, also with `--json`. For one site
 them: `Site docs (--site) on https://foliwake.example (FOLIWAKE_SERVER)`.
 
 **What a pass of `page check` means.** With `--server`, `FOLIWAKE_SERVER` or in a linked folder it checks the server's
-copy of the pages: what was last sent or synced, not the files of this checkout. A CI job that must know whether its checkout
-is right needs the local check, which needs Docker and a folder without a link. The local check refuses a folder it
-cannot read completely: a source or `code.root` that is missing, cannot be read, is outside the project, or is reached
-through a symbolic link (name the real folder instead).
+copy of the pages: what was last sent or synced, not the files of this checkout. A CI job that must know whether its
+checkout is right needs the local check, which needs Docker and a folder without a link. The local check refuses a
+folder it cannot read completely: a source or `code.root` that is missing, cannot be read, is outside the project, or
+is reached through a symbolic link (name the real folder instead). Below these folders the engine reports what it
+cannot read, but it skips symbolic links without a word.
 
 `page check --json` prints one JSON object on stdout:
 

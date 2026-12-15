@@ -1,7 +1,7 @@
 // What the local check of a project must see before it runs in a container: which site of `foliwake.config.json` the
 // engine will check, and that each of its folders is there, inside the project. The engine says nothing about a content
 // folder that is missing in the container, so whatever cannot be confirmed here is refused.
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { access, constants, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { DockerUsageError } from '../docker/context.js';
@@ -78,11 +78,13 @@ function isInside(folder: string, target: string): boolean {
   return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..';
 }
 
-/** Where the file system itself ends up for a path, or why it ends nowhere. */
+/** Where the file system itself ends up for a path, or why it ends nowhere that can be read. */
 async function resolved(target: string): Promise<{ real: string } | { reason: string }> {
   try {
     const real = await realpath(target);
-    return (await stat(real)).isDirectory() ? { real } : { reason: 'which is not a folder' };
+    if (!(await stat(real)).isDirectory()) return { reason: 'which is not a folder' };
+    await access(real, constants.R_OK | constants.X_OK); // to list its names, and to open what they name
+    return { real };
   } catch (error) {
     const { code, message } = error as NodeJS.ErrnoException;
     return { reason: code === 'ENOENT' ? 'which does not exist' : `which cannot be read (${code ?? message})` };

@@ -6,6 +6,7 @@ import { checkDaemon } from '../docker/engine.js';
 import { type DockerResult, failureText } from '../docker/runner.js';
 import { PROJECT_FILE } from '../project-folder.js';
 import { devImage, engineContainer, hostUser, mountPoint, refuseUnmountable } from './container.js';
+import { engineAnswer } from './engine-answer.js';
 import { effectiveSite, refuseUnseenFolders } from './project-sites.js';
 
 /** From this exit code on, Docker did not run the check to its end (125 to 127), or something stopped it (a signal). */
@@ -25,43 +26,17 @@ export interface ProjectCheck {
   answer?: object;
 }
 
-type Json = Record<string, unknown>;
-
-const isObject = (value: unknown): value is Json =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-
 const notRun = (code: number, text: string): DockerFailure =>
   new DockerFailure(`The check did not run: Docker ended with exit code ${code}.${text ? `\n${text}` : ''}`);
 
-const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
-
-/** Whether the engine's answer is a finished check that its exit code agrees with: 0 without errors, 1 with. */
-function isValidation(answer: Json, exit: number): boolean {
-  const { pages, errors, warnings, provisional, diagnostics } = answer;
-  const complete = isCount(pages) && isCount(errors) && isCount(warnings) && typeof provisional === 'boolean';
-  return complete && Array.isArray(diagnostics) && exit === (errors > 0 ? 1 : 0);
-}
-
-/** Whether it is a refusal of the engine, `{ "error": { "message": … } }`, with an exit code that says so. */
-function isRefusal(answer: Json, exit: number): boolean {
-  const { error } = answer;
-  return exit !== 0 && isObject(error) && typeof error.message === 'string' && error.message !== '';
-}
-
-/** The one JSON object the engine printed; its stderr goes to ours. Anything else is no finished check. */
+/** The one JSON object the engine printed. Anything that is not its finished check or its refusal checks nothing. */
 function answerOf(result: DockerResult, ctx: DockerContext): ProjectCheck {
-  if (result.stderr.trim()) ctx.err(result.stderr.trimEnd());
   if (result.code >= NOT_THE_CHECK) throw notRun(result.code, failureText(result));
-  let answer: unknown = null;
-  try {
-    answer = JSON.parse(result.stdout);
-  } catch {
-    // not the engine's answer: below
-  }
-  if (isObject(answer) && (isValidation(answer, result.code) || isRefusal(answer, result.code)))
-    return { exit: result.code, answer };
+  if (result.stderr.trim()) ctx.err(result.stderr.trimEnd());
+  const { answer, reason } = engineAnswer(result.stdout, result.code);
+  if (answer) return { exit: result.code, answer };
   throw new DockerFailure(
-    `The engine in Docker gave no usable answer (exit code ${result.code}), so nothing counts as checked. ` +
+    `The engine in Docker gave no usable answer (exit code ${result.code}: ${reason}), so nothing counts as checked. ` +
       'Run it again without --json to see what it prints.',
   );
 }

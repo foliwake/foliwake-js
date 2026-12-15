@@ -14,6 +14,17 @@ import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
 const FAKE_BIN = fileURLToPath(new URL('./fixtures/fake-docker-bin', import.meta.url));
 const IMAGE = 'ghcr.io/foliwake/foliwake:main';
 const PAGES = { pages: 1, errors: 0, warnings: 0, provisional: false, diagnostics: [] };
+const DIAGNOSTIC = {
+  code: 'CONTENT_FRONT_MATTER_MISSING',
+  severity: 'error',
+  file: 'content/bad.md',
+  line: 1,
+  column: 1,
+  component: null,
+  field: null,
+  message: 'The file has no front matter.',
+  fix: null,
+};
 const CONTENT = { id: 'content', plugin: 'local-markdown', owns: ['/'], settings: { root: './content' } };
 
 describe('a project folder, signed in to a server with one other site', () => {
@@ -101,7 +112,7 @@ describe('a project folder, signed in to a server with one other site', () => {
   test('--json: one object on stdout, whatever happens', async () => {
     const cwd = await project('json');
     const check = (extra) => runCli(['page', 'check', '--json'], { env: extra, cwd });
-    const broken = { ...PAGES, errors: 1 };
+    const broken = { ...PAGES, errors: 1, diagnostics: [DIAGNOSTIC] };
     const errors = await check(answering(broken, 1));
     assert.deepEqual([errors.code, errors.json], [1, broken]);
     const refusal = { error: { code: 'CONFIG_UNTRUSTED', message: 'not trusted' } };
@@ -122,6 +133,20 @@ describe('a project folder, signed in to a server with one other site', () => {
       [PAGES, 1],
       [{ ...PAGES, errors: '0' }, 0],
       [{ pages: 1, errors: 0 }, 0],
+      // a result and a refusal at once
+      [{ ...PAGES, error }, 0],
+      [{ ...broken, error }, 1],
+      // diagnostics that are none, or say something else than the counts
+      [{ ...PAGES, diagnostics: [null] }, 0],
+      [{ ...PAGES, diagnostics: [{ ...DIAGNOSTIC, severity: 'fatal' }] }, 0],
+      [{ ...PAGES, diagnostics: [{ ...DIAGNOSTIC, file: undefined }] }, 0],
+      [{ ...PAGES, diagnostics: [DIAGNOSTIC] }, 0],
+      [{ ...PAGES, errors: 1 }, 1],
+      [{ ...PAGES, warnings: 1 }, 0],
+      // refusals without a code, or with an exit code that the engine does not refuse with
+      [{ error: { message: 'failed' } }, 1],
+      [{ error }, 2],
+      [{ error }, 42],
     ];
     const answers = [];
     for (const [answer, exit] of unusable) answers.push([await check(answering(answer, exit)), 1]);
@@ -131,6 +156,19 @@ describe('a project folder, signed in to a server with one other site', () => {
       assert.ok(run.stderr.includes(run.json.error.message), run.stderr);
     }
     assert.match(notStarted.json.error.message, /did not run: Docker ended with exit code 125/);
+    const unnamed = await check(answering({ error: { message: 'failed for a reason' } }, 1));
+    assert.match(unnamed.json.error.message, /failed for a reason/, 'what it said is not lost');
+  });
+
+  test("Docker's own message is printed once, the engine's stderr is passed on", async () => {
+    const cwd = await project('once');
+    const said = 'Unable to find image: pull access denied';
+    const check = (extra) => runCli(['page', 'check', '--json'], { env: extra, cwd });
+    const failed = await check({ ...answering('', 125), FAKE_DOCKER_RUN_STDERR: `${said}\n` });
+    assert.equal(failed.stderr.split(said).length, 2, failed.stderr);
+    assert.ok(failed.json.error.message.includes(said));
+    const fine = await check({ ...answering(PAGES), FAKE_DOCKER_RUN_STDERR: 'Configuration: here\n' });
+    assert.equal(fine.stderr.split('Configuration: here').length, 2, fine.stderr);
   });
 
   test('a Docker that cannot run the engine is no finished check', async () => {
@@ -225,15 +263,26 @@ describe('a project folder, signed in to a server with one other site', () => {
   test('a folder this computer may not open is refused like the others', { skip: asRoot }, async () => {
     const cwd = await project('closed', [{ ...CONTENT, settings: { root: './locked/pages' } }]);
     const locked = path.join(cwd, 'locked');
-    await mkdir(path.join(locked, 'pages'), { recursive: true });
-    await chmod(locked, 0o000);
-    try {
-      const run = await runCli(['page', 'check', '--json'], { env, cwd });
-      assert.equal(run.code, 2, run.stderr);
-      assert.equal(run.json.error.code, 'PROJECT_NOT_CHECKED');
-      assert.match(run.json.error.message, /\.\/locked\/pages, which cannot be read \(EACCES\)/);
-    } finally {
-      await chmod(locked, 0o700);
+    const pages = path.join(locked, 'pages');
+    await mkdir(pages, { recursive: true });
+    const closed = [
+      [locked, 0o000],
+      [pages, 0o000],
+      [pages, 0o400], // its names can be listed, its files not opened
+      [pages, 0o100], // its files could be opened, its names not listed
+    ];
+    for (const [folder, mode] of closed) {
+      await chmod(folder, mode);
+      try {
+        const { result, started } = await runsOf(() => runCli(['page', 'check', '--json'], { env, cwd }));
+        const name = `${path.basename(folder)} ${mode.toString(8)}`;
+        assert.equal(result.code, 2, `${name}: ${result.stderr}`);
+        assert.equal(result.json.error.code, 'PROJECT_NOT_CHECKED', name);
+        assert.match(result.json.error.message, /\.\/locked\/pages, which cannot be read \(EACCES\)/, name);
+        assert.equal(started, false, name);
+      } finally {
+        await chmod(folder, 0o700);
+      }
     }
   });
 
