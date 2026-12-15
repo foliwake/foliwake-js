@@ -16,6 +16,7 @@ import { createdSiteIdProblem } from '@foliwake/core-contract';
 import { suggestSiteId } from 'create-foliwake';
 
 import { ConnectRefused, type OrgPicker, chooseOrg, chooseRepository } from './connect-choices.js';
+import type { TransferDisplay } from './files/transfer-display.js';
 import { setting } from './settings.js';
 
 import type { CoreCaller, Grant, Operation, SiteCreateResult } from './core-types.js';
@@ -65,6 +66,8 @@ export interface ConnectRequest {
 export interface ConnectIO {
   out(text?: string): void;
   err(text?: string): void;
+  /** The progress of files that are stored; none without it. */
+  transfers?: TransferDisplay;
   /** For tests: the caller of a server (default: the signed-in remote caller). */
   callerFor?: (origin: string) => CoreCaller;
 }

@@ -1,5 +1,6 @@
 // A fake server for the `foliwake asset` commands: the files API of one site (batch, whole-file PUT, upload sessions in
-// parts that are resumed, download), and `sites.status` of core, which a refusal asks. Every request is recorded.
+// parts that are resumed, download), and `sites.status` of core, which a refusal asks. Parts are taken in order and by
+// their SHA-256 only, and a file by its own, as the engine does. Every request is recorded.
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 
@@ -29,7 +30,11 @@ const freshState = () => ({
   stored: new Map(),
   /** session id → { key, bytes, parts } */
   sessions: new Map(),
-  /** (request, body) → { status, body } answered instead, `destroy` to cut the connection, or undefined. */
+  sessionsBegun: 0,
+  /**
+   * (request, body) → { status, body } answered instead, `destroy` to cut the connection, `hold` to never answer, or
+   * undefined; may be a promise.
+   */
   intercept: () => undefined,
   /** sha256 → answers of the batch (without sha256) given first, in order. */
   batchAnswers: new Map(),
@@ -45,7 +50,7 @@ export async function startFilesApi() {
   function sessionOf(object, key) {
     const open = [...api.state.sessions].find(([, session]) => session.key === key);
     if (open) return open;
-    const id = `up_${api.state.sessions.size + 1}`;
+    const id = `up_${(api.state.sessionsBegun += 1)}`;
     const session = { key, bytes: object.bytes, parts: [] };
     api.state.sessions.set(id, session);
     return [id, session];
@@ -69,15 +74,34 @@ export async function startFilesApi() {
     return { sha256, status: 'missing', upload: uploadAction(object, key) };
   }
 
-  function complete(session) {
-    api.state.stored.set(session.key, Buffer.concat(session.parts));
-    return api.state.completion ?? { status: 'present', created: true };
+  function complete(res, session) {
+    const bytes = Buffer.concat(session.parts);
+    if (bytes.length < session.bytes) {
+      const nextPart = session.parts.length + 1;
+      return sendJson(res, 409, refusal('UPLOAD_INCOMPLETE', 'Parts are missing.', { nextPart }));
+    }
+    if (sha256Of(bytes) !== session.key.split('.')[0]) {
+      return sendJson(res, 422, refusal('UPLOAD_HASH_MISMATCH', 'The file has another SHA-256.'));
+    }
+    api.state.stored.set(session.key, bytes);
+    return sendJson(res, 200, api.state.completion ?? { status: 'present', created: true });
   }
 
-  function answerSession(res, [id, part, isCompletion], body) {
+  function takePart(req, res, session, n, body) {
+    const nextPart = session.parts.length + 1;
+    if (n !== nextPart) return sendJson(res, 409, refusal('PART_OUT_OF_ORDER', 'Another part is next.', { nextPart }));
+    if (sha256Of(body) !== req.headers['x-part-sha256']) {
+      return sendJson(res, 422, refusal('PART_REJECTED', 'The part has another SHA-256.'));
+    }
+    session.parts.push(body);
+    return sendJson(res, 200, { nextPart: nextPart + 1 });
+  }
+
+  function answerSession(req, res, [id, part, isCompletion], body) {
     const session = api.state.sessions.get(id);
-    if (part) session.parts.push(body);
-    if (isCompletion) return sendJson(res, 200, complete(session));
+    if (!session) return sendJson(res, 410, refusal('UPLOAD_EXPIRED', 'This upload is over.'));
+    if (part) return takePart(req, res, session, Number(part), body);
+    if (isCompletion) return complete(res, session);
     return sendJson(res, 200, { nextPart: session.parts.length + 1 });
   }
 
@@ -94,7 +118,7 @@ export async function startFilesApi() {
       return sendJson(res, 200, { objects: objects.map((object) => answerFor(object, operation)) });
     }
     const session = /\/uploads\/(up_\d+)(?:\/parts\/(\d+)|\/(complete))?$/.exec(pathname);
-    if (session) return answerSession(res, session.slice(1), body);
+    if (session) return answerSession(req, res, session.slice(1), body);
     const key = pathname.slice(base.length + 1);
     if (req.method === 'GET') return download(res, key);
     api.state.stored.set(key, body);
@@ -107,8 +131,9 @@ export async function startFilesApi() {
     const request = `${req.method} ${pathname.replace(base, '')}`;
     api.state.requests.push(request);
     if (pathname.endsWith('/sites.status')) return sendJson(res, 200, { result: { data: { live: api.state.live } } });
-    const planned = api.state.intercept(request, body);
+    const planned = await api.state.intercept(request, body);
     if (planned === 'destroy') return req.socket.destroy();
+    if (planned === 'hold') return;
     if (planned) return sendJson(res, planned.status, planned.body);
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
       return sendJson(res, 401, refusal('TOKEN_INVALID', 'The sign-in token is not valid.'));

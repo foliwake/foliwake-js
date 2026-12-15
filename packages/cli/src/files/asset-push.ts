@@ -1,13 +1,16 @@
 // `foliwake asset push` (file-layer §6.3, §8.4): stores every large data file of a folder and every file its pointers
 // name, then writes a pointer beside each large file. Ported from the engine's src/files/local/folder-assets.ts
 // (`pushAssets`, foliwake/foliwake), which this package cannot import. Keep them in step.
+import path from 'node:path';
+
 import { type AssetBlob, type AssetOutcome, ensureBlobs, isStored } from './ensure-blobs.js';
-import type { FilesClient } from './files-api.js';
+import type { FilesClient } from './files-http.js';
 import { ASSET_THRESHOLD_BYTES, planFolder } from './folder-plan.js';
 import { fileDigest } from './folder-scan.js';
 import { folderFiles } from './local/folder.js';
 import type { HashCache } from './local/hash-cache.js';
 import { hasLineBreak, ignoreInGit, writePointerFile } from './local/pointer-files.js';
+import { refuseLink } from './project-boundary.js';
 
 export interface PushOptions {
   cache: HashCache;
@@ -55,8 +58,12 @@ const hasLocalCopy = (blob: AssetBlob): blob is LocalBlob => blob.local !== null
  */
 export async function pushAssets(client: FilesClient, root: string, options: PushOptions): Promise<AssetPush> {
   const { cache, thresholdBytes = ASSET_THRESHOLD_BYTES } = options;
-  const rules = { hash: (file: string) => cache.hash(file), nameProblem };
-  const plan = await planFolder(await folderFiles(root), thresholdBytes, rules);
+  await refuseLink(root);
+  const hash = (file: string) => {
+    client.onTransfer?.({ state: 'reading', file: path.relative(root, file) });
+    return cache.hash(file);
+  };
+  const plan = await planFolder(await folderFiles(root), thresholdBytes, { hash, nameProblem });
   const { outcomes, sent } = await ensureBlobs(client, plan.blobs);
   const push: AssetPush = { outcomes, problems: [...plan.problems], written: [], sent, reread: 0 };
   for (const { blob } of outcomes.filter(isStored)) {

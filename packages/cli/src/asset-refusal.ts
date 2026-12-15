@@ -2,7 +2,7 @@
 // step that gets past it, where this command knows one.
 import { DATA_KINDS, type DataKind } from './files/data-kinds.js';
 import { isOlderEngineAnswer, FilesApiMissing } from './files/ensure-blobs.js';
-import { type FilesClient, FilesApiError } from './files/files-api.js';
+import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FILES_GRANT } from './project-files.js';
 import { COMMAND } from './settings.js';
 
@@ -61,11 +61,14 @@ function kindNotAllowed(site: string, file: string | undefined): string {
   );
 }
 
+const CHANGED = 'The file changed while it was sent. Run the command again when nothing writes to it.';
+
 /** The step that gets past a refusal, by its code; null when the server's own message says all there is. */
 export async function refusalHint(client: FilesClient, code: string, file?: string): Promise<string | null> {
   if (code === 'SITE_NOT_ADOPTED') return notAdopted(client);
   if (code === 'FILES_NOT_ENABLED') return filesNotEnabled(client.site, file);
   if (code === 'FILE_KIND_NOT_ALLOWED') return kindNotAllowed(client.site, file);
+  if (code === 'UPLOAD_HASH_MISMATCH') return CHANGED;
   return null;
 }
 

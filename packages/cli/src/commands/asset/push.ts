@@ -6,7 +6,7 @@ import { Args, Flags } from '@oclif/core';
 import { AssetCommand } from '../../asset-command.js';
 import type { AssetPush as Pushed } from '../../files/asset-push.js';
 import type { AssetOutcome } from '../../files/ensure-blobs.js';
-import type { FilesClient } from '../../files/files-api.js';
+import type { FilesClient } from '../../files/files-http.js';
 
 export default class AssetPush extends AssetCommand {
   static summary = 'Upload the large files and the missing pointed files of a folder; write their pointers';
@@ -31,10 +31,12 @@ export default class AssetPush extends AssetCommand {
     const { hashCacheTrusted, openHashCache } = await import('../../files/local/hash-cache.js');
     const { pushAssets } = await import('../../files/asset-push.js');
     const { isStored } = await import('../../files/ensure-blobs.js');
+    const folder = await this.assetPath(args.folder);
     const client = await this.filesClient(flags);
     const cache = await openHashCache({ trust: hashCacheTrusted(process.env, flags.verify ?? false) });
     const options = { cache, thresholdBytes: flags['assets-over'] };
-    const pushed = await pushAssets(client, args.folder, options).finally(() => cache.save());
+    const pushed = await pushAssets(client, folder, options).finally(() => cache.save());
+    this.transfersDone();
     const stored = pushed.outcomes.filter(isStored);
     await this.sayProblems(client, pushed);
     for (const written of pushed.written) this.log(`wrote ${written}`);

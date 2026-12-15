@@ -1,6 +1,14 @@
 {
   "source": "https://github.com/foliwake/foliwake/tree/cf965e75e1062eb26b9ed0fd5be1cb05fc5fbbe7/src/files/local",
   "commit": "cf965e75e1062eb26b9ed0fd5be1cb05fc5fbbe7",
+  "license": "Apache-2.0",
+  "changes": [
+    {
+      "file": "blob-cache.ts",
+      "from": "import { fileDigest } from '../../shared/file-digest.js';",
+      "to": "import { fileDigest } from '../folder-scan.js';"
+    }
+  ],
   "modules": {
     "blob-cache.ts": "bd83847b38c0cc4001975414f8e33ea820e08fcc80c884a3720868426119d374",
     "cache-dir.ts": "6b27f41525353ad227aaeded1389d61dc562f8f8e2d60aa7955ba7aaec6804b8",

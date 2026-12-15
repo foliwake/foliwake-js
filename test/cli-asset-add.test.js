@@ -2,11 +2,13 @@
 // server said the file is stored; parts, and the rest of them after an interruption; a server that checks the file
 // after it stored it; refusals with the step that gets past them.
 import assert from 'node:assert/strict';
+import { appendFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { pointerBytes } from '../packages/cli/dist/files/pointer.js';
 import { assetHome } from './helpers/asset-project.js';
-import { PART_BYTES, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+import { PART_BYTES, TOKEN, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 import { runCli } from './helpers/cli.js';
 
 const FILE = 'content/a.mp3';
@@ -47,7 +49,6 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
     const short = sha256Of(LARGE).slice(0, 12);
     assert.equal(run.stdout, `${POINTER}: ${short}… (${LARGE.length} bytes; ${LARGE.length} bytes sent)\n`);
     assert.match(run.stderr, new RegExp(`^Site docs on ${api.origin} \\(this folder's link\\)\n`));
-    assert.match(run.stderr, /a\.mp3: 0\.1 of 0\.1 MiB sent/);
     assert.deepEqual(api.state.stored.get(`${sha256Of(LARGE)}.mp3`), LARGE);
     assert.equal(await project.text(POINTER), pointerText(LARGE));
     assert.equal(await project.text(IGNORE), '/a.mp3\n');
@@ -103,7 +104,6 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
       };
       const run = await project.asset(['add', FILE]);
       assert.equal(requests(/batch$/).length, 5, 'asked until the check ended');
-      assert.match(run.stderr, /sent; waiting for the server to check the whole file/);
       if (end === 'present') {
         assert.equal(run.code, 0, run.stderr);
         assert.equal(await project.text(POINTER), pointerText(LARGE));
@@ -114,6 +114,100 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
       assert.match(run.stderr, why[end]);
       await assertNothingWritten(project, end);
     }
+  });
+
+  describe('Ctrl-C', () => {
+    /** Ends the upload while the server holds an answer; what is left is checked, then it runs again. */
+    async function interrupted(isHeld) {
+      const project = await home.folder({ [FILE]: LARGE });
+      let reached;
+      const isReached = new Promise((resolve) => (reached = resolve));
+      api.state.intercept = (request) => {
+        if (!isHeld(request)) return undefined;
+        reached();
+        return 'hold';
+      };
+      const ended = await project.interrupt(['add', FILE], isReached);
+      assert.equal(ended.signal, 'SIGINT', ended.stderr);
+      assert.match(ended.stderr, /Stopped\. The same command goes on from here\.\n$/);
+      await assertNothingWritten(project);
+      assert.deepEqual((await readdir(path.join(project.cwd, 'content'))).sort(), ['a.mp3'], 'no temporary file');
+      api.state.intercept = () => undefined;
+      const before = api.state.requests.length;
+      const again = await project.asset(['add', FILE]);
+      assert.equal(again.code, 0, again.stderr);
+      assert.equal(await project.text(POINTER), pointerText(LARGE));
+      return { stdout: again.stdout, requests: api.state.requests.slice(before) };
+    }
+
+    test('during the upload: the project is as before, and the next run sends the rest', async () => {
+      const again = await interrupted((request) => request.endsWith('parts/2'));
+      const parts = again.requests.filter((request) => /parts/.test(request));
+      assert.deepEqual(parts.map((request) => request.slice(-1)), ['2', '3']);
+    });
+
+    test('while the server checks the file: the next run sends nothing', async () => {
+      api.state.completion = { status: 'verifying', retryAfter: 0 };
+      let isStored = false;
+      const onRequest = (request) => {
+        if (request.endsWith('/complete')) isStored = true;
+        return isStored && request.endsWith('/batch');
+      };
+      const again = await interrupted(onRequest);
+      assert.match(again.stdout, /already stored\)\n$/);
+      assert.deepEqual(again.requests, ['POST /batch']);
+    });
+  });
+
+  test('a file that changes while it is uploaded gets no pointer', async () => {
+    const project = await home.folder({ [FILE]: LARGE });
+    api.state.intercept = async (request) => {
+      if (request.endsWith('/complete')) await appendFile(path.join(project.cwd, FILE), 'more');
+    };
+    const run = await project.asset(['add', FILE]);
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /a\.mp3 changed while it was uploaded; no pointer written, run `asset add` again/);
+    await assertNothingWritten(project);
+  });
+
+  test('a part that changed under way is refused by the whole file\'s SHA-256, and the output says why', async () => {
+    const project = await home.folder({ [FILE]: LARGE });
+    api.state.intercept = async (request) => {
+      if (/parts\/1$/.test(request)) await writeFile(path.join(project.cwd, FILE), bytesOf(LARGE.length, 8));
+    };
+    const run = await project.asset(['add', FILE]);
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /UPLOAD_HASH_MISMATCH.*\nThe file changed while it was sent/);
+    await assertNothingWritten(project);
+  });
+
+  test('nothing outside the project is read or written, also through a link', async () => {
+    const outside = await home.folder({ 'content/b.mp3': LARGE });
+    const project = await home.folder({ 'content/real.mp3': LARGE });
+    await symlink(path.join(outside.cwd, 'content'), path.join(project.cwd, 'linked'));
+    await symlink('real.mp3', path.join(project.cwd, 'content/link.mp3'));
+    const other = path.join('..', path.basename(outside.cwd), 'content');
+    const cases = [
+      [path.join(other, 'b.mp3'), 2, /is outside this folder; run the command in the project it belongs to/],
+      ['linked/b.mp3', 2, /linked\/b\.mp3 is outside this folder/],
+      ['content/link.mp3', 1, /content\/link\.mp3 is not a regular file/],
+    ];
+    for (const [file, code, text] of cases) {
+      const run = await project.asset(['add', file]);
+      assert.equal(run.code, code, file);
+      assert.match(run.stderr, text);
+    }
+    await symlink('content', path.join(project.cwd, 'inner'));
+    for (const [folder, code] of [[other, 2], ['linked', 2], ['linked/', 2], ['inner', 1], ['inner/', 1]]) {
+      for (const command of ['push', 'fetch', 'status']) {
+        const run = await project.asset([command, folder]);
+        assert.equal(run.code, code, `${command} ${folder}`);
+        assert.match(run.stderr, /is outside this folder|is a symbolic link; name the folder itself/);
+      }
+    }
+    assert.equal(await outside.has('content/b.mp3.ptr'), false);
+    assert.equal(await outside.has('content/.gitignore'), false);
+    assert.deepEqual(api.state.requests, []);
   });
 
   test('a server whose check threads are all busy is asked again', async () => {
@@ -176,17 +270,21 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
       assert.match(await refusedAdd(refused(401, 'TOKEN_INVALID')), /Sign in with `foliwake login http/);
       assert.match(await refusedAdd(refused(403, 'KEY_FORBIDS')), /not a CI key/);
       const older = await refusedAdd(refused(404, 'NOT_FOUND'));
+      const echoed = { status: 403, body: { error: { code: 'ROLE_FORBIDS', message: `The key ${TOKEN} may not.` } } };
+      const safe = await refusedAdd(echoed);
+      assert.match(safe, /The key \[redacted\] may not\./);
+      assert.ok(!safe.includes(TOKEN));
       assert.match(older, /has no files API: its Foliwake engine is older than this command\. Update the server\./);
     });
   });
 
-  test('files it cannot take: exit 1 and no request', async () => {
+  test('files it cannot take: no request', async () => {
     const project = await home.folder({ 'content/page.md': '# Hi\n' });
     const page = await project.asset(['add', 'content/page.md']);
     assert.match(page.stderr, /content\/page\.md is not a data file of a kind Foliwake knows/);
     const none = await project.asset(['add', 'content/none.mp3']);
-    assert.match(none.stderr, /content\/none\.mp3 is not a regular file/);
-    assert.deepEqual([page.code, none.code], [1, 1]);
+    assert.match(none.stderr, /content\/none\.mp3 does not exist/);
+    assert.deepEqual([page.code, none.code], [1, 2]);
     assert.deepEqual(api.state.requests, []);
   });
 

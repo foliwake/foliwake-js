@@ -147,20 +147,37 @@ foliwake asset fetch --beside                # in another clone: the files back 
 foliwake asset push                          # every data file over 256 KiB, and the missing files of pointers
 ```
 
-Pages keep linking the file itself (`./data/stops.fwix`). The commands are the engine CLI's own, with the same flags,
-output on stdout and exit codes (0, 1 for anything refused or missing, 2 for a command line that names too little).
+Pages keep linking the file itself (`./data/stops.fwix`). The commands are the engine CLI's own, with the same flags and
+the same output on stdout.
+
+| Command | Exit 0 | Exit 1 | The answer of `--json` |
+| --- | --- | --- | --- |
+| `add` | every file is stored and has its pointer | a file was refused, or changed while it was sent | `{ added: [{ file, pointer, sha256, bytes, sent, ignored }] }` |
+| `push` | every large and pointed file is stored | a file is missing or refused, or a pointer cannot be used | `{ outcomes: [{ blob, state, code?, message? }], problems, written, sent, reread, hashed }` |
+| `status` | the report was made, also when files are missing or refused | a pointer cannot be read, or the server does not answer | `{ states: [{ path, sha256, bytes, store, code?, cached, unused }], problems }` |
+| `fetch` | every pointer's file is in the cache | a file is not stored, or another file is in its place | `{ fetched: [{ path, downloaded, beside }], problems }` |
+
+All exit 2 when the command line names too little (a file, a site, a server) or a path that does not exist or is
+outside this folder, and when this computer is not signed in. `status`
+reports and does not judge: a script that needs every file stored reads `store` in its JSON, or runs `push`. A command
+that fails as a whole prints its reason on stderr and no JSON.
 
 - The server is `--server`, else the one of the folder's link, `FOLIWAKE_SERVER` or the default server; the site is
   `--site`, else the folder's link. Both are named on stderr. In a project folder that is not linked, the default server
   is not used: name one. The sign-in needs a role that may write files (admin, developer or author; no CI key).
-- A pointer is written only after the server said that it has the file. The site needs its first code release before
-  it can store files, and its `files` setting must allow the kind.
-- A file larger than one part (the server decides, 16 MiB) is read and sent part by part. After an interruption, run the
-  command again: it goes on from the part the server has, for 7 days. When the server checks a large file after it was
-  stored, the command waits up to 30 minutes for the result.
-- An indexed file (`.fwix`) is not checked on this computer. The server checks the whole file before it says that the
-  file is stored, so a damaged file is refused only after it was sent.
-- Progress goes to stderr, not with `--json`.
+- Only files inside the folder that the command runs in are read and written. A symbolic link is refused, also one on
+  the way that leads out of that folder.
+- A pointer is written only after the server accepted the file, and only when the file is still the one that was sent.
+  The site needs its first code release before it can store files, and its `files` setting must allow the kind.
+- A file larger than one part (the server decides, 16 MiB) is read and sent part by part. After an interruption, also
+  Ctrl-C, run the command again: it goes on from the part the server has, for 7 days.
+- An indexed file (`.fwix`) is not checked on this computer. The server checks the whole file before it accepts it, so a
+  damaged file is refused only after it was sent.
+- When the server still checks a file that is stored, or is busy with others, `add`, `push` and `foliwake preview` wait:
+  at most 30 minutes after the last byte was sent, longer for files over 2 GB. A pointer without its file here waits
+  for a running check too; nothing is uploaded for it.
+- Progress is one line on stderr in a terminal. In a log, and with `--json`, it is a plain line for each tenth of a
+  file, and none for a fast transfer.
 - `asset fetch` keeps the files in the user's cache (`~/Library/Caches/foliwake`, `$XDG_CACHE_HOME/foliwake` or
   `%LOCALAPPDATA%\foliwake\cache`; `FOLIWAKE_CACHE_DIR` names another), each checked against its pointer. It never
   writes over an existing file. A download that broke off starts again.

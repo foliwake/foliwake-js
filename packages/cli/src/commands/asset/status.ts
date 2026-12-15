@@ -24,7 +24,8 @@ export default class AssetStatus extends AssetCommand {
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(AssetStatus);
     const { assetStatus } = await import('../../files/assets.js');
-    const report = await assetStatus(await this.filesClient(flags), args.folder);
+    const folder = await this.assetPath(args.folder);
+    const report = await assetStatus(await this.filesClient(flags), folder);
     for (const state of report.states) this.log(stateLine(state));
     for (const problem of report.problems) this.say(problem);
     if (report.problems.length > 0) process.exitCode = 1;

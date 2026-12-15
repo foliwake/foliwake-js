@@ -21,7 +21,9 @@ export default class AssetFetch extends AssetCommand {
     const { args, flags } = await this.parse(AssetFetch);
     const { fetchAssets } = await import('../../files/asset-fetch.js');
     const options = { beside: flags.beside ?? false, only: flags.file };
-    const report = await fetchAssets(await this.filesClient(flags), args.folder, options);
+    const folder = await this.assetPath(args.folder);
+    const report = await fetchAssets(await this.filesClient(flags), folder, options);
+    this.transfersDone();
     for (const one of report.fetched) {
       const how = one.downloaded ? 'downloaded' : 'already cached';
       this.log(`${one.path}: ${how}${one.beside ? ', written beside its pointer' : ''}`);

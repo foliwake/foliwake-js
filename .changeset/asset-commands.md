@@ -12,4 +12,6 @@
   `asset fetch --beside` brings the files back in another clone.
 - The site and the server are named on stderr. A refusal says the next step, for example on a site that has no code
   release yet.
+- A large transfer shows its progress in one line: percent, speed and time left, then the check on the server.
+  `foliwake preview` shows it too.
 - `foliwake preview` waits when the server still checks a large file or is busy checking others.

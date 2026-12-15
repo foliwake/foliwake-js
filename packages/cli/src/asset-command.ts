@@ -4,8 +4,8 @@
 // the folder's link. The key is this computer's sign-in to that server.
 import { Command, Errors, Flags } from '@oclif/core';
 
-import type { FilesClient } from './files/files-api.js';
-import { transferProgress } from './files/transfer-progress.js';
+import type { FilesClient } from './files/files-http.js';
+import { TransferDisplay } from './files/transfer-display.js';
 import type { Target } from './remote/servers.js';
 import { COMMAND } from './settings.js';
 
@@ -37,7 +37,7 @@ export abstract class AssetCommand extends Command {
   /** The file a command works on now, for the text of a refusal. */
   protected currentFile: string | undefined;
   private client: FilesClient | null = null;
-  private readonly progress = transferProgress(process.stderr);
+  private display: TransferDisplay | null = null;
 
   /** The files API of the site this command line names; says on stderr which site and server that is. */
   protected async filesClient(flags: AssetTargetFlags): Promise<FilesClient> {
@@ -47,12 +47,22 @@ export abstract class AssetCommand extends Command {
     const token = await tokenOf(target.origin);
     const { siteLine } = await import('./project-folder.js');
     this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
-    this.client = { origin: target.origin, site, token, ...(this.jsonEnabled() ? {} : this.shownTransfers()) };
+    this.display = new TransferDisplay({ output: process.stderr, plain: this.jsonEnabled() });
+    this.client = { origin: target.origin, site, token, onTransfer: this.display.show };
     return this.client;
   }
 
-  private shownTransfers(): Pick<FilesClient, 'onTransfer'> {
-    return { onTransfer: (event) => this.progress.show(event) };
+  /** All transfers of the command are over: the sum of several files. */
+  protected transfersDone(): void {
+    this.display?.finish();
+  }
+
+  /** A file or folder named on the command line; refused when it is outside the folder the command runs in. */
+  protected async assetPath(target: string): Promise<string> {
+    const { FolderError, pathInProject } = await import('./files/project-boundary.js');
+    return pathInProject(target, process.cwd()).catch((error: unknown) => {
+      throw error instanceof FolderError ? new UsageError(error.message) : error;
+    });
   }
 
   private async namedTarget(server: string | undefined): Promise<Target> {
@@ -70,13 +80,19 @@ export abstract class AssetCommand extends Command {
 
   /** On stderr as it is (a wrap would break paths and flags), also with --json, whose answer is on stdout. */
   protected say(line: string): void {
-    this.progress.end();
+    this.display?.clear();
     process.stderr.write(`${line}\n`);
   }
 
   log(message?: string, ...args: unknown[]): void {
-    this.progress.end();
+    this.display?.clear();
     super.log(message, ...args);
+  }
+
+  // oclif prints the answer of --json after this.
+  protected async finally(error: Error | undefined): Promise<unknown> {
+    this.display?.clear();
+    return super.finally(error);
   }
 
   protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {

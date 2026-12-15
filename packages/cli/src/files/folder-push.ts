@@ -18,7 +18,7 @@ import { open } from 'node:fs/promises';
 import { pointedFormatOf, pointerPathOf } from './data-paths.js';
 import type { DataFormat } from './data-kinds.js';
 import { type AssetBlob, type AssetOutcome, ensureBlobs, isStored, outcomeLine } from './ensure-blobs.js';
-import type { FilesClient } from './files-api.js';
+import type { FilesClient } from './files-http.js';
 import { ASSET_THRESHOLD_BYTES, type FolderPlan, dataBlob, planFolder, pointerFits } from './folder-plan.js';
 import type { FolderFile } from './folder-scan.js';
 import { type Pointer, pointerBytes } from './pointer.js';

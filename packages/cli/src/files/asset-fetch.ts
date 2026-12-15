@@ -1,17 +1,21 @@
 // `foliwake asset fetch` (file-layer §6.3): the files a folder's pointers stand for, downloaded into the user's cache
 // (checked by SHA-256), optionally also beside their pointers. Ported from the engine's src/files/local/assets.ts
 // (`fetchAssets`, foliwake/foliwake), which this package cannot import. Keep them in step.
-import { createReadStream } from 'node:fs';
-import { link, lstat, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { constants, rmSync } from 'node:fs';
+import { copyFile, link, lstat, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform, type Readable, pipeline } from 'node:stream';
 
-import { AssetError, type FolderPointer, blobOf, folderPointers } from './assets.js';
-import { type FilesClient, downloadBlob } from './files-api.js';
+import { type FolderPointer, blobOf, folderPointers } from './assets.js';
+import { downloadBlob } from './files-api.js';
+import type { FilesClient } from './files-http.js';
 import { fileDigest } from './folder-scan.js';
-import { type BlobCache, openBlobCache, writeHashed } from './local/blob-cache.js';
+import { onInterrupt } from './interrupt.js';
+import { type BlobCache, openBlobCache } from './local/blob-cache.js';
 import { folderFiles } from './local/folder.js';
 import { ignoreInGit } from './local/pointer-files.js';
+import { AssetError, refuseLink } from './project-boundary.js';
 
 /** What `asset fetch` did with one pointer. */
 export interface FetchedAsset {
@@ -34,6 +38,7 @@ const BESIDE_DIFFERS = 'a different file is already there; it was left as it is'
 function counted(client: FilesClient, each: FolderPointer, body: Readable): Readable {
   const total = each.pointer.bytes;
   let done = 0;
+  client.onTransfer?.({ state: 'receiving', file: each.path, done, total });
   const tap = new Transform({
     transform(chunk: Buffer, _encoding, next) {
       done += chunk.byteLength;
@@ -49,17 +54,46 @@ async function download(client: FilesClient, cache: BlobCache, each: FolderPoint
   await cache.put(each.pointer.sha256, each.pointer.bytes, counted(client, each, body));
 }
 
-// Copies the verified cached file to a temporary name beside the destination, checks its SHA-256 again, then links
-// it into place: a destination that appeared meanwhile is never overwritten (link fails), and a damaged or partial
-// copy is never installed.
-async function installBeside(cached: string, each: FolderPointer): Promise<void> {
-  const temp = path.join(path.dirname(each.absolute), `.${path.basename(each.absolute)}.${process.pid}.tmp`);
+const temporaryBeside = (file: string): string =>
+  path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
+
+/** Copies `from` to the new file `temp`; a file of that name that is there already is somebody else's and stays. */
+async function copyToNew(from: string, temp: string): Promise<void> {
   try {
-    const written = await writeHashed(createReadStream(cached), temp);
-    if (written.sha256 !== each.pointer.sha256) throw new AssetError(`${each.path}: the cached copy is damaged`);
+    await copyFile(from, temp, constants.COPYFILE_EXCL);
+  } catch (error) {
+    const isTaken = (error as NodeJS.ErrnoException).code === 'EEXIST';
+    if (!isTaken) await rm(temp, { force: true });
+    throw error;
+  }
+}
+
+/** Links the checked copy into place: a destination that appeared meanwhile is never overwritten (link fails). */
+async function linkChecked(temp: string, each: FolderPointer): Promise<void> {
+  try {
+    const { sha256 } = await fileDigest(temp);
+    if (sha256 !== each.pointer.sha256) throw new AssetError(`${each.path}: the cached copy is damaged`);
     await link(temp, each.absolute);
   } finally {
     await rm(temp, { force: true });
+  }
+}
+
+/**
+ * The cached file beside its pointer, by way of a temporary file in the same folder, whose SHA-256 is checked: a
+ * damaged or partial copy is never installed. Ctrl-C removes the temporary file too (its name is ours alone).
+ */
+export async function installBeside(
+  cached: string,
+  each: FolderPointer,
+  temp: string = temporaryBeside(each.absolute),
+): Promise<void> {
+  const release = onInterrupt(() => rmSync(temp, { force: true }));
+  try {
+    await copyToNew(cached, temp);
+    await linkChecked(temp, each);
+  } finally {
+    release();
   }
 }
 
@@ -83,6 +117,7 @@ async function placeBeside(cached: string, each: FolderPointer): Promise<{ besid
 
 /** Downloads every pointer's bytes of the folder (or of `only`) into the user's cache; `beside`: also beside it. */
 export async function fetchAssets(client: FilesClient, root: string, { beside, only }: FetchOptions) {
+  await refuseLink(root);
   const { pointers, problems } = await folderPointers(await folderFiles(root));
   const isWanted = (each: FolderPointer) => only === undefined || path.resolve(each.absolute) === path.resolve(only);
   const cache = openBlobCache();

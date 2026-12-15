@@ -3,7 +3,9 @@
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { cliHome, runCli } from './cli.js';
+import { spawn } from 'node:child_process';
+
+import { BIN, cliHome, runCli } from './cli.js';
 import { SITE, TOKEN } from './fake-files-api.js';
 
 const exists = (file) =>
@@ -16,6 +18,26 @@ export async function writeFiles(root, files) {
   for (const [file, bytes] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await writeFile(path.join(root, file), bytes);
+  }
+}
+
+const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('FOLIWAKE_')));
+
+/** Runs the command and sends it SIGINT, as Ctrl-C does, once `when` is fulfilled: how it ended, and its stderr. */
+async function interruptCli(args, { cwd, env }, when) {
+  const stdio = ['ignore', 'ignore', 'pipe'];
+  const child = spawn(process.execPath, [BIN, ...args], { cwd, env: { ...CLEAN_ENV, ...env }, stdio });
+  const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  const ended = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
+  try {
+    await Promise.race([when, ended]);
+    child.kill('SIGINT');
+    return { ...(await ended), stderr };
+  } finally {
+    clearTimeout(timer);
+    child.kill('SIGKILL');
   }
 }
 
@@ -39,7 +61,8 @@ export async function assetHome(api) {
     const asset = (args, more = {}) => runCli(['asset', ...args], { cwd, env: { ...env, ...more } });
     const has = (file) => exists(path.join(cwd, file));
     const text = (file) => readFile(path.join(cwd, file), 'utf8');
-    return { cwd, asset, has, text };
+    const interrupt = (args, when) => interruptCli(['asset', ...args], { cwd, env }, when);
+    return { cwd, asset, has, text, interrupt };
   }
 
   return { root: home.root, env, folder, cleanup: home.cleanup };

@@ -41,5 +41,7 @@
   says when a server has a kind that the list lacks.
 - `packages/cli/src/files/local/` is the local half of the engine's `foliwake asset` commands (the caches of files and
   hashes, the pointer file and its `.gitignore` line), copied by `pnpm asset-files:sync <engine checkout>`; never edit
-  it here. `packages/cli/asset-files.json` records the engine commit and the checksums; `test/cli-asset-files.test.js`
-  checks them. Both commands use one cache folder, so sync before a release.
+  it here. Both repositories are under Apache-2.0. One import is changed: `fileDigest` comes from this package.
+  `packages/cli/asset-files.json` records the engine commit, the licence, the change and the checksums;
+  `test/cli-asset-files.test.js` checks them. Whether the engine has changed since is checked before a release
+  (`--check`, RELEASING.md), since both commands use one cache folder.

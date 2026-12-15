@@ -2,15 +2,11 @@
 // missing ones uploaded from a local copy. `foliwake preview` (folder-push.ts) and `foliwake asset push`
 // (asset-push.ts) share it. Ported from the engine's src/files/local/folder-assets.ts (`ensureBlobs`,
 // foliwake/foliwake), which this package cannot import. Keep them in step.
-import {
-  type BlobId,
-  type CheckAnswer,
-  type FilesClient,
-  FilesApiError,
-  MAX_BATCH_OBJECTS,
-  checkBlobs,
-} from './files-api.js';
-import { NOT_VERIFIED, uploadFile } from './upload.js';
+import { type Pending, NOT_VERIFIED, WAIT_OVER, awaitAcceptance } from './acceptance.js';
+import { type BlobId, type CheckAnswer, MAX_BATCH_OBJECTS, checkBlobs } from './files-api.js';
+import { type FilesClient, FilesApiError, maxWaitOf } from './files-http.js';
+import { uploadFile } from './upload.js';
+import { Wait } from './wait.js';
 
 /** A blob a push relies on. */
 export interface AssetBlob extends BlobId {
@@ -90,27 +86,39 @@ function groupBlobs(blobs: readonly AssetBlob[]): BlobGroup[] {
 /** A blob's outcome, and the bytes its upload sent. */
 type Outcome = Omit<AssetOutcome, 'blob'> & { sent: number };
 
-async function uploadGroup(client: FilesClient, id: AssetBlob & { local: string }): Promise<Outcome> {
-  try {
-    const { local, sha256, bytes, ext } = id;
-    const { sent } = await uploadFile(client, { path: local, sha256, bytes, ext });
-    return { state: 'uploaded', sent };
-  } catch (error) {
-    if (!(error instanceof FilesApiError)) throw error;
-    const said = { code: error.code, message: error.detail, sent: 0 };
-    if (error.code === NOT_VERIFIED) return { state: 'unverified', ...said };
-    if (error.status === 422) return { state: 'refused', ...said };
-    throw error;
-  }
+/** What became of one blob where the server said no about it; another failure is the failure of the command. */
+function refusedOutcome(error: unknown): Outcome {
+  if (!(error instanceof FilesApiError)) throw error;
+  const said = { code: error.code, message: error.detail, sent: 0 };
+  if (error.code === NOT_VERIFIED) return { state: 'unverified', ...said };
+  if (error.code === WAIT_OVER) return { state: 'verifying', ...said };
+  if (error.status === 422) return { state: 'refused', ...said };
+  throw error;
 }
 
-async function outcomeOf(client: FilesClient, group: BlobGroup, answer: CheckAnswer): Promise<Outcome> {
+async function uploadGroup(client: FilesClient, id: AssetBlob & { local: string }): Promise<Outcome> {
+  const { local, sha256, bytes, ext } = id;
+  const { sent } = await uploadFile(client, { path: local, sha256, bytes, ext });
+  return { state: 'uploaded', sent };
+}
+
+/** A stored file without a copy here: waits for the end of its check by asking only; no upload is begun. */
+async function awaitGroup(client: FilesClient, id: AssetBlob, first: Pending): Promise<Outcome> {
+  const wait = new Wait(maxWaitOf(client));
+  const { status } = await awaitAcceptance({ client, wait, start: null }, { ...id, label: id.path }, first);
+  return { state: status, sent: 0 };
+}
+
+async function settle(client: FilesClient, { id }: BlobGroup, answer: CheckAnswer): Promise<Outcome> {
   if (answer.status === 'refused') return { state: 'refused', code: answer.code, message: answer.message, sent: 0 };
   if (answer.status === 'present') return { state: 'present', sent: 0 };
-  const { local } = group.id;
-  if (local === null) return { state: answer.status, sent: 0 };
-  return uploadGroup(client, { ...group.id, local });
+  const { local } = id;
+  if (local !== null) return uploadGroup(client, { ...id, local });
+  return answer.status === 'missing' ? { state: 'missing', sent: 0 } : awaitGroup(client, id, answer as Pending);
 }
+
+const outcomeOf = (client: FilesClient, group: BlobGroup, answer: CheckAnswer): Promise<Outcome> =>
+  settle(client, group, answer).catch(refusedOutcome);
 
 /**
  * Asks which blobs are stored (one `check` batch, one entry per distinct blob) and uploads the missing ones that have
@@ -141,7 +149,7 @@ export function outcomeLine(outcome: AssetOutcome): string {
     const why = "its pointer names a file the site's store does not hold, and there is no local copy to upload";
     return `${blob.path}: ${why}`;
   }
-  if (outcome.state === 'verifying') return `${blob.path}: stored, its whole check still runs; try again later`;
-  if (outcome.state === 'unverified') return `${blob.path}: stored, but no check of the whole file has passed`;
+  if (outcome.state === 'verifying') return `${blob.path}: ${outcome.message}`;
+  if (outcome.state === 'unverified') return `${blob.path}: ${outcome.message}`;
   return `${blob.path}: refused (${outcome.code}): ${outcome.message}`;
 }

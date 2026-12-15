@@ -5,17 +5,19 @@
 //           store has it, and only after the server said `present` writes `<file>.ptr` (and ignores the file in git);
 //   status  what the store has of each pointer of a folder, whether the user's cache holds it, and whether a page
 //           of the folder links it.
-import { stat } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 
 import type { DataFormat } from './data-kinds.js';
 import { isPointerPath, pointedFormatOf, pointedPathOf } from './data-paths.js';
-import { type BlobId, type CheckAnswer, type FilesClient, checkBlobs } from './files-api.js';
+import { type BlobId, type CheckAnswer, checkBlobs } from './files-api.js';
+import type { FilesClient } from './files-http.js';
 import { type FolderFile, fileDigest } from './folder-scan.js';
 import { openBlobCache } from './local/blob-cache.js';
 import { folderFiles } from './local/folder.js';
 import { hasLineBreak, ignoreInGit, writePointerFile } from './local/pointer-files.js';
 import { linkedPaths } from './page-links.js';
 import { type Pointer, readPointerFor } from './pointer.js';
+import { AssetError, refuseLink } from './project-boundary.js';
 import { uploadFile } from './upload.js';
 
 /** What `asset add` did with one file. */
@@ -29,14 +31,6 @@ export interface AddedAsset {
   ignored: boolean;
 }
 
-/** A file an `asset` command cannot take: not a regular file, or no data kind. */
-export class AssetError extends Error {}
-
-async function requireRegularFile(file: string): Promise<void> {
-  const found = await stat(file).catch(() => null);
-  if (found === null || !found.isFile()) throw new AssetError(`${file} is not a regular file.`);
-}
-
 /** The format of a file `asset add` may take. */
 export function addableFormat(file: string): DataFormat {
   const format = pointedFormatOf(file);
@@ -45,12 +39,27 @@ export function addableFormat(file: string): DataFormat {
   return format;
 }
 
+async function requireRegularFile(file: string): Promise<void> {
+  const found = await lstat(file).catch(() => null); // a link is not followed: its pointer would stand for another file
+  if (found === null || !found.isFile()) throw new AssetError(`${file} is not a regular file.`);
+}
+
+/** Reads the file again after its upload: a pointer must name the bytes that are in the folder now. */
+async function requireUnchanged(client: FilesClient, file: string, hashed: { sha256: string; size: number }) {
+  client.onTransfer?.({ state: 'reading', file });
+  const now = await fileDigest(file);
+  if (now.sha256 === hashed.sha256 && now.size === hashed.size) return;
+  throw new AssetError(`${file} changed while it was uploaded; no pointer written, run \`asset add\` again.`);
+}
+
 /** Adds one file: hash, upload unless stored, then the pointer. Nothing is written when the upload fails. */
 export async function addAsset(client: FilesClient, file: string): Promise<AddedAsset> {
   const format = addableFormat(file);
   await requireRegularFile(file);
+  client.onTransfer?.({ state: 'reading', file });
   const { sha256, size } = await fileDigest(file);
   const uploaded = await uploadFile(client, { path: file, sha256, bytes: size, ext: format.ext.slice(1) });
+  await requireUnchanged(client, file, { sha256, size });
   const ignored = await ignoreInGit(file); // before the pointer: a refused .gitignore leaves no pointer
   const pointer = await writePointerFile(file, { sha256, bytes: size, type: format.contentType });
   return { file, pointer, sha256, bytes: size, sent: uploaded.sent, ignored };
@@ -108,6 +117,7 @@ const codeOf = (answer: CheckAnswer): { code?: string } =>
 
 /** The state of every pointer of the folder. Asks the server with a `check` batch: nothing is begun there. */
 export async function assetStatus(client: FilesClient, root: string) {
+  await refuseLink(root);
   const files = await folderFiles(root);
   const { pointers, problems } = await folderPointers(files);
   const answers = await checkBlobs(client, pointers.map(blobOf));

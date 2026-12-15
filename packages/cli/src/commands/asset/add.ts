@@ -3,7 +3,7 @@
 // pointer to a blob the store does not hold.
 import { AssetCommand, UsageError } from '../../asset-command.js';
 import type { AddedAsset } from '../../files/assets.js';
-import type { FilesClient } from '../../files/files-api.js';
+import type { FilesClient } from '../../files/files-http.js';
 
 export default class AssetAdd extends AssetCommand {
   static summary = 'Upload files to the site and put a pointer (<file>.ptr) beside each';
@@ -23,9 +23,11 @@ export default class AssetAdd extends AssetCommand {
     const { argv, flags } = await this.parse(AssetAdd);
     const files = argv as string[];
     if (files.length === 0) throw new UsageError('Name the files to add: `asset add <file>…`.');
+    for (const file of files) await this.assetPath(file);
     const client = await this.filesClient(flags);
     const added: AddedAsset[] = [];
     for (const file of files) added.push(await this.add(client, file));
+    this.transfersDone();
     return { added };
   }
 
