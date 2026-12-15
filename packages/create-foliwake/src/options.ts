@@ -7,6 +7,10 @@ import { SITE_ID } from '@foliwake/site-check/formats/constants';
 export const TEMPLATES = ['minimal', 'examples'] as const;
 export type TemplateName = (typeof TEMPLATES)[number];
 
+/** A template that comes with this package; any other name is a demo of the showroom (demo.ts). */
+export const isBuiltIn = (template: string): template is TemplateName =>
+  (TEMPLATES as readonly string[]).includes(template);
+
 export const DEFAULT_FOLDER = 'foliwake-site';
 export const DEFAULT_TEMPLATE: TemplateName = 'minimal';
 
@@ -16,7 +20,8 @@ export type ExistingFiles = 'clear' | 'keep';
 /** The command line, as given: undefined means "not given" (asked in a terminal, else the default). */
 export interface CreateRequest {
   folder?: string | undefined;
-  template?: TemplateName | undefined;
+  /** A built-in template, or the name of a demo in the showroom (downloaded). */
+  template?: string | undefined;
   /** The site id on a Foliwake server; "" means none. */
   site?: string | undefined;
   /**
@@ -39,7 +44,7 @@ export interface CreateRequest {
 /** Every answer a run needs, after flags, prompts and defaults. */
 export interface CreateAnswers {
   folder: string;
-  template: TemplateName;
+  template: string;
   siteId: string | null;
   git: boolean;
   storybook: boolean;
@@ -85,10 +90,20 @@ export function suggestSiteId(name: string): string {
   return wordsWithin(words, CREATED_SITE_ID_MAX);
 }
 
+/** Why a value cannot name a template at all, or null. Whether a demo has that name is known after the download. */
 export function templateProblem(value: string): string | null {
-  return (TEMPLATES as readonly string[]).includes(value)
+  return /^[a-z0-9][a-z0-9-]{0,39}$/.test(value)
     ? null
-    : `Unknown template "${value}": use ${TEMPLATES.join(' or ')}.`;
+    : `Unknown template ${JSON.stringify(value)}: use ${TEMPLATES.join(', ')} or the name of a demo.`;
+}
+
+/** The options of the starters have no meaning for a demo: the refusal, or null. */
+export function demoFlagProblem(request: CreateRequest): string | null {
+  const { template } = request;
+  if (template === undefined || isBuiltIn(template)) return null;
+  const flag = (['react', 'storybook', 'install'] as const).find((name) => request[name] === true);
+  if (!flag) return null;
+  return `--${flag} is for the built-in templates (${TEMPLATES.join(', ')}); the demo "${template}" comes as it is.`;
 }
 
 export function folderProblem(value: string): string | null {

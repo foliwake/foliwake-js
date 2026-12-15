@@ -382,7 +382,7 @@ Create a new site frontend: blocks, styles, local pages, checks and workflows
 - `--storybook` / --no-storybook: add Storybook for the blocks: .storybook/ and npm scripts; default: asked in a
   terminal, else no
 - `--template <value>`: minimal: one page and one block (default); examples: two pages and three blocks, one with
-  JavaScript
+  JavaScript; or the name of a demo of the Foliwake showroom, such as australia: downloaded from GitHub
 
 ### `foliwake credential list`
 

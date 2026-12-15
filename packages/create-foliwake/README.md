@@ -21,6 +21,7 @@ Storybook's packages, Git). Without a terminal, or with `--no-interactive`, it u
 | --- | --- |
 | `[folder]` | the new project's folder (default `foliwake-site`; `.` for the current folder) |
 | `--template minimal\|examples` | `minimal`: one page, one block; `examples`: two pages, three blocks, one with JavaScript |
+| `--template <demo>` | a demo of the Foliwake showroom, such as `australia`; downloaded ([below](#start-from-a-demo)) |
 | `--site <id>` | the site id on your Foliwake server, if you know it (used in the README and local configuration); a site the server creates for you needs at most 12 lowercase letters, digits and single inner hyphens, starting with a letter |
 | `--react` / `--no-react` | React and ReactDOM vendored in `scripts/vendor/` (shipped with this package; nothing is downloaded) and a React example block |
 | `--storybook` / `--no-storybook` | Storybook for the blocks; `npm run stories` needs the Foliwake CLI |
@@ -29,8 +30,41 @@ Storybook's packages, Git). Without a terminal, or with `--no-interactive`, it u
 | `--overwrite` \| `--keep-existing` | the folder is not empty: remove its files (`.git` is kept), or add the project next to them |
 | `--interactive` / `--no-interactive` | ask for missing values (default: only in a terminal) |
 
-Exit status: `0` created; `1` a step failed (the project stays; what to do is printed); `2` refused input
-(nothing written); `130` cancelled (nothing written).
+Exit status: `0` created; `1` a step failed (the project stays; what to do is printed); `2` refused input, or a
+demo that could not be read (nothing written); `130` cancelled (nothing written).
+
+## Start from a demo
+
+```sh
+npm create foliwake@latest my-australia -- --template australia
+npx foliwake create my-australia --template australia
+```
+
+A demo is a complete site: pages, blocks, data and a guide (`HOW-IT-IS-MADE.md`). The demos are folders of one
+repository on GitHub, `foliwake/foliwake-showroom`. The command downloads the latest state of its default branch and
+takes one folder out of it; Git is needed only for your first commit. The package name and the site id come from your
+folder's name. An unknown name is answered with the list of demos.
+
+- `--react`, `--storybook` and `--install` are refused: a demo comes as it is.
+- A demo must pass the checks of this version of the command. There is no other match of versions: if a demo needs a
+  newer one, the command says so and writes nothing.
+- Only plain files are taken: no links, no path outside the new folder, at most 1,000 files and 50 MiB for a demo.
+  Nothing of the download is run.
+- `FOLIWAKE_SHOWROOM_ARCHIVE` names another address of the archive (a `.tar.gz`), for example a mirror. Behind a proxy,
+  set `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY`.
+
+A folder can be taken when it has a `template.json`, which is data for this command and is not copied:
+
+```json
+{
+  "leaveOut": ["content/audio"],
+  "note": "The recorded voice is not free to reuse. HOW-IT-IS-MADE.md, section 6, says how to record your own."
+}
+```
+
+Both keys are optional. `leaveOut` lists files and folders that a copy does not get, for example because of their
+licence. A paragraph of a Markdown file that is only a link to such a file is left out with it; a link to it inside
+another text is an error. `note` is one line for the person who made the copy.
 
 ## What it guarantees
 
@@ -40,8 +74,8 @@ Exit status: `0` created; `1` a step failed (the project stays; what to do is pr
 - The files are written as one transaction: on a failure nothing of the run stays, and `--overwrite` puts the
   original files back. Nothing is written through a symbolic link, Git metadata is never a destination, and a
   folder holding other repositories is never cleared.
-- No network: the starters, React and the checker come with the package. The only download is installing
-  Storybook's packages, and only when you ask for it.
+- No network with the built-in templates: the starters, React and the checker come with the package. The only
+  downloads are a demo and Storybook's packages, each only when you ask for it.
 - The first commit stages only the project's files and uses your Git identity; inside an existing repository
   no repository is created.
 

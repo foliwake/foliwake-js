@@ -4,7 +4,7 @@
 import { parseArgs } from 'node:util';
 
 import { type CreateIO, runCreate } from './create.js';
-import { type CreateRequest, CreateUsageError, TEMPLATES, type TemplateName } from './options.js';
+import { type CreateRequest, CreateUsageError } from './options.js';
 import { packageVersion } from './starters.js';
 
 export const EXIT_USAGE = 2;
@@ -16,6 +16,7 @@ In a terminal it asks for what the options leave open; otherwise (or with --no-i
 defaults: folder foliwake-site, template minimal, no React, no Storybook, a Git repository with a first commit.
 
   --template minimal|examples      minimal: one page and one block; examples: two pages and three blocks
+  --template <demo>                a demo of the Foliwake showroom, such as australia: downloaded from GitHub
   --site <id>                      the site id on your Foliwake server, if you know it
   --react / --no-react             React and ReactDOM vendored in scripts/vendor/ and a React example block
   --storybook / --no-storybook     Storybook for the blocks (\`npm run stories\` needs the Foliwake CLI)
@@ -57,13 +58,9 @@ export function requestOf(args: readonly string[]): CreateRequest | 'help' | 've
   if (positionals.length > 1) throw new CreateUsageError(`one folder only, got ${positionals.join(', ')}`);
   if (values.overwrite && values['keep-existing'])
     throw new CreateUsageError('--overwrite and --keep-existing: choose one.');
-  const template = values.template;
-  if (template !== undefined && !(TEMPLATES as readonly string[]).includes(template)) {
-    throw new CreateUsageError(`Unknown template "${template}": use ${TEMPLATES.join(' or ')}.`);
-  }
   return {
     folder: positionals[0],
-    template: template as TemplateName | undefined,
+    template: values.template,
     site: values.site,
     react: values.react,
     storybook: values.storybook,

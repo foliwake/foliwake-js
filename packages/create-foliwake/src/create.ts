@@ -5,7 +5,7 @@
 //   2. answers: flags first; in a terminal, questions for what is missing; otherwise defaults (Ctrl+C in a
 //      question: "cancelled", exit 130);
 //   3. the destination checked (destination.ts: never Git metadata, never through a link, never over another
-//      repository) and the files planned in memory from the starters;
+//      repository) and the files planned in memory, from the starters or from a downloaded demo (demo.ts);
 //   4. @foliwake/site-check over the planned files (validate.ts);
 //   5. the files written as one transaction: on any failure nothing of this run stays, and with --overwrite the
 //      original files are put back; then the files for editors (git-ignored: the JSON Schema of block
@@ -22,6 +22,7 @@ import type { Readable, Writable } from 'node:stream';
 import { cancel } from '@clack/prompts';
 import { createdSiteIdProblem } from '@foliwake/core-contract';
 
+import { type DemoSource, downloadDemo } from './demo.js';
 import { nestedRepositories, pathProblems, resolveDestination, writeProject } from './destination.js';
 import { type ProjectFile, projectFiles } from './files.js';
 import { INITIAL_BRANCH, enclosingRepository, initAndCommit } from './git.js';
@@ -33,7 +34,9 @@ import {
   CreateUsageError,
   DEFAULT_FOLDER,
   DEFAULT_TEMPLATE,
+  demoFlagProblem,
   folderProblem,
+  isBuiltIn,
   localSiteId,
   siteIdProblem,
   suggestSiteId,
@@ -52,6 +55,7 @@ import {
   welcome,
 } from './prompts.js';
 import { writeKitTypes, writeLocalSchema } from './editor-files.js';
+import { type CreateResult, demoLines, printResult, shellWord, templateWords } from './report.js';
 import { packageVersion, siteCheckVersion } from './starters.js';
 import { projectProblems } from './validate.js';
 
@@ -65,25 +69,6 @@ export interface CreateIO {
   env: NodeJS.ProcessEnv;
   /** Prompt streams (default stdin/stdout); tests supply their own. */
   prompts?: PromptStreams;
-}
-
-/** What a run did: enough for the report, and for a wrapper (the Foliwake CLI) to add its own steps. */
-export interface CreateResult {
-  /** 0 created; 1 created with a failed step, or refused by its own check (nothing written); 130 cancelled */
-  status: number;
-  /** false when nothing was written (cancelled, or the starters failed their check) */
-  created: boolean;
-  answers: (CreateAnswers & { target: string }) | null;
-  /** the folder as the user should type it (`cd …`) */
-  shown: string;
-  /** the project's files (project paths) */
-  files: string[];
-  /** true when this run made the repository and its first commit */
-  committed: boolean;
-  /** the report: what was checked and created, the Git result, notes */
-  report: string[];
-  /** what to do by hand after a failed or skipped Git step (stderr) */
-  help: string | null;
 }
 
 /** The nearest existing folder at or above `target` (where Git discovery starts before the folder exists). */
@@ -103,6 +88,7 @@ function checkRequest(request: CreateRequest): void {
   const problem =
     (request.folder !== undefined ? folderProblem(request.folder) : null) ??
     (request.template !== undefined ? templateProblem(request.template) : null) ??
+    demoFlagProblem(request) ??
     (request.site ? siteIdProblem(request.site) : null) ??
     (request.site && request.newSite ? newSiteFlagProblem(request.site) : null);
   if (problem) throw new CreateUsageError(problem);
@@ -127,11 +113,6 @@ async function siteIdOf(
     `${problem} The folder name can stay: pass --site ${suggestion} (or another valid id) for the site. ` +
       'Nothing was written.',
   );
-}
-
-/** A path as a shell word (quoted only when needed). */
-export function shellWord(value: string): string {
-  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 const listed = (items: readonly string[], max: number) =>
@@ -162,8 +143,10 @@ async function answer(
     if (existing === null) throw notEmptyProblem(folder, state.entries);
   }
   const template = await ask(request.template, () => askTemplate(prompts), DEFAULT_TEMPLATE);
-  const react = await ask(request.react, () => askReact(prompts), false);
-  const storybook = await ask(request.storybook, () => askStorybook(prompts), false);
+  // A demo comes as it is: the options of the starters are not asked about.
+  const starter = isBuiltIn(template);
+  const react = starter && (await ask(request.react, () => askReact(prompts), false));
+  const storybook = starter && (await ask(request.storybook, () => askStorybook(prompts), false));
   const manager = packageManagerOf(io.env);
   const install = storybook ? await ask(request.install, () => askInstall(prompts, manager), false) : false;
   const git = await ask(request.git, () => askGit(prompts), true);
@@ -228,9 +211,9 @@ async function gitStep(
   files: readonly string[],
   others: boolean,
   io: CreateIO,
-  version: string,
+  madeWith: string,
 ): Promise<GitStep> {
-  const { folder, target, template } = answers;
+  const { folder, target } = answers;
   const skipped = (line: string): GitStep => ({ line, help: null, failed: false, committed: false });
   if (!answers.git)
     return skipped('Git: skipped. The platform takes code from commits: run `git init` and commit when you are ready.');
@@ -252,7 +235,7 @@ async function gitStep(
       committed: false,
     };
   }
-  const message = `Create the site with create-foliwake ${version} (template ${template})`;
+  const message = `Create the site with ${madeWith}`;
   const commit = await initAndCommit(target, files, message, io.env);
   if (commit.ok) {
     const line = `Git: new repository (branch ${INITIAL_BRANCH}), first commit ${commit.sha.slice(0, 7)}.`;
@@ -265,10 +248,37 @@ async function gitStep(
   return { line: `Git: FAILED at \`git ${commit.step}\`: ${commit.reason}`, help, failed: true, committed: false };
 }
 
+interface PlannedProject {
+  files: ProjectFile[];
+  demo: DemoSource | null;
+}
+
+/** The files of the project, in memory: from the starters of this package, or downloaded for a demo. */
+async function plannedProject(answers: CreateAnswers & { target: string }, io: CreateIO): Promise<PlannedProject> {
+  const { template, target, siteId } = answers;
+  if (isBuiltIn(template)) return { files: await projectFiles({ ...answers, template }), demo: null };
+  io.stderr.write(`create-foliwake: downloading the demo ${template} from the Foliwake showroom …\n`);
+  const { files, source } = await downloadDemo({ name: template, target, siteId }, io.env);
+  return { files, demo: source };
+}
+
 async function installStep(target: string, manager: PackageManager, io: CreateIO): Promise<string> {
   const result = await installPackages(target, manager, io.env);
   if (result.ok) return `Installed the npm packages with ${manager}.`;
   return `Install FAILED (${result.reason}); run \`${manager} install\` in the folder.`;
+}
+
+function failedCheckHead(template: string, demo: DemoSource | null, version: string): string {
+  if (!demo) {
+    return (
+      `The ${template} template of create-foliwake ${version} fails its own checks, so nothing was written. ` +
+      'Please report this:'
+    );
+  }
+  return (
+    `The demo ${template} fails the checks of create-foliwake ${version}, so nothing was written. ` +
+    'Try the newest version (`npm create foliwake@latest`); if it fails there too, please report this:'
+  );
 }
 
 const nothingCreated = (status: number, report: string[]): CreateResult => ({
@@ -278,6 +288,7 @@ const nothingCreated = (status: number, report: string[]): CreateResult => ({
   shown: '',
   files: [],
   committed: false,
+  demo: null,
   report,
   help: null,
 });
@@ -298,12 +309,11 @@ export async function createProject(request: CreateRequest, io: CreateIO): Promi
     return nothingCreated(EXIT_CANCELLED, interactive ? [] : [error.message]);
   }
   const version = await packageVersion();
-  const files = await projectFiles({ ...answers });
+  const { files, demo } = await plannedProject(answers, io);
   await placementProblems(answers, files);
   const problems = await projectProblems(files);
   if (problems.length) {
-    const template = `The ${answers.template} template of create-foliwake ${version}`;
-    const head = `${template} fails its own checks, so nothing was written. Please report this:`;
+    const head = failedCheckHead(answers.template, demo, version);
     return nothingCreated(1, [head, ...problems.map((problem) => `  ${problem}`)]);
   }
 
@@ -329,53 +339,23 @@ export async function createProject(request: CreateRequest, io: CreateIO): Promi
   if (answers.install) notes.push(await installStep(answers.target, packageManagerOf(io.env), io));
   const paths = files.map((file) => file.path);
   const others = answers.existing === 'keep' || written.leftover !== null;
-  const git = await gitStep(answers, paths, others, io, version);
+  const madeFrom = templateWords(answers.template, demo);
+  const git = await gitStep(answers, paths, others, io, `create-foliwake ${version} (${madeFrom})`);
   if (git.failed) status = 1;
 
   const shown = shownFolder(io, answers.folder, answers.target);
   const extras = [answers.react ? ', React' : '', answers.storybook ? ', Storybook' : ''].join('');
-  const options = `template ${answers.template}${extras}`;
+  const options = `${madeFrom}${extras}`;
   const site = answers.siteId ? `, site id ${answers.siteId}` : '';
   const report = [
     `Checked with @foliwake/site-check ${await siteCheckVersion()}: no problems.`,
     `Created ${shown} (${options}, create-foliwake ${version}${site}).`,
+    ...(demo ? demoLines(demo) : []),
     git.line,
     ...notes,
   ];
-  return { status, created: true, answers, shown, files: paths, committed: git.committed, report, help: git.help };
-}
-
-/** The «Next» steps after a project is created. */
-export function nextSteps(result: CreateResult): string[] {
-  const steps = ['Next:'];
-  if (result.shown !== '.') steps.push(`  cd ${shellWord(result.shown)}`);
-  steps.push(
-    '  npx @foliwake/site-check            re-check after every change; the platform runs the same checks',
-    '  npm i -g foliwake                   the Foliwake CLI: local preview, sign-in, sites, keys',
-    '  foliwake dev --watch                the local preview at http://127.0.0.1:3000/ (runs the engine in Docker)',
-    '  Push the repository to GitHub and link this folder to your site with `foliwake connect` ' +
-      '(README.md, "Connect to Foliwake"):',
-    "    every branch gets a preview with the site's content; " +
-      "a merge to main goes to the site's preview, then Release in the admin.",
-  );
-  if (result.answers?.storybook && !result.answers.install)
-    steps.push('  npm install   (Storybook; `npm run stories` needs the Foliwake CLI)');
-  return steps;
-}
-
-/** Prints the report (and the Next steps of a created project). */
-export function printResult(result: CreateResult, io: Pick<CreateIO, 'stdout' | 'stderr'>): void {
-  const out = (text = '') => io.stdout.write(`${text}\n`);
-  const err = (text = '') => io.stderr.write(`${text}\n`);
-  if (!result.created) {
-    for (const line of result.report) err(line);
-    return;
-  }
-  out();
-  for (const line of result.report) out(line);
-  if (result.help) err(`The project files are complete and checked. ${result.help}`);
-  out();
-  for (const line of nextSteps(result)) out(line);
+  const { committed, help } = git;
+  return { status, created: true, answers, shown, files: paths, committed, demo, report, help };
 }
 
 /** Runs create-foliwake; resolves to the exit status. Throws CreateUsageError for refused input. */

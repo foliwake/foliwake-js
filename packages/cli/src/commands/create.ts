@@ -36,6 +36,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
     '<%= config.bin %> create',
     '<%= config.bin %> create my-site',
     '<%= config.bin %> create my-site --template examples --site my-site --no-interactive',
+    '<%= config.bin %> create my-australia --template australia',
     '<%= config.bin %> create my-site --react --storybook',
     '<%= config.bin %> create . --overwrite --no-git',
     '<%= config.bin %> create mytest --no-interactive --server http://localhost:8080 --create-site',
@@ -49,9 +50,9 @@ At the end it can create or link the site on your Foliwake server (--create-site
 
   static flags = {
     template: Flags.string({
-      options: ['minimal', 'examples'],
       description:
-        'minimal: one page and one block (default); examples: two pages and three blocks, one with JavaScript',
+        'minimal: one page and one block (default); examples: two pages and three blocks, one with JavaScript; ' +
+        'or the name of a demo of the Foliwake showroom, such as australia: downloaded from GitHub',
     }),
     site: Flags.string({
       description:
@@ -128,7 +129,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
     }
     const request: CreateRequest = {
       folder: args.folder,
-      template: flags.template as CreateRequest['template'],
+      template: flags.template,
       site: flags.site,
       git: flags.git,
       storybook: flags.storybook,
@@ -143,7 +144,8 @@ At the end it can create or link the site on your Foliwake server (--create-site
       process.exitCode = result.status;
       return;
     }
-    await this.trustLocally(result.answers.target);
+    // A demo's configuration was downloaded, so it is not trusted unseen; one without addresses needs no trust.
+    if (!result.demo) await this.trustLocally(result.answers.target);
     process.exitCode = await this.connect(result, flags, server);
   }
 
