@@ -1,5 +1,5 @@
 // The command line of create-foliwake: `npm create foliwake@latest [folder] [flags]` (also npx create-foliwake,
-// pnpm create foliwake, yarn create foliwake, bun create foliwake). Exit status: 0 created; 1 a failed step;
+// pnpm create foliwake, yarn create foliwake, bun create foliwake). Exit status: 0 created; 1 a failed step or check;
 // 2 refused input; 130 cancelled.
 import { parseArgs } from 'node:util';
 

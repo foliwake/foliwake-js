@@ -90,9 +90,12 @@ export function suggestSiteId(name: string): string {
   return wordsWithin(words, CREATED_SITE_ID_MAX);
 }
 
+/** The names a template may have, as the source of a regular expression; a demo's folder follows the same rule. */
+export const TEMPLATE_NAME = '[a-z0-9][a-z0-9-]{0,39}';
+
 /** Why a value cannot name a template at all, or null. Whether a demo has that name is known after the download. */
 export function templateProblem(value: string): string | null {
-  return /^[a-z0-9][a-z0-9-]{0,39}$/.test(value)
+  return new RegExp(`^${TEMPLATE_NAME}$`).test(value)
     ? null
     : `Unknown template ${JSON.stringify(value)}: use ${TEMPLATES.join(', ')} or the name of a demo.`;
 }

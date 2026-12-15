@@ -14,7 +14,8 @@ export const ARCHIVE_VARIABLE = 'FOLIWAKE_SHOWROOM_ARCHIVE';
 const MIB = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 50 * MIB;
 const MAX_UNPACKED_BYTES = 200 * MIB;
-const TIMEOUT_MS = 120_000;
+/** For the request and the whole answer. What follows is bounded by the sizes here and in tar.ts, not by time. */
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 class DownloadError extends Error {}
 
@@ -60,7 +61,11 @@ function reasonOf(error: unknown, timeoutMs: number): string | undefined {
 }
 
 /** The showroom's archive; `name` is the template that was asked for. Throws CreateUsageError when it is not read. */
-export async function fetchShowroom(name: string, address: string, timeoutMs = TIMEOUT_MS): Promise<TarArchive> {
+export async function fetchShowroom(
+  name: string,
+  address: string,
+  timeoutMs = DOWNLOAD_TIMEOUT_MS,
+): Promise<TarArchive> {
   try {
     return readTar(unpack(await download(address, timeoutMs)));
   } catch (error) {

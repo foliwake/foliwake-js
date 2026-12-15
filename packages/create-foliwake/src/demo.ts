@@ -1,27 +1,32 @@
-// create-foliwake: a demo of the showroom as the files of a new project. The archive is foreign input: only plain
-// files with plain names inside `demos/<name>/` are taken, within limits, and nothing of it is run. What a reader does
-// not get is data in the demo's own folder:
+// create-foliwake: a demo of the showroom as the files of a new project. Nothing of the download is run. What a reader
+// does not get is data in the demo's own folder:
 //
 //   demos/<name>/template.json   { "leaveOut": ["content/audio"], "note": "One short line." }
 //
 // Both keys are optional, the file is not: it says that the demo may be taken, so a demo whose recordings must stay
 // behind cannot be copied with them by forgetting the file. An unknown key or a path that names nothing is refused
 // for the same reason.
+import { demoConfigProblem } from './demo-config.js';
+import {
+  type JsonObject,
+  TEMPLATE_FILE,
+  broken,
+  demoFiles,
+  demoNames,
+  isObject,
+  isSafePath,
+  jsonOf,
+} from './demo-files.js';
 import { CONFIG_FILE_NAME, type ProjectFile } from './files.js';
 import { CreateUsageError, TEMPLATES, localSiteId, packageName } from './options.js';
 import { withoutLinksTo } from './page-links.js';
 import { archiveAddress, fetchShowroom } from './showroom.js';
-import type { TarArchive, TarEntry } from './tar.js';
+import type { TarArchive } from './tar.js';
 
-const TEMPLATE_FILE = 'template.json';
+const LOCKFILE = 'package-lock.json';
 const TEMPLATE_KEYS = ['leaveOut', 'note'];
-const TAKEABLE = /^[^/]+\/demos\/([a-z0-9][a-z0-9-]*)\/template\.json$/;
-const MAX_FILES = 1000;
-const MAX_BYTES = 50 * 1024 * 1024;
 const MAX_NOTE = 300;
-
-/** One part of a path: letters, digits and `_ . @ + -`, not `.` or `..`, no dot at the end, and no Git metadata. */
-const SAFE_PART = /^(?!\.git$)[\w.@+-]*[\w@+-]$/i;
+const LINK_RULE = 'Only a line of its own, [text](path) and nothing else, goes with the file';
 
 interface TemplateData {
   leaveOut: string[];
@@ -49,49 +54,6 @@ export interface DemoInput {
   siteId: string | null;
 }
 
-function broken(name: string, problem: string): CreateUsageError {
-  return new CreateUsageError(
-    `The demo "${name}" cannot be used: ${problem}. Nothing was written. A newer create-foliwake may know it ` +
-      '(`npm create foliwake@latest`); otherwise please report this.',
-  );
-}
-
-const isSafePath = (file: string): boolean => file.split('/').every((part) => SAFE_PART.test(part));
-
-function namesIn(archive: TarArchive): string[] {
-  const names = archive.entries.map((entry) => TAKEABLE.exec(entry.path)?.[1]);
-  return names.filter((name) => name !== undefined).sort();
-}
-
-/** The entries below `demos/<name>/`, with paths relative to it. The archive has one folder around everything. */
-function entriesOf(archive: TarArchive, name: string): TarEntry[] {
-  const inDemo = new RegExp(`^[^/]+/demos/${name}/`);
-  const entries = archive.entries.filter((entry) => inDemo.test(entry.path) && entry.kind !== 'folder');
-  return entries.map((entry) => ({ ...entry, path: entry.path.replace(inDemo, '') }));
-}
-
-function checkEntries(name: string, entries: readonly TarEntry[]): void {
-  const unsafe = entries.find((entry) => !isSafePath(entry.path));
-  if (unsafe) throw broken(name, `it has a file with an unsafe name, ${JSON.stringify(unsafe.path)}`);
-  const link = entries.find((entry) => entry.kind === 'link');
-  if (link) throw broken(name, `${link.path} is a link, and only plain files are taken`);
-  if (entries.length > MAX_FILES) throw broken(name, `it has more than ${MAX_FILES} files`);
-  const bytes = entries.reduce((sum, entry) => sum + entry.bytes.length, 0);
-  if (bytes > MAX_BYTES) throw broken(name, `its files are larger than ${MAX_BYTES / 1024 / 1024} MiB`);
-}
-
-function jsonOf(name: string, files: readonly ProjectFile[], file: string): Record<string, unknown> {
-  const bytes = files.find((each) => each.path === file)?.bytes;
-  if (!bytes) throw broken(name, `it has no ${file}`);
-  try {
-    const value: unknown = JSON.parse(bytes.toString('utf8'));
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
-  } catch {
-    // The same answer as for a value that is no object.
-  }
-  throw broken(name, `its ${file} is no JSON object`);
-}
-
 const isPathList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string' && isSafePath(item));
 
@@ -116,9 +78,10 @@ function withoutLeftOut(name: string, files: readonly ProjectFile[], leaveOut: r
   if (missing !== undefined) throw broken(name, `it wants to leave out ${missing}, which it does not have`);
   const isLeftOut = (file: string): boolean => leaveOut.some((place) => isWithin(file, place));
   const kept = files.filter((file) => file.path !== TEMPLATE_FILE && !isLeftOut(file.path));
+  if (leaveOut.length === 0) return kept; // no link can lead to a left-out file: no text is read
   return kept.map((file) => {
     const { bytes, stillLinked } = withoutLinksTo(file, isLeftOut);
-    if (stillLinked) throw broken(name, `${file.path} links ${stillLinked}, which is left out`);
+    if (stillLinked) throw broken(name, `${file.path} links ${stillLinked}, which is left out. ${LINK_RULE}`);
     return { ...file, bytes };
   });
 }
@@ -128,21 +91,30 @@ const jsonFile = (file: string, value: unknown): ProjectFile => ({
   bytes: Buffer.from(`${JSON.stringify(value, null, 2)}\n`),
 });
 
-/** package.json and the local configuration, named after the new folder. */
-function namedFiles(files: readonly ProjectFile[], { name, target, siteId }: DemoInput): ProjectFile[] {
-  const manifest = jsonOf(name, files, 'package.json');
-  const config = jsonOf(name, files, CONFIG_FILE_NAME);
-  const [site, ...others] = Array.isArray(config.sites) ? config.sites : [];
-  if (!site || others.length > 0) throw broken(name, `its ${CONFIG_FILE_NAME} does not list exactly one site`);
-  const id = localSiteId(siteId, target);
-  return [
-    jsonFile('package.json', { ...manifest, name: packageName(target) }),
-    jsonFile(CONFIG_FILE_NAME, { ...config, sites: [{ ...site, id }] }),
-  ];
+/** package-lock.json has the name twice: its own, and that of the package in this folder. */
+function renamedLockfile(lockfile: JsonObject, name: string): JsonObject {
+  const { packages } = lockfile;
+  if (!isObject(packages) || !isObject(packages[''])) return { ...lockfile, name };
+  return { ...lockfile, name, packages: { ...packages, '': { ...packages[''], name } } };
 }
 
-function unknownTemplate(name: string, archive: TarArchive): CreateUsageError {
-  const demos = namesIn(archive);
+/** The files that name the project, named after the new folder. */
+function namedFiles(files: readonly ProjectFile[], { name, target, siteId }: DemoInput): ProjectFile[] {
+  const paths = files.map((file) => file.path);
+  const config = jsonOf(name, files, CONFIG_FILE_NAME);
+  const problem = demoConfigProblem(config, paths);
+  if (problem) throw broken(name, `its ${CONFIG_FILE_NAME} cannot show it: ${problem}`);
+  const [site] = config.sites as [JsonObject];
+  const project = packageName(target);
+  const named = [
+    jsonFile('package.json', { ...jsonOf(name, files, 'package.json'), name: project }),
+    jsonFile(CONFIG_FILE_NAME, { ...config, sites: [{ ...site, id: localSiteId(siteId, target) }] }),
+  ];
+  if (!paths.includes(LOCKFILE)) return named;
+  return [...named, jsonFile(LOCKFILE, renamedLockfile(jsonOf(name, files, LOCKFILE), project))];
+}
+
+function unknownTemplate(name: string, demos: readonly string[]): CreateUsageError {
   const known = demos.length > 0 ? `a demo (${demos.join(', ')})` : 'a demo (there is none now)';
   return new CreateUsageError(
     `Unknown template "${name}": use ${TEMPLATES.join(', ')}, or ${known}. Nothing was written.`,
@@ -152,13 +124,13 @@ function unknownTemplate(name: string, archive: TarArchive): CreateUsageError {
 /** The files of a new project made from a demo in the showroom's archive. Throws CreateUsageError. */
 export function demoProject(archive: TarArchive, input: DemoInput): DemoProject {
   const { name } = input;
-  if (!namesIn(archive).includes(name)) throw unknownTemplate(name, archive);
-  const entries = entriesOf(archive, name);
-  checkEntries(name, entries);
-  const { leaveOut, note } = templateDataOf(name, entries);
-  const kept = withoutLeftOut(name, entries, leaveOut);
+  const demos = demoNames(archive);
+  if (!demos.includes(name)) throw unknownTemplate(name, demos);
+  const all = demoFiles(archive, name);
+  const { leaveOut, note } = templateDataOf(name, all);
+  const kept = withoutLeftOut(name, all, leaveOut);
   const named = namedFiles(kept, input);
-  const files = kept.map(({ path: file, bytes }) => named.find((each) => each.path === file) ?? { path: file, bytes });
+  const files = kept.map((file) => named.find((each) => each.path === file.path) ?? file);
   files.sort((a, b) => (a.path < b.path ? -1 : 1));
   return { files, source: { name, commit: archive.commit, leftOut: leaveOut, note } };
 }

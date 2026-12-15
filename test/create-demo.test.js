@@ -38,6 +38,14 @@ async function writeDemo(root, name, changes) {
   }
 }
 
+/** A lockfile as npm writes it, with the name the demo had before it came into the showroom. */
+const LOCKFILE = {
+  name: 'old-name',
+  lockfileVersion: 3,
+  packages: { '': { name: 'old-name', license: 'CC0-1.0' }, 'node_modules/one': { version: '1.0.0' } },
+};
+const TOO_LONG = 'n'.repeat(41); // a template's name has at most 40 characters
+
 const page = (paragraphs) => `---\nid: home\ntitle: Home\n---\n\n${paragraphs.join('\n\n')}\n`;
 
 /** A repository with three demos, and one folder that may not be taken: it has no template.json. */
@@ -51,11 +59,13 @@ async function makeShowroom(w) {
     'content/audio/one.mp3.source.json': '{}',
     'content/audio-notes.txt': 'beside the folder that is left out',
     'HOW-IT-IS-MADE.md': '# How\n',
+    'package-lock.json': JSON.stringify(LOCKFILE),
     [LONG_NAME]: 'long',
   });
   await writeDemo(root, 'plain', { 'template.json': '{}' });
   await writeDemo(root, 'broken', { 'template.json': '{}', 'components/note/note.json': '{ "fields": 1 }' });
   await writeDemo(root, 'unfinished', {});
+  await writeDemo(root, TOO_LONG, { 'template.json': '{}' });
   git(root, w.env, 'init', '-q');
   git(root, w.env, 'add', '.');
   git(root, w.env, 'commit', '-q', '-m', 'demos');
@@ -87,6 +97,9 @@ describe('create --template <demo>', () => {
     const target = path.join(w.cwd, 'my-story');
     assert.equal(json(path.join(target, 'package.json')).name, 'my-story');
     assert.equal(json(path.join(target, 'foliwake.config.json')).sites[0].id, 'my-story');
+    const lock = json(path.join(target, 'package-lock.json'));
+    const root = { ...LOCKFILE.packages[''], name: 'my-story' };
+    assert.deepEqual(lock, { ...LOCKFILE, name: 'my-story', packages: { ...LOCKFILE.packages, '': root } });
     assert.equal(await readFile(path.join(target, LONG_NAME), 'utf8'), 'long');
     const madeFrom = `demo story, foliwake-showroom ${commit.slice(0, 7)}`;
     const subject = `Create the site with create-foliwake ${CREATE_VERSION} (${madeFrom})`;

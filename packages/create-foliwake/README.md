@@ -30,8 +30,13 @@ Storybook's packages, Git). Without a terminal, or with `--no-interactive`, it u
 | `--overwrite` \| `--keep-existing` | the folder is not empty: remove its files (`.git` is kept), or add the project next to them |
 | `--interactive` / `--no-interactive` | ask for missing values (default: only in a terminal) |
 
-Exit status: `0` created; `1` a step failed (the project stays; what to do is printed); `2` refused input, or a
-demo that could not be read (nothing written); `130` cancelled (nothing written).
+Exit status:
+
+- `0`: created.
+- `1`: the project was written, but a step after that failed (Git, or removing replaced files), and what to do is
+  printed. Or the template failed its checks: then nothing was written, and the message says so.
+- `2`: refused input, or a demo that could not be read or used. Nothing was written.
+- `130`: cancelled. Nothing was written.
 
 ## Start from a demo
 
@@ -46,10 +51,12 @@ takes one folder out of it; Git is needed only for your first commit. The packag
 folder's name. An unknown name is answered with the list of demos.
 
 - `--react`, `--storybook` and `--install` are refused: a demo comes as it is.
-- A demo must pass the checks of this version of the command. There is no other match of versions: if a demo needs a
-  newer one, the command says so and writes nothing.
-- Only plain files are taken: no links, no path outside the new folder, at most 1,000 files and 50 MiB for a demo.
-  Nothing of the download is run.
+- A demo must pass the checks of this version of the command, and its `foliwake.config.json` must be one that
+  `foliwake dev` can show without an account: one site, its code in the folder, pages in local Markdown folders.
+  Otherwise nothing is written.
+- Only plain files are taken: no links, no path outside the new folder, no path twice, at most 1,000 files and 50 MiB
+  for a demo. All of this is checked before a folder is touched. Nothing of the download is run.
+- The download may take 120 seconds and 50 MiB. Reading it afterwards is bounded by size, not by time.
 - `FOLIWAKE_SHOWROOM_ARCHIVE` names another address of the archive (a `.tar.gz`), for example a mirror. Behind a proxy,
   set `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY`.
 
@@ -63,8 +70,30 @@ A folder can be taken when it has a `template.json`, which is data for this comm
 ```
 
 Both keys are optional. `leaveOut` lists files and folders that a copy does not get, for example because of their
-licence. A paragraph of a Markdown file that is only a link to such a file is left out with it; a link to it inside
-another text is an error. `note` is one line for the person who made the copy.
+licence. `note` is one line for the person who made the copy.
+
+Foliwake refuses a page that links a missing file, so one form of link is left out together with its file:
+
+```md
+Text above.
+
+[Listen to this chapter](./audio/before-1788.mp3)
+
+Text below.
+```
+
+The line holds only `[text](path)`, starts in the first column, and has a blank line above and below. Any other link to
+a left-out file makes the command refuse the demo, so that no copy has a broken page: a link inside a text, in a list
+or with a title, `<path>`, an image, a reference definition. Examples belong in fenced code, which is never changed or
+refused. Everything else in the file stays as it is, byte for byte.
+
+### Limitations
+
+- The command does not know whether your engine (the Docker image that `foliwake dev` runs) is new enough for a demo.
+  If `foliwake dev` refuses the demo's configuration, update the image: `docker pull ghcr.io/foliwake/foliwake:main`.
+  The guide of each demo names the versions it was written with.
+- A demo always comes from the latest state of the showroom. An older state cannot be chosen.
+- There is no `--json`: what the command prints is for people, and only the exit status is meant for scripts.
 
 ## What it guarantees
 
@@ -95,6 +124,7 @@ on the platform shows pages and block examples instead.
 
 ## API
 
-`createProject(request, io)` is the same run without printing, for a wrapper that adds its own steps (the
-Foliwake CLI's `foliwake create`); `printResult` and `nextSteps` print its result. `create-foliwake/starters`
+`createProject(request, io)` is the same run without its report, for a wrapper that adds its own steps (the Foliwake
+CLI's `foliwake create`): only the line about a demo's download is written, to `io.stderr`. `printResult` prints the
+report, and `nextSteps` gives its last part. `create-foliwake/starters`
 gives the starter files (`starterFile(layer, path)`, `layerFiles`, `vendoredReact`).

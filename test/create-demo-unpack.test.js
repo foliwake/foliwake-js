@@ -2,7 +2,7 @@
 // reason, and nothing is written, neither in the new folder nor beside it. Each archive is a good demo with one fault.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
+import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { gzipSync } from 'node:zlib';
@@ -97,16 +97,48 @@ test('an entry whose pax header gives another size than its own header', TIMEOUT
   assert.match(await refusalOf(demoArchive(demoWith(), [pax, inDemo('a.txt')])), /gives its size in a form/);
 });
 
-test('the same file twice', TIMEOUT, async () => {
+test('the same path twice, also in another letter case, or a file where a folder is needed', TIMEOUT, async () => {
+  const clashes = [
+    ['site.yaml', 'site.yaml'],
+    ['SITE.yaml', 'SITE.yaml'],
+    ['content', 'content'],
+    ['content/index.md/more.txt', 'content/index.md'],
+  ];
+  for (const [file, named] of clashes) {
+    const said = await refusalOf(demoArchive(demoWith(), [inDemo(file)]));
+    assert.ok(said.includes(`more than one file needs the path ${named}`), `${file}: ${said}`);
+  }
+});
+
+test('a second template.json cannot hide what the first one or the second one leaves out', TIMEOUT, async () => {
+  const leaveOut = '{ "leaveOut": ["content/audio"] }';
+  for (const [first, second] of [['{}', leaveOut], [leaveOut, '{}']]) {
+    const files = demoWith({ 'template.json': first, 'content/audio/one.mp3': 'a recording' });
+    const said = await refusalOf(demoArchive(files, [inDemo('template.json', { body: second })]));
+    assert.match(said, /more than one file needs the path template\.json/);
+  }
+});
+
+test('a clash is found before --overwrite moves anything', TIMEOUT, async () => {
   const w = await ws();
-  const server = await serve(demoArchive(demoWith(), [inDemo('site.yaml', { body: 'version: 1\n' })]));
+  const server = await serve(demoArchive(demoWith(), [inDemo('site.yaml')]));
   try {
+    const target = path.join(w.cwd, 'site');
+    await mkdir(target);
+    await writeFile(path.join(target, 'mine.txt'), 'mine');
+    const before = await stat(target);
     const io = plainIO(w.cwd, { ...w.env, FOLIWAKE_SHOWROOM_ARCHIVE: server.address }).io;
-    await assert.rejects(runCreate({ folder: 'site', template: 'evil' }, io), CreateUsageError);
-    assert.deepEqual(await readdir(w.cwd), [], 'the half-written project is taken back');
+    const request = { folder: 'site', template: 'evil', existing: 'clear' };
+    await assert.rejects(runCreate(request, io), /more than one file needs the path site\.yaml/);
+    assert.equal((await stat(target)).mtimeMs, before.mtimeMs, 'the folder was not touched');
   } finally {
     await server.close();
   }
+});
+
+test('an archive with two folders at its top', TIMEOUT, async () => {
+  const other = { path: 'other/demos/evil/template.json', body: '{ "leaveOut": ["content"] }' };
+  assert.match(await refusalOf(demoArchive(demoWith(), [other])), /does not have exactly one folder at its top/);
 });
 
 test('too many files, files too large, an archive that unpacks to too much', TIMEOUT, async () => {
@@ -181,9 +213,51 @@ test('a text that still links a left-out file', TIMEOUT, async () => {
   assert.match(said, /content\/more\/index\.md links content\/audio\/one\.mp3, which is left out/);
 });
 
-test('a configuration without exactly one site', TIMEOUT, async () => {
-  for (const sites of [[], [{ id: 'a' }, { id: 'b' }]]) {
-    const files = demoWith({ 'foliwake.config.json': JSON.stringify({ version: 1, sites }) });
-    assert.match(await refusalOf(demoArchive(files)), /does not list exactly one site/);
+test('a local configuration that could not show the demo', TIMEOUT, async () => {
+  const configOf = (change) => {
+    const config = JSON.parse(starter.find((file) => file.path === 'foliwake.config.json').bytes);
+    change(config, config.sites[0], config.sites[0].sources[0]);
+    return JSON.stringify(config);
+  };
+  const faults = [
+    [(config) => (config.sites = []), /"sites" must list exactly one site/],
+    [(config, site) => config.sites.push(site), /"sites" must list exactly one site/],
+    [(config) => (config.sites = [true]), /sites\[0\] must be an object/],
+    [(config) => (config.sites = ['site']), /sites\[0\] must be an object/],
+    [(config) => (config.version = 2), /"version" must be 1/],
+    [(config) => (config.listeners = {}), /unknown key "listeners"/],
+    [(config, site) => (site.storage = {}), /unknown key "sites\[0\]\.storage"/],
+    [(config, site) => delete site.code, /"code" must be \{ "root": "\." \}/],
+    [(config, site) => (site.code = { root: '/etc' }), /"code" must be \{ "root": "\." \}/],
+    [(config, site) => (site.files = true), /"files" must be an object/],
+    [(config, site) => delete site.sources, /"sources" must be a list/],
+    [(config, site) => (site.sources = []), /"sources" must be a list/],
+    [(config, site) => (site.sources = [null]), /sources\[0\] must be an object/],
+    [(config, site, source) => delete source.id, /sources\[0\]: "id" must be a text/],
+    [(config, site, source) => (source.plugin = 'google-docs'), /sources\[0\]: "plugin" must be "local-markdown"/],
+    [(config, site, source) => (source.owns = ['x']), /sources\[0\]: "owns" must be a list of addresses/],
+    [(config, site, source) => (source.mappings = [{}]), /sources\[0\]: "mappings" must be a list of/],
+    [(config, site, source) => (source.settings = undefined), /sources\[0\]: "settings\.root" must be a folder/],
+    [(config, site, source) => (source.settings.root = '../up'), /sources\[0\]: "settings\.root" must be a folder/],
+    [(config, site, source) => (source.settings.root = './tests'), /sources\[0\]: "settings\.root" must be a folder/],
+  ];
+  for (const [change, reason] of faults) {
+    const text = configOf(change);
+    assert.match(await refusalOf(demoArchive(demoWith({ 'foliwake.config.json': text }))), reason, text);
   }
+});
+
+test('more entries, or a larger JSON file, than a showroom has', TIMEOUT, async () => {
+  const others = Array.from({ length: 20_001 }, (_, at) => ({ path: `showroom/other/${at}`, body: '' }));
+  assert.match(await refusalOf(demoArchive(demoWith(), others)), /more than 20000 entries/);
+  const padded = `{${' '.repeat(MIB)}}`;
+  const large = demoArchive(demoWith({ 'template.json': padded }));
+  assert.match(await refusalOf(large), /template\.json is larger than 1 MiB/);
+  const pax = { path: 'pax', type: 'x', body: 'x'.repeat(65 * 1024) };
+  assert.match(await refusalOf(demoArchive(demoWith(), [pax])), /a pax header is too large/);
+});
+
+test('a lockfile that is no JSON object', TIMEOUT, async () => {
+  const said = await refusalOf(demoArchive(demoWith({ 'package-lock.json': '[]' })));
+  assert.match(said, /its package-lock\.json is no JSON object/);
 });

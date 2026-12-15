@@ -13,8 +13,9 @@
 //   6. the npm packages installed, when the project has some (Storybook) and that was asked;
 //   7. `git init` and the first commit (when asked; never inside another repository, and not when that cannot
 //      be determined).
-// Exit status: 0 created; 1 failure (also a failed or skipped-for-doubt Git step: the project stays);
-// 2 refused input; 130 cancelled.
+// Exit status: 0 created; 1 a failed step (also a Git step failed or skipped for doubt: the project stays), or a
+// starter or demo that fails its checks (nothing written); 2 refused input, or a demo that cannot be read or used
+// (nothing written); 130 cancelled.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
@@ -295,7 +296,8 @@ const nothingCreated = (status: number, report: string[]): CreateResult => ({
 
 /**
  * Creates the project; resolves to what it did (create-foliwake prints it with printResult, a wrapper may add
- * its own steps first). Throws CreateUsageError for refused input (nothing was written).
+ * its own steps first). It prints one thing itself: that a demo is being downloaded, to io.stderr. Throws
+ * CreateUsageError for refused input (nothing was written).
  */
 export async function createProject(request: CreateRequest, io: CreateIO): Promise<CreateResult> {
   checkRequest(request);
