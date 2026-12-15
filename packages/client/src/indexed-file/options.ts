@@ -3,7 +3,8 @@ import { invalidArgument } from './errors.js';
 import type { OpenIndexedFileOptions, ReadBudget } from './types.js';
 
 const MIB = 1_048_576;
-export const DEFAULT_PAGE_LIMIT = 100;
+const DEFAULT_PAGE_LIMIT = 100;
+export const MAX_PREFETCH_KEYS = 1000;
 
 function integer(value: number | undefined, fallback: number, min: number, name: string): number {
   if (value === undefined) return fallback;
@@ -31,8 +32,8 @@ export function fileLimits(options: OpenIndexedFileOptions): FileLimits {
   };
 }
 
-export function checkLimit(limit: number | undefined): void {
-  integer(limit, DEFAULT_PAGE_LIMIT, 1, 'limit');
+export function pageLimit(limit: number | undefined): number {
+  return integer(limit, DEFAULT_PAGE_LIMIT, 1, 'limit');
 }
 
 export function readBudget(budget: ReadBudget = {}): Required<ReadBudget> {

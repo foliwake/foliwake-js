@@ -1,14 +1,13 @@
 // The checked parts of one open file: its index pages and blocks, from memory or with one bounded range each. Every
 // parse and check is the format's own code (format/).
 import { BlockCache } from './block-cache.js';
-import { IndexedFileError } from './errors.js';
 import { OPEN_WINDOW } from './format/constants.js';
 import { childInterval } from './format/index-pages.js';
 import { type Interval, WHOLE } from './format/interval.js';
 import { compareBytes } from './format/keys.js';
 import { type OpenedFile, openFile, type Placed, readBlock, readLeaf } from './format/open.js';
 import type { FileRecord } from './format/records.js';
-import { type Counters, fetchRange, fetchWhole } from './http.js';
+import { type Counters, fetchHead, fetchRange, fetchWhole, type OpenedHead, type RequestContext } from './http.js';
 import { SharedReads } from './shared-reads.js';
 
 /** A part of the file: where it is, its first key and the keys it may hold. */
@@ -31,12 +30,6 @@ export interface BlockList {
 export interface ReadLimits {
   cacheBlocks: number;
   cacheBytes: number;
-}
-
-/** The first bytes of the file (all of it in whole mode), and how large the file is. */
-interface Head {
-  bytes: Uint8Array;
-  size: number;
 }
 
 /** What a parsed entry keeps besides its bytes: its objects and views (a generous estimate). */
@@ -73,8 +66,8 @@ export class FileReads {
   private readonly shared = new SharedReads();
 
   private constructor(
-    private readonly url: string,
-    private readonly head: Head,
+    /** The first bytes of the file (all of it in whole mode), and which file it is. */
+    private readonly head: OpenedHead,
     readonly opened: OpenedFile,
     readonly counters: Counters,
     limits: ReadLimits,
@@ -98,9 +91,9 @@ export class FileReads {
     const context = { url, counters, signal: options.signal };
     const head = await readHead(context, options.wholeBytes);
     const read = async (at: number, length: number) => head.bytes.subarray(at, at + length);
-    const source = { size: head.size, read };
+    const source = { size: head.file.size, read };
     const opened = await openFile(source, options.accept === undefined ? {} : { accept: options.accept });
-    return new FileReads(url, head, opened, counters, limits);
+    return new FileReads(head, opened, counters, limits);
   }
 
   /** True when `span` can be had without a request. */
@@ -152,24 +145,18 @@ export class FileReads {
   /** The open file as the format code takes it, with reads that end with `signal`. */
   private openedFor(signal: AbortSignal): OpenedFile {
     const read = (offset: number, length: number) => this.read(offset, length, signal);
-    return { ...this.opened, source: { size: this.head.size, read } };
+    return { ...this.opened, source: { size: this.head.file.size, read } };
   }
 
   private async read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array> {
     const end = offset + length;
     if (end <= this.head.bytes.length) return this.head.bytes.subarray(offset, end);
-    const context = { url: this.url, counters: this.counters, signal };
-    const { bytes, total } = await fetchRange(context, offset, end - 1);
-    if (total !== this.head.size) throw new IndexedFileError('DAMAGED', 'the file changed its size while it was read');
-    return bytes;
+    return fetchRange(this.head.file, this.counters, signal, [offset, end - 1]);
   }
 }
 
-async function readHead(context: Parameters<typeof fetchRange>[0], wholeBytes: number | null): Promise<Head> {
-  if (wholeBytes !== null) {
-    const bytes = await fetchWhole(context, wholeBytes);
-    return { bytes, size: bytes.length };
-  }
-  const { bytes, total } = await fetchRange(context, 0, OPEN_WINDOW - 1);
-  return { bytes, size: total };
+async function readHead(context: RequestContext, wholeBytes: number | null): Promise<OpenedHead> {
+  if (wholeBytes === null) return fetchHead(context, OPEN_WINDOW);
+  const bytes = await fetchWhole(context, wholeBytes);
+  return { bytes, file: { url: context.url, size: bytes.length, etag: null } };
 }

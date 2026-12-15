@@ -1,10 +1,12 @@
 // Key parts, as a caller passes them, to ranges of encoded keys. The bytes of every part come from the format's own
-// encoder (format/keys.ts), so a range can never be encoded differently from the keys in the file.
+// code (format/keys.ts), so a range can never be encoded differently from the keys in the file.
 import { invalidArgument, publicError } from './errors.js';
 import { MAX_KEY_BYTES } from './format/constants.js';
+import { encodedKeyProblem } from './format/key-check.js';
 import { compareBytes, encodeKey, type KeyValue } from './format/keys.js';
 import type { KeyComponent } from './format/meta.js';
-import type { KeyParts, PrefixOptions, ScanOptions } from './types.js';
+import { keyPrefix, keyTextPrefix } from './key-prefix.js';
+import type { KeyParts, LookupKey, PrefixOptions, ScanOptions } from './types.js';
 
 type KeySpec = readonly KeyComponent[];
 
@@ -15,8 +17,6 @@ export interface KeyRange {
 }
 
 const NO_BYTES = new Uint8Array(0);
-/** An empty string part after others is only its end mark, `00 01`. */
-const END_MARK_BYTES = 2;
 const CURSOR_PREFIX = 'k1.';
 const CURSOR = /^k1\.([A-Za-z0-9_-]+)$/;
 
@@ -26,47 +26,33 @@ function checkParts(spec: KeySpec, parts: KeyParts, where: string): void {
   if (parts.some((part) => part === null || part === undefined)) throw invalidArgument(`${where} has an empty part`);
 }
 
-function encode(spec: KeySpec, parts: KeyParts): Uint8Array {
+/** Runs the format's encoder; what it refuses is a refused argument. */
+function encoded(encode: () => Uint8Array): Uint8Array {
   try {
-    return encodeKey(spec, parts);
+    return encode();
   } catch (error) {
     throw publicError(error);
   }
 }
 
-/** The encoded key of `parts`, which must be all parts of the key. */
-export function fullKey(spec: KeySpec, parts: KeyParts): Uint8Array {
-  checkParts(spec, parts, 'key');
-  if (parts.length < spec.length) throw invalidArgument(`key needs all ${spec.length} parts, got ${parts.length}`);
-  return encode(spec, parts);
+/** A key as stored, as an iteration gave it. */
+function storedKey(spec: KeySpec, key: Uint8Array): Uint8Array {
+  const hasLength = key.length >= 1 && key.length <= MAX_KEY_BYTES;
+  if (!hasLength || encodedKeyProblem(spec, key) !== null) throw invalidArgument('not an encoded key of this file');
+  // A copy: the caller may reuse its buffer while the lookup waits.
+  return new Uint8Array(key);
 }
 
-/** A string part that can follow the parts of `spec`: the encoder then writes them as parts of a longer key. */
-function tailAfter(spec: KeySpec): KeyComponent {
-  const taken = new Set(spec.flatMap((part) => (part.type === 'geo' ? [part.name, part.lat, part.lng] : [part.name])));
-  let name = 'tail';
-  while (taken.has(name)) name += '-';
-  return { name, type: 'string' };
+/** The encoded key of a lookup: all parts of the key, or the key as stored. */
+export function fullKey(spec: KeySpec, key: LookupKey): Uint8Array {
+  if (key instanceof Uint8Array) return storedKey(spec, key);
+  checkParts(spec, key, 'key');
+  if (key.length < spec.length) throw invalidArgument(`key needs all ${spec.length} parts, got ${key.length}`);
+  return encoded(() => encodeKey(spec, key));
 }
 
-/** The bytes every key with these leading parts begins with. All parts: the key itself. */
 function leadingBytes(spec: KeySpec, parts: KeyParts): Uint8Array {
-  if (parts.length === 0) return NO_BYTES;
-  if (parts.length === spec.length) return encode(spec, parts);
-  const leading = spec.slice(0, parts.length);
-  const bytes = encode([...leading, tailAfter(leading)], [...parts, '']);
-  return bytes.subarray(0, bytes.length - END_MARK_BYTES);
-}
-
-/** The bytes every key begins with whose leading parts are `parts` and whose next part begins with `text`. */
-function textPrefixBytes(spec: KeySpec, parts: KeyParts, text: string): Uint8Array {
-  const component = spec[parts.length];
-  if (component?.type !== 'string') throw invalidArgument('startsWith needs a string key part after the prefix');
-  if (typeof text !== 'string') throw invalidArgument('startsWith must be text');
-  if (text === '') return leadingBytes(spec, parts);
-  if (spec.length === 1) return encode(spec, [text]);
-  const bytes = leadingBytes([...spec.slice(0, parts.length + 1), tailAfter(spec)], [...parts, text]);
-  return bytes.subarray(0, bytes.length - END_MARK_BYTES);
+  return encoded(() => keyPrefix(spec, parts));
 }
 
 /** The first byte string behind every one that begins with `prefix`; null when there is none. */
@@ -107,7 +93,8 @@ export function prefixRange(spec: KeySpec, parts: KeyParts, options: PrefixOptio
   const { from, startsWith } = options;
   if (startsWith !== undefined) {
     if (from !== undefined) throw invalidArgument('from and startsWith do not go together');
-    const low = textPrefixBytes(spec, parts, startsWith);
+    if (typeof startsWith !== 'string') throw invalidArgument('startsWith must be text');
+    const low = encoded(() => keyTextPrefix(spec, parts, startsWith));
     return { low, high: behindPrefix(low) };
   }
   const prefix = leadingBytes(spec, parts);

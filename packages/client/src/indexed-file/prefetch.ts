@@ -1,37 +1,74 @@
 // Background reads: blocks that later calls will want, within a budget of bytes and a number of reads at once. A
 // failed read is not reported here; the call that needs the block reads it again and reports it.
-import { type FileReads, lastAtOrBelow, type Span } from './file-reads.js';
+import { type BlockList, type FileReads, lastAtOrBelow, type Span } from './file-reads.js';
 import { isPast, type KeyRange } from './key-range.js';
-
-/** Runs at most `max` tasks at once; the others wait for their turn. */
-class Limiter {
-  private running = 0;
-  private readonly waiting: (() => void)[] = [];
-
-  constructor(private readonly max: number) {}
-
-  async run<T>(task: () => Promise<T>): Promise<T> {
-    if (this.running >= this.max) await new Promise<void>((resolve) => this.waiting.push(resolve));
-    else this.running += 1;
-    try {
-      return await task();
-    } finally {
-      const next = this.waiting.shift();
-      // A waiting task takes over this one's place.
-      if (next !== undefined) next();
-      else this.running -= 1;
-    }
-  }
-}
+import { Limiter } from './limiter.js';
 
 /** A read that failed or was aborted: nobody asked for its result yet. */
 const silent = () => undefined;
 
-/** One call of `prefetch`: what it may still request. */
-interface Job {
-  left: number;
-  readonly taken: Set<number>;
-  readonly signal: AbortSignal | undefined;
+/** Thrown to a worker whose read the budget does not admit. */
+class BudgetSpent extends Error {}
+
+/** One call of `prefetch`: every part of the file it needs is read and charged at most once. */
+class Job {
+  private readonly parts = new Map<number, Promise<unknown>>();
+  private isSpent = false;
+
+  constructor(
+    private readonly reads: FileReads,
+    private readonly limiter: Limiter,
+    private left: number,
+    readonly signal: AbortSignal | undefined,
+  ) {}
+
+  /** False when no further read may start. */
+  get isOpen(): boolean {
+    return !this.isSpent && this.signal?.aborted !== true;
+  }
+
+  blocks(list: BlockList): Promise<readonly Span[]> {
+    if (list.page === null) return this.reads.blocks(list, this.signal);
+    return this.once(list.page.span, () => this.reads.blocks(list, this.signal));
+  }
+
+  async block(span: Span): Promise<void> {
+    await this.once(span, async () => {
+      if (!this.reads.isAtHand(span)) await this.reads.records(span, this.signal);
+    });
+  }
+
+  /** The one read of `span` in this job, whatever became of it: a failed or dropped part is not read again. */
+  private once<T>(span: Span, load: () => Promise<T>): Promise<T> {
+    const known = this.parts.get(span.offset);
+    if (known !== undefined) return known as Promise<T>;
+    const read = this.limiter.run(this.signal, () => {
+      this.charge(span);
+      return load();
+    });
+    this.parts.set(span.offset, read);
+    return read;
+  }
+
+  /** Takes a read from the budget, in the turn that sends it. The first one that does not fit ends the job. */
+  private charge(span: Span): void {
+    if (this.reads.isAtHand(span)) return;
+    if (this.isSpent || span.size > this.left) {
+      this.isSpent = true;
+      throw new BudgetSpent();
+    }
+    this.left -= span.size;
+  }
+}
+
+/** Runs `step` in `count` workers until one says there is no more, or the job is over. */
+async function work(job: Job, count: number, step: () => Promise<boolean>): Promise<void> {
+  const worker = async () => {
+    while (job.isOpen && (await step())) {
+      // The next step takes the next piece of work.
+    }
+  };
+  await Promise.all(Array.from({ length: count }, worker));
 }
 
 export class Prefetcher {
@@ -39,7 +76,7 @@ export class Prefetcher {
 
   constructor(
     private readonly reads: FileReads,
-    parallel: number,
+    private readonly parallel: number,
     private readonly budgetBytes: number,
   ) {
     this.limiter = new Limiter(parallel);
@@ -48,60 +85,51 @@ export class Prefetcher {
   /** The blocks of these keys, in the order given. */
   async keys(keys: readonly Uint8Array[], signal: AbortSignal | undefined): Promise<void> {
     const job = this.job(signal);
-    await Promise.all(keys.map((key) => this.key(job, key).catch(silent)));
+    let next = 0;
+    await work(job, Math.min(this.parallel, keys.length), async () => {
+      const key = keys[next];
+      next += 1;
+      if (key === undefined) return false;
+      await this.key(job, key).catch(silent);
+      return true;
+    });
   }
 
   /** The first blocks of a range. */
   async range(range: KeyRange, signal: AbortSignal | undefined): Promise<void> {
-    if (isPast(range, range.low)) return;
     const job = this.job(signal);
-    const started: Promise<void>[] = [];
-    await this.startRange(job, range, started).catch(silent);
-    await Promise.all(started);
+    const blocks = this.blocksIn(job, range);
+    await work(job, this.parallel, async () => {
+      // An index page that cannot be read ends the range: the blocks under it are unknown.
+      const next = await blocks.next().catch(silent);
+      if (next === undefined || next.done === true) return false;
+      await job.block(next.value).catch(silent);
+      return true;
+    });
   }
 
   private job(signal: AbortSignal | undefined): Job {
-    return { left: this.budgetBytes, taken: new Set(), signal };
+    return new Job(this.reads, this.limiter, this.budgetBytes, signal);
   }
 
   private async key(job: Job, key: Uint8Array): Promise<void> {
     const list = this.reads.lists[lastAtOrBelow(this.reads.lists, key)];
     if (list === undefined) return;
-    const blocks = await this.blocksOf(job, list);
-    const block = blocks?.[lastAtOrBelow(blocks, key)];
-    if (block !== undefined && this.admits(job, block)) await this.load(job, block);
+    const blocks = await job.blocks(list);
+    const block = blocks[lastAtOrBelow(blocks, key)];
+    if (block !== undefined) await job.block(block);
   }
 
-  private async startRange(job: Job, range: KeyRange, started: Promise<void>[]): Promise<void> {
+  private async *blocksIn(job: Job, range: KeyRange): AsyncGenerator<Span, void, undefined> {
+    if (isPast(range, range.low)) return;
     const { lists } = this.reads;
     for (const list of lists.slice(Math.max(0, lastAtOrBelow(lists, range.low)))) {
       if (isPast(range, list.key)) return;
-      const blocks = await this.blocksOf(job, list);
-      if (blocks === null) return;
+      const blocks = await job.blocks(list);
       for (const block of blocks.slice(Math.max(0, lastAtOrBelow(blocks, range.low)))) {
-        if (isPast(range, block.key) || !this.admits(job, block)) return;
-        started.push(this.load(job, block).catch(silent));
+        if (isPast(range, block.key)) return;
+        yield block;
       }
     }
-  }
-
-  /** The blocks of a list; null when the budget does not allow its index page. */
-  private async blocksOf(job: Job, list: FileReads['lists'][number]): Promise<readonly Span[] | null> {
-    if (list.page !== null && !this.admits(job, list.page.span)) return null;
-    return this.limiter.run(() => this.reads.blocks(list, job.signal));
-  }
-
-  private async load(job: Job, block: Span): Promise<void> {
-    if (this.reads.isAtHand(block)) return;
-    await this.limiter.run(() => this.reads.records(block, job.signal));
-  }
-
-  /** Whether the call may read `span`; takes it from the budget once. */
-  private admits(job: Job, span: Span): boolean {
-    if (job.taken.has(span.offset) || this.reads.isAtHand(span)) return true;
-    if (span.size > job.left) return false;
-    job.left -= span.size;
-    job.taken.add(span.offset);
-    return true;
   }
 }

@@ -5,7 +5,13 @@ import { describe, test } from 'node:test';
 
 import { openIndexedFile } from '@foliwake/client/indexed-file';
 
-import { flatTimetableFile, NAME_ROWS, NAMES_META, namesFile, timetableFile } from './helpers/indexed-file-fixtures.js';
+import {
+  flatTimetableFile,
+  NAME_ROWS,
+  NAMES_META,
+  namesFile,
+  timetableFile,
+} from './helpers/indexed-file-fixtures.js';
 import { buildFile, bytesRecord, member, rowRecords } from './helpers/indexed-file-writer.js';
 import { MISBEHAVIOUR, withServer } from './helpers/range-server.js';
 
@@ -19,9 +25,13 @@ const ANSWERS = {
   wrongStatus: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
   laterStart: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
   noContentRange: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
-  shiftedRange: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
+  // It states another size too, which is what a later read notices first.
+  shiftedRange: ['RANGE_NOT_SUPPORTED', 'FILE_CHANGED'],
   unknownTotal: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
-  otherTotal: ['DAMAGED', 'DAMAGED'],
+  otherTotal: ['DAMAGED', 'FILE_CHANGED'],
+  reversedRange: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
+  rangePastTotal: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
+  otherLength: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
   contentEncoding: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
   shortBody: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
   emptyBody: ['RANGE_NOT_SUPPORTED', 'RANGE_NOT_SUPPORTED'],
@@ -31,6 +41,7 @@ const ANSWERS = {
   notFound: ['HTTP', 'HTTP', 404],
   brokenServer: ['HTTP', 'HTTP', 503],
   dropsConnection: ['HTTP', 'HTTP'],
+  redirects: ['HTTP', 'HTTP', { atOpen: 404, later: 302 }],
 };
 
 describe('servers that answer ranges wrongly', () => {
@@ -38,19 +49,21 @@ describe('servers that answer ranges wrongly', () => {
     assert.deepEqual(Object.keys(ANSWERS).sort(), Object.keys(MISBEHAVIOUR).sort());
   });
 
-  for (const [name, [atOpen, later, status]] of Object.entries(ANSWERS)) {
+  for (const [name, [atOpen, later, status = null]] of Object.entries(ANSWERS)) {
+    const statuses = typeof status === 'object' ? { ...status } : { atOpen: status, later: status };
     test(`${name}: ${atOpen} at the opening, ${later} at a later read`, TIMEOUT, async () => {
+      const pages = new Map([['/elsewhere.fwix', { status: 404, headers: {}, body: 'no' }]]);
       await withServer(timetableFile(), async (server) => {
         server.misbehaviour = MISBEHAVIOUR[name];
-        await assert.rejects(openIndexedFile(server.url), refusal(atOpen, status));
+        await assert.rejects(openIndexedFile(server.url), refusal(atOpen, statuses.atOpen));
         server.requests.length = 0;
         server.goodRequests = 1;
         const file = await openIndexedFile(server.url);
-        await assert.rejects(file.get(FAR), refusal(later, status));
-        await assert.rejects(file.scan({ from: FAR }), refusal(later, status));
+        await assert.rejects(file.get(FAR), refusal(later, statuses.later));
+        await assert.rejects(file.scan({ from: FAR }), refusal(later, statuses.later));
         server.misbehaviour = null;
         assert.ok(await file.get(FAR), 'the file can be read again when the server is well');
-      });
+      }, pages);
     });
   }
 
@@ -71,6 +84,98 @@ describe('servers that answer ranges wrongly', () => {
       server.misbehaviour = MISBEHAVIOUR.ignoresRange;
       await assert.rejects(file.get(FAR), refusal('RANGE_NOT_SUPPORTED'));
       assert.equal(file.stats.bytes, bytes);
+    });
+  });
+});
+
+/** Two files that differ only in the payloads behind their opening: the same size, index and first 64 KiB. */
+function twoVersions() {
+  const old = flatTimetableFile();
+  const block = (good, index, inflated) => (index < 60 ? good : swapped(inflated));
+  const other = flatTimetableFile({ tamper: { block } });
+  assert.equal(old.length, other.length);
+  assert.deepEqual(old.subarray(0, 65_536), other.subarray(0, 65_536));
+  return [old, other];
+}
+
+/** The last two payload bytes of a block, swapped: another valid block of the same compressed size. */
+function swapped(inflated) {
+  const out = Buffer.from(inflated);
+  [out[out.length - 1], out[out.length - 2]] = [out[out.length - 2], out[out.length - 1]];
+  return member(out);
+}
+
+describe('a file that changes behind its address', () => {
+  const LAST = ['Ω', 4_294_967_295, 1140];
+
+  test('another ETag, a missing one and a weak one are FILE_CHANGED', TIMEOUT, async () => {
+    const [old, other] = twoVersions();
+    await withServer(old, async (server) => {
+      server.etag = '"one"';
+      const file = await openIndexedFile(server.url);
+      server.file = other;
+      for (const etag of ['"two"', null, 'W/"one"']) {
+        server.etag = etag;
+        await assert.rejects(file.get(LAST), refusal('FILE_CHANGED'));
+      }
+      server.file = old;
+      server.etag = '"one"';
+      assert.ok(await file.get(LAST), 'the opened version is read on when it is there again');
+    });
+  });
+
+  test('a shorter file is FILE_CHANGED, also when the range now lies behind its end (416)', TIMEOUT, async () => {
+    await withServer(flatTimetableFile(), async (server) => {
+      const file = await openIndexedFile(server.url);
+      for (const length of [server.file.length - 1, 100_000]) {
+        server.file = server.file.subarray(0, length);
+        await assert.rejects(file.get(LAST), refusal('FILE_CHANGED'));
+      }
+    });
+  });
+
+  test('a weak ETag or none is no promise: the size alone is compared', TIMEOUT, async () => {
+    await withServer(flatTimetableFile(), async (server) => {
+      server.etag = 'W/"one"';
+      const file = await openIndexedFile(server.url);
+      server.etag = 'W/"two"';
+      assert.ok(await file.get(LAST));
+    });
+  });
+
+  test('a redirect is followed at the opening; later reads go to the address it led to', TIMEOUT, async () => {
+    const pages = new Map([['/latest.fwix', { status: 302, headers: { Location: '/data.fwix' }, body: '' }]]);
+    await withServer(flatTimetableFile(), async (server) => {
+      const file = await openIndexedFile(`${server.origin}/latest.fwix`);
+      pages.set('/latest.fwix', { status: 404, headers: {}, body: '' });
+      assert.ok(await file.get(LAST));
+    }, pages);
+  });
+
+  test('a 416 at the opening (an empty file) is HTTP 416; a relative address needs a page', TIMEOUT, async () => {
+    await withServer(Buffer.alloc(0), async (server) => {
+      await assert.rejects(openIndexedFile(server.url), refusal('HTTP', 416));
+    });
+    await assert.rejects(openIndexedFile('/data.fwix'), refusal('INVALID_ARGUMENT'));
+  });
+});
+
+/** A row whose text is a long run of marks in the wrong order: not NFC, and slow to normalize. */
+function markedRow(marks) {
+  const [first] = rowRecords(NAMES_META, [{ name: 'x', id: '1' }]);
+  const payload = Buffer.from(JSON.stringify({ id: '1', name: `x${marks}` }));
+  return buildFile({ meta: NAMES_META, blocks: [[{ key: first.key, payload }]] });
+}
+
+describe('text that is slow to normalize', () => {
+  test('256 KiB of disordered marks in a payload are refused at once', TIMEOUT, async () => {
+    const marks = '\u0301\u0323'.repeat(65_536);
+    await withServer(markedRow(marks), async (server) => {
+      const file = await openIndexedFile(server.url);
+      const start = performance.now();
+      await assert.rejects(file.get(['x', '1']), { code: 'DAMAGED', message: /not in NFC/ });
+      const took = performance.now() - start;
+      assert.ok(took < 3000, `${Math.round(took)} ms`);
     });
   });
 });

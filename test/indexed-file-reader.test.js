@@ -5,15 +5,21 @@ import { describe, test } from 'node:test';
 
 import { openIndexedFile } from '@foliwake/client/indexed-file';
 
+import { encodeKey } from '../packages/client/dist/indexed-file/format/keys.js';
+import { keyPrefix } from '../packages/client/dist/indexed-file/key-prefix.js';
+
 import {
   DEPARTURES,
   flatTimetableFile,
   HASHES,
   hashesFile,
   namesFile,
+  TIMETABLE_META,
   timetableFile,
   wordsFile,
 } from './helpers/indexed-file-fixtures.js';
+import { buildFile, bytesRecord } from './helpers/indexed-file-writer.js';
+import { withFile } from './helpers/open-indexed-file.js';
 import { withServer } from './helpers/range-server.js';
 
 const TIMEOUT = { timeout: 30_000 };
@@ -21,19 +27,6 @@ const FAR = ['stop-2', 2, 600];
 const payloadOf = (parts) => DEPARTURES.find((d) => d.parts.join('/') === parts.join('/')).payload;
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
 const invalid = { name: 'IndexedFileError', code: 'INVALID_ARGUMENT' };
-
-/** Opens `file` on a server of its own; `cost` is what a call added to the stats. */
-function withFile(file, use, options) {
-  return withServer(file, async (server) => {
-    const open = await openIndexedFile(server.url, options);
-    const cost = async (call) => {
-      const before = open.stats;
-      const result = await call();
-      return { result, requests: open.stats.requests - before.requests, bytes: open.stats.bytes - before.bytes };
-    };
-    return use(open, { server, cost });
-  });
-}
 
 /** Every page of a call, by cursors. */
 async function allPages(call, options = {}) {
@@ -106,9 +99,17 @@ describe('opening and lookups', () => {
         const keys = [[], ['a'], ['a', 1, 1, 1], ['a', -1, 1], ['a', 1.5, 1], ['a', '1', 1], ['a', null, 1], 'a'];
         for (const key of keys) await assert.rejects(file.get(key), invalid);
         await assert.rejects(file.prefetch([['a']]), invalid);
+        await assert.rejects(file.prefetch(Array(1001).fill(FAR)), invalid);
+        for (const bytes of [[], [1], Array(1025).fill(97)]) {
+          await assert.rejects(file.get(Uint8Array.from(bytes)), invalid);
+        }
+        await assert.rejects(file.prefix([], { startsWith: 5 }), invalid);
+        await assert.rejects(file.scanEach({ limit: 0 }).next(), invalid);
+        await assert.rejects(file.prefixEach(['a', 'b']).next(), invalid);
         await assert.rejects(file.scan({ limit: 0 }), invalid);
         await assert.rejects(file.scan({ budget: { requests: -1 } }), invalid);
         await assert.rejects(file.prefix(['a', 1], { startsWith: 'x' }), invalid, 'the next part is a number');
+        await assert.rejects(file.prefix(['a', 1, 1], { startsWith: 'x' }), invalid, 'no part follows');
         await assert.rejects(file.prefix([], { startsWith: 'a', from: ['a'] }), invalid);
         await assert.rejects(file.prefix(['a'], { from: [1, 1, 1] }), invalid);
         for (const after of ['', 'k1.', 'x', 'k1.A', 'k1.a+b', null, `k1.${'A'.repeat(3000)}`]) {
@@ -187,18 +188,38 @@ describe('ranges', () => {
     });
   });
 
-  test('for await gives records with keys; `limit` counts over pages; a break ends the reads', TIMEOUT, async () => {
+  test('scanEach and prefixEach give every record, up to `limit`, behind a cursor', TIMEOUT, async () => {
+    await withFile(timetableFile(), async (file) => {
+      const valuesOf = async (entries) => (await Array.fromAsync(entries)).map(({ value }) => hex(value));
+      const all = DEPARTURES.map((d) => hex(d.payload));
+      assert.deepEqual(await valuesOf(file.scanEach()), all);
+      assert.deepEqual(await valuesOf(file.scanEach({ limit: 333 })), all.slice(0, 333));
+      const { next } = await file.scan({ limit: 10 });
+      assert.deepEqual(await valuesOf(file.scanEach({ after: next, limit: 5 })), all.slice(10, 15));
+      const stop = payloadsWhere(([name]) => name === 'stop-2');
+      assert.deepEqual(await valuesOf(file.prefixEach(['stop-2'])), stop);
+    });
+  });
+
+  test('the key of an iterated record finds it again, in a lookup and in a prefetch', TIMEOUT, async () => {
     await withFile(timetableFile(), async (file, { cost }) => {
-      const seen = [];
-      for await (const { key, value } of file.scan({ limit: 333 })) {
-        assert.ok(key instanceof Uint8Array);
-        seen.push(hex(value));
+      for await (const { encodedKey, value } of file.scanEach({ from: FAR, limit: 20 })) {
+        assert.equal(hex(await file.get(encodedKey)), hex(value));
       }
-      assert.deepEqual(seen, DEPARTURES.slice(0, 333).map((d) => hex(d.payload)));
+      const [{ encodedKey }] = await Array.fromAsync(file.prefixEach(['Ω', 2], { limit: 1 }));
+      await file.prefetch([encodedKey]);
+      assert.equal((await cost(() => file.get(encodedKey))).requests, 0);
+    });
+  });
+
+  test('an iteration reads nothing before its loop, then one block at a time, until a break', TIMEOUT, async () => {
+    await withFile(flatTimetableFile(), async (file, { cost }) => {
+      const unused = await cost(async () => file.scanEach({ from: FAR }));
+      assert.equal(unused.requests, 0);
       const { requests } = await cost(async () => {
-        for await (const entry of file.prefix(['Ω'], { limit: 50, budget: { requests: 1 } })) if (entry) break;
+        for await (const entry of unused.result) if (entry) break;
       });
-      assert.ok(requests <= 2, `${requests} requests`);
+      assert.equal(requests, 1);
     });
   });
 
@@ -210,6 +231,58 @@ describe('ranges', () => {
       const { result, requests } = await cost(() => file.scan({ from, to, limit: 7 }));
       assert.deepEqual([result.rows.length, result.complete, requests], [7, true, 1]);
     });
+  });
+});
+
+describe('prefixes at the limits of a key', () => {
+  const startsWith = async (file, parts, text) => (await file.prefix(parts, { startsWith: text })).rows.length;
+
+  test('startsWith on the last of eight parts', TIMEOUT, async () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'tail'];
+    const meta = { key: names.map((name) => ({ name, type: 'string' })), payload: 'bytes', tag: 'eight/1' };
+    const lead = names.slice(0, 7);
+    const records = ['x', 'xy', 'y'].map((tail) => bytesRecord(meta, [...lead, tail], Buffer.from(tail)));
+    await withFile(buildFile({ meta, blocks: [records] }), async (file) => {
+      assert.equal(await startsWith(file, lead, 'x'), 2);
+      assert.equal(await startsWith(file, names.slice(0, 6), 'g'), 3);
+      assert.equal((await file.prefix(lead)).rows.length, 3);
+    });
+  });
+
+  test('startsWith in keys of exactly 1,024 bytes, also with zero bytes in the text', TIMEOUT, async () => {
+    const key = ['name', 'id'].map((name) => ({ name, type: 'string' }));
+    const meta = { key, payload: 'bytes', tag: 'long/1' };
+    const long = 'b'.repeat(1019);
+    const zeros = `\u0000${'c'.repeat(1017)}`;
+    const records = [zeros, long].map((id) => bytesRecord(meta, ['a', id], Buffer.from('1')));
+    assert.deepEqual(records.map((record) => record.key.length), [1024, 1024]);
+    await withFile(buildFile({ meta, blocks: [records] }), async (file) => {
+      assert.equal(await startsWith(file, ['a'], long), 1);
+      assert.equal(await startsWith(file, ['a'], zeros), 1);
+      assert.equal(await startsWith(file, ['a'], '\u0000'), 1);
+      assert.equal(await startsWith(file, ['a'], `${long}b`), 0, 'longer than any key can hold, not too long to ask');
+      await assert.rejects(file.prefix(['a'], { startsWith: 'b'.repeat(1025) }), invalid);
+    });
+  });
+
+  test('startsWith in a key of one string part: zero bytes are stored as they are', TIMEOUT, async () => {
+    const meta = { key: [{ name: 'id', type: 'string' }], payload: 'bytes', tag: 'one/1' };
+    const records = ['\u0000a', '\u0000b', 'a'].map((id) => bytesRecord(meta, [id], Buffer.from('1')));
+    await withFile(buildFile({ meta, blocks: [records] }), async (file) => {
+      assert.equal(await startsWith(file, [], '\u0000a'), 1);
+      assert.equal(await startsWith(file, [], '\u0000'), 2);
+    });
+  });
+
+  test('a whole prefix of every length is the beginning of the whole key', () => {
+    const key = [...TIMETABLE_META.key, { name: 'name', type: 'string' }, { name: 'n', type: 'i64' }];
+    const parts = ['a\u0000é', 7, 8, 'Ω\u0000', -3];
+    const whole = hex(encodeKey(key, parts));
+    for (let count = 0; count <= parts.length; count += 1) {
+      const prefix = hex(keyPrefix(key, parts.slice(0, count)));
+      assert.ok(whole.startsWith(prefix) && (count === 0 || prefix.length > 0), `${count} parts`);
+    }
+    assert.equal(hex(keyPrefix(key, parts)), whole);
   });
 });
 
@@ -249,64 +322,6 @@ describe('budgets', () => {
       for (const page of [await file.prefix(['stop-'], options), await file.scan({ from: ['b'], to: ['a'] })]) {
         assert.deepEqual(page, { rows: [], complete: true, next: null });
       }
-    });
-  });
-});
-
-describe('cache and background reads', () => {
-  test('the cache is bounded by its number of blocks and by its bytes', TIMEOUT, async () => {
-    const reread = (options) =>
-      withFile(flatTimetableFile(), async (file, { cost }) => {
-        await file.get(FAR);
-        await file.get(['Ω', 2, 600]);
-        return (await cost(() => file.get(FAR))).requests;
-      }, options);
-    assert.equal(await reread({}), 0);
-    assert.equal(await reread({ cacheBlocks: 1 }), 1);
-    assert.equal(await reread({ cacheBytes: 10_000 }), 1);
-    assert.equal(await reread({ cacheBytes: 100 }), 1);
-  });
-
-  test('prefetch: later calls need no request; the budget bounds one call', TIMEOUT, async () => {
-    await withFile(timetableFile(), async (file, { cost }) => {
-      await file.prefetch([FAR, ['Ω', 2, 600]]);
-      const { requests } = await cost(async () => {
-        await file.get(FAR);
-        await file.get(['Ω', 2, 600]);
-      });
-      assert.equal(requests, 0);
-    });
-    const budget = { prefetchBudgetBytes: 20_000 };
-    await withFile(flatTimetableFile(), async (file, { cost }) => {
-      const keys = DEPARTURES.slice(200).map((d) => d.parts);
-      for (const target of [keys, { from: ['stop-2'] }]) {
-        const { requests, bytes } = await cost(() => file.prefetch(target));
-        assert.ok(requests > 0 && bytes <= 20_000, `${requests} requests, ${bytes} bytes`);
-      }
-    }, budget);
-  });
-
-  test('prefetch runs at most `parallel` reads at once, over all its calls', TIMEOUT, async () => {
-    await withFile(flatTimetableFile(), async (file, { server }) => {
-      let open;
-      server.gate = new Promise((resolve) => (open = resolve));
-      const calls = [file.prefetch({ from: ['stop-2'] }), file.prefetch({ from: ['Ω'] })];
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      assert.equal(server.requests.length, 1 + 2);
-      open();
-      await Promise.all(calls);
-      assert.ok(server.requests.length > 3);
-    }, { parallel: 2 });
-  });
-
-  test('a failed prefetch is silent; the call that needs the block reports it', TIMEOUT, async () => {
-    await withFile(timetableFile(), async (file, { server }) => {
-      server.misbehaviour = () => ({ status: 500, headers: {}, body: Buffer.alloc(0) });
-      await file.prefetch([FAR]);
-      await file.prefetch({ from: ['stop-2'] });
-      await assert.rejects(file.get(FAR), { code: 'HTTP', status: 500 });
-      server.misbehaviour = null;
-      assert.ok(await file.get(FAR), 'a failure is not remembered');
     });
   });
 });

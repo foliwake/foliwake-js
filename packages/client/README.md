@@ -179,31 +179,48 @@ interface Store { name: string; id: string }
 const file = await openIndexedFile<Store>('/media/stores.fwix', { accept: ['stores/1'] });
 
 const store = await file.get(['ikea', '17']); // every part of the key: one record, or null
-const first = await file.prefix([], { startsWith: 'ike', limit: 20, budget: { requests: 3 } });
-if (first.next !== null) await file.prefix([], { startsWith: 'ike', limit: 20, after: first.next });
-for await (const { value } of file.scan({ from: ['a'], to: ['c'] })) console.log(value.name); // page after page
+const page = await file.prefix([], { startsWith: 'ike', limit: 20, budget: { requests: 3 } });
+if (!page.complete) await file.prefix([], { startsWith: 'ike', limit: 20, after: page.next });
+for await (const { encodedKey, value } of file.scanEach({ from: ['a'], to: ['c'] })) {
+  console.log(value.name, await file.get(encodedKey)); // the key of an iterated record is a key for `get`
+}
 void file.prefetch([['ikea', '18'], ['ikea', '19']]); // in the background, for later calls
 console.log(store, file.stats); // { requests, bytes, cacheHits, aborted }
 ```
 
 - **A page** (`scan`, `prefix`) has `rows`, `complete` and `next`. It ends at `limit` or at its `budget`, which is never
   an error: pass `next` as `after` to go on. Every page that is not the last one has at least one row.
+- **An iteration** (`scanEach`, `prefixEach`) gives `{ encodedKey, value }` for every record of the range. It reads
+  nothing before the loop starts, then one block at a time; `limit` is the most records in all.
 - **`prefix` matches its parts whole**: `['stop-12']` does not match `stop-123`. `startsWith` matches the beginning
   of the next part, as stored: fold the text the way the file's builder folded its keys.
-- **Values**: a row, the rows of a group, or a `Uint8Array`, by the file's payload kind. The type argument is your
-  promise about it; list the tags you understand in `accept` so that another kind of file is refused. A row file's
-  records are checked against its columns and key.
-- **Cancellation**: every call takes a `signal`. Callers that need the same block share one request, which is aborted
-  when the last of them has gone. An aborted call rejects with the signal's reason (an `AbortError`). The signal
-  of `openIndexedFile` covers the opening only.
+- **Values**: a row, the rows of a group, or a `Uint8Array`, by the file's payload kind. The reader checks a row
+  against the columns and the key the file itself states. The type argument is your assertion, like a type cast:
+  nothing checks the values against it. List the tags you understand in `accept`, and validate the values yourself
+  where a wrong shape would matter.
+- **Cancellation**: every call takes a `signal`, and rejects with its reason: an `AbortError`, unless you abort with a
+  reason of your own. An iteration gives no record after an abort. Callers that need the same block share one request,
+  which is aborted when the last of them has gone. The signal of `openIndexedFile` covers the opening only.
+- **`prefetch`** takes at most 1,000 keys, or a range. It rejects for a refused argument only: a failed or aborted read
+  is silent, and the call that needs the block reports it.
 - **Errors** are `IndexedFileError` with a `code`: `NOT_FWIX`, `UNSUPPORTED_VERSION`, `INCOMPATIBLE_TAG`, `DAMAGED`,
-  `RANGE_NOT_SUPPORTED`, `TOO_LARGE`, `HTTP` (with `status`), `INVALID_ARGUMENT`.
+  `FILE_CHANGED`, `RANGE_NOT_SUPPORTED`, `TOO_LARGE`, `HTTP` (with `status`), `INVALID_ARGUMENT`.
+- **The address must keep answering the same file.** A published Foliwake page links files by their hash, which does.
+  At another address the reader compares the size and the strong `ETag` of every answer with those of the opening, and
+  refuses another file with `FILE_CHANGED`: open it again. Without a strong `ETag` a change of the same size can go
+  unnoticed and mix two versions, so use an address that never changes its file.
+- **Redirects** are followed at the opening only, and later reads go to the address it led to. So an address like
+  `/latest.fwix` may redirect to the current file.
 - **The server** must answer `Range: bytes=a-b` with a `206`, a correct `Content-Range` and no `Content-Encoding`. No
-  request asks for more than 1,048,679 bytes. Another origin must also expose `Content-Range` (CORS). The checks find
-  damage, not forgery: read files only from an origin you trust like the page's own.
+  request asks for more than 1,048,679 bytes. Range requests go past the browser's HTTP cache; the open file keeps
+  what it read in memory.
+- **Another origin** must allow the page (`Access-Control-Allow-Origin`) and send
+  `Access-Control-Expose-Headers: Content-Range, Content-Encoding, ETag`. Without the first nothing opens; without the
+  others the reader cannot see an encoding or a changed `ETag`.
+- **Trust**: the checks find damage, not forgery. Read files only from an origin you trust like the page's own.
 - **Small files**: `{ whole: true }` reads the file with one plain GET, at most `maxWholeBytes` (8 MiB).
 - **In a site's block**: the files of a code release import only each other and the block kit, so bundle the reader into
-  a script of the site with your build (about 19 KB with gzip).
+  a script of the site with your build (about 20 KB with gzip).
 
 ### The import map of `@foliwake/block-kit`
 
@@ -630,7 +647,7 @@ function openIndexedFile<Value = IndexedValue>(url: string | URL, options?: Open
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `url` | `string \| URL` | Where the file is; relative to the page, like `fetch`. |
+| `url` | `string \| URL` | Where the file is; resolved once, against the page. A redirect is followed here, and later calls read the address it led to. That address must keep answering the same file: a change is `FILE_CHANGED` when the server sends a strong `ETag` or the size differs, and can go unnoticed otherwise. |
 | `options?` | `OpenIndexedFileOptions` | The signal of the opening, the tags the caller accepts, the cache's bounds, whole-file mode. |
 
 **Returns** `Promise<IndexedFile<Value>>`: The open file. It holds no connection and needs no closing.
@@ -639,7 +656,7 @@ function openIndexedFile<Value = IndexedValue>(url: string | URL, options?: Open
 
 #### `IndexedFileError`
 
-Every refusal of the reader. An aborted call rejects with its signal's reason instead (an `AbortError`).
+Every refusal of the reader. An aborted call rejects with its signal's reason instead.
 
 ```ts
 class IndexedFileError extends Error
@@ -698,7 +715,7 @@ interface GeoPoint
 
 #### `IndexedEntry`
 
-A record as `for await` gives it.
+A record as an iteration gives it.
 
 ```ts
 interface IndexedEntry<Value>
@@ -706,12 +723,12 @@ interface IndexedEntry<Value>
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `key` | `Uint8Array` | The key as stored (its encoded bytes). |
+| `encodedKey` | `Uint8Array` | The key as stored: `get` and `prefetch` take it as it is. |
 | `value` | `Value` | The record's value. |
 
 #### `IndexedFile`
 
-An open indexed file. `Value` is what the caller expects of its records; `accept` is what makes that safe.
+An open indexed file. `Value` is the caller's assertion about its records, like a type cast: the reader checks a row against the columns the file itself states, never against `Value`.
 
 ```ts
 interface IndexedFile<Value = IndexedValue>
@@ -721,10 +738,12 @@ interface IndexedFile<Value = IndexedValue>
 | --- | --- | --- |
 | `readonly meta` | `IndexedFileMeta` | What the file says about itself. |
 | `readonly stats` | `IndexedFileStats` | What the file cost so far. |
-| `get()` | `(key: KeyParts, options?: { signal?: AbortSignal; }) => Promise<Value \| null>` | The record with exactly this key, or null. |
-| `scan()` | `(options?: ScanOptions) => IndexedPages<Value>` | The records from `from` to `to`, in key order. |
-| `prefix()` | `(parts: KeyParts, options?: PrefixOptions) => IndexedPages<Value>` | The records whose key begins with these parts. Each part matches whole; `startsWith` matches a beginning. |
-| `prefetch()` | `(target: readonly KeyParts[] \| { from?: KeyParts; to?: KeyParts; }, options?: { signal?: AbortSignal; }) => Promise<void>` | Reads blocks in the background, for calls that will follow: of these keys, or the first ones of a range. Stays within `prefetchBudgetBytes`. The promise resolves when the reads are over, also after a failed or aborted one. |
+| `get()` | `(key: LookupKey, options?: { signal?: AbortSignal; }) => Promise<Value \| null>` | The record with exactly this key, or null. |
+| `scan()` | `(options?: ScanOptions) => Promise<IndexedPage<Value>>` | One page of the records from `from` to `to`, in key order. |
+| `prefix()` | `(parts: KeyParts, options?: PrefixOptions) => Promise<IndexedPage<Value>>` | One page of the records whose key begins with these parts. Each part matches whole; `startsWith` matches a beginning. |
+| `scanEach()` | `(options?: EachOptions<ScanOptions>) => AsyncGenerator<IndexedEntry<Value>, void, undefined>` | Every record of a `scan`, for `for await`. Reads nothing before the loop starts, and stops with it. |
+| `prefixEach()` | `(parts: KeyParts, options?: EachOptions<PrefixOptions>) => AsyncGenerator<IndexedEntry<Value>, void, undefined>` | Every record of a `prefix`, for `for await`. Reads nothing before the loop starts, and stops with it. |
+| `prefetch()` | `(target: readonly LookupKey[] \| { from?: KeyParts; to?: KeyParts; }, options?: { signal?: AbortSignal; }) => Promise<void>` | Reads blocks in the background, for calls that will follow: of these keys (at most 1,000), or the first ones of a range. Stays within `prefetchBudgetBytes`. A refused argument rejects; after that the promise always resolves, when the reads are over, also when one failed or the signal was aborted. |
 
 #### `IndexedFileMeta`
 
@@ -759,20 +778,6 @@ interface IndexedFileStats
 | `readonly cacheHits` | `number` | Blocks and index pages answered from memory. |
 | `readonly aborted` | `number` | Requests aborted because nobody waited for them any more. |
 
-#### `IndexedPage`
-
-A part of a range, in key order.
-
-```ts
-interface IndexedPage<Value>
-```
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `rows` | `Value[]` | The records' values. May be shorter than `limit`: look at `complete`. |
-| `complete` | `boolean` | True when the range has no record behind this page. |
-| `next` | `string \| null` | Where the next page starts; null when the page is complete. Opaque: only pass it as `after`. |
-
 #### `OpenIndexedFileOptions`
 
 Options of `openIndexedFile`.
@@ -783,12 +788,12 @@ interface OpenIndexedFileOptions
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `signal?` | `AbortSignal` | Aborts the opening. Later calls take their own signal. |
+| `signal?` | `AbortSignal` | Aborts the opening only. Later calls take their own signal. |
 | `accept?` | `readonly string[]` | The tags the caller understands; a file with another tag is `INCOMPATIBLE_TAG`. Default: any tag. |
 | `cacheBlocks?` | `number` | The most blocks and index pages kept in memory. Default 256. |
 | `cacheBytes?` | `number` | The most memory they may take, in bytes (estimated). Default 32 MiB. |
 | `parallel?` | `number` | Background reads `prefetch` runs at once. Default 4. |
-| `prefetchBudgetBytes?` | `number` | The most bytes one `prefetch` call may request. Default 256 KiB. |
+| `prefetchBudgetBytes?` | `number` | The most bytes one `prefetch` call may request; the first read that does not fit ends it. Default 256 KiB. |
 | `whole?` | `boolean` | Reads the whole file with one plain GET and answers every call from memory. Default false. |
 | `maxWholeBytes?` | `number` | The largest file `whole` accepts. Default 8 MiB. A Foliwake site refuses a plain GET of a larger indexed file (`HTTP`, status 403), so raise it only for files served by something else. |
 
@@ -802,7 +807,7 @@ interface PageOptions
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `limit?` | `number` | The most rows of a page (default 100); for `for await`, the most rows in all (default: no limit). |
+| `limit?` | `number` | The most rows of a page. Default 100. |
 | `after?` | `string` | `next` of an earlier page of the same call: continue strictly behind it. |
 | `budget?` | `ReadBudget` | What one page may read. |
 | `signal?` | `AbortSignal` | Aborts the call. |
@@ -854,20 +859,36 @@ interface ScanOptions extends PageOptions
 type ColumnType = (typeof COLUMN_TYPES)[number]
 ```
 
-#### `IndexedFileErrorCode`
+#### `EachOptions`
 
-Why a call failed: - `NOT_FWIX`: the bytes are not an indexed file; - `UNSUPPORTED_VERSION`: a version of the format this reader does not know; - `INCOMPATIBLE_TAG`: the file's tag is not in `accept`; - `DAMAGED`: the file breaks a rule of the format, or changed while it was read; - `RANGE_NOT_SUPPORTED`: the server did not answer a byte range as asked (a `200`, a wrong `Content-Range`, a `Content-Encoding`, another number of bytes); - `TOO_LARGE`: the file is larger than `maxWholeBytes`; - `HTTP`: another status (`status` holds it), or no answer at all (`status` is null); - `INVALID_ARGUMENT`: an option, a key part or a cursor the file cannot take; refused before any request.
+Options of an iteration, made from those of a page: `limit` is the most records in all (default: no limit), and there is no `budget`, because the loop reads one block at a time as the caller asks for records.
 
 ```ts
-type IndexedFileErrorCode = 'NOT_FWIX' | 'UNSUPPORTED_VERSION' | 'INCOMPATIBLE_TAG' | 'DAMAGED' | 'RANGE_NOT_SUPPORTED' | 'TOO_LARGE' | 'HTTP' | 'INVALID_ARGUMENT'
+type EachOptions<Options extends PageOptions> = Omit<Options, 'budget'>
 ```
 
-#### `IndexedPages`
+#### `IndexedFileErrorCode`
 
-One page when awaited; every record of the range, page after page, with `for await`.
+Why a call failed: - `NOT_FWIX`: the bytes are not an indexed file; - `UNSUPPORTED_VERSION`: a version of the format this reader does not know; - `INCOMPATIBLE_TAG`: the file's tag is not in `accept`; - `DAMAGED`: the file breaks a rule of the format; - `FILE_CHANGED`: the URL now answers another file than the one that was opened; open it again; - `RANGE_NOT_SUPPORTED`: the server did not answer a byte range as asked (a `200`, a wrong `Content-Range`, a `Content-Encoding`, another number of bytes); - `TOO_LARGE`: the file is larger than `maxWholeBytes`; - `HTTP`: another status (`status` holds it), or no answer the page may read (`status` is null); - `INVALID_ARGUMENT`: an option, a key part or a cursor the file cannot take; refused before any request.
 
 ```ts
-type IndexedPages<Value> = Promise<IndexedPage<Value>> & AsyncIterable<IndexedEntry<Value>>
+type IndexedFileErrorCode = 'NOT_FWIX' | 'UNSUPPORTED_VERSION' | 'INCOMPATIBLE_TAG' | 'DAMAGED' | 'FILE_CHANGED' | 'RANGE_NOT_SUPPORTED' | 'TOO_LARGE' | 'HTTP' | 'INVALID_ARGUMENT'
+```
+
+#### `IndexedPage`
+
+A part of a range, in key order. `rows` may be shorter than `limit`: `complete` says whether the range has no record behind this page. If it has, `next` is where the next page starts; it is opaque, only pass it as `after`.
+
+```ts
+type IndexedPage<Value> = {
+    rows: Value[];
+    complete: true;
+    next: null;
+} | {
+    rows: Value[];
+    complete: false;
+    next: string;
+}
 ```
 
 #### `IndexedValue`
@@ -921,6 +942,14 @@ type KeyParts = readonly KeyValue[]
 
 ```ts
 type KeyValue = string | number | Uint8Array | GeoPoint
+```
+
+#### `LookupKey`
+
+The key of one record: all its parts, or `encodedKey` of an iterated record.
+
+```ts
+type LookupKey = KeyParts | Uint8Array
 ```
 
 #### `PayloadKind`

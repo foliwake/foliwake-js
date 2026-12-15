@@ -43,7 +43,7 @@ function u32(value) {
 /** The digest of `vectors.json`: key and payload of every record. Row payloads are canonical JSON of the value. */
 function digestOf(entries) {
   const hash = createHash('sha256');
-  for (const { key, value } of entries) {
+  for (const { encodedKey: key, value } of entries) {
     const payload = value instanceof Uint8Array ? value : Buffer.from(canonicalJson(value, 18));
     hash.update(u32(key.length)).update(key).update(u32(payload.length)).update(payload);
   }
@@ -53,7 +53,7 @@ function digestOf(entries) {
 async function readAll(url, options) {
   const file = await openIndexedFile(url, options);
   const entries = [];
-  for await (const entry of file.scan()) entries.push(entry);
+  for await (const entry of file.scanEach()) entries.push(entry);
   return { file, entries };
 }
 

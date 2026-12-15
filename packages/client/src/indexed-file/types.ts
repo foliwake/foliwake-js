@@ -14,7 +14,7 @@ export type IndexedValue = Row | Row[] | Uint8Array;
 
 /** Options of `openIndexedFile`. */
 export interface OpenIndexedFileOptions {
-  /** Aborts the opening. Later calls take their own signal. */
+  /** Aborts the opening only. Later calls take their own signal. */
   signal?: AbortSignal;
   /** The tags the caller understands; a file with another tag is `INCOMPATIBLE_TAG`. Default: any tag. */
   accept?: readonly string[];
@@ -24,7 +24,7 @@ export interface OpenIndexedFileOptions {
   cacheBytes?: number;
   /** Background reads `prefetch` runs at once. Default 4. */
   parallel?: number;
-  /** The most bytes one `prefetch` call may request. Default 256 KiB. */
+  /** The most bytes one `prefetch` call may request; the first read that does not fit ends it. Default 256 KiB. */
   prefetchBudgetBytes?: number;
   /** Reads the whole file with one plain GET and answers every call from memory. Default false. */
   whole?: boolean;
@@ -68,6 +68,9 @@ export interface IndexedFileStats {
 /** The values of a key's parts, in order: all of them for one record, the leading ones for a range. */
 export type KeyParts = readonly KeyValue[];
 
+/** The key of one record: all its parts, or `encodedKey` of an iterated record. */
+export type LookupKey = KeyParts | Uint8Array;
+
 /** What one page may read. A page passes it only as far as its first record needs. */
 export interface ReadBudget {
   /** Requests. Default 8. */
@@ -78,7 +81,7 @@ export interface ReadBudget {
 
 /** Options of every page. */
 export interface PageOptions {
-  /** The most rows of a page (default 100); for `for await`, the most rows in all (default: no limit). */
+  /** The most rows of a page. Default 100. */
   limit?: number;
   /** `next` of an earlier page of the same call: continue strictly behind it. */
   after?: string;
@@ -104,45 +107,60 @@ export interface PrefixOptions extends PageOptions {
   startsWith?: string;
 }
 
-/** A part of a range, in key order. */
-export interface IndexedPage<Value> {
-  /** The records' values. May be shorter than `limit`: look at `complete`. */
-  rows: Value[];
-  /** True when the range has no record behind this page. */
-  complete: boolean;
-  /** Where the next page starts; null when the page is complete. Opaque: only pass it as `after`. */
-  next: string | null;
-}
+/**
+ * Options of an iteration, made from those of a page: `limit` is the most records in all (default: no limit), and
+ * there is no `budget`, because the loop reads one block at a time as the caller asks for records.
+ */
+export type EachOptions<Options extends PageOptions> = Omit<Options, 'budget'>;
 
-/** A record as `for await` gives it. */
+/**
+ * A part of a range, in key order. `rows` may be shorter than `limit`: `complete` says whether the range has no
+ * record behind this page. If it has, `next` is where the next page starts; it is opaque, only pass it as `after`.
+ */
+export type IndexedPage<Value> =
+  | { rows: Value[]; complete: true; next: null }
+  | { rows: Value[]; complete: false; next: string };
+
+/** A record as an iteration gives it. */
 export interface IndexedEntry<Value> {
-  /** The key as stored (its encoded bytes). */
-  key: Uint8Array;
+  /** The key as stored: `get` and `prefetch` take it as it is. */
+  encodedKey: Uint8Array;
   /** The record's value. */
   value: Value;
 }
 
-/** One page when awaited; every record of the range, page after page, with `for await`. */
-export type IndexedPages<Value> = Promise<IndexedPage<Value>> & AsyncIterable<IndexedEntry<Value>>;
-
-/** An open indexed file. `Value` is what the caller expects of its records; `accept` is what makes that safe. */
+/**
+ * An open indexed file. `Value` is the caller's assertion about its records, like a type cast: the reader checks a row
+ * against the columns the file itself states, never against `Value`.
+ */
 export interface IndexedFile<Value = IndexedValue> {
   /** What the file says about itself. */
   readonly meta: IndexedFileMeta;
   /** What the file cost so far. */
   readonly stats: IndexedFileStats;
   /** The record with exactly this key, or null. */
-  get(key: KeyParts, options?: { signal?: AbortSignal }): Promise<Value | null>;
-  /** The records from `from` to `to`, in key order. */
-  scan(options?: ScanOptions): IndexedPages<Value>;
-  /** The records whose key begins with these parts. Each part matches whole; `startsWith` matches a beginning. */
-  prefix(parts: KeyParts, options?: PrefixOptions): IndexedPages<Value>;
+  get(key: LookupKey, options?: { signal?: AbortSignal }): Promise<Value | null>;
+  /** One page of the records from `from` to `to`, in key order. */
+  scan(options?: ScanOptions): Promise<IndexedPage<Value>>;
   /**
-   * Reads blocks in the background, for calls that will follow: of these keys, or the first ones of a range. Stays
-   * within `prefetchBudgetBytes`. The promise resolves when the reads are over, also after a failed or aborted one.
+   * One page of the records whose key begins with these parts. Each part matches whole; `startsWith` matches a
+   * beginning.
+   */
+  prefix(parts: KeyParts, options?: PrefixOptions): Promise<IndexedPage<Value>>;
+  /** Every record of a `scan`, for `for await`. Reads nothing before the loop starts, and stops with it. */
+  scanEach(options?: EachOptions<ScanOptions>): AsyncGenerator<IndexedEntry<Value>, void, undefined>;
+  /** Every record of a `prefix`, for `for await`. Reads nothing before the loop starts, and stops with it. */
+  prefixEach(
+    parts: KeyParts,
+    options?: EachOptions<PrefixOptions>,
+  ): AsyncGenerator<IndexedEntry<Value>, void, undefined>;
+  /**
+   * Reads blocks in the background, for calls that will follow: of these keys (at most 1,000), or the first ones of
+   * a range. Stays within `prefetchBudgetBytes`. A refused argument rejects; after that the promise always resolves,
+   * when the reads are over, also when one failed or the signal was aborted.
    */
   prefetch(
-    target: readonly KeyParts[] | { from?: KeyParts; to?: KeyParts },
+    target: readonly LookupKey[] | { from?: KeyParts; to?: KeyParts },
     options?: { signal?: AbortSignal },
   ): Promise<void>;
 }

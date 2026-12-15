@@ -1,43 +1,37 @@
-// What `scan` and `prefix` return: a promise of one page that can also be iterated, record by record, over every
-// page of the range.
-import type { IndexedEntry, IndexedPage, IndexedPages } from './types.js';
+// Pages as a caller sees them, and the iteration over every page of a range.
+import type { IndexedEntry, IndexedPage } from './types.js';
 
 export interface EntryPage<Value> {
   entries: IndexedEntry<Value>[];
-  complete: boolean;
+  /** The cursor behind the page; null when the range has no record behind it. */
   next: string | null;
 }
 
-/** Reads the page behind `after` with at most `limit` records; null: the caller's own start, the default limit. */
-export type ReadEntries<Value> = (after: string | null, limit: number | null) => Promise<EntryPage<Value>>;
+export function publicPage<Value>({ entries, next }: EntryPage<Value>): IndexedPage<Value> {
+  const rows = entries.map((entry) => entry.value);
+  return next === null ? { rows, complete: true, next } : { rows, complete: false, next };
+}
 
-async function* allEntries<Value>(
-  first: Promise<EntryPage<Value>>,
-  read: ReadEntries<Value>,
+/**
+ * Every record of a range, page after page: `read` gives the page behind a cursor (undefined: the first page) with at
+ * most `limit` records. Nothing is read before the first record is asked for, and none is given after an abort.
+ */
+export async function* iterate<Value>(
+  read: (after: string | undefined, limit: number | undefined) => Promise<EntryPage<Value>>,
   limit: number | undefined,
+  signal: AbortSignal | undefined,
 ): AsyncGenerator<IndexedEntry<Value>, void, undefined> {
-  let left = limit ?? Number.POSITIVE_INFINITY;
-  let page = await first;
+  let left = limit;
+  let after: string | undefined;
   for (;;) {
-    yield* page.entries;
-    left -= page.entries.length;
-    if (page.next === null || left <= 0) return;
-    page = await read(page.next, limit === undefined ? null : left);
+    const { entries, next } = await read(after, left);
+    signal?.throwIfAborted();
+    for (const entry of entries) {
+      yield entry;
+      signal?.throwIfAborted();
+    }
+    if (left !== undefined) left -= entries.length;
+    if (next === null || left === 0) return;
+    after = next;
   }
-}
-
-function publicPage<Value>({ entries, complete, next }: EntryPage<Value>): IndexedPage<Value> {
-  return { rows: entries.map((entry) => entry.value), complete, next };
-}
-
-/** Starts the first page at once; iterating reads the following pages as the caller asks for their records. */
-export function pagesOf<Value>(read: ReadEntries<Value>, limit: number | undefined): IndexedPages<Value> {
-  const first = read(null, limit ?? null);
-  const page = first.then(publicPage);
-  const iterate = () => {
-    // The iteration reports a failed first page itself.
-    page.catch(() => undefined);
-    return allEntries(first, read, limit);
-  };
-  return Object.assign(page, { [Symbol.asyncIterator]: iterate });
 }

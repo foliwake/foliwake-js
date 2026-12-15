@@ -109,6 +109,56 @@ describe('shared reads', () => {
   });
 });
 
+describe('iterations', () => {
+  test('an abort ends the loop at the next record: inside a page, at its end, and in whole mode', TIMEOUT, async () => {
+    await withServer(flatTimetableFile(), async (server) => {
+      server.servesWhole = true;
+      for (const options of [{}, { whole: true }]) {
+        const file = await openIndexedFile(server.url, options);
+        for (const [limit, stopAt] of [[10, 1], [10, 10], [1, 1]]) {
+          const controller = new AbortController();
+          let seen = 0;
+          const loop = async () => {
+            for await (const entry of file.scanEach({ limit, signal: controller.signal })) {
+              assert.ok(entry);
+              seen += 1;
+              if (seen === stopAt) controller.abort();
+            }
+          };
+          await assert.rejects(loop(), aborted);
+          assert.equal(seen, stopAt);
+        }
+      }
+    });
+  });
+
+  test('an iteration that is made and left alone fails nothing', TIMEOUT, async () => {
+    await withServer(flatTimetableFile(), async (server) => {
+      const file = await openIndexedFile(server.url);
+      const entries = file.scanEach({ limit: 0 });
+      await tick(20); // an unhandled rejection would fail this test
+      await assert.rejects(entries.next(), { code: 'INVALID_ARGUMENT' });
+    });
+  });
+
+  test('an aborted prefetch does not wait behind the reads of another one', TIMEOUT, async () => {
+    await withHeldServer(async (file, { server, release }) => {
+      const slow = file.prefetch([FAR]);
+      await until(() => server.requests.length === 2);
+      const controller = new AbortController();
+      const queued = file.prefetch([['Ω', 2, 600]], { signal: controller.signal });
+      await tick(20);
+      controller.abort();
+      await queued;
+      release();
+      await slow;
+      assert.equal(server.requests.length, 2);
+      await file.prefetch([['Ω', 2, 600]]);
+      assert.equal(server.requests.length, 3, 'its place is free again');
+    }, { parallel: 1 });
+  });
+});
+
 describe('signals', () => {
   test('a signal aborted before the call sends nothing, also for a block in memory', TIMEOUT, async () => {
     await withServer(flatTimetableFile(), async (server) => {
@@ -157,7 +207,7 @@ describe('signals', () => {
     await withHeldServer(async (file, { server }) => {
       const controller = new AbortController();
       const loop = (async () => {
-        for await (const entry of file.scan({ from: ['stop-2'], signal: controller.signal })) assert.fail(entry);
+        for await (const entry of file.scanEach({ from: ['stop-2'], signal: controller.signal })) assert.fail(entry);
       })();
       const end = assert.rejects(loop, aborted);
       await until(() => server.requests.length === 2);

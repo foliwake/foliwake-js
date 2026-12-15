@@ -5,11 +5,11 @@ import { createServer } from 'node:http';
 const MAX_RANGE = 2 * 1024 * 1024;
 
 /** The answer to a correct range request, as a plain object a misbehaviour may change. */
-function rangeAnswer(file, first, last) {
+function rangeAnswer({ file, etag }, first, last) {
   const end = Math.min(last, file.length - 1);
   return {
     status: 206,
-    headers: { 'Content-Range': `bytes ${first}-${end}/${file.length}` },
+    headers: { 'Content-Range': `bytes ${first}-${end}/${file.length}`, ...(etag && { ETag: etag }) },
     body: file.subarray(first, end + 1),
   };
 }
@@ -35,6 +35,19 @@ export const MISBEHAVIOUR = {
     ...answer,
     headers: { 'Content-Range': `bytes ${first}-${last}/${file.length + 1}` },
   }),
+  reversedRange: (answer, file, [first, last]) => ({
+    ...answer,
+    headers: { 'Content-Range': `bytes ${last}-${first}/${file.length}` },
+  }),
+  rangePastTotal: (answer, file, [first, last]) => ({
+    ...answer,
+    headers: { 'Content-Range': `bytes ${first}-${last}/${last}` },
+  }),
+  otherLength: (answer) => ({
+    ...answer,
+    headers: { ...answer.headers, 'Content-Length': String(answer.body.length + 1) },
+  }),
+  redirects: () => ({ status: 302, headers: { Location: '/elsewhere.fwix' }, body: Buffer.alloc(0) }),
   contentEncoding: (answer) => ({ ...answer, headers: { ...answer.headers, 'Content-Encoding': 'identity' } }),
   shortBody: (answer) => ({ ...answer, body: answer.body.subarray(0, -1) }),
   emptyBody: (answer) => ({ ...answer, body: Buffer.alloc(0) }),
@@ -52,7 +65,7 @@ function send(response, answer, state) {
     response.destroy();
     return;
   }
-  response.writeHead(answer.status, answer.headers);
+  response.writeHead(answer.status, { ...answer.headers, ...state.extraHeaders });
   if (!answer.endless) {
     response.end(answer.body);
     return;
@@ -76,7 +89,10 @@ function answerTo(request, state) {
   }
   const range = [Number(match[1]), Number(match[2])];
   if (range[1] - range[0] + 1 > MAX_RANGE) return { status: 403, headers: {}, body: Buffer.from('too long') };
-  const answer = rangeAnswer(file, ...range);
+  if (range[0] >= file.length) {
+    return { status: 416, headers: { 'Content-Range': `bytes */${file.length}` }, body: Buffer.alloc(0) };
+  }
+  const answer = rangeAnswer(state, ...range);
   const misbehaves = state.misbehaviour !== null && state.requests.length > state.goodRequests;
   return misbehaves ? state.misbehaviour(answer, file, range) : answer;
 }
@@ -84,11 +100,15 @@ function answerTo(request, state) {
 /**
  * Starts a server. Its state can be changed while it runs: `misbehaviour` (after `goodRequests` correct answers),
  * `servesWhole`, and `gate`, a promise every answer waits for. `requests` lists the Range headers received.
- * `pages` maps other paths to `{ headers, body }`, for a page that reads the file.
+ * `pages` maps other paths to `{ status, headers, body }`: a page that reads the file, a redirect to it.
  */
 export async function startRangeServer(file, pages = new Map()) {
   const state = {
     file,
+    /** The `ETag` of every range answer; null: none. */
+    etag: null,
+    /** Headers added to every answer for the file. */
+    extraHeaders: {},
     requests: [],
     closed: 0,
     misbehaviour: null,
@@ -101,7 +121,7 @@ export async function startRangeServer(file, pages = new Map()) {
   const server = createServer(async (request, response) => {
     const page = pages.get(request.url);
     if (page !== undefined) {
-      response.writeHead(200, page.headers).end(page.body);
+      response.writeHead(page.status ?? 200, page.headers).end(page.body);
       return;
     }
     state.requests.push(request.headers.range ?? null);
@@ -123,8 +143,8 @@ export async function startRangeServer(file, pages = new Map()) {
 }
 
 /** Runs `use` against a server of `file` and always closes it. */
-export async function withServer(file, use) {
-  const server = await startRangeServer(file);
+export async function withServer(file, use, pages) {
+  const server = await startRangeServer(file, pages);
   try {
     return await use(server);
   } finally {

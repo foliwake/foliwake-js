@@ -12,11 +12,11 @@ import { build } from 'vite';
 
 import { launchBrowser } from './helpers/browser.js';
 import { DEPARTURES, timetableFile } from './helpers/indexed-file-fixtures.js';
-import { MISBEHAVIOUR, startRangeServer } from './helpers/range-server.js';
+import { MISBEHAVIOUR, startRangeServer, withServer } from './helpers/range-server.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TIMEOUT = { timeout: 60_000 };
-/** What the minified reader may weigh with gzip (19.2 KB when it was written); raise it only for a reason. */
+/** What the minified reader may weigh with gzip (20.0 KB when it was written); raise it only for a reason. */
 const MAX_GZIP_BYTES = 20 * 1024;
 const CSP = "default-src 'none'; script-src 'self'; connect-src 'self'";
 
@@ -31,6 +31,8 @@ async function builtPages() {
   script = await readFile(path.join(dist, 'assets', name), 'utf8');
   return new Map([
     ['/', { headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': CSP }, body: html }],
+    ['/other-origins', { headers: { 'Content-Type': 'text/html' }, body: html }],
+    ['/latest.fwix', { status: 302, headers: { Location: '/data.fwix' }, body: '' }],
     [`/assets/${name}`, { headers: { 'Content-Type': 'text/javascript' }, body: script }],
   ]);
 }
@@ -50,13 +52,13 @@ after(async () => {
 }, TIMEOUT);
 
 /** Runs `use` with the harness page; any page error or console error fails the test. */
-async function withPage(use, { allowErrors = false } = {}) {
+async function withPage(use, { allowErrors = false, path: pagePath = '/' } = {}) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
   page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
   try {
-    await page.goto(server.origin);
+    await page.goto(`${server.origin}${pagePath}`);
     await page.waitForFunction(() => window.reader !== undefined);
     await use(page);
     if (!allowErrors) assert.deepEqual(errors.filter((text) => !/favicon/.test(text)), []);
@@ -121,6 +123,53 @@ describe('the indexed file reader in Chrome', () => {
       );
       server.misbehaviour = null;
       assert.equal(code, 'RANGE_NOT_SUPPORTED');
+    });
+  });
+
+  test('the address is fixed at the opening: a redirect before it, no new base after it', TIMEOUT, async () => {
+    const last = ['Ω', 4_294_967_295, 1140];
+    await withPage(async (page) => {
+      const found = await page.evaluate(async (key) => {
+        window.file = await window.reader.openIndexedFile('latest.fwix');
+        document.head.append(Object.assign(document.createElement('base'), { href: '/elsewhere/' }));
+        history.pushState(null, '', '/deep/er/');
+        return (await window.file.get(key)).length;
+      }, last);
+      assert.equal(found, 800);
+      server.misbehaviour = MISBEHAVIOUR.redirects;
+      const failure = await page.evaluate(
+        () => window.file.get(['stop-2', 2, 600]).catch(({ code, status }) => [code, status]),
+      );
+      server.misbehaviour = null;
+      assert.deepEqual(failure, ['HTTP', null]);
+    });
+  });
+
+  test('another origin: it must expose Content-Range; an exposed ETag shows a change', TIMEOUT, async () => {
+    const openFrom = (page, url) =>
+      page.evaluate(
+        (address) =>
+          window.reader.openIndexedFile(address).then(
+            async (file) => [...(await file.get(['stop-2', 2, 600]))].length,
+            (error) => [error.code, error.status],
+          ),
+        url,
+      );
+    const cors = { 'Access-Control-Allow-Origin': '*' };
+    await withServer(timetableFile(), async (other) => {
+      await withPage(async (page) => {
+        assert.deepEqual(await openFrom(page, other.url), ['HTTP', null], 'without CORS there is no answer');
+        other.extraHeaders = cors;
+        assert.deepEqual(await openFrom(page, other.url), ['RANGE_NOT_SUPPORTED', null]);
+        other.extraHeaders = { ...cors, 'Access-Control-Expose-Headers': 'Content-Range, Content-Encoding, ETag' };
+        assert.equal(await openFrom(page, other.url), 800);
+        other.etag = '"one"';
+        await page.evaluate(async (url) => (window.file = await window.reader.openIndexedFile(url)) && null, other.url);
+        other.etag = '"two"';
+        const code = await page.evaluate(() => window.file.get(['stop-2', 2, 600]).catch((error) => error.code));
+        assert.equal(code, 'FILE_CHANGED');
+        assert.ok(other.requests.every((range) => range !== null), 'no preflight, no plain GET');
+      }, { allowErrors: true, path: '/other-origins' });
     });
   });
 });

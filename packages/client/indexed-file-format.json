@@ -1,6 +1,6 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/b36a485d3565d486f30a3619004696710ef75d26/packages/indexed-file",
-  "commit": "b36a485d3565d486f30a3619004696710ef75d26",
+  "source": "https://github.com/foliwake/foliwake/tree/4528ef4752dffd865fc6fce8d8d076e12b59ed29/packages/indexed-file",
+  "commit": "4528ef4752dffd865fc6fce8d8d076e12b59ed29",
   "modules": {
     "canonical-json.ts": "a9c23cf0b5e8be7a4115c375f315449c9604e38ff6ae5ee26ed0bd1f73e00753",
     "constants.ts": "92b7c4b7820f4dbf4f96afe5ef6bea2bc035ba75e101b7c8424664ffdea78924",
@@ -17,11 +17,11 @@
     "key-check.ts": "f6dd7c5924c5f650e4ed2fa99eabefabc15c936589bc09a3857dcde1adb8a668",
     "keys.ts": "8b3847dac9bd11f2e22b2e6f1fb5422b0dcf1c27a4e2b7ab099377ba7012d9e6",
     "meta.ts": "f6d7e1c20b35967601770a1cb862b21e9b09269097894c1c65e125e71b1cddbc",
-    "open.ts": "f3318258885c09a32d818f9baab3ed28be979b1d07eef1a267b2771ad2556062",
+    "open.ts": "fd5dd1e1bf4e2a1033a5a87af24d344f74b3b78f992157887403c044eebffe63",
     "records.ts": "d68839504aee33340034e2553ee2ac7ad7fcf451763f3ca9005f0cacaa30c5cc",
     "rows.ts": "522c063cc8afff5a48ac05492fc9dc951f6d8ba410bc5082cdf59c9aba2bd667",
     "unicode-assigned.ts": "4f80c1e5b5a01c514e493c8ee1bab91c8bf0619e83811ccef3c816912a1c9bdb",
-    "unicode.ts": "bfa9af612829144f4fc12e44904a3f83af64141bf0313958f95b09b1a22f7709",
+    "unicode.ts": "03d1e2152600040d2b1f4da4cf461e5490522a0cb2a8600be2d50879ab6f1fd7",
     "varint.ts": "4763afe733ca55c04a3865c56c25a18c38884021c1880b5cf4db9f0670c0365f"
   },
   "vectors": "d0dbdff27ad565debf06128da812fac96b4a0c7446d33b7a2ae1b976ea030cd0"
