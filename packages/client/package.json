@@ -14,6 +14,7 @@
   "foliwake": { "plain": 2, "blocksContract": 2, "remoteConfig": 3, "discovery": 1 },
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./indexed-file": { "types": "./dist/indexed-file/index.d.ts", "default": "./dist/indexed-file/index.js" },
     "./package.json": "./package.json"
   },
   "dependencies": {
