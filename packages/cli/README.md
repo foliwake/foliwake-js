@@ -135,6 +135,25 @@ serves `dev` (local content, and `--remote` with its block catalog), `operation 
 local state lock, and `--timings` reports the engine's phase timings. The hook is for the engine; its shape may
 change with it.
 
+## publish --json
+
+`foliwake publish --json` (and `project publish --json`) answers one object, also when nothing was published:
+
+- `outcome`: `published`; `nothing` (there was nothing to publish); `refused` (exit 1, live did not change); or `unknown`
+  (exit 1, the server did not say whether live changed: look at `foliwake site status` before you publish again);
+- `pages`: the IDs of the pages that went live, `[]` when none did. New code can go live with no page in the list;
+- `siteRelease`: the live release this made, else `null`;
+- `code`: the code release that went live with the pages, else `null`;
+- `operation`: the operation that published the pages on the live code. It is `null` when they went live with new code;
+- `messages`: what people get on stderr: the reason of a refusal and what to do, or a warning of a publication that
+  succeeded, for example that the preview could not be built again after it.
+
+New code and pages go live in one release (`migration.prepare`, then `migration.commit`), and one `release rollback`
+takes back both. The command checks that live is still the release it started from, right before it commits. The server
+does not repeat that check: when another author publishes pages in that last moment and this release holds the same
+versions of them, it still goes live, and one rollback then goes back to the other author's publication. Any other change
+of live in that moment makes the server refuse the release.
+
 ## Data files and pointers in preview
 
 `foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages

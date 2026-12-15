@@ -1,0 +1,111 @@
+// The answer of `foliwake publish --json` through the real command, as scripts read it (README, "publish --json"): the
+// release model of helpers/fake-release-core.js behind a fake server.
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+
+import { cliHome, runCli } from './helpers/cli.js';
+import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
+import { COMMIT, NEW_CODE, REVIEWED, SITE, fakeReleaseCore } from './helpers/fake-release-core.js';
+
+const LIVE = { home: 'old home', notes: 'old notes' };
+const EDITED = { home: 'new home', notes: 'old notes', two: 'a new page' };
+const FIELDS = ['code', 'messages', 'operation', 'outcome', 'pages', 'siteRelease'];
+const PROCEDURES = [
+  'channels.changes',
+  'channels.preview',
+  'channels.publish',
+  'migration.prepare',
+  'migration.commit',
+  'operations.wait',
+  'sites.access',
+  'sites.status',
+  'sources.list',
+];
+
+describe('publish --json', () => {
+  let server;
+  let home;
+  let env;
+  let fake;
+  let folders = 0;
+  before(async () => {
+    const call = (procedure) => (input) => {
+      const [group, name] = procedure.split('.');
+      return fake.core[group][name](input);
+    };
+    const handlers = Object.fromEntries(PROCEDURES.map((procedure) => [procedure, call(procedure)]));
+    server = await startFakeCoreServer({ handlers });
+    home = await cliHome();
+    env = { ...home.env, FOLIWAKE_SERVER: server.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
+  });
+  after(async () => {
+    await server?.close();
+    await home?.cleanup();
+  });
+
+  /** Runs `publish --yes --json` in a linked folder whose last preview is the reviewed one; its one JSON answer. */
+  async function publish(options, ...flags) {
+    fake = fakeReleaseCore({ live: LIVE, ...options });
+    folders += 1;
+    const cwd = path.join(home.root, `site-${folders}`);
+    await mkdir(path.join(cwd, '.foliwake'), { recursive: true });
+    const write = (name, value) => writeFile(path.join(cwd, '.foliwake', name), JSON.stringify(value));
+    await write('connection.json', { server: server.origin, site: SITE, org: 'acme-org' });
+    const last = { server: server.origin, site: SITE, siteRelease: REVIEWED, commit: COMMIT, at: '' };
+    await write('last-preview.json', last);
+    const run = await runCli(['publish', '--yes', '--json', ...flags], { env, cwd });
+    assert.ok(run.json, `one JSON answer: ${run.stdout}${run.stderr}`);
+    assert.deepEqual(Object.keys(run.json).sort(), FIELDS);
+    return { code: run.code, answer: run.json };
+  }
+
+  test('code and pages together', async () => {
+    const { code, answer } = await publish({ sources: EDITED }, '--with-code');
+    assert.equal(code, 0);
+    assert.deepEqual(answer, {
+      outcome: 'published',
+      pages: ['home', 'notes', 'two'],
+      siteRelease: fake.live().id,
+      code: NEW_CODE,
+      operation: null,
+      messages: [],
+    });
+  });
+
+  test('pages on the live code: the operation too', async () => {
+    const { code, answer } = await publish({ sources: EDITED, newCode: false });
+    assert.equal(code, 0);
+    assert.equal(answer.outcome, 'published');
+    assert.deepEqual(answer.pages, ['home', 'two']);
+    assert.equal(answer.siteRelease, fake.live().id);
+    assert.equal(answer.code, null);
+    assert.equal(answer.operation.kind, 'content_publish');
+  });
+
+  test('nothing to publish', async () => {
+    const { code, answer } = await publish({ sources: LIVE, newCode: false });
+    assert.equal(code, 0);
+    const empty = { pages: [], siteRelease: null, code: null, operation: null, messages: [] };
+    assert.deepEqual(answer, { outcome: 'nothing', ...empty });
+  });
+
+  test('a refusal: exit 1 and the reason', async () => {
+    const { code, answer } = await publish({ sources: EDITED });
+    assert.equal(code, 1);
+    assert.equal(answer.outcome, 'refused');
+    assert.deepEqual(answer.pages, []);
+    assert.equal(answer.siteRelease, null);
+    assert.match(answer.messages.join('\n'), /--yes alone never releases code/);
+  });
+
+  test('a publication whose preview could not be built again: published, with the warning', async () => {
+    const fail = { 'channels.preview': 'PREVIEW_FAILED' };
+    const { code, answer } = await publish({ sources: EDITED, fail }, '--with-code');
+    assert.equal(code, 0);
+    assert.equal(answer.outcome, 'published');
+    assert.equal(answer.siteRelease, fake.live().id);
+    assert.match(answer.messages.join('\n'), /The release is live, but the preview was not built again/);
+  });
+});

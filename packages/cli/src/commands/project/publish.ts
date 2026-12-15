@@ -11,8 +11,10 @@ export default class ProjectPublish extends Command {
     `reviewed elsewhere. When the preview was built with new site code (the last commit's styles, scripts or ` +
     `blocks, not live yet), that code goes live with the pages in one release, which one \`release rollback\` ` +
     `undoes: the one question names both, and scripts pass --yes --with-code (--yes alone refuses). That release ` +
-    `takes every live page as the preview has it, so it is refused when you chose some pages and another live ` +
-    `page has edits too. In a linked folder, \`foliwake publish\` runs this command.`;
+    `takes every live page as the sources have it, so it is refused when you chose some pages and another live ` +
+    `page has edits too. Code that a migration prepared waits in the preview: then the pages go live alone, also ` +
+    `with --yes, unless you pass --with-code. --json answers what happened in outcome. In a linked folder, ` +
+    `\`foliwake publish\` runs this command.`;
 
   static examples = [
     '<%= config.bin %> publish',
@@ -56,7 +58,7 @@ export default class ProjectPublish extends Command {
       { out: (text = '') => (json ? undefined : this.log(text)), err: (text = '') => this.logToStderr(text) },
     );
     process.exitCode = outcome.exit;
-    const { pages, operation, code, siteRelease } = outcome;
-    return { pages, operation, code, siteRelease };
+    const { exit: _exit, ...answer } = outcome;
+    return answer;
   }
 }

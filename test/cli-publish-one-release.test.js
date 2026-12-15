@@ -9,7 +9,6 @@ import { after, before, describe, test } from 'node:test';
 
 import { publishProject } from '../packages/cli/dist/project-publish.js';
 import { codeQuestion } from '../packages/cli/dist/publish-code.js';
-import { answerOf } from '../packages/cli/dist/step-answer.js';
 import {
   COMMIT,
   FIRST_LIVE,
@@ -73,6 +72,25 @@ describe('publish with new site code', () => {
     assert.deepEqual(run.outcome.pages, []);
     assert.equal(run.outcome.siteRelease, null);
   };
+
+  /**
+   * After a refusal the folder still expects the preview that was reviewed, so publishing again is refused until
+   * `foliwake preview` made a new one; then it publishes.
+   */
+  async function assertNeedsReview(fake, cwd) {
+    assert.equal(await lastPreview(cwd), REVIEWED);
+    const before = fake.writes().length;
+    const again = await publish(fake, { cwd });
+    assert.equal(again.outcome.exit, 1, again.out);
+    assert.match(again.err, /The preview changed since/);
+    assert.equal(fake.writes().length, before, 'nothing was sent');
+
+    const reviewed = { server: SERVER, site: SITE, siteRelease: fake.state.preview.id, commit: COMMIT, at: '' };
+    await writeFile(path.join(cwd, '.foliwake', 'last-preview.json'), JSON.stringify(reviewed));
+    const after = await publish(fake, { cwd });
+    assert.equal(after.outcome.exit, 0, after.err);
+    assert.deepEqual(fake.live().pages, fake.state.sources);
+  }
 
   test('code and pages are one live release, and one rollback takes back both', async () => {
     const fake = fakeReleaseCore({ live: LIVE, sources: EDITED });
@@ -161,13 +179,16 @@ describe('publish with new site code', () => {
     assert.doesNotMatch(run.err, /run it again/);
   });
 
-  test('new code without any page change is one release too', async () => {
-    const fake = fakeReleaseCore({ live: LIVE, sources: LIVE });
+  test('new code that changes no page is one release too, with no page in the answer', async () => {
+    const fake = fakeReleaseCore({ live: LIVE, sources: LIVE, recompiles: false });
     const run = await publish(fake);
     assert.equal(run.outcome.exit, 0, run.err);
     assert.equal(fake.state.chain.length, 2);
     assert.equal(fake.live().code, NEW_CODE);
     assert.deepEqual(fake.live().pages, LIVE);
+    assert.deepEqual(run.outcome.pages, []);
+    assert.equal(run.outcome.outcome, 'published');
+    assert.match(run.out, /Released the new code: live is release 2/);
   });
 
   test('page changes without new code stay a publication of the pages', async () => {
@@ -205,9 +226,7 @@ describe('publish with new site code', () => {
     assert.doesNotMatch(run.err, /home \(/);
     assert.deepEqual(Object.keys(fake.state.preview.content).sort(), ['home', 'notes', 'two']);
 
-    const everything = await publish(fake, { cwd: run.cwd });
-    assert.equal(everything.outcome.exit, 0, everything.err);
-    assert.deepEqual(fake.live().pages, { home: 'new home', notes: 'unfinished notes', two: 'a new page' });
+    await assertNeedsReview(fake, run.cwd);
   });
 
   test('an edit the preview did not show (a preview of some pages): refused before it goes live', async () => {
@@ -240,6 +259,7 @@ describe('publish with new site code', () => {
     assertLiveUnchanged(fake, run);
     assert.deepEqual(fake.writes(), ['migration.prepare']);
     assert.match(run.err, /PUBLISH_FAILED: migration.prepare failed/);
+    assert.match(run.err, /Run `foliwake preview`, review it, then run `foliwake publish --with-code`/);
     assert.equal(await lastPreview(run.cwd), REVIEWED);
   });
 
@@ -251,18 +271,14 @@ describe('publish with new site code', () => {
     assert.match(run.err, /page unpublish <id> --latest-live/);
   });
 
-  test('a refused release leaves live as it is, and the same command tries again', async () => {
+  test('a refused release leaves live as it is', async () => {
     const fail = { 'migration.commit': 'PUBLISH_PROBLEMS' };
     const fake = fakeReleaseCore({ live: LIVE, sources: EDITED, fail });
     const run = await publish(fake);
     assertLiveUnchanged(fake, run);
     assert.match(run.err, /PUBLISH_PROBLEMS: migration.commit failed/);
-
     delete fail['migration.commit'];
-    const again = await publish(fake, { cwd: run.cwd });
-    assert.equal(again.outcome.exit, 0, again.err);
-    assert.equal(fake.state.chain.length, 2);
-    assert.deepEqual(fake.live().pages, EDITED);
+    await assertNeedsReview(fake, run.cwd);
   });
 
   test('live moved while the release was prepared: refused, the other change stays live', async () => {
@@ -273,6 +289,60 @@ describe('publish with new site code', () => {
     assert.deepEqual(fake.writes(), ['migration.prepare']);
     assert.equal(fake.live().pages.notes, 'published by another author');
     assert.match(run.err, /Live changed/);
+  });
+
+  test('live moved after the pages were checked: the last check before the commit refuses', async () => {
+    const fake = fakeReleaseCore({ live: LIVE, sources: EDITED });
+    const { changes } = fake.core.channels;
+    fake.core.channels.changes = async (input) => {
+      const answer = await changes(input);
+      if (input.select) fake.publishPages({ ...LIVE, home: EDITED.home });
+      return answer;
+    };
+    const run = await publish(fake);
+    assert.equal(run.outcome.exit, 1);
+    assert.deepEqual(fake.writes(), ['migration.prepare']);
+    assert.match(run.err, /Live changed/);
+  });
+
+  test('the moment left to the server: a lost change is refused, the same pages are released', async () => {
+    const moveTo = (pages) => ({ 'migration.commit': (_state, { goLive }) => goLive(OLD_CODE, pages) });
+    const other = { ...LIVE, notes: 'published by another author' };
+    const losing = fakeReleaseCore({ live: LIVE, sources: EDITED, hooks: moveTo(other) });
+    const refused = await publish(losing);
+    assert.equal(refused.outcome.exit, 1);
+    assert.match(refused.err, /PUBLISH_SUPERSEDED/);
+    assert.deepEqual(losing.live().pages, other);
+
+    const same = { ...LIVE, home: EDITED.home };
+    const holding = fakeReleaseCore({ live: LIVE, sources: EDITED, hooks: moveTo(same) });
+    const released = await publish(holding);
+    assert.equal(released.outcome.exit, 0, released.err);
+    assert.notEqual(holding.live().parent, FIRST_LIVE);
+    holding.rollback();
+    assert.deepEqual(holding.live().pages, same, 'one rollback goes back to the other publication');
+  });
+
+  test('a prepared preview that takes a live page away or lacks a chosen page is not released', async () => {
+    const spoil = (change) => {
+      const fake = fakeReleaseCore({ live: LIVE, sources: EDITED });
+      const { prepare } = fake.core.migration;
+      fake.core.migration.prepare = async (input) => {
+        const answer = await prepare(input);
+        change(fake.state.preview.content);
+        return answer;
+      };
+      return fake;
+    };
+    const gone = spoil((content) => delete content.notes);
+    const taken = await publish(gone);
+    assertLiveUnchanged(gone, taken);
+    assert.match(taken.err, /would take pages off live: notes \(\/notes\)/);
+    const lacking = spoil((content) => delete content.two);
+    const missing = await publish(lacking);
+    assertLiveUnchanged(lacking, missing);
+    assert.match(missing.err, /lacks chosen pages: two/);
+    assert.deepEqual(lacking.writes(), ['migration.prepare']);
   });
 
   test('a role that may not release code is told before anything changes', async () => {
@@ -292,31 +362,6 @@ describe('publish with new site code', () => {
     const run = await publish(fake);
     assertLiveUnchanged(fake, run);
     assert.match(run.err, /ROLE_FORBIDS/);
-  });
-
-  test('a lost answer is looked up on the server, not repeated and not guessed', async () => {
-    const lose = ['migration.prepare', 'migration.commit'];
-    const fake = fakeReleaseCore({ live: LIVE, sources: EDITED, lose });
-    const run = await publish(fake);
-    assert.equal(run.outcome.exit, 0, run.err);
-    assert.deepEqual(fake.writes(), RELEASE_STEPS);
-    assert.equal(run.outcome.siteRelease, fake.live().id);
-  });
-
-  test('an answer that stays lost is not reported as a release', async () => {
-    const fake = fakeReleaseCore({ live: LIVE, sources: EDITED });
-    const before = await fake.core.sites.status({ site: SITE });
-    const step = { site: SITE, kind: 'site_migration', code: NEW_CODE, before };
-    const send = async () => {
-      throw Object.assign(new Error('lost'), { coreError: { code: 'SERVER_UNREACHABLE', message: 'lost' } });
-    };
-    let time = 0;
-    const sleep = async (ms) => {
-      time += ms;
-    };
-    const answer = await answerOf(fake.core, step, send, { now: () => time, sleep });
-    assert.equal(answer.outcome, 'unknown');
-    assert.equal(time, 120_000);
   });
 
   test('code that waits in the preview: the pages alone without --with-code, one release with it', async () => {

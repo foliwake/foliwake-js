@@ -34,7 +34,7 @@ import {
   refusalAdvice,
   waitingLine,
 } from './publish-code.js';
-import { publishOneRelease } from './publish-one-release.js';
+import { OutcomeUnknown, publishOneRelease } from './publish-one-release.js';
 import { waitForCommit } from './remote/wait-slices.js';
 
 const C = COMMAND;
@@ -126,8 +126,12 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
   return 0;
 }
 
+/** What `publish` and `project unpublish` answer; `--json` prints it without `exit` (README, "publish --json"). */
 export interface PublishOutcome {
   exit: number;
+  /** `unknown`: the server did not say whether live changed. */
+  outcome: 'published' | 'nothing' | 'refused' | 'unknown';
+  /** The pages that went live (or off live); empty when none did. */
   pages: string[];
   /** The operation that changed the pages; null when they went live with new code (a release of its own kind). */
   operation: Operation | null;
@@ -135,20 +139,46 @@ export interface PublishOutcome {
   code: string | null;
   /** The live release this made (sr_…); null when live did not change. */
   siteRelease: string | null;
+  /** Everything said on stderr: why it was refused, what to do, warnings of a publication that succeeded. */
+  messages: string[];
 }
 
 const nothingDone = (exit: number): PublishOutcome => ({
   exit,
+  outcome: exit === 0 ? 'nothing' : 'refused',
   pages: [],
   operation: null,
   code: null,
   siteRelease: null,
+  messages: [],
 });
 
+/** How a finished operation on pages ended. */
+function operationOutcome(operation: Operation, pages: string[], exit: number): PublishOutcome {
+  if (operation.state === 'succeeded')
+    return { ...nothingDone(exit), outcome: 'published', pages, operation, siteRelease: releaseOf(operation) };
+  const decided = operation.state === 'failed' || operation.state === 'cancelled';
+  return { ...nothingDone(exit), outcome: decided ? 'refused' : 'unknown', operation };
+}
+
+/** Runs a command with its stderr lines kept for the answer; what it throws becomes its outcome. */
+async function answered(io: ConnectIO, run: (io: ConnectIO) => Promise<PublishOutcome>): Promise<PublishOutcome> {
+  const messages: string[] = [];
+  const err = (text = '') => {
+    messages.push(text);
+    io.err(text);
+  };
+  const recording = { ...io, err };
+  try {
+    return { ...(await run(recording)), messages };
+  } catch (error) {
+    const outcome = nothingDone(failure(error, recording));
+    return { ...outcome, ...(error instanceof OutcomeUnknown ? { outcome: 'unknown' } : {}), messages };
+  }
+}
+
 const releaseOf = (operation: Operation): string | null =>
-  operation.state === 'succeeded'
-    ? ((operation.result as { siteRelease?: string | null } | undefined)?.siteRelease ?? null)
-    : null;
+  (operation.result as { siteRelease?: string | null } | undefined)?.siteRelease ?? null;
 
 async function linkedConnection(cwd: string): Promise<Connection> {
   const connection = await readConnection(cwd);
@@ -260,7 +290,7 @@ async function publishWithCode(
   };
   const release = { site, reviewed: preview, newCode, pages, newPages, onPreview };
   const live = await publishOneRelease(core, release, io);
-  return { exit: 0, pages, operation: null, code: newCode.code, siteRelease: live.siteRelease };
+  return { ...nothingDone(0), outcome: 'published', pages, code: newCode.code, siteRelease: live.siteRelease };
 }
 
 /** The pages of the reviewed preview on the live code. */
@@ -280,12 +310,11 @@ async function publishPages(request: PublishRequest, publication: Publication, i
     done: `Published ${pageCount(pages.length)}`,
     failed: `Publishing ${pageCount(pages.length)} failed`,
   };
-  const exit = await finish(operation, io, verbs);
-  return { exit, pages, operation, code: null, siteRelease: releaseOf(operation) };
+  return operationOutcome(operation, pages, await finish(operation, io, verbs));
 }
 
-export async function publishProject(request: PublishRequest, io: ConnectIO): Promise<PublishOutcome> {
-  try {
+export function publishProject(request: PublishRequest, stdio: ConnectIO): Promise<PublishOutcome> {
+  return answered(stdio, async (io) => {
     const connection = await linkedConnection(request.cwd);
     const last = await lastPreviewOf(request.cwd, connection);
     const preview = reviewedPreview(request, last);
@@ -297,13 +326,11 @@ export async function publishProject(request: PublishRequest, io: ConnectIO): Pr
     const newCode = newCodeOf(await core.sites.status({ site: connection.site }), preview, commit);
     if (newCode) return await publishWithCode(request, publication, newCode, io);
     return await publishPages(request, publication, io);
-  } catch (error) {
-    return nothingDone(failure(error, io));
-  }
+  });
 }
 
-export async function unpublishProject(request: PublishRequest, io: ConnectIO): Promise<PublishOutcome> {
-  try {
+export function unpublishProject(request: PublishRequest, stdio: ConnectIO): Promise<PublishOutcome> {
+  return answered(stdio, async (io) => {
     const connection = await linkedConnection(request.cwd);
     if (request.paths.length === 0)
       throw new ConnectRefused('Name the pages to take off live: files or folders under content/.');
@@ -324,11 +351,8 @@ export async function unpublishProject(request: PublishRequest, io: ConnectIO): 
       done: `Took ${pageCount(pages.length)} off live`,
       failed: `Taking ${pageCount(pages.length)} off live failed`,
     };
-    const exit = await finish(operation, io, verbs);
-    return { exit, pages, operation, code: null, siteRelease: releaseOf(operation) };
-  } catch (error) {
-    return nothingDone(failure(error, io));
-  }
+    return operationOutcome(operation, pages, await finish(operation, io, verbs));
+  });
 }
 
 function failure(error: unknown, io: ConnectIO): number {

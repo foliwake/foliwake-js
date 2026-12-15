@@ -26,6 +26,7 @@ const ALL_ACTIONS = { 'code.prepare': true, 'code.release': true, 'publish.live'
 /**
  * `live` and `sources`: page ID → text. `fail`: procedure → the error code it ends with. `lose`: procedures whose
  * answer is lost after the server did the work. `hooks`: procedure → called before it runs, to change the site.
+ * `recompiles: false`: new code changes no page, as a new style does.
  * `previewPages`: the preview was built for these pages only. `newCode: false`: the preview is on the live code.
  * `failMessage`: the message of a failure.
  */
@@ -37,8 +38,8 @@ export function fakeReleaseCore(options) {
   state.chain.push({ id: FIRST_LIVE, parent: null, code: OLD_CODE, pages: { ...live } });
 
   const liveNow = () => state.chain.at(-1);
-  const goLive = (code, pages) => {
-    const release = { id: newId(), parent: liveNow().id, code, pages: { ...pages } };
+  const goLive = (code, pages, kind = 'content_publish') => {
+    const release = { id: newId(), parent: liveNow().id, code, kind, pages: { ...pages } };
     state.chain.push(release);
     return { siteRelease: release.id, generation: state.chain.length };
   };
@@ -98,15 +99,29 @@ export function fakeReleaseCore(options) {
     hooks[name]?.(state, { goLive, setPreview, newId });
     if (fail[name] === 'ROLE_FORBIDS') throw refusal('ROLE_FORBIDS', 'The role does not allow this.', 'forbidden');
     const message = options.failMessage ?? `${name} failed`;
-    const failed = fail[name] ? { code: fail[name], message } : null;
+    const superseded = name === 'migration.commit' && losesLiveChanges();
+    const failure = fail[name] ?? (superseded ? 'PUBLISH_SUPERSEDED' : null);
+    const failed = failure ? { code: failure, message } : null;
     const row = operation(kind, code, failed ? null : work(), failed);
     if (lose.includes(name)) throw lostAnswer();
     return row;
   };
+  /**
+   * The engine's rule for a live that moved since the preparation: only publications of pages may have come between,
+   * and the preview must hold each page they changed as live has it now.
+   */
+  const losesLiveChanges = () => {
+    const base = state.chain.findIndex((release) => release.id === state.preview.base);
+    const since = state.chain.slice(base + 1);
+    if (since.some((release) => release.kind !== 'content_publish')) return true;
+    const { pages } = liveNow();
+    const changed = Object.keys(pages).filter((id) => pages[id] !== state.chain[base].pages[id]);
+    return changed.some((id) => state.preview.content[id] !== pages[id]);
+  };
   const isWaiting = () => state.preview.migration === true && state.preview.code !== liveNow().code;
   const changesOf = (byText) => {
     const { content, code, preparedFor } = state.preview;
-    const recompiled = !byText && (preparedFor ?? code) !== liveNow().code;
+    const recompiled = options.recompiles !== false && !byText && (preparedFor ?? code) !== liveNow().code;
     const pages = liveNow().pages;
     return Object.keys(content)
       .filter((id) => pages[id] !== content[id] || recompiled)
@@ -142,7 +157,7 @@ export function fakeReleaseCore(options) {
     },
     code: {
       release: async (input) => {
-        const release = () => goLive(input.code, liveNow().pages);
+        const release = () => goLive(input.code, liveNow().pages, 'code_release');
         return asOperation(run('code.release', input, 'code_release', input.code, release));
       },
     },
@@ -150,14 +165,16 @@ export function fakeReleaseCore(options) {
       prepare: async (input) => {
         const prepare = () => {
           const ids = [...Object.keys(liveNow().pages), ...(input.add ?? [])];
-          const content = Object.fromEntries(ids.map((id) => [id, state.sources[id]]));
-          return setPreview({ id: newId(), code: input.code, migration: true, content });
+          const removed = input.remove ?? [];
+          const kept = ids.filter((id) => !removed.includes(id));
+          const content = Object.fromEntries(kept.map((id) => [id, state.sources[id]]));
+          return setPreview({ id: newId(), code: input.code, migration: true, content, base: liveNow().id });
         };
         return asResult(run('migration.prepare', input, 'preview', input.code, prepare));
       },
       commit: async (input) => {
         requirePreview(input.expect.preview);
-        const commit = () => goLive(state.preview.code, state.preview.content);
+        const commit = () => goLive(state.preview.code, state.preview.content, 'site_migration');
         return asResult(run('migration.commit', input, 'site_migration', input.expect.code, commit));
       },
     },
@@ -190,6 +207,8 @@ export function fakeReleaseCore(options) {
       const before = state.chain.find((release) => release.id === liveNow().parent);
       return goLive(before.code, before.pages);
     },
+    /** Another author's publication of pages. */
+    publishPages: (pages) => goLive(liveNow().code, pages),
     writes: () => calls.map((call) => call.name),
     inputOf: (name) => calls.find((call) => call.name === name)?.input,
     inputsOf: (name) => calls.filter((call) => call.name === name).map((call) => call.input),

@@ -70,7 +70,9 @@ describe('the decision', () => {
     assert.equal(choice({ yes: true, withCode: true, terminal: false }), 'release');
     assert.equal(choice({ yes: false, withCode: true, terminal: true }), 'ask');
     const advice = publishAdvice(status(version), REVIEWED, COMMIT).join('\n');
-    assert.match(advice, /publish --with-code.*without --with-code only the pages go live/);
+    assert.match(advice, /publish --with-code` releases it together with the pages/);
+    assert.match(advice, /`foliwake publish` publishes the pages alone, on the live code/);
+    assert.doesNotMatch(advice, /Publishing it also releases/);
   });
 
   test('a terminal asks; --yes alone is refused naming --with-code; --yes --with-code releases', () => {

@@ -6,7 +6,6 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { CoreCaller, Operation, SiteStatus } from './core-types.js';
-import { waitForCommit } from './remote/wait-slices.js';
 import { COMMAND } from './settings.js';
 import { ConnectRefused, type ConnectIO, projectCommit, signedInTo } from './connect.js';
 import { newCodeOf } from './publish-code.js';
@@ -14,6 +13,7 @@ import { type PushFile, contentPush, olderEngineRefusal } from './project-files.
 
 const C = COMMAND;
 const CONTENT = 'content';
+const WAIT_MS = 10 * 60 * 1000;
 
 export interface Connection {
   server: string;
@@ -43,6 +43,14 @@ export async function readConnection(cwd: string): Promise<Connection | null> {
   }
 }
 
+async function waitFor(core: CoreCaller, operation: Operation): Promise<Operation> {
+  const { waitInSlices } = await import('./remote/wait-slices.js');
+  return waitInSlices(
+    (sliceMs) => core.operations.wait({ site: operation.site, id: operation.id, until: 'commit', timeoutMs: sliceMs }),
+    { until: 'commit', timeoutMs: WAIT_MS },
+  );
+}
+
 /** Remembers the preview `publish` takes when it is given none. */
 export async function saveLastPreview(cwd: string, last: LastPreview): Promise<void> {
   await mkdir(path.dirname(lastPreviewFile(cwd)), { recursive: true });
@@ -51,7 +59,8 @@ export async function saveLastPreview(cwd: string, last: LastPreview): Promise<v
 
 /**
  * How to publish the preview just built. With new site code (its code is not live), publishing also releases
- * that code; `publish` asks for both, so no `--expect` command is offered that the server would refuse.
+ * that code; `publish` asks for both, so no `--expect` command is offered that the server would refuse. Code that a
+ * migration prepared waits in the preview, and its pages can also go live without it.
  */
 export function publishAdvice(status: SiteStatus, siteRelease: string, commit: string): string[] {
   const newCode = newCodeOf(status, siteRelease, commit);
@@ -60,14 +69,18 @@ export function publishAdvice(status: SiteStatus, siteRelease: string, commit: s
       `Review it, then publish every change with \`${C} publish\`, or some pages with ` +
         `\`${C} publish ${CONTENT}/<file>.md\` (files and folders of ${CONTENT}/). The admin can publish it too.`,
     ];
-  const script = `${C} publish --yes --with-code`;
+  const code = `${newCode.code}, commit ${commit.slice(0, 7)}`;
+  if (newCode.waiting)
+    return [
+      `New site code (${code}) waits in this preview for its release.`,
+      `\`${C} publish --with-code\` releases it together with the pages and changes every page of the site ` +
+        `(in scripts with --yes). \`${C} publish\` publishes the pages alone, on the live code, and the new code ` +
+        'goes on waiting.',
+    ];
   return [
-    `This preview uses new site code (${newCode.code}, commit ${commit.slice(0, 7)}). Publishing it also ` +
-      'releases that code, which changes every page of the site.',
-    newCode.waiting
-      ? `Publish both with \`${C} publish --with-code\` (it asks first), or in scripts \`${script}\`; ` +
-        'without --with-code only the pages go live, on the live code.'
-      : `Publish both with \`${C} publish\` (it asks first), or in scripts \`${script}\`.`,
+    `This preview uses new site code (${code}). Publishing it also releases that code, which changes every page of ` +
+      'the site.',
+    `Publish both with \`${C} publish\` (it asks first), or in scripts \`${C} publish --yes --with-code\`.`,
   ];
 }
 
@@ -115,12 +128,12 @@ export async function previewProject(
         expect: { selected: source.selected?.snapshot ?? null },
       });
     const pushed = await pushWhileBusy(push, files, server, io);
-    const synced = await waitForCommit(core, pushed);
+    const synced = await waitFor(core, pushed);
     if (synced.state !== 'succeeded') throw failure('Reading the pages', synced);
 
     const status = await core.sites.status({ site: connection.site });
     io.out(`Building the preview with code ${commit.commit.slice(0, 7)}…`);
-    const previewed = await waitForCommit(
+    const previewed = await waitFor(
       core,
       await core.channels.preview({
         site: connection.site,
@@ -130,12 +143,7 @@ export async function previewProject(
       }),
     );
     const result = previewed.result as
-      | {
-          siteRelease?: string | null;
-          message?: string | null;
-          diagnostics?: Array<{ file: string; line: number; message: string }>;
-        }
-      | undefined;
+      { siteRelease?: string | null; diagnostics?: Array<{ file: string; line: number; message: string }> } | undefined;
     for (const diagnostic of result?.diagnostics ?? [])
       io.err(`  ${diagnostic.file}:${diagnostic.line}: ${diagnostic.message}`);
     if (previewed.state !== 'succeeded' || !result?.siteRelease) throw failure('The preview', previewed);
@@ -150,7 +158,6 @@ export async function previewProject(
     });
     io.out(`Preview ${result.siteRelease} is ready${previewUrl && previewUrl !== '-' ? `: ${previewUrl}` : ''}.`);
     const built = await core.sites.status({ site: connection.site });
-    if (result.message) io.out(result.message);
     for (const line of publishAdvice(built, result.siteRelease, commit.commit)) io.out(line);
     return { exit: 0, siteRelease: result.siteRelease, previewUrl: previewUrl === '-' ? null : previewUrl };
   } catch (error) {
