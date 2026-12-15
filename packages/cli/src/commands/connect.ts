@@ -18,6 +18,7 @@ interface ConnectFlags {
   force: boolean;
   org?: string;
   repository?: string;
+  'skip-settings': boolean;
   'insecure-storage': boolean;
 }
 
@@ -38,6 +39,8 @@ export default class Connect extends Command {
     `In a terminal: asks which server (signing in first when needed), then whether to create a new site ` +
     `(as \`${COMMAND} site create\`, the folder name as its id) or link one you may develop (as ` +
     `\`${COMMAND} site link\`). Without a terminal, or with --no-interactive: --create <id> or --link <id>. ` +
+    `A new site takes the settings of foliwake.config.json that say how content/ is read (address rules, owned ` +
+    `paths, images, data files); other sources and settings it cannot take stop the command. ` +
     `A folder linked already is refused; --force replaces its link, \`${COMMAND} site unlink\` removes it.`;
 
   static examples = [
@@ -66,6 +69,12 @@ export default class Connect extends Command {
       description:
         "the new site's repository (default: this folder's Git origin as an https:// address; `none`: no " +
         'repository yet)',
+    }),
+    'skip-settings': Flags.boolean({
+      exclusive: ['link'],
+      description:
+        'create the site even when it cannot take every setting of foliwake.config.json (they are listed); ' +
+        'default: refused before anything is created',
     }),
     force: Flags.boolean({ description: 'replace the link of a folder that is linked already' }),
     'insecure-storage': insecureStorageFlag(),
@@ -129,6 +138,7 @@ export default class Connect extends Command {
       relink: flags.force,
       org: flags.org,
       repository: flags.repository,
+      skipSettings: flags['skip-settings'],
       prompts: { input: process.stdin, output: process.stdout },
       signIn: (origin: string) => signInHere(origin, { insecureStorage: flags['insecure-storage'] }),
       onLinked,

@@ -10,8 +10,9 @@ export default class SiteCreate extends Command {
     `any Foliwake server: creates the site in an organisation where you are admin (--org; never chosen silently), ` +
     `with its repository (--repository, default: the folder's Git origin), and release 1 from the ` +
     `folder's last commit (its code and pages, sent as a Git bundle), links the folder to it and prints what to ` +
-    `set up next (GitHub, workflows, content sources). Nothing on GitHub is changed. To use a site that exists ` +
-    `already: \`foliwake site link <id>\`.`;
+    `set up next (GitHub, workflows, content sources). Nothing on GitHub is changed. The site takes ` +
+    `the settings of foliwake.config.json that say how content/ is read (address rules, owned paths, images, data ` +
+    `files). To use a site that exists already: \`foliwake site link <id>\`.`;
 
   static examples = [
     '<%= config.bin %> site create mytest',
@@ -49,6 +50,11 @@ export default class SiteCreate extends Command {
         "where the code lives, e.g. https://github.com/acme/mytest (the server checkout's origin; default: this " +
         "folder's Git origin as an https:// address; `none`: no repository yet)",
     }),
+    'skip-settings': Flags.boolean({
+      description:
+        'create the site even when it cannot take every setting of foliwake.config.json (they are listed); ' +
+        'default: refused before anything is created',
+    }),
     code: Flags.boolean({
       allowNo: true,
       default: true,
@@ -70,6 +76,7 @@ export default class SiteCreate extends Command {
         org: flags.org,
         repository: flags.repository,
         code: flags.code,
+        skipSettings: flags['skip-settings'],
         env: process.env,
         relink: flags.relink,
         ...questions,

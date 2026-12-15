@@ -298,8 +298,14 @@ async function startFilesApi() {
   return { state, origin, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
-/** A fake core: one cli-push source, the push recorded (or refused with `pushError`), every operation succeeded. */
-function fakeCore({ pushError = null } = {}) {
+/** The release 1 of a site that was created with its code. */
+const FIRST_RELEASE = { site_release: `sr_${'0'.repeat(32)}`, code_release: `cd_${'0'.repeat(64)}`, generation: 1 };
+
+/**
+ * A fake core: one cli-push source, the push recorded (or refused with `pushError`), every operation succeeded.
+ * `live`: the live release, null for a site that was created without code.
+ */
+function fakeCore({ pushError = null, live = FIRST_RELEASE } = {}) {
   const pushes = [];
   const core = {
     sources: {
@@ -312,7 +318,7 @@ function fakeCore({ pushError = null } = {}) {
     },
     operations: { wait: async () => operation('preview', { siteRelease: `sr_${'1'.repeat(32)}`, diagnostics: [] }) },
     sites: {
-      status: async () => ({ live: null, preview: null, previewVersion: null }),
+      status: async () => ({ live, preview: null, previewVersion: null }),
       list: async () => ({ sites: [{ id: SITE, previewUrl: '-' }] }),
     },
     channels: { preview: async () => operation('preview', { siteRelease: `sr_${'1'.repeat(32)}` }) },
@@ -455,6 +461,14 @@ describe('preview of a folder with data files and pointers', () => {
     assert.equal(run.outcome.exit, 1);
     assert.match(run.err, /cannot take data files or pointers from a project folder \(data\.geojson\)/);
     assert.ok(run.err.includes(NEEDED_ENGINE), run.err);
+  });
+
+  test('a site without release 1: the missing step is named and nothing is sent', async () => {
+    const run = await preview({ 'index.md': '# Home\n' }, fakeCore({ live: null }));
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /has no release 1 yet: it was created without code/);
+    assert.match(run.err, /foliwake code prepare/);
+    assert.deepEqual(run.pushes, []);
   });
 
   test('pages and images only: no files API request at all', async () => {

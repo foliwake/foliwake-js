@@ -72,6 +72,13 @@ export function publishAdvice(status: SiteStatus, siteRelease: string, commit: s
   ];
 }
 
+/** A site made without code (`--no-code`, or a Git history too large to send) has no release 1 to preview on. */
+const noFirstRelease = (site: string, server: string): string =>
+  `Site ${site} on ${server} has no release 1 yet: it was created without code, and a preview needs it. ` +
+  `\`${C} code prepare\` on the server makes it, where the server has the site's repository. Without one, create ` +
+  `another site with \`${C} connect --create <id> --force\` from a commit that can be sent (at most 512 KiB of Git ` +
+  'history). Nothing was sent.';
+
 const failure = (what: string, operation: Operation): ConnectRefused =>
   new ConnectRefused(
     `${what} did not succeed ` +
@@ -104,6 +111,8 @@ export async function previewProject(
       throw new ConnectRefused(
         `Site ${connection.site} on ${server} takes no pages from a project folder (no cli-push source).`,
       );
+    const before = await core.sites.status({ site: connection.site });
+    if (!before.live) throw new ConnectRefused(noFirstRelease(connection.site, server));
     const { tokenFor } = await import('./remote/session.js');
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
     const { files } = await contentPush(cwd, target, io);

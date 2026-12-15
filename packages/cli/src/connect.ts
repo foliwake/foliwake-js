@@ -16,6 +16,7 @@ import { createdSiteIdProblem } from '@foliwake/core-contract';
 import { suggestSiteId } from 'create-foliwake';
 
 import { ConnectRefused, type OrgPicker, chooseOrg, chooseRepository } from './connect-choices.js';
+import { applyProjectSettings, checkProjectSettings, readProjectSettings } from './project-settings.js';
 import { setting } from './settings.js';
 
 import type { CoreCaller, Grant, Operation, SiteCreateResult } from './core-types.js';
@@ -57,6 +58,8 @@ export interface ConnectRequest {
   pickOrg?: OrgPicker | undefined;
   /** The repository; undefined: the folder's Git `origin` as https://; `none` or null: none. */
   repository?: string | null | undefined;
+  /** Create the site without the project settings it cannot take, instead of a refusal (`--skip-settings`). */
+  skipSettings?: boolean | undefined;
   /** false: create the site without code; release 1 waits for the first `code prepare`. */
   code: boolean;
   env: NodeJS.ProcessEnv;
@@ -510,6 +513,8 @@ export async function createSite(request: ConnectRequest, io: ConnectIO): Promis
   try {
     const site = request.site;
     refuseNewSiteId(site);
+    const settings = await readProjectSettings(request.cwd, site);
+    checkProjectSettings(settings, { skip: request.skipSettings === true, say: (line) => io.err(line) });
     const signed = await signedInTo(request, io);
     server = signed.server;
     await checkRelink(request.cwd, { server, site }, request, io);
@@ -519,7 +524,10 @@ export async function createSite(request: ConnectRequest, io: ConnectIO): Promis
     if (request.code) {
       const commit = await projectCommit(request.cwd, request.env);
       if ('none' in commit)
-        io.err(`No code is sent (${commit.none}): release 1 waits for the first \`${C} code prepare\` on the server.`);
+        io.err(
+          `No code is sent (${commit.none}): release 1 waits for the first \`${C} code prepare\` on the server, ` +
+            `and \`${C} preview\` works only after it.`,
+        );
       else {
         if (commit.dirty) io.err(`Uncommitted changes are not sent: release 1 is commit ${commit.commit.slice(0, 7)}.`);
         code = { bundle: commit.bundle, commit: commit.commit };
@@ -554,6 +562,8 @@ export async function createSite(request: ConnectRequest, io: ConnectIO): Promis
     const result = operation.result as SiteCreateResult;
     await writeConnection(request.cwd, { server, site: result.site, org: result.org }, request.env);
     io.out(`Created site ${result.site} in organisation ${result.org} on ${serverDisplay(server, request.env)}.`);
+    const taken = await applyProjectSettings(core, result.site, settings, io);
+    if (!taken) return { exit: 1, server, operation, result };
     if (result.releaseOne.state === 'done')
       io.out(
         `Release 1: ${result.releaseOne.siteRelease} with code ${result.releaseOne.codeRelease} (commit ` +

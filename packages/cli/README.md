@@ -355,6 +355,8 @@ Link this project folder to a site on your Foliwake server: a new one or an exis
   terminal, refused without one)
 - `--repository <value>`: the new site's repository (default: this folder's Git origin as an https:// address; `none`:
   no repository yet)
+- `--skip-settings`: create the site even when it cannot take every setting of foliwake.config.json (they are listed);
+  default: refused before anything is created
 
 ### `foliwake create [folder]`
 
@@ -771,6 +773,8 @@ Create this project's site on your Foliwake server (core sites.create; admin)
 - `--relink`: replace the link of this folder (.foliwake/connection.json) to another server or site without asking
 - `--repository <value>`: where the code lives, e.g. https://github.com/acme/mytest (the server checkout's origin;
   default: this folder's Git origin as an https:// address; `none`: no repository yet)
+- `--skip-settings`: create the site even when it cannot take every setting of foliwake.config.json (they are listed);
+  default: refused before anything is created
 
 ### `foliwake site delete`
 
