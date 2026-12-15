@@ -8,6 +8,13 @@ export const SITE = 'docs';
 export const TOKEN = 'fwk_fake-files-token-0123456789';
 export const PART_BYTES = 64 * 1024;
 
+/** A refusal that repeats the key, its first letter written as a JSON escape: the same key once it is parsed. */
+export function escapedKeyRefusal() {
+  const code = TOKEN.charCodeAt(0).toString(16).padStart(4, '0');
+  const body = JSON.stringify({ error: { code: 'ROLE_FORBIDS', message: `The key ${TOKEN} may not.` } });
+  return body.replace(TOKEN, `\\u${code}${TOKEN.slice(1)}`);
+}
+
 export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 const refusal = (code, message, more = {}) => ({ error: { code, message, ...more } });
@@ -18,10 +25,12 @@ async function bodyOf(req) {
   return Buffer.concat(chunks);
 }
 
-function sendJson(res, status, body) {
+function sendText(res, status, text) {
   res.writeHead(status, { 'content-type': 'application/json' });
-  res.end(JSON.stringify(body));
+  res.end(text);
 }
+
+const sendJson = (res, status, body) => sendText(res, status, JSON.stringify(body));
 
 /** A fresh state; a test changes it to play a server that refuses, checks for long or breaks off. */
 const freshState = () => ({
@@ -32,8 +41,8 @@ const freshState = () => ({
   sessions: new Map(),
   sessionsBegun: 0,
   /**
-   * (request, body) → { status, body } answered instead, `destroy` to cut the connection, `hold` to never answer, or
-   * undefined; may be a promise.
+   * (request, body) → { status, body } (or `text`, sent as it is) answered instead, `destroy` to cut the connection,
+   * `hold` to never answer, or undefined; may be a promise.
    */
   intercept: () => undefined,
   /** sha256 → answers of the batch (without sha256) given first, in order. */
@@ -134,6 +143,7 @@ export async function startFilesApi() {
     const planned = await api.state.intercept(request, body);
     if (planned === 'destroy') return req.socket.destroy();
     if (planned === 'hold') return;
+    if (planned?.text) return sendText(res, planned.status, planned.text);
     if (planned) return sendJson(res, planned.status, planned.body);
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
       return sendJson(res, 401, refusal('TOKEN_INVALID', 'The sign-in token is not valid.'));

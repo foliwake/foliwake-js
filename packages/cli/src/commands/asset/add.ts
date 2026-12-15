@@ -23,10 +23,11 @@ export default class AssetAdd extends AssetCommand {
     const { argv, flags } = await this.parse(AssetAdd);
     const files = argv as string[];
     if (files.length === 0) throw new UsageError('Name the files to add: `asset add <file>…`.');
-    for (const file of files) await this.assetPath(file);
+    const paths: string[] = [];
+    for (const file of files) paths.push(await this.assetPath(file));
     const client = await this.filesClient(flags);
     const added: AddedAsset[] = [];
-    for (const file of files) added.push(await this.add(client, file));
+    for (const file of paths) added.push(await this.add(client, file));
     this.transfersDone();
     return { added };
   }

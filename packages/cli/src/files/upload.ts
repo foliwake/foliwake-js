@@ -9,19 +9,19 @@
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 
-import { type Pending, awaitAcceptance } from './acceptance.js';
+import { type Pending, awaitAcceptance, waitForFile } from './acceptance.js';
 import type { BlobId } from './files-api.js';
 import {
   type FilesClient,
   type Outgoing,
   FilesApiError,
   TIMED_OUT,
+  askAgainMs,
   call,
   filesUrl,
-  maxWaitOf,
   unexpectedAnswer,
 } from './files-http.js';
-import { Wait } from './wait.js';
+import type { Wait } from './wait.js';
 
 /** A file on disk, as the batch declares it. */
 export interface LocalFile extends BlobId {
@@ -186,16 +186,33 @@ async function sendParts(upload: Upload, walk: Walk): Promise<void> {
   }
 }
 
-// The completion; null when the server lost parts meanwhile (another process without them): walk.n says which.
+/** Seconds before a session is asked about again that another request was changing. */
+const CONFLICT_PAUSE_S = 1;
+
+/**
+ * The part a completion that did not happen needs next, or null when it failed for good. The server may have lost parts
+ * (another process without them) and says which; or another request changed the session at the same time, which is
+ * waited out, and then the session says where it stands.
+ */
+async function partAfter(upload: Upload, walk: Walk, error: unknown): Promise<number | null> {
+  if (!(error instanceof FilesApiError)) return null;
+  if (error.code === 'UPLOAD_INCOMPLETE') return error.nextPart ?? null;
+  if (error.code !== 'UPLOAD_CONFLICT') return null;
+  const { client, wait } = upload;
+  if (!(await wait.pause(askAgainMs(client, CONFLICT_PAUSE_S)))) return null;
+  return nextPartIn(await call(client, walk.href, { wait }));
+}
+
+// The completion; null when it did not happen and the upload goes on from walk.n. The walk's budget bounds how often.
 async function complete(upload: Upload, walk: Walk): Promise<Stored | null> {
   upload.client.onTransfer?.({ state: 'checking', file: upload.file.path });
   upload.wait.begin();
   try {
     return await callStored(upload, `${walk.href}/complete`, { method: 'POST' });
   } catch (error) {
-    const isIncomplete = error instanceof FilesApiError && error.code === 'UPLOAD_INCOMPLETE';
-    if (!isIncomplete || error.nextPart === undefined) throw error;
-    walk.n = error.nextPart;
+    const next = await partAfter(upload, walk, error);
+    if (next === null) throw error;
+    walk.n = next;
     return null;
   }
 }
@@ -269,18 +286,14 @@ async function step(upload: Upload): Promise<boolean> {
   if (stored === null) return false;
   if (stored.status === 'present') return true;
   const settled = await awaitAcceptance({ client, wait, start }, { ...file, label: file.path }, stored);
-  return settled.status === 'present';
+  if (settled.status === 'present') return true;
+  wait.restart(); // nobody is waited for any more: this client sends the file
+  return false;
 }
-
-/** The check of a very large file takes the server 3 minutes and 1 more for each 100 MiB; 5 are for its queue. */
-const checkLimitMs = (bytes: number): number => (8 + bytes / (100 * 1024 * 1024)) * 60_000;
-
-const waitLimitOf = (client: FilesClient, bytes: number): number =>
-  client.maxWaitMs ?? Math.max(maxWaitOf(client), checkLimitMs(bytes));
 
 /** Uploads one file unless the server has it; how many of its bytes this client sent. */
 export async function uploadFile(client: FilesClient, file: LocalFile): Promise<{ sent: number }> {
-  const wait = new Wait(waitLimitOf(client, file.bytes));
+  const wait = waitForFile(client, file.bytes);
   const upload: Upload = { client, file, wait, sent: 0, triesLeft: NEW_TRIES };
   while (!(await step(upload)));
   return { sent: upload.sent };

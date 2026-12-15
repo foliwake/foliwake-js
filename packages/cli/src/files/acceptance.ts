@@ -2,9 +2,9 @@
 // `unverified`), or another caller is uploading it (`uploading`). One waiting phase (wait.ts) bounds it all. Ported
 // from the engine's src/files/upload/client-check.ts (foliwake/foliwake), which this package cannot import.
 import { type BlobId, type CheckAnswer, type Unaccepted, checkBlob } from './files-api.js';
-import { type FilesClient, FilesApiError, TIMED_OUT, askAgainMs } from './files-http.js';
+import { type FilesClient, FilesApiError, TIMED_OUT, askAgainMs, maxWaitOf } from './files-http.js';
 import type { Amount } from './transfer-event.js';
-import type { Wait } from './wait.js';
+import { Wait } from './wait.js';
 
 /** A file another caller is uploading now. */
 export interface Elsewhere {
@@ -72,6 +72,13 @@ export interface Waiting {
   /** The upload batch, which starts or joins the check of a stored file; null: this client only asks. */
   start: (() => Promise<CheckAnswer | Pending | Settled>) | null;
 }
+
+/** The check of a very large file takes the server 3 minutes and 1 more for each 100 MiB; 5 are for its queue. */
+const checkLimitMs = (bytes: number): number => (8 + bytes / (100 * 1024 * 1024)) * 60_000;
+
+/** The waiting phase of a file of this size, the same with a copy of it here and without one. */
+export const waitForFile = (client: FilesClient, bytes: number): Wait =>
+  new Wait(client.maxWaitMs ?? Math.max(maxWaitOf(client), checkLimitMs(bytes)));
 
 /** The next answer: `check` while a check runs; the upload batch when the server runs none. */
 async function ask({ client, wait, start }: Waiting, file: Awaited, last: Pending) {

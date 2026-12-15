@@ -8,7 +8,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { pointerBytes } from '../packages/cli/dist/files/pointer.js';
 import { assetHome } from './helpers/asset-project.js';
-import { PART_BYTES, TOKEN, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+import { PART_BYTES, TOKEN, escapedKeyRefusal, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 import { runCli } from './helpers/cli.js';
 
 const FILE = 'content/a.mp3';
@@ -210,6 +210,22 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
     assert.deepEqual(api.state.requests, []);
   });
 
+  test('a path is read where it was checked: `..` behind a link is refused, a plain one is not', async () => {
+    const outside = await home.folder({ 'a.mp3': bytesOf(100, 1), 'deep/x.txt': 'x' });
+    const project = await home.folder({ 'a.mp3': bytesOf(100, 2), 'content/b.mp3': bytesOf(100, 3) });
+    await symlink(path.join(outside.cwd, 'deep'), path.join(project.cwd, 'linked'));
+    const behindLink = await project.asset(['add', 'linked/../a.mp3']);
+    assert.equal(behindLink.code, 2, behindLink.stdout);
+    assert.match(behindLink.stderr, /linked\/\.\.\/a\.mp3 goes through a symbolic link and back; name the place/);
+    const folder = await project.asset(['push', 'linked/..']);
+    assert.equal(folder.code, 2);
+    assert.deepEqual(api.state.requests, []);
+    for (const each of [outside, project]) assert.equal(await each.has('a.mp3.ptr'), false);
+    const plain = await project.asset(['add', './content/../content/b.mp3']);
+    assert.equal(plain.code, 0, plain.stderr);
+    assert.match(plain.stdout, /^content\/b\.mp3\.ptr: /);
+  });
+
   test('a server whose check threads are all busy is asked again', async () => {
     const project = await home.folder({ [FILE]: LARGE });
     let left = 2;
@@ -274,6 +290,9 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
       const safe = await refusedAdd(echoed);
       assert.match(safe, /The key \[redacted\] may not\./);
       assert.ok(!safe.includes(TOKEN));
+      const escaped = await refusedAdd({ status: 403, text: escapedKeyRefusal() });
+      assert.match(escaped, /The key \[redacted\] may not\./);
+      assert.ok(!escaped.includes(TOKEN));
       assert.match(older, /has no files API: its Foliwake engine is older than this command\. Update the server\./);
     });
   });

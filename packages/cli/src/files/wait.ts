@@ -5,30 +5,41 @@
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class Wait {
-  private startedAt: number | null = null;
+  /** What the phase took before its clock was stopped last. */
+  private spentMs = 0;
+  private runningSince: number | null = null;
 
   constructor(private readonly limitMs: number) {}
 
   /** The phase begins now, unless it runs already. */
   begin(): void {
-    this.startedAt ??= performance.now();
+    this.runningSince ??= performance.now();
   }
 
   /** The server went on: the next wait is a phase of its own. */
   restart(): void {
-    this.startedAt = null;
+    this.spentMs = 0;
+    this.runningSince = null;
+  }
+
+  /** Stops the clock of a running phase while bytes are sent; the returned function lets it go on. */
+  stopClock(): () => void {
+    if (this.runningSince === null) return () => undefined;
+    this.spentMs += performance.now() - this.runningSince;
+    this.runningSince = null;
+    return () => this.begin();
   }
 
   /** What is left of the phase, in ms; the whole limit before it began. */
   left(): number {
-    if (this.startedAt === null) return this.limitMs;
-    return Math.max(0, this.limitMs - (performance.now() - this.startedAt));
+    const runningMs = this.runningSince === null ? 0 : performance.now() - this.runningSince;
+    return Math.max(0, this.limitMs - this.spentMs - runningMs);
   }
 
   /** Pauses at most as long as the phase may still take; false when its time is over. */
   async pause(ms: number): Promise<boolean> {
     this.begin();
-    await sleep(Math.min(ms, this.left()));
+    await sleep(Math.ceil(Math.min(ms, this.left())));
     return this.left() > 0;
   }
 }

@@ -100,11 +100,71 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
       assertWithinLimit(waited);
     });
 
+    describe('a whole file in one request', () => {
+      const small = Buffer.alloc(PART_BYTES, 9);
+      let whole;
+      before(async () => {
+        whole = { path: path.join(root, 'small.mp3'), sha256: sha256Of(small), bytes: small.length, ext: 'mp3' };
+        await writeFile(whole.path, small);
+      });
+      const busyOnce = (then) => {
+        let puts = 0;
+        api.state.intercept = (request) => {
+          if (!request.startsWith('PUT')) return undefined;
+          puts += 1;
+          return puts === 1 ? refused(503, 'FILE_CHECK_BUSY', { retryAfter: 0 }) : then();
+        };
+      };
+
+      test('sent again to a busy server that then says nothing: the phase ends it', async () => {
+        busyOnce(() => 'hold');
+        const waited = await timed(uploadFile(clientWith({ maxWaitMs: LIMIT_MS }), whole));
+        assert.equal(waited.error?.code, 'FILE_CHECK_BUSY');
+        assertWithinLimit(waited);
+      });
+
+      test('the time its bytes take is not part of the phase', async () => {
+        busyOnce(() => sleep(50));
+        let timesSent = 0;
+        const onTransfer = ({ state, done }) => {
+          if (state !== 'sending' || done !== small.length) return;
+          timesSent += 1;
+          const until = performance.now() + LIMIT_MS + 200; // the sending itself takes longer than the phase
+          while (performance.now() < until);
+        };
+        const { error } = await timed(uploadFile(clientWith({ maxWaitMs: LIMIT_MS, onTransfer }), whole));
+        assert.equal(error, null);
+        assert.equal(timesSent, 2);
+      });
+    });
+
+    test('a very large file has the longer limit, with a copy here and without one', async (context) => {
+      const bytes = 5 * 1024 ** 3;
+      const real = globalThis.setTimeout;
+      const longest = async (run) => {
+        const delays = [];
+        api.state.batchAnswers.set(SHA256, [{ status: 'verifying', retryAfter: 36_000 }, PRESENT]);
+        const mocked = context.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+          delays.push(ms);
+          return real(callback, ms > 20 * 60_000 ? 0 : ms, ...args);
+        });
+        try {
+          await run();
+        } finally {
+          mocked.mock.restore();
+        }
+        return Math.round(Math.max(...delays) / 60_000);
+      };
+      const blob = { path: 'a.mp3', sha256: SHA256, bytes, ext: 'mp3', local: null, pointed: true };
+      assert.equal(await longest(() => uploadFile(clientWith(), { ...file, bytes })), 59);
+      assert.equal(await longest(() => ensureBlobs(clientWith(), [blob])), 59);
+    });
+
     test('the time of sending does not count', async () => {
       api.state.completion = VERIFYING;
-      api.state.batchAnswers.set(SHA256, [{ status: 'uploading', retryAfter: 0.2 }]);
+      api.state.batchAnswers.set(SHA256, [{ status: 'uploading', retryAfter: 0.4 }]);
       api.state.intercept = async (request) => {
-        if (/parts/.test(request)) await sleep(LIMIT_MS / 2 + 50);
+        if (/parts/.test(request)) await sleep(LIMIT_MS / 2);
       };
       const { error, ms } = await timed(upload({ maxWaitMs: LIMIT_MS }));
       assert.equal(error, null);
@@ -169,6 +229,37 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
         return refused(409, 'UPLOAD_CONFLICT');
       };
       assert.equal((await upload()).sent, BYTES.length);
+    });
+
+    test('a completion that another request got in the way of is asked again, a bounded number of times', async () => {
+      const conflicts = async (count, more) => {
+        api.reset();
+        let left = count;
+        api.state.intercept = (request) => {
+          if (!request.endsWith('/complete') || left === 0) return undefined;
+          left -= 1;
+          return refused(409, 'UPLOAD_CONFLICT', more);
+        };
+        return timed(upload({ pollMs: 5 }));
+      };
+      assert.equal((await conflicts(1)).error, null);
+      assert.equal((await conflicts(2, { nextPart: 4 })).error, null);
+      assert.equal(requests(/parts/).length, 3, 'no part is sent twice');
+      const endless = await conflicts(Infinity);
+      assert.match(endless.error?.code ?? '', /UPLOAD_NO_PROGRESS|UPLOAD_CONFLICT/);
+      assert.ok(requests(/complete$/).length <= 14);
+    });
+
+    test('a completion whose parts were lost meanwhile: the missing ones are sent again', async () => {
+      let isFirst = true;
+      api.state.intercept = (request) => {
+        if (!request.endsWith('/complete') || !isFirst) return undefined;
+        isFirst = false;
+        api.state.sessions.get('up_1').parts.length = 1;
+        return refused(409, 'UPLOAD_CONFLICT');
+      };
+      assert.equal((await upload({ pollMs: 5 })).sent, 2 * BYTES.length - PART_BYTES);
+      assert.deepEqual(api.state.stored.get(`${SHA256}.mp3`), BYTES);
     });
 
     test('a question about a running check that fails on its way is asked again', async () => {

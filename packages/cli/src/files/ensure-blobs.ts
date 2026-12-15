@@ -2,11 +2,10 @@
 // missing ones uploaded from a local copy. `foliwake preview` (folder-push.ts) and `foliwake asset push`
 // (asset-push.ts) share it. Ported from the engine's src/files/local/folder-assets.ts (`ensureBlobs`,
 // foliwake/foliwake), which this package cannot import. Keep them in step.
-import { type Pending, NOT_VERIFIED, WAIT_OVER, awaitAcceptance } from './acceptance.js';
+import { type Pending, NOT_VERIFIED, WAIT_OVER, awaitAcceptance, waitForFile } from './acceptance.js';
 import { type BlobId, type CheckAnswer, MAX_BATCH_OBJECTS, checkBlobs } from './files-api.js';
-import { type FilesClient, FilesApiError, maxWaitOf } from './files-http.js';
+import { type FilesClient, FilesApiError } from './files-http.js';
 import { uploadFile } from './upload.js';
-import { Wait } from './wait.js';
 
 /** A blob a push relies on. */
 export interface AssetBlob extends BlobId {
@@ -104,7 +103,7 @@ async function uploadGroup(client: FilesClient, id: AssetBlob & { local: string 
 
 /** A stored file without a copy here: waits for the end of its check by asking only; no upload is begun. */
 async function awaitGroup(client: FilesClient, id: AssetBlob, first: Pending): Promise<Outcome> {
-  const wait = new Wait(maxWaitOf(client));
+  const wait = waitForFile(client, id.bytes);
   const { status } = await awaitAcceptance({ client, wait, start: null }, { ...id, label: id.path }, first);
   return { state: status, sent: 0 };
 }

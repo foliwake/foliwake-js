@@ -11,16 +11,25 @@ export class AssetError extends Error {}
 /** A folder or file that a command does not take: a link, or a place outside the project. */
 export class FolderError extends Error {}
 
+/** A path as it reads: `./a/../b/` is `b`. */
+const withoutDots = (target: string): string => path.normalize(target).replace(/(?<=.)[/\\]$/, '');
+
 /**
- * `target` as it was given, once its real place, every link on the way followed, is `project` or inside it. A command
- * that reads, uploads or writes files goes nowhere else.
+ * The path of `target` for everything a command does with it, once its real place, every link on the way followed, is
+ * `project` or inside it. It is `target` without its `.` and `..`: the path that was checked is the path that is used.
+ * For the system, `link/..` is the folder above the link's target, and not the one the link is in, so a path that
+ * means another place to the system than it seems to is refused.
  */
 export async function pathInProject(target: string, project: string): Promise<string> {
-  const real = await realpath(path.resolve(project, target)).catch(() => null);
+  const named = withoutDots(target);
+  const typed = path.isAbsolute(target) ? target : `${project}${path.sep}${target}`;
+  const real = await realpath(typed).catch(() => null);
   if (real === null) throw new FolderError(`${target} does not exist.`);
+  const isSamePlace = real === (await realpath(path.resolve(project, named)).catch(() => null));
+  if (!isSamePlace) throw new FolderError(`${target} goes through a symbolic link and back; name the place itself.`);
   const relative = path.relative(await realpath(project), real);
   const isOutside = path.isAbsolute(relative) || relative.split(path.sep)[0] === '..';
-  if (!isOutside) return target;
+  if (!isOutside) return named;
   throw new FolderError(`${target} is outside this folder; run the command in the project it belongs to.`);
 }
 

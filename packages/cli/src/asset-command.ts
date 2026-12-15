@@ -57,7 +57,10 @@ export abstract class AssetCommand extends Command {
     this.display?.finish();
   }
 
-  /** A file or folder named on the command line; refused when it is outside the folder the command runs in. */
+  /**
+   * The path of a file or folder named on the command line, to be used in place of it; refused when it is outside the
+   * folder the command runs in.
+   */
   protected async assetPath(target: string): Promise<string> {
     const { FolderError, pathInProject } = await import('./files/project-boundary.js');
     return pathInProject(target, process.cwd()).catch((error: unknown) => {

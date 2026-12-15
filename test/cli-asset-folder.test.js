@@ -10,7 +10,7 @@ import { installBeside } from '../packages/cli/dist/files/asset-fetch.js';
 import { cacheableFile } from '../packages/cli/dist/files/local/hash-trust.js';
 import { pointerBytes } from '../packages/cli/dist/files/pointer.js';
 import { assetHome, writeFiles } from './helpers/asset-project.js';
-import { sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+import { TOKEN, escapedKeyRefusal, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 
 const KB = 1024;
 /** Longer than the hash cache's racy margin. */
@@ -77,6 +77,15 @@ describe('the folder commands of foliwake asset', { timeout: 180_000 }, () => {
       assert.equal(await hashed(), large.length);
       assert.equal(await hashed(), 0);
       assert.equal(await hashed('--verify'), large.length);
+    });
+
+    test('the key is in no outcome of --json, also when the server sends it escaped', async () => {
+      const project = await home.folder({ 'content/a.mp3': bytesOf(300 * KB, 6) });
+      const text = escapedKeyRefusal();
+      api.state.intercept = (request) => (request.includes('/parts/') ? { status: 422, text } : undefined);
+      const run = await project.asset(['push', '--json']);
+      assert.equal(run.json.outcomes[0].message, 'The key [redacted] may not.');
+      assert.ok(!`${run.stdout}${run.stderr}`.includes(TOKEN));
     });
 
     test('what cannot be stored is named, gets no pointer, and the command exits 1', async () => {
@@ -191,7 +200,10 @@ describe('the folder commands of foliwake asset', { timeout: 180_000 }, () => {
       const absolute = path.join(project.cwd, 'content/a.mp3');
       const each = { path: 'a.mp3', absolute, pointer: { sha256: sha256Of(audio) } };
       const taken = path.join(project.cwd, 'content/taken.tmp');
-      await assert.rejects(installBeside(path.join(project.cwd, 'cached'), each, taken), { code: 'EEXIST' });
+      const listeners = process.listenerCount('SIGINT');
+      const installing = installBeside(path.join(project.cwd, 'cached'), each, taken);
+      assert.equal(process.listenerCount('SIGINT'), listeners, 'Ctrl-C removes it only once it is ours');
+      await assert.rejects(installing, { code: 'EEXIST' });
       assert.equal(await project.text('content/taken.tmp'), 'somebody else');
       assert.equal(await project.has('content/a.mp3'), false);
     });

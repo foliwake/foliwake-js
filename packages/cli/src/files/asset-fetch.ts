@@ -2,10 +2,11 @@
 // (checked by SHA-256), optionally also beside their pointers. Ported from the engine's src/files/local/assets.ts
 // (`fetchAssets`, foliwake/foliwake), which this package cannot import. Keep them in step.
 import { randomUUID } from 'node:crypto';
-import { constants, rmSync } from 'node:fs';
-import { copyFile, link, lstat, rm } from 'node:fs/promises';
+import { createReadStream, rmSync } from 'node:fs';
+import { type FileHandle, link, lstat, open, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform, type Readable, pipeline } from 'node:stream';
+import { pipeline as copied } from 'node:stream/promises';
 
 import { type FolderPointer, blobOf, folderPointers } from './assets.js';
 import { downloadBlob } from './files-api.js';
@@ -57,42 +58,31 @@ async function download(client: FilesClient, cache: BlobCache, each: FolderPoint
 const temporaryBeside = (file: string): string =>
   path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
 
-/** Copies `from` to the new file `temp`; a file of that name that is there already is somebody else's and stays. */
-async function copyToNew(from: string, temp: string): Promise<void> {
-  try {
-    await copyFile(from, temp, constants.COPYFILE_EXCL);
-  } catch (error) {
-    const isTaken = (error as NodeJS.ErrnoException).code === 'EEXIST';
-    if (!isTaken) await rm(temp, { force: true });
-    throw error;
-  }
-}
-
-/** Links the checked copy into place: a destination that appeared meanwhile is never overwritten (link fails). */
-async function linkChecked(temp: string, each: FolderPointer): Promise<void> {
-  try {
-    const { sha256 } = await fileDigest(temp);
-    if (sha256 !== each.pointer.sha256) throw new AssetError(`${each.path}: the cached copy is damaged`);
-    await link(temp, each.absolute);
-  } finally {
-    await rm(temp, { force: true });
-  }
+/** Fills our new file with the cached one and links it into place when its SHA-256 is the pointer's. */
+async function fillAndLink(cached: string, temp: FileHandle, tempPath: string, each: FolderPointer): Promise<void> {
+  await copied(createReadStream(cached), temp.createWriteStream());
+  const { sha256 } = await fileDigest(tempPath);
+  if (sha256 !== each.pointer.sha256) throw new AssetError(`${each.path}: the cached copy is damaged`);
+  await link(tempPath, each.absolute); // fails when the destination appeared meanwhile: it is never overwritten
 }
 
 /**
- * The cached file beside its pointer, by way of a temporary file in the same folder, whose SHA-256 is checked: a
- * damaged or partial copy is never installed. Ctrl-C removes the temporary file too (its name is ours alone).
+ * The cached file beside its pointer, by way of a temporary file in the same folder: a damaged or partial copy is never
+ * installed. The temporary file is removed, by Ctrl-C too, only once this call has made it: a file of that name that is
+ * there already is somebody else's.
  */
 export async function installBeside(
   cached: string,
   each: FolderPointer,
-  temp: string = temporaryBeside(each.absolute),
+  tempPath: string = temporaryBeside(each.absolute),
 ): Promise<void> {
-  const release = onInterrupt(() => rmSync(temp, { force: true }));
+  const temp = await open(tempPath, 'wx');
+  const release = onInterrupt(() => rmSync(tempPath, { force: true }));
   try {
-    await copyToNew(cached, temp);
-    await linkChecked(temp, each);
+    await fillAndLink(cached, temp, tempPath, each);
   } finally {
+    await temp.close();
+    await rm(tempPath, { force: true });
     release();
   }
 }

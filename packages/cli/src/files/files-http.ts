@@ -64,10 +64,20 @@ function parsed(text: string): unknown {
   }
 }
 
-// The answer's JSON object: a 200 must be one (a proxy's HTML page is no answer of the files API). The key is taken out
-// of the text first: what a server says is printed, also with --debug and in the answer of --json.
+/**
+ * The answer without the key in any of its texts: what a server says is printed, also with --debug and in the answer of
+ * --json. Done on the parsed value, since JSON can write the same text in many ways.
+ */
+function withoutKey(value: unknown, key: string): unknown {
+  if (typeof value === 'string') return value.replaceAll(key, REDACTED);
+  if (Array.isArray(value)) return value.map((each) => withoutKey(each, key));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([name, each]) => [name, withoutKey(each, key)]));
+}
+
+// The answer's JSON object: a 200 must be one (a proxy's HTML page is no answer of the files API).
 async function answerOf(client: FilesClient, response: Response): Promise<Record<string, unknown>> {
-  const body = parsed((await response.text()).replaceAll(client.token, REDACTED));
+  const body = withoutKey(parsed(await response.text()), client.token);
   const isObject = body !== null && typeof body === 'object' && !Array.isArray(body);
   if (!isObject && response.ok) throw unexpectedAnswer(response.status, 'with something other than JSON');
   return isObject ? (body as Record<string, unknown>) : {};
@@ -100,14 +110,21 @@ export interface Outgoing {
 /** The size of the pieces a file leaves in, so that its progress is known. */
 const PIECE_BYTES = 64 * 1024;
 
-/** The bytes as a stream in pieces; made again for each try, since a stream is read once. */
-function streamOf({ bytes, onSent }: NonNullable<Outgoing['file']>): ReadableStream<Uint8Array> {
+/**
+ * The bytes as a stream in pieces; made again for each try, since a stream is read once. `onAllSent`: the last piece
+ * has left.
+ */
+function streamOf(file: NonNullable<Outgoing['file']>, onAllSent: () => void): ReadableStream<Uint8Array> {
+  const { bytes, onSent } = file;
   let at = 0;
   return new ReadableStream(
     {
       pull(controller) {
         if (at > 0) onSent?.(at);
-        if (at >= bytes.length) return controller.close();
+        if (at >= bytes.length) {
+          onAllSent();
+          return controller.close();
+        }
         controller.enqueue(bytes.subarray(at, at + PIECE_BYTES));
         at = Math.min(at + PIECE_BYTES, bytes.length);
       },
@@ -116,26 +133,14 @@ function streamOf({ bytes, onSent }: NonNullable<Outgoing['file']>): ReadableStr
   );
 }
 
-function initOf(client: FilesClient, outgoing: Outgoing, signal: AbortSignal): RequestInit {
+function initOf(client: FilesClient, outgoing: Outgoing, limit: RequestLimit): RequestInit {
   const { method = 'GET', json, file } = outgoing;
   const headers: Record<string, string> = { authorization: `Bearer ${client.token}`, ...outgoing.headers };
-  const init = { method, headers, signal, redirect: 'manual' as const };
+  const init = { method, headers, signal: limit.signal, redirect: 'manual' as const };
   if (json !== undefined) headers['content-type'] = 'application/json';
   if (file === undefined) return { ...init, body: json ?? null };
   headers['content-length'] = String(file.bytes.length);
-  return { ...init, body: streamOf(file), duplex: 'half' } as RequestInit;
-}
-
-/** How long the server may take to answer. A check of a whole file in a request takes it up to 3 minutes. */
-const ANSWER_MS = 5 * 60 * 1000;
-/** The slowest connection a file is sent over: what its bytes may take comes on top of the time for the answer. */
-const SLOWEST_BYTES_PER_MS = 16;
-
-/** The limit of one request. Within a waiting phase a question takes no longer than the phase has left. */
-function requestLimit(client: FilesClient, { file, wait }: Outgoing): number {
-  const answerMs = client.answerMs ?? ANSWER_MS;
-  if (file !== undefined) return answerMs + file.bytes.length / SLOWEST_BYTES_PER_MS;
-  return Math.min(answerMs, wait?.left() ?? answerMs);
+  return { ...init, body: streamOf(file, () => limit.allSent()), duplex: 'half' } as RequestInit;
 }
 
 /** The code of a request that got no answer in time. */
@@ -144,24 +149,76 @@ export const TIMED_OUT = 'SERVER_TIMEOUT';
 const timedOut = (ms: number): FilesApiError =>
   new FilesApiError(0, TIMED_OUT, `The server did not answer within ${Math.ceil(ms / 1000)} s.`);
 
+/** How long the server may take to answer. A check of a whole file in a request takes it up to 3 minutes. */
+const ANSWER_MS = 5 * 60 * 1000;
+/** The slowest connection a file is sent over. */
+const SLOWEST_BYTES_PER_MS = 16;
+
+/**
+ * The time one request may take. First its bytes are sent, as long as a slow connection needs; the clock of the waiting
+ * phase stands still meanwhile. Then the server answers: within the limit of an answer, and within the phase.
+ */
+class RequestLimit {
+  private readonly abort = new AbortController();
+  private readonly goOnWaiting: () => void;
+  private timer: NodeJS.Timeout | undefined;
+  private ms = 0;
+
+  constructor(
+    private readonly answerMs: number,
+    private readonly wait: Wait,
+    fileBytes: number | null,
+  ) {
+    this.goOnWaiting = fileBytes === null ? () => undefined : wait.stopClock();
+    if (fileBytes === null) this.allSent();
+    else this.limitTo(answerMs + fileBytes / SLOWEST_BYTES_PER_MS);
+  }
+
+  get signal(): AbortSignal {
+    return this.abort.signal;
+  }
+
+  /** The request has left: from now on the server is waited for. */
+  allSent(): void {
+    this.goOnWaiting();
+    this.limitTo(Math.min(this.answerMs, this.wait.left()));
+  }
+
+  /** The request is over, also when the server answered before it had all the bytes. */
+  end(): void {
+    clearTimeout(this.timer);
+    this.goOnWaiting();
+  }
+
+  /** The error of a request that this limit ended, else the one it failed with. */
+  reasonOf(error: unknown): unknown {
+    return this.signal.aborted ? timedOut(this.ms) : error;
+  }
+
+  private limitTo(ms: number): void {
+    clearTimeout(this.timer);
+    this.ms = ms;
+    this.timer = setTimeout(() => this.abort.abort(), Math.ceil(ms));
+  }
+}
+
 /** One request, never through a redirect; `read` takes what is wanted of its answer, within the same limit. */
 async function sendOnce<T>(
   client: FilesClient,
   url: string,
-  outgoing: Outgoing,
+  outgoing: Outgoing & { wait: Wait },
   read: (response: Response) => Promise<T>,
 ): Promise<T> {
-  const limit = requestLimit(client, outgoing);
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), limit);
+  const { file, wait } = outgoing;
+  const limit = new RequestLimit(client.answerMs ?? ANSWER_MS, wait, file?.bytes.length ?? null);
   try {
-    const response = await (client.fetch ?? globalThis.fetch)(url, initOf(client, outgoing, abort.signal));
+    const response = await (client.fetch ?? globalThis.fetch)(url, initOf(client, outgoing, limit));
     if (isRedirect(response)) throw redirected(response.status);
     return await read(response);
   } catch (error) {
-    throw abort.signal.aborted ? timedOut(limit) : error;
+    throw limit.reasonOf(error);
   } finally {
-    clearTimeout(timer);
+    limit.end();
   }
 }
 
