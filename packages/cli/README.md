@@ -135,6 +135,40 @@ serves `dev` (local content, and `--remote` with its block catalog), `operation 
 local state lock, and `--timings` reports the engine's phase timings. The hook is for the engine; its shape may
 change with it.
 
+## Large files
+
+`foliwake asset` puts large data files into the site's store and small pointer files into your repository:
+
+```sh
+foliwake asset add content/data/stops.fwix   # uploads it, writes stops.fwix.ptr, ignores stops.fwix in git
+git add content/data/stops.fwix.ptr content/data/.gitignore
+foliwake asset status                        # what the server has of each pointer
+foliwake asset fetch --beside                # in another clone: the files back next to their pointers
+foliwake asset push                          # every data file over 256 KiB, and the missing files of pointers
+```
+
+Pages keep linking the file itself (`./data/stops.fwix`). The commands are the engine CLI's own, with the same flags,
+output on stdout and exit codes (0, 1 for anything refused or missing, 2 for a command line that names too little).
+
+- The server is `--server`, else the one of the folder's link, `FOLIWAKE_SERVER` or the default server; the site is
+  `--site`, else the folder's link. Both are named on stderr. In a project folder that is not linked, the default server
+  is not used: name one. The sign-in needs a role that may write files (admin, developer or author; no CI key).
+- A pointer is written only after the server said that it has the file. The site needs its first code release before
+  it can store files, and its `files` setting must allow the kind.
+- A file larger than one part (the server decides, 16 MiB) is read and sent part by part. After an interruption, run the
+  command again: it goes on from the part the server has, for 7 days. When the server checks a large file after it was
+  stored, the command waits up to 30 minutes for the result.
+- An indexed file (`.fwix`) is not checked on this computer. The server checks the whole file before it says that the
+  file is stored, so a damaged file is refused only after it was sent.
+- Progress goes to stderr, not with `--json`.
+- `asset fetch` keeps the files in the user's cache (`~/Library/Caches/foliwake`, `$XDG_CACHE_HOME/foliwake` or
+  `%LOCALAPPDATA%\foliwake\cache`; `FOLIWAKE_CACHE_DIR` names another), each checked against its pointer. It never
+  writes over an existing file. A download that broke off starts again.
+- `asset push` remembers the hashes of files that did not change; `--verify`, `FOLIWAKE_HASH_CACHE=off` or `CI` read
+  every file.
+- `asset status` calls a pointer unused when no page of the folder has a link to its file. Links inside code examples
+  count as links.
+
 ## Data files and pointers in preview
 
 `foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages
@@ -147,9 +181,9 @@ names, more than 400 characters, also once `.ptr` is added) stops the preview wi
 Files of other types and symbolic links are not sent, and the preview names them. When the server has a kind of data
 file that this version does not know, the preview says so.
 
-- A pointer file stands for a file already in the site's store. It must be exactly what the Foliwake engine CLI's
-  `foliwake asset add` writes (`@foliwake/cli` has no `asset` commands); any other spelling is refused here with
-  `CONTENT_POINTER_INVALID`, before anything is sent.
+- A pointer file stands for a file already in the site's store. It must be exactly what `foliwake asset add` writes
+  (see [Large files](#large-files)); any other spelling is refused here with `CONTENT_POINTER_INVALID`, before
+  anything is sent.
 - When a real file sits beside its pointer, the real file is not in the push (`sources.push`) payload: it is used
   only to upload the bytes the pointer names when the store lacks them, and only when its size and SHA-256 are the
   pointer's (`CONTENT_POINTER_MISMATCH` otherwise). Committed files of `content/` still travel in the Git bundle
@@ -244,6 +278,34 @@ and account.keys.ci)
 
 Revoke a key at once: a CI key of an organisation you administer (ci_…), or one of your signed-in computers (key_…)
 (core account.keys.revoke)
+
+### `foliwake asset add`
+
+Upload files to the site and put a pointer (&lt;file&gt;.ptr) beside each
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset fetch [folder]`
+
+Download the files a folder's pointers stand for into the local cache
+
+- `--beside`: also write each file beside its pointer (never over an existing file)
+- `--file <value>`: only the pointer of this file (the path without .ptr)
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset push [folder]`
+
+Upload the large files and the missing pointed files of a folder; write their pointers
+
+- `--assets-over <value>`: files larger than this many bytes go by pointer
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+- `--verify`: read and hash every file; trust no cached hash
+
+### `foliwake asset status [folder]`
+
+The pointers of a folder: stored, missing or refused; cached locally; unused
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake branch bootstrap`
 

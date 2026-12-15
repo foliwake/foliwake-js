@@ -1,0 +1,233 @@
+// `foliwake asset add` of @foliwake/cli against a fake files API: the pointer and the .gitignore line only after the
+// server said the file is stored; parts, and the rest of them after an interruption; a server that checks the file
+// after it stored it; refusals with the step that gets past them.
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, describe, test } from 'node:test';
+
+import { pointerBytes } from '../packages/cli/dist/files/pointer.js';
+import { assetHome } from './helpers/asset-project.js';
+import { PART_BYTES, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+import { runCli } from './helpers/cli.js';
+
+const FILE = 'content/a.mp3';
+const POINTER = `${FILE}.ptr`;
+const IGNORE = 'content/.gitignore';
+const bytesOf = (size, seed) => Buffer.alloc(size, seed);
+/** Three parts, the last one short. */
+const LARGE = bytesOf(2 * PART_BYTES + 100, 7);
+const pointerText = (bytes, type = 'audio/mpeg') =>
+  pointerBytes({ sha256: sha256Of(bytes), bytes: bytes.length, type }).toString('utf8');
+const refused = (status, code, more = {}) => ({ status, body: { error: { code, message: `Said ${code}.`, ...more } } });
+
+describe('foliwake asset add', { timeout: 180_000 }, () => {
+  let api;
+  let home;
+  before(async () => {
+    api = await startFilesApi();
+    home = await assetHome(api);
+  });
+  after(async () => {
+    await api?.close();
+    await home?.cleanup();
+  });
+  beforeEach(() => api.reset());
+
+  const requests = (pattern) => api.state.requests.filter((request) => pattern.test(request));
+
+  /** Nothing a failed add may leave: no pointer, no ignore rule. */
+  async function assertNothingWritten(project, message) {
+    assert.equal(await project.has(POINTER), false, message);
+    assert.equal(await project.has(IGNORE), false, message);
+  }
+
+  test('a large file goes in parts; then its pointer and its .gitignore line are written', async () => {
+    const project = await home.folder({ [FILE]: LARGE });
+    const run = await project.asset(['add', FILE]);
+    assert.equal(run.code, 0, run.stderr);
+    const short = sha256Of(LARGE).slice(0, 12);
+    assert.equal(run.stdout, `${POINTER}: ${short}… (${LARGE.length} bytes; ${LARGE.length} bytes sent)\n`);
+    assert.match(run.stderr, new RegExp(`^Site docs on ${api.origin} \\(this folder's link\\)\n`));
+    assert.match(run.stderr, /a\.mp3: 0\.1 of 0\.1 MiB sent/);
+    assert.deepEqual(api.state.stored.get(`${sha256Of(LARGE)}.mp3`), LARGE);
+    assert.equal(await project.text(POINTER), pointerText(LARGE));
+    assert.equal(await project.text(IGNORE), '/a.mp3\n');
+
+    const again = await project.asset(['add', FILE]);
+    assert.match(again.stdout, /already stored\)\n$/);
+    assert.equal(requests(/parts/).length, 3, 'nothing is sent twice');
+    assert.equal(await project.text(IGNORE), '/a.mp3\n', 'one line only');
+  });
+
+  test('--json: the answer on stdout, no progress', async () => {
+    const project = await home.folder({ [FILE]: LARGE });
+    const run = await project.asset(['add', FILE, '--json']);
+    const sha256 = sha256Of(LARGE);
+    const { length } = LARGE;
+    const one = { file: FILE, pointer: POINTER, sha256, bytes: length, sent: length, ignored: true };
+    assert.deepEqual(run.json, { added: [one] });
+    assert.equal(run.stderr, `Site docs on ${api.origin} (this folder's link)\n`);
+  });
+
+  test('an interrupted upload leaves nothing, and the next run sends the rest only', async () => {
+    const project = await home.folder({ [FILE]: LARGE });
+    api.state.intercept = (request) => (/parts\/2$/.test(request) ? 'destroy' : undefined);
+    const cut = await project.asset(['add', FILE]);
+    assert.equal(cut.code, 1);
+    assert.match(cut.stderr, /cannot be reached, or the connection broke.*what the server has is not sent again/);
+    await assertNothingWritten(project);
+
+    api.state.intercept = () => undefined;
+    const again = await project.asset(['add', FILE]);
+    assert.equal(again.code, 0, again.stderr);
+    assert.match(again.stdout, new RegExp(`; ${LARGE.length - PART_BYTES} bytes sent\\)`));
+    assert.equal(requests(/parts\/1$/).length, 1, 'the first part is not sent again');
+    assert.equal(await project.text(POINTER), pointerText(LARGE));
+  });
+
+  test('a file that is stored before its check ends: the pointer waits for the end of the check', async () => {
+    const verifying = { status: 'verifying', retryAfter: 0 };
+    const busy = { status: 'unverified', code: 'FILE_CHECK_BUSY', message: 'Another file first.', retryAfter: 0 };
+    const missing = { [FILE]: LARGE };
+    for (const end of ['present', 'refused', 'unfinished']) {
+      api.reset();
+      const project = await home.folder(missing);
+      const last = {
+        present: { status: 'present' },
+        refused: { status: 'refused', code: 'CONTENT_DATA_INVALID', message: 'Not a valid file.' },
+        unfinished: { status: 'unverified', code: 'CHECK_UNFINISHED', message: 'Out of time.' },
+      };
+      api.state.completion = verifying;
+      api.state.intercept = (request) => {
+        if (!request.endsWith('/complete')) return;
+        api.state.batchAnswers.set(sha256Of(LARGE), [busy, verifying, verifying, last[end]]);
+      };
+      const run = await project.asset(['add', FILE]);
+      assert.equal(requests(/batch$/).length, 5, 'asked until the check ended');
+      assert.match(run.stderr, /sent; waiting for the server to check the whole file/);
+      if (end === 'present') {
+        assert.equal(run.code, 0, run.stderr);
+        assert.equal(await project.text(POINTER), pointerText(LARGE));
+        continue;
+      }
+      assert.equal(run.code, 1, end);
+      const why = { refused: /CONTENT_DATA_INVALID: Not a valid file/, unfinished: /no check of the.*Out of time/ };
+      assert.match(run.stderr, why[end]);
+      await assertNothingWritten(project, end);
+    }
+  });
+
+  test('a server whose check threads are all busy is asked again', async () => {
+    const project = await home.folder({ [FILE]: LARGE });
+    let left = 2;
+    api.state.intercept = (request) => {
+      if (!request.endsWith('/complete') || left === 0) return undefined;
+      left -= 1;
+      return refused(503, 'FILE_CHECK_BUSY', { retryAfter: 0 });
+    };
+    const run = await project.asset(['add', FILE]);
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(requests(/complete$/).length, 3);
+  });
+
+  test('an indexed file: the output says that only the server checks it', async () => {
+    const project = await home.folder({ 'content/b.fwix': bytesOf(100, 1), [FILE]: bytesOf(100, 2) });
+    const run = await project.asset(['add', 'content/b.fwix', FILE]);
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stderr, /b\.fwix: not checked on this computer; the server checks the whole file\./);
+    assert.doesNotMatch(run.stderr, /a\.mp3: not checked/);
+    const type = 'application/vnd.foliwake.fwix';
+    assert.equal(await project.text('content/b.fwix.ptr'), pointerText(bytesOf(100, 1), type));
+  });
+
+  describe('refusals leave nothing behind and say what to do', () => {
+    async function refusedAdd(answer, live = { site_release: 'sr_1' }) {
+      api.state.live = live;
+      api.state.intercept = () => answer;
+      const project = await home.folder({ 'content/b.fwix': bytesOf(100, 1) });
+      const run = await project.asset(['add', 'content/b.fwix']);
+      assert.equal(run.code, 1);
+      assert.equal(run.stdout, '');
+      assert.equal(await project.has('content/b.fwix.ptr'), false);
+      return run.stderr;
+    }
+    const inBatch = (code) => {
+      const objects = [{ sha256: sha256Of(bytesOf(100, 1)), status: 'refused', code, message: `Said ${code}.` }];
+      return { status: 200, body: { objects } };
+    };
+
+    test('a site before its first code release', async () => {
+      const text = await refusedAdd(refused(409, 'SITE_NOT_ADOPTED'), null);
+      assert.match(text, /SITE_NOT_ADOPTED: Site docs has no code release yet, and the first one sets up its store/);
+      assert.match(text, /`foliwake code prepare --site docs`.*`foliwake site create <id>`/);
+    });
+
+    test('the same code on a site with a release names the other step', async () => {
+      const text = await refusedAdd(refused(409, 'SITE_NOT_ADOPTED'));
+      assert.match(text, /`foliwake site adopt --site docs`/);
+      assert.doesNotMatch(text, /no code release yet/);
+    });
+
+    test('a kind, a size, a key, a server', async () => {
+      const off = await refusedAdd(inBatch('FILES_NOT_ENABLED'));
+      assert.ok(off.includes(`\`foliwake site set --site docs files '{"allow":["indexed"]}'\``), off);
+      assert.match(await refusedAdd(inBatch('FILE_KIND_NOT_ALLOWED')), /adds "indexed" to the kinds in `files\.allow`/);
+      const large = await refusedAdd(inBatch('CONTENT_DATA_TOO_LARGE'));
+      assert.match(large, /Error: content\/b\.fwix: CONTENT_DATA_TOO_LARGE: Said CONTENT_DATA_TOO_LARGE\./);
+      assert.match(await refusedAdd(refused(401, 'TOKEN_INVALID')), /Sign in with `foliwake login http/);
+      assert.match(await refusedAdd(refused(403, 'KEY_FORBIDS')), /not a CI key/);
+      const older = await refusedAdd(refused(404, 'NOT_FOUND'));
+      assert.match(older, /has no files API: its Foliwake engine is older than this command\. Update the server\./);
+    });
+  });
+
+  test('files it cannot take: exit 1 and no request', async () => {
+    const project = await home.folder({ 'content/page.md': '# Hi\n' });
+    const page = await project.asset(['add', 'content/page.md']);
+    assert.match(page.stderr, /content\/page\.md is not a data file of a kind Foliwake knows/);
+    const none = await project.asset(['add', 'content/none.mp3']);
+    assert.match(none.stderr, /content\/none\.mp3 is not a regular file/);
+    assert.deepEqual([page.code, none.code], [1, 1]);
+    assert.deepEqual(api.state.requests, []);
+  });
+
+  describe('where it goes', () => {
+    const named = (run) => run.stderr.split('\n')[0];
+
+    test('--site and --server; each is named with what chose it', async () => {
+      const project = await home.folder({ [FILE]: bytesOf(10, 3) }, { linked: false });
+      const env = await project.asset(['add', FILE, '--site', 'docs']);
+      assert.equal(named(env), `Site docs (--site) on ${api.origin} (FOLIWAKE_SERVER)`);
+      const flags = await project.asset(['add', FILE, '--site', 'docs', '--server', api.origin]);
+      assert.equal(named(flags), `Site docs (--site) on ${api.origin} (--server)`);
+    });
+
+    test('a command line without a file, a site, a server or a sign-in: exit 2, nothing asked', async () => {
+      const project = await home.folder({ [FILE]: bytesOf(10, 3) }, { linked: false });
+      const noServer = { FOLIWAKE_SERVER: '', FOLIWAKE_TOKEN: '' };
+      const runs = [
+        [await project.asset(['add']), /Name the files to add/],
+        [await project.asset(['add', FILE]), /Name the site: --site <id>/],
+        [await project.asset(['add', FILE, '--site', 'docs'], noServer), /Name a server: --server <url>/],
+        [await project.asset(['add', FILE, '--site', 'docs'], { FOLIWAKE_TOKEN: '' }), /not signed in to http/],
+      ];
+      for (const [run, text] of runs) {
+        assert.equal(run.code, 2, run.stderr);
+        assert.match(run.stderr, text);
+      }
+      assert.deepEqual(api.state.requests, []);
+    });
+
+    test('a project folder that is not linked never picks the server of the last sign-in', async () => {
+      const project = await home.folder({ [FILE]: bytesOf(10, 3), 'foliwake.config.json': '{}' }, { linked: false });
+      const run = await project.asset(['add', FILE, '--site', 'docs'], { FOLIWAKE_SERVER: '' });
+      assert.equal(run.code, 2);
+      assert.match(run.stderr, /not linked to a site, and `foliwake asset add` works on a site of a server/);
+      assert.deepEqual(api.state.requests, []);
+    });
+  });
+
+  test('the command reference lists the four commands', async () => {
+    const run = await runCli(['asset', '--help']);
+    for (const name of ['add', 'push', 'status', 'fetch']) assert.match(run.stdout, new RegExp(`asset ${name} `));
+  });
+});

@@ -39,3 +39,7 @@
   `pnpm data-kinds:sync <built engine checkout>` from the engine's registry; never edit it here. Before a release, run
   `node tools/data-kinds-sync.mjs <built engine checkout> --check` against the engine's `main`. `foliwake preview` also
   says when a server has a kind that the list lacks.
+- `packages/cli/src/files/local/` is the local half of the engine's `foliwake asset` commands (the caches of files and
+  hashes, the pointer file and its `.gitignore` line), copied by `pnpm asset-files:sync <engine checkout>`; never edit
+  it here. `packages/cli/asset-files.json` records the engine commit and the checksums; `test/cli-asset-files.test.js`
+  checks them. Both commands use one cache folder, so sync before a release.

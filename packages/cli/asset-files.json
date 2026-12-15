@@ -1,0 +1,13 @@
+{
+  "source": "https://github.com/foliwake/foliwake/tree/cf965e75e1062eb26b9ed0fd5be1cb05fc5fbbe7/src/files/local",
+  "commit": "cf965e75e1062eb26b9ed0fd5be1cb05fc5fbbe7",
+  "modules": {
+    "blob-cache.ts": "bd83847b38c0cc4001975414f8e33ea820e08fcc80c884a3720868426119d374",
+    "cache-dir.ts": "6b27f41525353ad227aaeded1389d61dc562f8f8e2d60aa7955ba7aaec6804b8",
+    "folder.ts": "c83d0f49a01a8351c96bd6959401e71c9ce557b41561a0fc8a950c1390e07bf2",
+    "hash-cache.ts": "e7d761a944b87a929088e2e7998cd1b5f80724713021ce6eb94584556ee5aafe",
+    "hash-index.ts": "24a4a5cb3028ef886cc36472cf76adc214b00cd65017b4cf8bf44f76977c6d89",
+    "hash-trust.ts": "4c402c59d8527f0aa99f0cc728e258b3efac9fc696ad3b0465c420ed55c65f55",
+    "pointer-files.ts": "a32697bc8d5cc4391e11f3c952f1d7c66650dc11b8e983145484cc716c10d3b4"
+  }
+}

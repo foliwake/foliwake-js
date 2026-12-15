@@ -9,7 +9,8 @@ import path from 'node:path';
 import { ConnectRefused, type ConnectIO } from './connect.js';
 import { dataExtensions, isPageOrImage, unknownKinds } from './files/data-paths.js';
 import { type FilesClient, FilesApiError } from './files/files-api.js';
-import { type AssetOutcome, FilesApiMissing, FolderPushError, pushFolder } from './files/folder-push.js';
+import { type AssetOutcome, FilesApiMissing } from './files/ensure-blobs.js';
+import { FolderPushError, pushFolder } from './files/folder-push.js';
 import { type FolderScan, FolderRootError, scanFolder } from './files/folder-scan.js';
 import { COMMAND } from './settings.js';
 
@@ -69,7 +70,7 @@ export function olderEngine(server: string, what: string, happened: string): Con
   );
 }
 
-const FILES_GRANT =
+export const FILES_GRANT =
   'Data files and pointers are stored with a sign-in whose role on the site may write files (admin, developer or ' +
   'author; not a CI key).';
 

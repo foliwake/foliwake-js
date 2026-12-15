@@ -1,0 +1,33 @@
+// `foliwake asset fetch [folder]` (file-layer §6.3): the bytes of every pointer of the folder (or one `--file`) into
+// the user's cache, checked by SHA-256; with --beside also written beside the pointer (and ignored in git).
+import { Args, Flags } from '@oclif/core';
+
+import { AssetCommand } from '../../asset-command.js';
+
+export default class AssetFetch extends AssetCommand {
+  static summary = "Download the files a folder's pointers stand for into the local cache";
+
+  static examples = ['<%= config.bin %> asset fetch', '<%= config.bin %> asset fetch --file content/a.mp3 --beside'];
+
+  static args = { folder: Args.string({ description: 'the content folder', default: 'content' }) };
+
+  static flags = {
+    ...AssetCommand.targetFlags,
+    file: Flags.string({ description: 'only the pointer of this file (the path without .ptr)' }),
+    beside: Flags.boolean({ description: 'also write each file beside its pointer (never over an existing file)' }),
+  };
+
+  async run(): Promise<unknown> {
+    const { args, flags } = await this.parse(AssetFetch);
+    const { fetchAssets } = await import('../../files/asset-fetch.js');
+    const options = { beside: flags.beside ?? false, only: flags.file };
+    const report = await fetchAssets(await this.filesClient(flags), args.folder, options);
+    for (const one of report.fetched) {
+      const how = one.downloaded ? 'downloaded' : 'already cached';
+      this.log(`${one.path}: ${how}${one.beside ? ', written beside its pointer' : ''}`);
+    }
+    for (const problem of report.problems) this.logToStderr(problem);
+    if (report.problems.length > 0) process.exitCode = 1;
+    return report;
+  }
+}

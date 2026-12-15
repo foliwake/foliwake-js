@@ -1,7 +1,15 @@
-// The engine's files API as a push from a project folder uses it (the engine's files API
-// contract, foliwake/foliwake): one request with the sign-in key, and the `check` batch (what the site's store has;
-// nothing begun). Ported from the engine's src/files/upload/client.ts (`call`, `ownUrl`) and
-// src/files/local/server-files.ts (`checkBlobs`), which this package cannot import. Keep them in step.
+// The engine's files API as a push from a project folder and the `asset` commands use it (the engine's files API
+// contract, foliwake/foliwake): one request with the sign-in key, the `check` batch (what the site's store has;
+// nothing begun) and the download of a stored file. Ported from the engine's src/files/upload/client.ts (`call`,
+// `ownUrl`) and src/files/local/server-files.ts (`checkBlobs`, `downloadBlob`), which this package cannot import.
+// Keep them in step.
+import { Readable } from 'node:stream';
+
+/** What a transfer tells a person who waits for it. */
+export type TransferEvent =
+  | { state: 'sending' | 'receiving'; file: string; done: number; total: number }
+  /** `checking`: the server checks the whole file; `elsewhere`: another caller is uploading the same file. */
+  | { state: 'checking' | 'elsewhere'; file: string };
 
 /** Where the files API is and who asks: the server's origin, the site and a sign-in key. */
 export interface FilesClient {
@@ -15,15 +23,20 @@ export interface FilesClient {
   maxWaitMs?: number;
   /** How long to wait before asking again about such a file; default what the server says (`retryAfter`). */
   pollMs?: number;
+  onTransfer?(event: TransferEvent): void;
 }
 
-/** A refusal of the server: its HTTP status, code and message, and the part to send next where it says one. */
+/**
+ * A refusal of the server: its HTTP status, code and message, the part to send next and the seconds to wait before
+ * the same request is sent again, where it says them.
+ */
 export class FilesApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     readonly detail: string,
     readonly nextPart?: number,
+    readonly retryAfter?: number,
   ) {
     super(`${code}: ${detail}`);
   }
@@ -36,9 +49,18 @@ export interface BlobId {
   ext: string;
 }
 
+/**
+ * A large file that is stored and not accepted yet: the server checks it whole (`verifying`), or no check of it has
+ * passed (`unverified`; the code says why, where the server knows).
+ */
+export type Unaccepted =
+  | { sha256: string; status: 'verifying'; retryAfter?: number }
+  | { sha256: string; status: 'unverified'; code?: string; message?: string; retryAfter?: number };
+
 /** One answer of a `check` batch. */
 export type CheckAnswer =
   | { sha256: string; status: 'present' | 'missing' }
+  | Unaccepted
   | { sha256: string; status: 'refused'; code: string; message: string };
 
 /** At most this many objects per batch (the engine's MAX_BATCH_OBJECTS). */
@@ -91,8 +113,13 @@ const RATE_LIMIT_WAIT_MS = 150_000;
 /** The first pause after a `429` without `Retry-After`; it doubles, up to RATE_LIMIT_MAX_PAUSE_MS. */
 const RATE_LIMIT_FIRST_PAUSE_MS = 2_000;
 const RATE_LIMIT_MAX_PAUSE_MS = 30_000;
+/** The pause before a request is sent again that found every check thread of the server busy, where it names none. */
+const CHECK_BUSY_PAUSE_MS = 5_000;
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** How long a client waits in all for a busy server, its check of a file, or another caller's upload. */
+export const maxWaitOf = (client: FilesClient): number => client.maxWaitMs ?? 30 * 60 * 1000;
 
 /** The pause the server asks for (`Retry-After` in seconds), else the backoff of this try. */
 function pauseOf(response: Response, tryIndex: number): number {
@@ -106,35 +133,69 @@ const rateLimited = (detail: string): FilesApiError =>
     429,
     'RATE_LIMITED',
     `${detail} The server still limits this key's file requests after ${RATE_LIMIT_TRIES} tries; wait a minute ` +
-      'and preview again (files stored so far stay stored).',
+      'and run the command again (files stored so far stay stored).',
   );
+
+async function refusalOf(response: Response): Promise<FilesApiError> {
+  const body = await answerOf(response);
+  const error = (body.error ?? {}) as { code?: string; message?: string; nextPart?: number; retryAfter?: number };
+  const { code = 'HTTP_ERROR', message = '', nextPart, retryAfter } = error;
+  return new FilesApiError(response.status, code, message, nextPart, retryAfter);
+}
+
+/** The waits of one request: how often it was rate-limited, and how long it waited for each reason. */
+interface Waits {
+  limitedTries: number;
+  limitedMs: number;
+  busyMs: number;
+}
+
+/** A `429 RATE_LIMITED`: the pause before the request is sent again; throws when it was tried enough. */
+function limitedPause(response: Response, refusal: FilesApiError, waits: Waits): number {
+  const pause = pauseOf(response, waits.limitedTries);
+  waits.limitedTries += 1;
+  waits.limitedMs += pause;
+  if (waits.limitedTries >= RATE_LIMIT_TRIES || waits.limitedMs > RATE_LIMIT_WAIT_MS) throw rateLimited(refusal.detail);
+  return pause;
+}
+
+/** `FILE_CHECK_BUSY`: the server checks other files and took nothing of this request, so it is sent again. */
+function busyPause(client: FilesClient, refusal: FilesApiError, waits: Waits): number {
+  const asked = refusal.retryAfter === undefined ? CHECK_BUSY_PAUSE_MS : refusal.retryAfter * 1000;
+  const pause = client.pollMs ?? asked;
+  waits.busyMs += pause;
+  if (waits.busyMs > maxWaitOf(client)) throw refusal;
+  return pause;
+}
+
+function pauseBeforeRetry(client: FilesClient, response: Response, refusal: FilesApiError, waits: Waits): number {
+  if (response.status === 429 && refusal.code === 'RATE_LIMITED') return limitedPause(response, refusal, waits);
+  if (refusal.code === 'FILE_CHECK_BUSY') return busyPause(client, refusal, waits);
+  throw refusal;
+}
 
 /**
  * One request of the files API with the key; a refusal throws FilesApiError. The engine allows 120 batch and
  * whole-file requests a minute per account: a `429 RATE_LIMITED` is waited out and sent again, a bounded number of
- * times (the body is a buffer or a string, so it can be sent again).
+ * times (the body is a buffer or a string, so it can be sent again). So is a request the server had no check thread
+ * for.
  */
-export async function call(client: FilesClient, url: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
-  let waited = 0;
-  for (let tryIndex = 0; ; tryIndex++) {
+async function request(client: FilesClient, url: string, init: RequestInit): Promise<Response> {
+  const waits: Waits = { limitedTries: 0, limitedMs: 0, busyMs: 0 };
+  for (;;) {
     const response = await send(client, url, init);
-    const body = await answerOf(response);
-    if (response.ok) return body;
-    const error = (body.error ?? {}) as { code?: string; message?: string; nextPart?: number };
-    const code = error.code ?? 'HTTP_ERROR';
-    const pause = pauseOf(response, tryIndex);
-    const retryable = response.status === 429 && code === 'RATE_LIMITED';
-    if (retryable && tryIndex + 1 < RATE_LIMIT_TRIES && waited + pause <= RATE_LIMIT_WAIT_MS) {
-      waited += pause;
-      await sleep(pause);
-      continue;
-    }
-    if (retryable) throw rateLimited(error.message ?? '');
-    throw new FilesApiError(response.status, code, error.message ?? '', error.nextPart);
+    if (response.ok) return response;
+    const refusal = await refusalOf(response);
+    await sleep(pauseBeforeRetry(client, response, refusal, waits));
   }
 }
 
-const CHECK_STATUSES = new Set(['present', 'missing', 'refused']);
+/** One request whose answer is JSON. */
+export async function call(client: FilesClient, url: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+  return answerOf(await request(client, url, init));
+}
+
+const CHECK_STATUSES = new Set(['present', 'missing', 'verifying', 'unverified', 'refused']);
 
 const fitsBlob = (answer: CheckAnswer, blob: BlobId): boolean =>
   answer !== null &&
@@ -156,7 +217,7 @@ async function checkGroup(client: FilesClient, blobs: readonly BlobId[]): Promis
   return answers as CheckAnswer[];
 }
 
-/** What the site's store has of each blob, in order: `present`, `missing` or `refused`. Nothing is begun. */
+/** What the site's store has of each blob, in order (see CheckAnswer). Nothing is begun. */
 export async function checkBlobs(client: FilesClient, blobs: readonly BlobId[]): Promise<CheckAnswer[]> {
   // An empty list asks nothing (the API takes 1 to 1000 objects).
   const answers: CheckAnswer[] = [];
@@ -164,4 +225,11 @@ export async function checkBlobs(client: FilesClient, blobs: readonly BlobId[]):
     answers.push(...(await checkGroup(client, blobs.slice(at, at + MAX_BATCH_OBJECTS))));
   }
   return answers;
+}
+
+/** The stored file's bytes as a stream (the caller checks their SHA-256 before it keeps them). */
+export async function downloadBlob(client: FilesClient, blob: BlobId): Promise<Readable> {
+  const response = await request(client, `${filesUrl(client)}/${blob.sha256}.${blob.ext}`, {});
+  if (response.body === null) throw unexpectedAnswer(response.status, 'without the bytes of the file');
+  return Readable.fromWeb(response.body as never);
 }

@@ -1,0 +1,105 @@
+// What an `asset` command prints when the server refuses or cannot be reached: the server's code and message, then the
+// step that gets past it, where this command knows one.
+import { DATA_KINDS, type DataKind } from './files/data-kinds.js';
+import { isOlderEngineAnswer, FilesApiMissing } from './files/ensure-blobs.js';
+import { type FilesClient, FilesApiError } from './files/files-api.js';
+import { FILES_GRANT } from './project-files.js';
+import { COMMAND } from './settings.js';
+
+const C = COMMAND;
+
+const olderServer = (origin: string): string =>
+  `${origin} has no files API: its Foliwake engine is older than this command. Update the server.`;
+
+/** SITE_NOT_ADOPTED on a site that never had a live release: its store is set up with the first one. */
+const noFirstRelease = (site: string): string =>
+  `Site ${site} has no code release yet, and the first one sets up its store. \`${C} code prepare --site ${site}\` ` +
+  `makes it when the server has the site's code. A site that was created without code has none there: create a site ` +
+  `from its project folder with \`${C} site create <id>\`, which sends the last commit as the first release.`;
+
+const otherBinding = (site: string): string =>
+  `The store of site ${site} must be bound to the site first: \`${C} site adopt --site ${site}\`, by an admin.`;
+
+const unknownBinding = (site: string): string =>
+  `\`${C} site status --site ${site}\` says whether the site has a live release; its store is set up by the first one.`;
+
+/** Whether the site has a live release; null when the server does not say. */
+async function hasLiveRelease(client: FilesClient): Promise<boolean | null> {
+  const { remoteCallerFor } = await import('./remote/session.js');
+  try {
+    const { live } = await remoteCallerFor(client.origin).sites.status({ site: client.site });
+    return live !== null;
+  } catch {
+    return null;
+  }
+}
+
+/** The code has two causes, and the server's message names neither: the site's status tells them apart. */
+async function notAdopted(client: FilesClient): Promise<string> {
+  const hasLive = await hasLiveRelease(client);
+  if (hasLive === null) return unknownBinding(client.site);
+  return hasLive ? otherBinding(client.site) : noFirstRelease(client.site);
+}
+
+const kindOfFile = (file: string | undefined): DataKind | undefined =>
+  DATA_KINDS.find((kind) =>
+    kind.formats.some((format) => [format.ext, ...format.aliases].some((ext) => file?.toLowerCase().endsWith(ext))),
+  );
+
+function filesNotEnabled(site: string, file: string | undefined): string {
+  const kind = kindOfFile(file);
+  const value = kind?.availability === 'allow' ? `{"allow":["${kind.id}"]}` : '{}';
+  return `An admin turns data files on for the site: \`${C} site set --site ${site} files '${value}'\`.`;
+}
+
+function kindNotAllowed(site: string, file: string | undefined): string {
+  const kind = kindOfFile(file);
+  const named = kind ? `"${kind.id}"` : 'the kind';
+  return (
+    `An admin adds ${named} to the kinds in \`files.allow\` of the site: \`${C} site show --site ${site}\` prints ` +
+    `the list, \`${C} site set --site ${site} files.allow '[…]'\` replaces it.`
+  );
+}
+
+/** The step that gets past a refusal, by its code; null when the server's own message says all there is. */
+export async function refusalHint(client: FilesClient, code: string, file?: string): Promise<string | null> {
+  if (code === 'SITE_NOT_ADOPTED') return notAdopted(client);
+  if (code === 'FILES_NOT_ENABLED') return filesNotEnabled(client.site, file);
+  if (code === 'FILE_KIND_NOT_ALLOWED') return kindNotAllowed(client.site, file);
+  return null;
+}
+
+async function hintOf(client: FilesClient, error: FilesApiError, file: string | undefined): Promise<string | null> {
+  if (error.status === 401) return `Sign in with \`${C} login ${client.origin}\`.`;
+  if (error.status === 403) return FILES_GRANT;
+  return refusalHint(client, error.code, file);
+}
+
+/** A request that got no answer, as Node's fetch throws it. */
+function unreachable(client: FilesClient, error: TypeError): string {
+  const { code } = (error.cause ?? {}) as { code?: unknown };
+  const why = typeof code === 'string' ? ` (${code})` : '';
+  return (
+    `${client.origin} cannot be reached, or the connection broke${why}. Run the command again: what the server has ` +
+    'is not sent again.'
+  );
+}
+
+const isFetchFailure = (error: unknown): error is TypeError =>
+  error instanceof TypeError && (error.message === 'fetch failed' || error.message === 'terminated');
+
+/** The lines for a failed `asset` command; `file`: the one it worked on, where it is known. */
+export async function failureLines(client: FilesClient | null, error: unknown, file?: string): Promise<string[]> {
+  if (client === null) return [messageOf(error)];
+  if (error instanceof FilesApiMissing || isOlderEngineAnswer(error)) return [olderServer(client.origin)];
+  if (isFetchFailure(error)) return [unreachable(client, error)];
+  if (!(error instanceof FilesApiError)) return [messageOf(error)];
+  const where = file === undefined ? '' : `${file}: `;
+  const hint = await hintOf(client, error, file);
+  if (hint === null) return [`${where}${error.message}`];
+  // The server's message for this code speaks of another site's store, which is not what happened to most people.
+  if (error.code === 'SITE_NOT_ADOPTED') return [`${where}${error.code}: ${hint}`];
+  return [`${where}${error.message}`, hint];
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));

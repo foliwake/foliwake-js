@@ -1,0 +1,91 @@
+// A content folder split into what a push carries as it is and the files that stand behind a pointer (file-layer
+// §8.4), for `foliwake preview` (folder-push.ts) and `foliwake asset push` (asset-push.ts). Ported from the engine's
+// src/files/local/folder-assets.ts (`planFolder`, foliwake/foliwake), which this package cannot import. Keep them in
+// step.
+import { isPointerPath, pointedFormatOf, pointedPathOf, pointerPathOf } from './data-paths.js';
+import type { DataFormat } from './data-kinds.js';
+import type { AssetBlob } from './ensure-blobs.js';
+import { type FolderFile, fileDigest, pushablePath, unpushableLine } from './folder-scan.js';
+import { readPointerFor } from './pointer.js';
+
+/** Data files above this size go by pointer (the engine's ASSET_THRESHOLD_BYTES). */
+export const ASSET_THRESHOLD_BYTES = 256 * 1024;
+
+/** Gives the SHA-256 and size of a file, read now or known from a cache. */
+export type FileHash = (file: string) => Promise<{ sha256: string; size: number }>;
+
+/** The folder split into what a push carries as it is and the blobs it relies on, and what cannot be used. */
+export interface FolderPlan {
+  inline: FolderFile[];
+  blobs: AssetBlob[];
+  problems: string[];
+}
+
+const extOf = (format: { ext: string }): string => format.ext.slice(1);
+
+async function pointerBlob(
+  file: FolderFile,
+  local: FolderFile | undefined,
+  hash: FileHash,
+): Promise<AssetBlob | { problem: string }> {
+  const dataPath = pointedPathOf(file.path);
+  const read = await readPointerFor(file.absolute, dataPath, file.path);
+  if (!read.ok) return { problem: `${file.path}: ${read.code}: ${read.message} ${read.fix}` };
+  const { pointer, format } = read;
+  const blob = { path: dataPath, ...pointer, ext: extOf(format), pointed: true };
+  if (local === undefined) return { ...blob, local: null };
+  const hashed = await hash(local.absolute);
+  if (hashed.sha256 !== pointer.sha256 || hashed.size !== pointer.bytes) {
+    const fix = `write its pointer again with \`foliwake asset add\`, or remove the file or its pointer`;
+    return { problem: `CONTENT_POINTER_MISMATCH: ${dataPath} is not the file its pointer names; ${fix}` };
+  }
+  return { ...blob, local: local.absolute };
+}
+
+/** The blob of a data file without a pointer, hashed now. */
+export async function dataBlob(file: FolderFile, format: DataFormat, hash: FileHash = fileDigest): Promise<AssetBlob> {
+  const { sha256, size } = await hash(file.absolute);
+  const type = format.contentType;
+  return { path: file.path, sha256, bytes: size, ext: extOf(format), type, local: file.absolute, pointed: false };
+}
+
+/** Whether a data file may go by pointer: its pointer's path is one the push takes. */
+export const pointerFits = (file: string): boolean => pushablePath(pointerPathOf(file));
+
+const pushProblem = (file: string): string | null =>
+  pointerFits(file) ? null : unpushableLine(pointerPathOf(file));
+
+/** How a command plans a folder; the defaults are those of a push. */
+export interface PlanRules {
+  /** The SHA-256 and size of a file; default: the file is read. */
+  hash?: FileHash;
+  /** Why a large data file cannot go by pointer under its name, or null. */
+  nameProblem?: (file: string) => string | null;
+}
+
+/** Splits the folder: blobs for pointers and large data files, everything else inline. */
+export async function planFolder(
+  files: readonly FolderFile[],
+  thresholdBytes: number,
+  { hash = fileDigest, nameProblem = pushProblem }: PlanRules = {},
+): Promise<FolderPlan> {
+  const byPath = new Map(files.map((file) => [file.path, file]));
+  const plan: FolderPlan = { inline: [], blobs: [], problems: [] };
+  for (const file of files) {
+    const data = pointedFormatOf(file.path);
+    if (isPointerPath(file.path)) {
+      const blob = await pointerBlob(file, byPath.get(pointedPathOf(file.path)), hash);
+      if ('problem' in blob) plan.problems.push(blob.problem);
+      else plan.blobs.push(blob); // carried as the canonical bytes checked here, never read again
+    } else if (data !== null && byPath.has(pointerPathOf(file.path))) {
+      continue; // the real file beside a pointer: its pointer stands for it
+    } else if (data !== null && file.size > thresholdBytes) {
+      const problem = nameProblem(file.path);
+      if (problem === null) plan.blobs.push(await dataBlob(file, data, hash));
+      else plan.problems.push(problem);
+    } else {
+      plan.inline.push(file);
+    }
+  }
+  return plan;
+}

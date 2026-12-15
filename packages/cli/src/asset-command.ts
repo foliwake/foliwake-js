@@ -1,0 +1,109 @@
+// Base class of the `foliwake asset` commands (file-layer §6.3). They talk to the files API of a server, not to core,
+// so they are no core commands; flags, output and exit codes are those of the engine's own `asset` commands.
+// The server: --server, then the folder's link, then FOLIWAKE_SERVER, then the last `login`. The site: --site, else
+// the folder's link. The key is this computer's sign-in to that server.
+import { Command, Errors, Flags } from '@oclif/core';
+
+import type { FilesClient } from './files/files-api.js';
+import { transferProgress } from './files/transfer-progress.js';
+import type { Target } from './remote/servers.js';
+import { COMMAND } from './settings.js';
+
+const C = COMMAND;
+
+const NO_SERVER = `Name a server: --server <url>, link this folder to a site, or \`${C} login\` first.`;
+const NO_SITE = `Name the site: --site <id>, or run this in a folder linked to a site (\`${C} site link <id>\`).`;
+
+/** A command line the command refuses: printed as it is, exit status 2. */
+export class UsageError extends Error {}
+
+export interface AssetTargetFlags {
+  server?: string | undefined;
+  site?: string | undefined;
+}
+
+export abstract class AssetCommand extends Command {
+  static enableJsonFlag = true;
+
+  static baseFlags = {
+    debug: Flags.boolean({ description: 'print the underlying error, paths included, on stderr', helpGroup: 'GLOBAL' }),
+  };
+
+  static targetFlags = {
+    server: Flags.string({ description: "the server (default: the folder's link, $FOLIWAKE_SERVER, the last login)" }),
+    site: Flags.string({ description: "the site's id (default: the folder's link, .foliwake/connection.json)" }),
+  };
+
+  /** The file a command works on now, for the text of a refusal. */
+  protected currentFile: string | undefined;
+  private client: FilesClient | null = null;
+  private readonly progress = transferProgress(process.stderr);
+
+  /** The files API of the site this command line names; says on stderr which site and server that is. */
+  protected async filesClient(flags: AssetTargetFlags): Promise<FilesClient> {
+    const target = await this.namedTarget(flags.server);
+    const site = flags.site ?? (await linkedSite());
+    if (site === null) throw new UsageError(NO_SITE);
+    const token = await tokenOf(target.origin);
+    const { siteLine } = await import('./project-folder.js');
+    this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
+    this.client = { origin: target.origin, site, token, ...(this.jsonEnabled() ? {} : this.shownTransfers()) };
+    return this.client;
+  }
+
+  private shownTransfers(): Pick<FilesClient, 'onTransfer'> {
+    return { onTransfer: (event) => this.progress.show(event) };
+  }
+
+  private async namedTarget(server: string | undefined): Promise<Target> {
+    const { ServerAddressError, resolveTarget } = await import('./remote/servers.js');
+    const { isLocalProject, notLinked } = await import('./project-folder.js');
+    try {
+      const target = resolveTarget({ server });
+      if (isLocalProject(target)) throw new UsageError(notLinked((this.id ?? '').replaceAll(':', ' '), target));
+      if (target === null) throw new UsageError(NO_SERVER);
+      return target;
+    } catch (error) {
+      throw error instanceof ServerAddressError ? new UsageError(error.message) : error;
+    }
+  }
+
+  /** On stderr as it is (a wrap would break paths and flags), also with --json, whose answer is on stdout. */
+  protected say(line: string): void {
+    this.progress.end();
+    process.stderr.write(`${line}\n`);
+  }
+
+  log(message?: string, ...args: unknown[]): void {
+    this.progress.end();
+    super.log(message, ...args);
+  }
+
+  protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {
+    if (error instanceof Errors.CLIError) return super.catch(error);
+    if (error instanceof UsageError) {
+      this.say(error.message);
+      return this.exit(2);
+    }
+    const { failureLines } = await import('./asset-refusal.js');
+    const [first, ...hints] = await failureLines(this.client, error, this.currentFile);
+    for (const line of [`Error: ${first}`, ...hints]) this.say(line);
+    const isDebug = process.argv.includes('--debug');
+    this.say(isDebug ? String(error.stack ?? error) : 'Run again with --debug for details.');
+    return this.exit(1);
+  }
+}
+
+async function linkedSite(): Promise<string | null> {
+  const { readConnection } = await import('./remote/connection.js');
+  return readConnection(process.cwd())?.site || null;
+}
+
+async function tokenOf(origin: string): Promise<string> {
+  const { tokenFor } = await import('./remote/session.js');
+  const { signInMoved } = await import('./remote/servers.js');
+  const token = tokenFor(origin);
+  if (token !== null) return token;
+  const notSignedIn = `This computer is not signed in to ${origin}: run \`${C} login ${origin}\`.`;
+  throw new UsageError(signInMoved(origin) ?? notSignedIn);
+}

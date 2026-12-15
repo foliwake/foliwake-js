@@ -15,7 +15,8 @@ import { after, before, describe, test } from 'node:test';
 
 import { isPushedFile, isReservedDataPath, pointedFormatOf } from '../packages/cli/dist/files/data-paths.js';
 import { parsePointer, pointerBytes } from '../packages/cli/dist/files/pointer.js';
-import { FolderPushError, fitInline, planFolder, pushFolder } from '../packages/cli/dist/files/folder-push.js';
+import { planFolder } from '../packages/cli/dist/files/folder-plan.js';
+import { FolderPushError, fitInline, pushFolder } from '../packages/cli/dist/files/folder-push.js';
 import { scanFolder } from '../packages/cli/dist/files/folder-scan.js';
 import { NEEDED_ENGINE } from '../packages/cli/dist/project-files.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
