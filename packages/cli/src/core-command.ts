@@ -117,8 +117,6 @@ export abstract class CoreCommand extends Command {
 
   /** True for a command whose work a local project folder allows (`page check`): see project-folder.ts. */
   protected static readonly worksOnProject: boolean = false;
-  /** True for a command whose own output names the server. */
-  protected static readonly printsServer: boolean = false;
 
   /** This run is for the project in this folder, not for a server: `core` and `target` are not set. */
   protected onProject = false;
@@ -194,14 +192,14 @@ export abstract class CoreCommand extends Command {
     return true;
   }
 
-  /** On stderr, also with `--json` (where oclif's own logToStderr is silent): the answer on stdout stays as it is. */
+  /** On stderr, also with `--json`: see `announce`. */
   protected say(line: string): void {
     process.stderr.write(`${line}\n`);
   }
 
   /** A command for one site says the server with the site. */
   private async sayServer(): Promise<void> {
-    if (this.forOneSite || this.own.printsServer) return;
+    if (this.forOneSite) return;
     const { serverLine } = await import('./project-folder.js');
     this.say(serverLine(this.target));
   }

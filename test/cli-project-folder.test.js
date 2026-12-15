@@ -2,7 +2,7 @@
 // on the project, with the engine in Docker; a command for a site of a server refuses to pick one. Every command that
 // goes to a server says which server and which site. Docker is a stand-in (fixtures/fake-docker-bin).
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -66,14 +66,21 @@ describe('a project folder, signed in to a server with one other site', () => {
     const text = await readFile(log, 'utf8').catch(() => '');
     return text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
   };
+  /** The environment of a stand-in Docker that prints `answer` as the engine would. */
+  const answering = (answer, exit = 0) => ({
+    ...env,
+    FAKE_DOCKER_RUN_OUTPUT: typeof answer === 'string' ? answer : `${JSON.stringify(answer, null, 2)}\n`,
+    FAKE_DOCKER_RUN_EXIT: String(exit),
+  });
   const validations = () => fake.rpcCalls('content.validate').length;
   const plain = (text) => text.replace(/\s*›\s*/g, ' ').replace(/\s+/g, ' ');
 
   test('page check checks the project with the engine in Docker, never the site on the server', async () => {
     const cwd = await project('local');
     const before = validations();
-    const run = await runCli(['page', 'check', '--site', 'local', '--json'], { env, cwd });
+    const run = await runCli(['page', 'check', '--site', 'local', '--json'], { env: answering(PAGES), cwd });
     assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(run.json, PAGES);
     assert.equal(validations(), before, 'nothing was asked of the server');
     const args = (await dockerRuns()).at(-1);
     assert.deepEqual(args.slice(-6), [IMAGE, 'page', 'check', '--site', 'local', '--json']);
@@ -89,6 +96,106 @@ describe('a project folder, signed in to a server with one other site', () => {
     const cwd = await project('broken');
     const run = await runCli(['page', 'check'], { env: { ...env, FAKE_DOCKER_RUN_EXIT: '1' }, cwd });
     assert.equal(run.code, 1);
+  });
+
+  test('--json: one object on stdout, whatever happens', async () => {
+    const cwd = await project('json');
+    const check = (extra) => runCli(['page', 'check', '--json'], { env: extra, cwd });
+    const broken = { ...PAGES, errors: 1 };
+    const errors = await check(answering(broken, 1));
+    assert.deepEqual([errors.code, errors.json], [1, broken]);
+    const refusal = { error: { code: 'CONFIG_UNTRUSTED', message: 'not trusted' } };
+    const refused = await check(answering(refusal, 1));
+    assert.deepEqual([refused.code, refused.json], [1, refusal]);
+
+    const notStarted = await check(answering('', 125));
+    const cut = await check(answering('{"pages": 1', 0));
+    const silent = await check(answering('', 0));
+    const down = await check({ ...env, FAKE_DOCKER_DOWN: '1' });
+    for (const [run, code] of [[notStarted, 1], [cut, 1], [silent, 1], [down, 2]]) {
+      assert.equal(run.code, code, run.stdout);
+      assert.equal(run.json.error.code, 'PROJECT_NOT_CHECKED', run.stdout);
+      assert.ok(run.stderr.includes(run.json.error.message), run.stderr);
+    }
+    assert.match(notStarted.json.error.message, /did not run: Docker ended with exit code 125/);
+  });
+
+  test('a Docker that cannot run the engine is no finished check', async () => {
+    const cwd = await project('no-image');
+    const run = await runCli(['page', 'check'], { env: answering('', 125), cwd });
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /The check did not run: Docker ended with exit code 125/);
+  });
+
+  const runsOf = async (run) => {
+    const before = (await dockerRuns()).length;
+    const result = await run();
+    return { result, started: (await dockerRuns()).length > before };
+  };
+
+  test('a site without an id is the engine\'s "site": its folders are checked under that name', async () => {
+    const cwd = await project('unnamed');
+    const sites = [{ code: { root: '.' }, sources: [{ ...CONTENT, settings: { root: './gone' } }] }];
+    await writeFile(path.join(cwd, 'foliwake.config.json'), JSON.stringify({ version: 1, sites }));
+    const { result, started } = await runsOf(() => runCli(['page', 'check', '--site', 'site'], { env, cwd }));
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /reads \.\/gone, which does not exist/);
+    assert.equal(started, false);
+    const other = await runCli(['page', 'check', '--site', 'else'], { env, cwd });
+    assert.equal(other.code, 2);
+    assert.match(other.stderr, /has no site else; it has: site/);
+  });
+
+  test('--input names the site that is checked, whatever --site says', async () => {
+    const cwd = await project('two');
+    const gone = { ...CONTENT, settings: { root: './gone' } };
+    const sites = [
+      { id: 'good', code: { root: '.' }, sources: [CONTENT] },
+      { id: 'bad', code: { root: '.' }, sources: [gone] },
+    ];
+    await writeFile(path.join(cwd, 'foliwake.config.json'), JSON.stringify({ version: 1, sites }));
+    const check = (site, input) => {
+      const raw = JSON.stringify({ site: input, input: { kind: 'workspace' } });
+      return runsOf(() => runCli(['page', 'check', '--site', site, '--input', raw], { env, cwd }));
+    };
+    const escaping = await check('good', 'bad');
+    assert.equal(escaping.result.code, 2);
+    assert.equal(escaping.started, false);
+    const fine = await check('bad', 'good');
+    assert.equal(fine.result.code, 0, fine.result.stderr);
+    assert.equal(fine.started, true);
+    const none = await runsOf(() => runCli(['page', 'check'], { env, cwd }));
+    assert.match(none.result.stderr, /has the sites good, bad: choose one with --site/);
+    const broken = await runsOf(() => runCli(['page', 'check', '--input', '{'], { env, cwd }));
+    assert.equal(broken.result.code, 2);
+    assert.equal(broken.started, false);
+  });
+
+  test('symbolic links: one that leaves the project is refused, one inside it is followed', async () => {
+    const outside = path.join(home.root, 'outside');
+    await mkdir(outside);
+    const at = async (name, make) => {
+      const cwd = await project(name, [{ ...CONTENT, settings: { root: './pages' } }]);
+      await make(cwd);
+      return runsOf(() => runCli(['page', 'check'], { env, cwd }));
+    };
+    const leaving = await at('leaving', (cwd) => symlink(outside, path.join(cwd, 'pages')));
+    assert.equal(leaving.result.code, 2);
+    assert.match(leaving.result.stderr, /through the symbolic link pages, which the container cannot follow/);
+    assert.equal(leaving.started, false);
+
+    const around = await at('around', async (cwd) => {
+      await symlink(path.join(cwd, 'content'), path.join(outside, 'back'));
+      await symlink(path.join(outside, 'back'), path.join(cwd, 'pages'));
+    });
+    assert.equal(around.result.code, 2, 'out and back in again');
+
+    const inside = await at('inside', (cwd) => symlink('content', path.join(cwd, 'pages')));
+    assert.equal(inside.result.code, 0, inside.result.stderr);
+    assert.equal(inside.started, true);
+
+    const loop = await at('loop', (cwd) => symlink('pages', path.join(cwd, 'pages')));
+    assert.equal(loop.result.code, 2);
   });
 
   test('without Docker the check fails and says what to do; the server is not used instead', async () => {
@@ -121,6 +228,7 @@ describe('a project folder, signed in to a server with one other site', () => {
     const flag = await runCli(['page', 'check', '--server', fake.origin], { env, cwd });
     assert.equal(flag.code, 0, flag.stderr);
     assert.match(flag.stdout, /1 page\(s\) checked/);
+    assert.match(plain(flag.stderr), /the server's copy of the pages, not the files in this folder/);
     assert.ok(flag.stderr.includes(`Site my-site (the only one there) on ${fake.origin} (--server)`), flag.stderr);
     const named = { ...env, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
     const variable = await runCli(['page', 'check', '--site', 'my-site', '--json'], { env: named, cwd });
@@ -130,7 +238,7 @@ describe('a project folder, signed in to a server with one other site', () => {
     const linked = await runCli(['page', 'check'], { env, cwd });
     assert.equal(linked.code, 0, linked.stderr);
     assert.ok(linked.stderr.includes(`Site my-site on ${fake.origin} (this folder's link)`), linked.stderr);
-    assert.match(plain(linked.stderr), /as they were last sent.*foliwake preview/);
+    assert.match(plain(linked.stderr), /the server's copy of the pages, not the files in this folder/);
   });
 
   test('a command for a site refuses to act on a site the project is not linked to', async () => {
@@ -143,6 +251,7 @@ describe('a project folder, signed in to a server with one other site', () => {
       const said = plain(run.stderr);
       assert.match(said, /foliwake\.config\.json.* not linked to a site/);
       assert.match(said, /foliwake connect/);
+      assert.match(said, /--site alone is not enough/);
       assert.ok(said.includes(`--server ${fake.origin}`), said);
     }
     assert.equal(fake.rpcCalls('sites.status').length, before);
@@ -151,8 +260,23 @@ describe('a project folder, signed in to a server with one other site', () => {
   test('outside a project folder nothing changes, except that the server and the site are named', async () => {
     const run = await runCli(['site', 'status'], { env, cwd: home.root });
     assert.equal(run.code, 0, run.stderr);
-    const line = `Site my-site (the only one there) on ${fake.origin} (the server of your last sign-in)`;
+    const line = `Site my-site (the only one there) on ${fake.origin} (your default server)`;
     assert.ok(run.stderr.includes(line), run.stderr);
+  });
+
+  test('project commands and whoami name the server on stderr, also with --json', async () => {
+    const cwd = await project('named');
+    await link(cwd);
+    const site = `Site my-site on ${fake.origin} (this folder's link)`;
+    const refused = [['publish', '--yes'], ['project', 'unpublish', 'content', '--yes'], ['preview']];
+    for (const args of refused) {
+      const run = await runCli([...args, '--json'], { env, cwd });
+      assert.ok(run.stderr.includes(site), `${args.join(' ')}: ${run.stderr}`);
+      assert.ok(run.json, run.stdout);
+    }
+    const who = await runCli(['whoami', '--json'], { env, cwd: home.root });
+    assert.ok(who.json, who.stdout);
+    assert.ok(who.stderr.includes(`Server ${fake.origin} (your default server)`), who.stderr);
   });
 
   test('a command for the whole server works in a project folder and names the server', async () => {
@@ -160,6 +284,6 @@ describe('a project folder, signed in to a server with one other site', () => {
     const run = await runCli(['site', 'list'], { env, cwd });
     assert.equal(run.code, 0, run.stderr);
     assert.match(run.stdout, /my-site/);
-    assert.ok(run.stderr.includes(`Server ${fake.origin} (the server of your last sign-in)`), run.stderr);
+    assert.ok(run.stderr.includes(`Server ${fake.origin} (your default server)`), run.stderr);
   });
 });

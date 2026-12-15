@@ -263,8 +263,7 @@ export async function publishProject(request: PublishRequest, io: ConnectIO): Pr
     const connection = await linkedConnection(request.cwd);
     const last = await lastPreviewOf(request.cwd, connection);
     const preview = reviewedPreview(request, last);
-    const { core, server } = await signedInTo({ server: connection.server, env: request.env }, io);
-    io.out(`Site ${connection.site} on ${server}`);
+    const { core } = await signedInTo({ server: connection.server, env: request.env }, io);
     const changed = await changedPagesOf(core, connection.site, preview);
     const pages = await chosenPages(request, changed, io);
     const publication = { core, site: connection.site, preview, pages, changed, last };
@@ -283,8 +282,7 @@ export async function unpublishProject(request: PublishRequest, io: ConnectIO): 
     if (request.paths.length === 0)
       throw new ConnectRefused('Name the pages to take off live: files or folders under content/.');
     const pages = [...new Set((await pagesOf(request.cwd, request.paths)).map((page) => page.id))];
-    const { core, server } = await signedInTo({ server: connection.server, env: request.env }, io);
-    io.out(`Site ${connection.site} on ${server}`);
+    const { core } = await signedInTo({ server: connection.server, env: request.env }, io);
     const live = request.expect ?? (await core.sites.status({ site: connection.site })).live?.site_release;
     if (!live) throw new ConnectRefused('This site has nothing live.');
     io.out(`From live ${live}: ${pages.join(', ')}`);

@@ -116,8 +116,8 @@ export default class Connect extends Command {
   ): Promise<number | null> {
     const { connectStep } = await import('../create-connect.js');
     const { signInHere } = await import('../remote/sign-in-here.js');
-    const say = (text = '') => (json ? undefined : this.log(text));
-    const io = { out: say, err: (text = '') => this.logToStderr(text) };
+    const { commandIO } = await import('../command-io.js');
+    const io = commandIO((text) => this.log(text), json);
     const step = {
       target: cwd,
       siteId: flags.create ?? null,

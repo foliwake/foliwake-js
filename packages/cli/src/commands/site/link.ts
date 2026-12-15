@@ -35,12 +35,13 @@ export default class SiteLink extends Command {
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(SiteLink);
     const { linkSite } = await import('../../connect.js');
+    const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
     const { terminalQuestions } = await import('../../connect-prompts.js');
     const questions = terminalQuestions({ input: process.stdin, output: process.stdout }, { ask: !json });
     const outcome = await linkSite(
       { cwd: process.cwd(), server: flags.server, site: args.id, env: process.env, relink: flags.relink, ...questions },
-      { out: (text = '') => (json ? undefined : this.log(text)), err: (text = '') => this.logToStderr(text) },
+      commandIO((text) => this.log(text), json),
     );
     process.exitCode = outcome.exit;
     return { server: outcome.server, site: outcome.site };

@@ -19,6 +19,7 @@ import { ConnectRefused, type OrgPicker, chooseOrg, chooseRepository } from './c
 import { setting } from './settings.js';
 
 import type { CoreCaller, Grant, Operation, SiteCreateResult } from './core-types.js';
+import { announce } from './project-folder.js';
 import { COMMAND } from './settings.js';
 import {
   CLOUD,
@@ -469,6 +470,7 @@ export async function linkSite(
     // The server and the folder's link are settled before anything is sent there.
     server = await chooseServer(request, request.pick);
     await checkRelink(request.cwd, { server, site: request.site }, request, io);
+    announce(`Site ${request.site} on ${server}`);
     const signed = await signedInTo({ ...request, server }, io);
     const grant = await signed.core.whoami();
     const site = (await signed.core.sites.list()).sites.find((candidate) => candidate.id === request.site);
@@ -512,6 +514,7 @@ export async function createSite(request: ConnectRequest, io: ConnectIO): Promis
     refuseNewSiteId(site);
     const signed = await signedInTo(request, io);
     server = signed.server;
+    announce(`Server ${server}`);
     await checkRelink(request.cwd, { server, site }, request, io);
     const org = await chooseOrg(signed.core, request, (text) => io.out(text));
     const repository = await chooseRepository(request, (text) => io.out(text));

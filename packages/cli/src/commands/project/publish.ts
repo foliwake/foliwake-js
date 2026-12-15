@@ -40,7 +40,9 @@ export default class ProjectPublish extends Command {
   async run(): Promise<unknown> {
     const { argv, flags } = await this.parse(ProjectPublish);
     const { publishProject, terminalConfirm } = await import('../../project-publish.js');
+    const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
+    (await import('../../project-folder.js')).announceLinkedSite();
     const outcome = await publishProject(
       {
         cwd: process.cwd(),
@@ -51,7 +53,7 @@ export default class ProjectPublish extends Command {
         withCode: flags['with-code'],
         confirm: json ? null : terminalConfirm(process.stdin, process.stdout),
       },
-      { out: (text = '') => (json ? undefined : this.log(text)), err: (text = '') => this.logToStderr(text) },
+      commandIO((text) => this.log(text), json),
     );
     process.exitCode = outcome.exit;
     return { pages: outcome.pages, operation: outcome.operation, code: outcome.code };

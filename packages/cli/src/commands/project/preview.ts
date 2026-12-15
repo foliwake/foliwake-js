@@ -20,10 +20,12 @@ export default class ProjectPreview extends Command {
   async run(): Promise<unknown> {
     await this.parse(ProjectPreview);
     const { previewProject } = await import('../../project-preview.js');
+    const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
+    (await import('../../project-folder.js')).announceLinkedSite();
     const outcome = await previewProject(
       { cwd: process.cwd(), env: process.env },
-      { out: (text = '') => (json ? undefined : this.log(text)), err: (text = '') => this.logToStderr(text) },
+      commandIO((text) => this.log(text), json),
     );
     process.exitCode = outcome.exit;
     return { siteRelease: outcome.siteRelease, previewUrl: outcome.previewUrl };

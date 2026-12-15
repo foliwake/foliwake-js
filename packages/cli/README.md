@@ -74,25 +74,44 @@ is linked already is refused: `--force` replaces the link, `foliwake site unlink
 3. `FOLIWAKE_SERVER`;
 4. the default server (the first `login`, or the one `servers use` chose).
 
-Without any of these a command stops and says so. Every command that goes to a server names the server, the site and
-what chose them, on stderr: `Site docs (--site) on https://foliwake.example (FOLIWAKE_SERVER)`.
-
-A folder with a `foliwake.config.json` that is not linked to a site is a local project. There, 4 does not apply to a
-command for one site (with `--site`): it never picks a site of the server you are signed in to.
-
-- `page check` checks the files of the project. Without the engine on this computer it runs the engine in Docker, with
-  the same image as `dev`, this folder mounted and no network. A content folder outside the project, or a missing one,
-  is refused, because its pages would not be read.
-- The other commands for one site stop and ask for `foliwake connect` or `--server`.
-- Commands for the whole server, such as `site list` and `whoami`, still use the default server.
-
-`FOLIWAKE_CONFIG` is not read, and `--config` or `--content` answer that they need the engine (`dev` excepted: it passes
-them to the engine in Docker).
+Without any of these a command stops and says so. `FOLIWAKE_CONFIG` is not read, and `--config` or `--content` answer
+that they need the engine (`dev` excepted: it passes them to the engine in Docker).
 
 ## CI
 
 Create a CI key on the server (`foliwake account keys create`), then set `FOLIWAKE_SERVER` and
 `FOLIWAKE_TOKEN` in the job. The key is sent only to `FOLIWAKE_SERVER`, never to a server another flag names.
+
+## In a project folder
+
+A folder with a `foliwake.config.json` that is not linked to a site is a local project. The default server (4 above) is
+not used there for a command that works on one site, so that it never acts on a site the project has nothing to do with.
+
+- `page check` checks the files of the project. Without the engine on this computer it runs the engine in Docker, with
+  the same image as `dev`, this folder mounted and no network.
+- Every other command for one site stops and says what to add: link the folder with `foliwake connect`, or pass
+  `--server` (or set `FOLIWAKE_SERVER`). `--site` alone is not enough, because another server can have a site of the
+  same name: `foliwake page unpublish home --site docs --latest-live` would act on the default server's `docs`.
+- Commands for the whole server, such as `site list` and `whoami`, use the default server as everywhere.
+
+Commands that go to a server name it on stderr, also with `--json`. For one site they name the site too, and what chose
+them: `Site docs (--site) on https://foliwake.example (FOLIWAKE_SERVER)`.
+
+**What a pass of `page check` means.** With `--server`, `FOLIWAKE_SERVER` or in a linked folder it checks the server's
+copy of the pages: what was last sent or synced, not the files of this checkout. A CI job that must know whether its checkout
+is right needs the local check, which needs Docker and a folder without a link. The local check refuses a folder it
+cannot read completely: a source or `code.root` that is missing, outside the project, or behind a symbolic link that
+leaves it.
+
+`page check --json` prints one JSON object on stdout:
+
+| Case | stdout | Exit |
+| --- | --- | --- |
+| Checked, no errors | `{ "pages", "errors", "warnings", "provisional", "diagnostics" }` | 0 |
+| Checked, errors found | the same, `errors` above 0 | 1 |
+| The engine or the server refused | `{ "error": { "code", "message", … } }` | 1 |
+| Not checked: the folder was refused, or Docker does not answer | `{ "error": { "code": "PROJECT_NOT_CHECKED", … } }` | 2 |
+| Not checked: no `docker` command, or Docker could not run the engine | the same code, with Docker's message | 1 |
 
 ## Docker
 
