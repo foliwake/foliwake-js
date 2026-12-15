@@ -11,7 +11,8 @@ export default class ProjectPreview extends Command {
     `site's preview there and prints its address. Data files over 256 KiB and the files pointer files ` +
     `(<file>.ptr) name are stored through the server's files API first; the push carries their pointers. ` +
     `In a linked folder, \`foliwake preview\` runs this command. ` +
-    `Remembers the preview in .foliwake/last-preview.json.`;
+    `Remembers the preview in .foliwake/last-preview.json. Files it does not send are named; --json lists them ` +
+    `in notSent, and the problems of the pages in problems.`;
 
   static examples = ['<%= config.bin %> preview', '<%= config.bin %> project preview --json'];
 
@@ -26,12 +27,14 @@ export default class ProjectPreview extends Command {
   async run(): Promise<unknown> {
     const { flags } = await this.parse(ProjectPreview);
     const { previewProject } = await import('../../project-preview.js');
+    const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
     const outcome = await previewProject(
       { cwd: process.cwd(), env: process.env, verbose: flags.verbose },
-      { out: (text = '') => (json ? undefined : this.log(text)), err: (text = '') => this.logToStderr(text) },
+      commandIO((text) => this.log(text), json),
     );
-    process.exitCode = outcome.exit;
-    return { siteRelease: outcome.siteRelease, previewUrl: outcome.previewUrl };
+    const { exit, ...answer } = outcome;
+    process.exitCode = exit;
+    return answer;
   }
 }

@@ -11,8 +11,9 @@ import { dataExtensions, isPageOrImage, unknownKinds } from './files/data-paths.
 import { type FilesClient, FilesApiError } from './files/files-api.js';
 import { type AssetOutcome, FilesApiMissing } from './files/ensure-blobs.js';
 import { FolderPushError, pushFolder } from './files/folder-push.js';
-import { type FolderScan, FolderRootError, scanFolder } from './files/folder-scan.js';
+import { type FolderScan, FolderRootError, type SkippedPath, scanFolder } from './files/folder-scan.js';
 import { COMMAND } from './settings.js';
+import { cliVersion } from './version.js';
 
 const C = COMMAND;
 const CONTENT = 'content';
@@ -31,7 +32,7 @@ export interface ContentPush {
   outcomes: AssetOutcome[];
   sent: number;
   /** Files of content/ the push does not carry. */
-  skipped: string[];
+  skipped: SkippedPath[];
 }
 
 /** Where the files API is: the server's origin, the site and the sign-in key (null: none on this computer). */
@@ -83,9 +84,18 @@ function filesApiRefusal(error: FilesApiError): ConnectRefused {
   return new ConnectRefused(line);
 }
 
-/** Reads content/, stores its large and pointed files, and returns what the push carries. */
-export async function contentPush(cwd: string, target: FilesTarget, io: ConnectIO): Promise<ContentPush> {
+/**
+ * Reads content/, stores its large and pointed files, and returns what the push carries. `onSkipped` is told the paths
+ * left out before anything is stored, so that they are known also when the push is refused.
+ */
+export async function contentPush(
+  cwd: string,
+  target: FilesTarget,
+  io: ConnectIO,
+  onSkipped: (skipped: readonly SkippedPath[]) => Promise<void> = async () => {},
+): Promise<ContentPush> {
   const scan = await contentFolderScan(cwd);
+  await onSkipped(scan.skipped);
   try {
     const pushed = await pushFolder(scan, filesClientOf(target));
     reportBlobs(pushed.outcomes, pushed.sent, io);
@@ -101,23 +111,31 @@ export async function contentPush(cwd: string, target: FilesTarget, io: ConnectI
   }
 }
 
-const MAX_NAMED = 10;
+const skippedLine = ({ path: file, reason }: SkippedPath): string =>
+  reason === 'symlink' ? `  ${file} (a symbolic link)` : `  ${file}`;
 
-/** The files a push leaves out, and the kinds of the server that this CLI cannot send because it is older. */
-export function skippedLines(skipped: readonly string[], servedKinds: readonly string[]): string[] {
+/** Every path a push leaves out, and once what it takes. */
+export function skippedLines(skipped: readonly SkippedPath[]): string[] {
   if (skipped.length === 0) return [];
-  const more = skipped.length > MAX_NAMED ? `, and ${skipped.length - MAX_NAMED} more` : '';
-  const lines = [
-    `Not sent: ${skipped.slice(0, MAX_NAMED).join(', ')}${more}. A preview takes pages (.md), images and data files ` +
-      `(${dataExtensions().join(', ')}) of ${CONTENT}/.`,
-  ];
-  const unknown = unknownKinds(servedKinds);
-  if (unknown.length > 0)
-    lines.push(
-      `The server also takes files of the kind ${unknown.join(', ')}, which this version of ${C} does not know: ` +
-        'update it (`npm i -g foliwake`) to send them.',
-    );
-  return lines;
+  const lead =
+    `Not sent from ${CONTENT}/ (a preview takes pages (.md), images and data files: ${dataExtensions().join(', ')}; ` +
+    'symbolic links are never followed):';
+  return [lead, ...skipped.map(skippedLine)];
+}
+
+/**
+ * The kinds of data files the server knows and this CLI does not, when a file was left out for its type. Whether such a
+ * file is of one of these kinds cannot be known here: the server names its kinds without their extensions.
+ */
+export function kindsNotKnown(skipped: readonly SkippedPath[], servedKinds: readonly string[]): string[] {
+  return skipped.some((each) => each.reason === 'type') ? unknownKinds(servedKinds) : [];
+}
+
+export function kindsNotKnownLine(kinds: readonly string[]): string {
+  return (
+    `This server has kinds of data files that ${C} ${cliVersion()} does not know: ${kinds.join(', ')}. ` +
+    'It cannot tell whether a file above is one of them.'
+  );
 }
 
 /** How many distinct blobs (SHA-256, extension, size) the outcomes name. */
