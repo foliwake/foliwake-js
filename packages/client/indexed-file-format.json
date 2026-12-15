@@ -1,0 +1,28 @@
+{
+  "source": "https://github.com/foliwake/foliwake/tree/cf965e75e1062eb26b9ed0fd5be1cb05fc5fbbe7/packages/indexed-file",
+  "commit": "cf965e75e1062eb26b9ed0fd5be1cb05fc5fbbe7",
+  "modules": {
+    "canonical-json.ts": "a9c23cf0b5e8be7a4115c375f315449c9604e38ff6ae5ee26ed0bd1f73e00753",
+    "constants.ts": "92b7c4b7820f4dbf4f96afe5ef6bea2bc035ba75e101b7c8424664ffdea78924",
+    "crc32.ts": "7e0bbb20f7a4151734cf25eac84d5025db256886e0bc4ff95fa7a5c9433ee626",
+    "cursor.ts": "06c9f9b115b79f46b02ffb7bb8f90c05a049447270e6ebae79f59eb2f28e4b75",
+    "errors.ts": "2dad20c9129d1fdf258c6bd18bd3cf893e07ce66130938b89ef762d7c40e9369",
+    "freeze.ts": "314c39d1f1dc3a3570ad55e6b283e5243613337376601494d6229abfc1547bed",
+    "geo.ts": "da340b1312221d8fa4213112db5ed0a97c82ff4ce3d16a0e4217ced482dda139",
+    "gzip.ts": "0b9e940f42d631f88ae764d8292bd5e875b6630744fe8f7819a1d4dd978afc95",
+    "header.ts": "38f5cfacdaa7a7d971f11c59fece26634d9b6d5b16fc7dd7d85302b6fbd6333f",
+    "index-pages.ts": "b502356f25e7c0c61f16be9eaa8a8f85cfa9494bb0f96f4776b92b014566f548",
+    "inflate.ts": "4d983a2d5e9cd336aa608caa1f0903f42a213f714a25bcb3485fec1ddd29cb56",
+    "interval.ts": "24119bcc932332bc10e002131e0bca393429f01596ec3dd96a2b4c9eea7a269c",
+    "key-check.ts": "f6dd7c5924c5f650e4ed2fa99eabefabc15c936589bc09a3857dcde1adb8a668",
+    "keys.ts": "8b3847dac9bd11f2e22b2e6f1fb5422b0dcf1c27a4e2b7ab099377ba7012d9e6",
+    "meta.ts": "f6d7e1c20b35967601770a1cb862b21e9b09269097894c1c65e125e71b1cddbc",
+    "open.ts": "fd5dd1e1bf4e2a1033a5a87af24d344f74b3b78f992157887403c044eebffe63",
+    "records.ts": "d68839504aee33340034e2553ee2ac7ad7fcf451763f3ca9005f0cacaa30c5cc",
+    "rows.ts": "522c063cc8afff5a48ac05492fc9dc951f6d8ba410bc5082cdf59c9aba2bd667",
+    "unicode-assigned.ts": "4f80c1e5b5a01c514e493c8ee1bab91c8bf0619e83811ccef3c816912a1c9bdb",
+    "unicode.ts": "03d1e2152600040d2b1f4da4cf461e5490522a0cb2a8600be2d50879ab6f1fd7",
+    "varint.ts": "4763afe733ca55c04a3865c56c25a18c38884021c1880b5cf4db9f0670c0365f"
+  },
+  "vectors": "d0dbdff27ad565debf06128da812fac96b4a0c7446d33b7a2ae1b976ea030cd0"
+}

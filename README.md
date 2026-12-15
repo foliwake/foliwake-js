@@ -64,7 +64,7 @@ Its README shows a custom element; a Vue or Svelte adapter has the same three ca
 | [`@foliwake/next`](packages/next/README.md) | app developers | Next.js App Router adapter: cached read, `<FoliwakeServerPage>`, proxy routes, CSP |
 | [`@foliwake/react`](packages/react/README.md) | app developers | `<FoliwakePage>`, `useFoliwakeEvents`: a thin, SSR-safe wrapper of `@foliwake/client` |
 | [`@foliwake/server`](packages/server/README.md) | app developers | config, origin client, page check and preparation, code and media proxies, CSP; no framework |
-| [`@foliwake/client`](packages/client/README.md) | app developers | framework-free browser client: `mountFoliwakePage`, `createHost`, `subscribeBlockEvents` |
+| [`@foliwake/client`](packages/client/README.md) | app developers | framework-free browser client: `mountFoliwakePage`, `createHost`, `subscribeBlockEvents`; `/indexed-file` reads indexed data files |
 | [`@foliwake/blocks-contract`](packages/blocks-contract/README.md) | both | the types of the blocks contract `foliwake-blocks/2` and the page types the others share |
 
 Each package's README has its purpose, a minimal example, task examples, compatibility and its API.

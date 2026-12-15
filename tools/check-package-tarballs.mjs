@@ -172,6 +172,8 @@ if (has('foliwake')) {
 if (has('@foliwake/client')) {
   const client = await import('@foliwake/client');
   assert.equal(typeof client.mountFoliwakePage, 'function');
+  const { IndexedFileError, openIndexedFile } = await import('@foliwake/client/indexed-file');
+  await assert.rejects(openIndexedFile('https://origin.example/x.fwix', { parallel: 0 }), IndexedFileError);
 }
 if (has('@foliwake/react')) {
   const react = await import('@foliwake/react');

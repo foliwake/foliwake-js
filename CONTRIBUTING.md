@@ -29,3 +29,9 @@
   (the tarball check refuses them); read or step through the debug copy instead. The declarations are
   generated (`block-kit.d.ts`, `index.d.ts`; the standalone `foliwake.d.ts` by `tools/block-kit-declaration.mjs`).
   `lit-html.js` is vendored JS, copied as written. `src/lit-html.d.ts` types the kit's import of lit-html.
+- `packages/client/src/indexed-file/format/` is the reading half of the engine's implementation of the indexed file
+  format, copied by `pnpm indexed-file:sync <engine checkout>` with the format's golden vectors; never edit it here.
+  A change of the format is made in the engine, then synced. `packages/client/indexed-file-format.json` records the
+  engine commit and the checksums; `test/indexed-file-format.test.js` checks them. Before a release, sync from the
+  engine's `main`, so that its fixes of the format code are in. `node tools/indexed-file-engine-check.mjs <built engine
+  checkout>` runs the reader in Chrome against the engine's preview, live and development servers.
