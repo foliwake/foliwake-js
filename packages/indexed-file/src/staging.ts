@@ -26,7 +26,8 @@ function nameFolder(error: unknown, folder: string): void {
 
 /**
  * Runs `work` with a staging folder for the file `out`, then removes the folder. `left` holds the folder when it could
- * not be removed: `work` has succeeded all the same. A failure of `work` stays what it is and names such a folder.
+ * not be removed: `work` has succeeded all the same. A failure of `work` stays what it is; its message names such a
+ * folder where it can be changed.
  */
 export async function withStaging<T>(out: string, work: (folder: string) => Promise<T>) {
   const folder = await fs.mkdtemp(path.join(path.dirname(out), `.${path.basename(out)}.staging-`));

@@ -133,11 +133,17 @@ describe('an input that is refused', T, () => {
     assert.match(jsonl, /compare the names in the object with the column names/);
   });
 
-  test('a CSV and a JSONL file together: the words for CSV, whose header is not counted', async () => {
-    const [csv] = refusalArgs('an empty key').slice(1);
-    const [jsonl, ...rest] = refusalArgs('JSONL: a key twice').slice(1);
-    const run = await runCli(['index', 'build', jsonl, csv, ...rest], { cwd: inputs });
-    assert.match(words(run.stderr), /ROW_INVALID: .* without the header line/);
+  test('a CSV and a JSONL file together: words that are right for both', async () => {
+    const good = 'good.csv';
+    writeFileSync(path.join(inputs, good), 'id,is_public\nz,true\n');
+    for (const name of ['JSONL: no key in the first object', 'JSONL: a key twice']) {
+      const [, jsonl, ...rest] = refusalArgs(name);
+      const run = await runCli(['index', 'build', jsonl, good, ...rest], { cwd: inputs });
+      const text = words(run.stderr);
+      assert.match(text, /ROW_INVALID: .* the header line of a CSV file is not counted\./);
+      assert.doesNotMatch(text, /delimiter|compare the header line|record 1|one JSON object/);
+    }
+    assert.match(await adviceFor('JSONL: a key twice'), /one JSON object/);
   });
 });
 
@@ -155,6 +161,16 @@ describe('the check against credential values', T, () => {
       assert.match(words(run.stderr), /SECRET_IN_ROW: row \d+: column "title" holds a configured credential or secret/);
       assert.ok(!run.stderr.includes(SECRET));
     }
+  });
+
+  test('in JSONL: the refusal has no words about CSV', async () => {
+    write(CONFIG, cache);
+    write('rows.jsonl', `${JSON.stringify({ id: 'a', name: SECRET, is_public: 'true' })}\n`);
+    const run = await index(['build', 'rows.jsonl', ...STOPS.args.slice(2)], { DEMO_PURGE: SECRET });
+    assert.equal(run.code, 1);
+    assert.match(words(run.stderr), /SECRET_IN_ROW: row 1: .* a row is one JSON object\./);
+    assert.doesNotMatch(run.stderr, /CSV|header|delimiter/);
+    assert.ok(!readdirSync(folder).includes('stops.fwix'));
   });
 
   test('the configuration of a folder, of FOLIWAKE_CONFIG and of --config; the answer counts the values', async () => {

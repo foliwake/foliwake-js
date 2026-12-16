@@ -3,13 +3,14 @@
 // block and one index page, however large the file is; the disk holds the data twice for a moment.
 import { createHash, type Hash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import fs, { chmod, type FileHandle, open, rename } from 'node:fs/promises';
+import fs, { type FileHandle, rename } from 'node:fs/promises';
 import path from 'node:path';
 
 import { abortable } from './abortable.js';
 import { openFileSource } from './file-source.js';
 import { verifyIndexedFile } from './format/verify.js';
 import { IndexedFileWriter, type MetaInput, type RecordSource, type WriterResult } from './format/writer.js';
+import { keepPermissions } from './permissions.js';
 import { withStaging } from './staging.js';
 
 const COPY_CHUNK_BYTES = 1 << 20;
@@ -23,9 +24,9 @@ export interface BuildFileOptions {
   /** Uncompressed bytes of a data block: a power of two from 4 KiB to 1 MiB; 16 KiB when left out. */
   blockSize?: number;
   /**
-   * Stops the build at once, also while it waits for the next record: it ends with the reason of the signal, and `out`
-   * is as it was. `return()` of the records is called and not waited for. A build whose file has its name already has
-   * succeeded.
+   * Stops the build, also while it waits for the next record: it ends with the reason of the signal, and `out` is as it
+   * was. What is being written to the disk at that moment is finished first. `return()` of the records is called and
+   * not waited for. A build whose file has its name already has succeeded.
    */
   signal?: AbortSignal;
 }
@@ -50,7 +51,7 @@ interface Sections {
 
 /** Runs `work` with a new file, closed at the end. It has the program's usual permissions; its folder is private. */
 async function withNewFile<T>(file: string, work: (handle: FileHandle) => Promise<T>): Promise<T> {
-  const handle = await open(file, 'wx');
+  const handle = await fs.open(file, 'wx');
   try {
     return await work(handle);
   } finally {
@@ -81,44 +82,35 @@ async function append(out: FileHandle, hash: Hash, chunk: Uint8Array): Promise<v
   await out.writeFile(chunk);
 }
 
-async function copyInto(out: FileHandle, hash: Hash, file: string): Promise<void> {
+type Signal = AbortSignal | undefined;
+
+async function copyInto(out: FileHandle, hash: Hash, file: string, signal: Signal): Promise<void> {
   const chunks = createReadStream(file, { highWaterMark: COPY_CHUNK_BYTES });
-  for await (const chunk of chunks) await append(out, hash, chunk as Buffer);
+  for await (const chunk of chunks) {
+    signal?.throwIfAborted();
+    await append(out, hash, chunk as Buffer);
+  }
+  signal?.throwIfAborted();
 }
 
 /** Head, index pages (two levels only), data blocks; returns the SHA-256 of the file. */
-const assemble = (file: string, { head, header }: WriterResult, sections: Sections): Promise<string> =>
+const assemble = (file: string, written: WriterResult, sections: Sections, signal: Signal): Promise<string> =>
   withNewFile(file, async (out) => {
     const hash = createHash('sha256');
-    await append(out, hash, head);
-    if (header.levels === 2) await copyInto(out, hash, sections.leaves);
-    await copyInto(out, hash, sections.data);
+    signal?.throwIfAborted();
+    await append(out, hash, written.head);
+    if (written.header.levels === 2) await copyInto(out, hash, sections.leaves, signal);
+    await copyInto(out, hash, sections.data, signal);
     await out.sync();
     return hash.digest('hex');
   });
 
-async function verifyFile(file: string, signal: AbortSignal | undefined): Promise<void> {
+async function verifyFile(file: string, signal: Signal): Promise<void> {
   const source = await openFileSource(file);
   try {
     await verifyIndexedFile(source, { onProgress: () => signal?.throwIfAborted() });
   } finally {
     await source.close();
-  }
-}
-
-/** A file that is replaced keeps who may read it: the new one gets its permissions. */
-async function keepPermissions(file: string, replaced: string): Promise<void> {
-  const before = await statusOf(replaced);
-  if (before?.isFile()) await chmod(file, before.mode & 0o777);
-}
-
-/** What is at `file`, or null when nothing is. Any other failure ends the build: it might hide a private file. */
-async function statusOf(file: string) {
-  try {
-    return await fs.lstat(file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
   }
 }
 
@@ -128,7 +120,7 @@ async function buildIn(folder: string, out: string, options: BuildFileOptions): 
   const sections = { data: path.join(folder, 'data.bin'), leaves: path.join(folder, 'leaves.bin') };
   const file = path.join(folder, 'file.fwix');
   const written = await writeSections(sections, options);
-  const sha256 = await assemble(file, written, sections);
+  const sha256 = await assemble(file, written, sections, options.signal);
   options.signal?.throwIfAborted();
   await verifyFile(file, options.signal);
   await keepPermissions(file, out);

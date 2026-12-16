@@ -27,6 +27,18 @@ const JSONL: Words = {
     'document.',
 };
 
+/** For CSV and JSONL files in one build, when the refusal does not name one of them. */
+const MIXED: Words = {
+  rows:
+    'Rows are counted from 1, through all input files in the order you named them; the header line of a CSV file is ' +
+    'not counted.',
+  names:
+    'If the value is there, compare the names in the data with the column names ("name" or "from") in the dataset ' +
+    'document.',
+};
+
+const WORDS: Readonly<Record<InputFormat | 'mixed', Words>> = { csv: CSV, jsonl: JSONL, mixed: MIXED };
+
 const NEXT_STEPS: Readonly<Record<string, string>> = {
   DAMAGED: 'The file was changed or cut off after it was built. Build it again, or copy it again.',
   NOT_FWIX: 'This is no indexed file, or only a part of one. `foliwake index build` makes one from CSV or JSONL.',
@@ -36,10 +48,10 @@ const NEXT_STEPS: Readonly<Record<string, string>> = {
 const INPUT_CODES = new Set(['ROW_INVALID', 'SECRET_IN_ROW', 'INPUT_INVALID']);
 
 /** The format of the input that an error is about, as the build knows it. */
-const formats = new WeakMap<object, InputFormat>();
+const formats = new WeakMap<object, InputFormat | 'mixed'>();
 
 /** Notes the format of the inputs of a build that failed; the engine's errors do not hold it. */
-export function noteFormat(error: unknown, format: InputFormat): void {
+export function noteFormat(error: unknown, format: InputFormat | 'mixed'): void {
   if (error instanceof Error) formats.set(error, format);
 }
 
@@ -49,8 +61,8 @@ const isNameProblem = (line: string): boolean => /: row 1: column .* a required 
 /** A line with a number of a row or a record; one about JSONL text names the line of the file. */
 const hasRowNumber = (line: string): boolean => /\b(rows?|record) \d+/.test(line);
 
-function inputAdvice(line: string, format: InputFormat): string[] {
-  const words = format === 'csv' ? CSV : JSONL;
+function inputAdvice(line: string, format: InputFormat | 'mixed'): string[] {
+  const words = WORDS[format];
   const names = isNameProblem(line) ? [words.names] : [];
   const rows = hasRowNumber(line) ? [words.rows] : [];
   return [...names, ...rows, RUN_AGAIN];
@@ -61,7 +73,7 @@ export function describeIndexError(error: unknown): string | null {
   const line = engineLine(error);
   if (line === null) return null;
   const { code = '' } = error as { code?: string };
-  if (INPUT_CODES.has(code)) return [line, ...inputAdvice(line, formats.get(error as Error) ?? 'csv')].join('\n');
+  if (INPUT_CODES.has(code)) return [line, ...inputAdvice(line, formats.get(error as Error) ?? 'mixed')].join('\n');
   const next = NEXT_STEPS[code];
   return next === undefined ? line : `${line}\n${next}`;
 }

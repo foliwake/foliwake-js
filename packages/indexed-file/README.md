@@ -144,11 +144,14 @@ console.log(file.length === header.fileSize);
   what nobody should see. `foliwake index build` asks which columns may be published; this package does not.
 - `buildIndexedFile` writes into a hidden folder next to the file, reads the result back whole, and only then gives it
   its name. Until then the file that was there before stays as it is, whatever happens. When the build ends or fails,
-  the folder is removed; if that is impossible, `scratchLeft` or the error names it.
+  the folder is removed. If that is impossible, `scratchLeft` names it after a build that succeeded, and after one that
+  failed the message of the error does, unless your own error cannot be changed.
 - The package handles no signals: what Ctrl-C does is up to your program. Without more, it ends the program, the file
   that was there before stays, and the hidden folder (`.<file>.staging-…`) is left for you to delete. A
   [`signal`](#stop-a-long-build-with-ctrl-c) removes it.
-- A new file gets the permissions that your program gives every file (its umask). A file that is replaced keeps its own.
+- A new file gets the permissions that your program gives every file (its umask). A file that is replaced passes on its
+  permission bits, and its owner and group where the system lets your program set them. Where the group cannot be
+  kept, the new one may do no more than everybody. Access lists are not copied.
 - The same records, meta and block size give the same bytes on every computer, and the bytes `foliwake index build`
   would write.
 - Small blocks (4 KiB) make one lookup cheap; large ones (up to 1 MiB) make the file smaller and its index shorter. A
@@ -338,7 +341,7 @@ interface BuildFileOptions
 | `meta` | `MetaInput` | What the keys and the payloads are, and the tag a reader can ask for. |
 | `records` | `RecordSource` | The records in strictly rising key order (`compareBytes`); an async generator streams any number of them. |
 | `blockSize?` | `number` | Uncompressed bytes of a data block: a power of two from 4 KiB to 1 MiB; 16 KiB when left out. |
-| `signal?` | `AbortSignal` | Stops the build at once, also while it waits for the next record: it ends with the reason of the signal, and `out` is as it was. `return()` of the records is called and not waited for. A build whose file has its name already has succeeded. |
+| `signal?` | `AbortSignal` | Stops the build, also while it waits for the next record: it ends with the reason of the signal, and `out` is as it was. What is being written to the disk at that moment is finished first. `return()` of the records is called and not waited for. A build whose file has its name already has succeeded. |
 
 #### `BuiltFile`
 
