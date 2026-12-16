@@ -1,6 +1,6 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/3a32eac1358ef4a28843d6965b061d819b41c8b9",
-  "commit": "3a32eac1358ef4a28843d6965b061d819b41c8b9",
+  "source": "https://github.com/foliwake/foliwake/tree/e7e01f82fd0ac8c89806406659746587889844eb",
+  "commit": "e7e01f82fd0ac8c89806406659746587889844eb",
   "license": "Apache-2.0",
   "changes": "CHANGES in tools/indexed-writer-sync.mjs: where imports lead, and no path or plan of the engine",
   "compressor": {
@@ -156,8 +156,8 @@
       "here": "df5d5f85fe66aa46f07aafc6ff1ab86ffc651ca7b2cb9419bb8421fb391dd7a0"
     },
     "packages/cli/src/tabular/describe.ts": {
-      "engine": "ceda14a9735fbe0bb8140a83f280c2893ad3b2a2d7acf9379d008a6cf2f0c0bf",
-      "here": "85b8bc44356e74b5627010912bf36b1de0ba8f911d4e74e7676f5cded8e5746a"
+      "engine": "777d2fd34eed20e8b4579939f43876d4f474593d00ba01e017c5b8ecfadf1b58",
+      "here": "1332d6f3c02a5acd44d5f3583159d97751a7205af5c4657e166d74feeb21ad35"
     },
     "packages/cli/src/tabular/existing-file.ts": {
       "engine": "175b4087a001a6d9812b28320393b2213ed2c7b29daa4baa2602024a9ad21014",
@@ -180,8 +180,8 @@
       "here": "5b777dd02fa88d57044d8fea4850211534dddab541665d4304578961df0d36cb"
     },
     "packages/cli/src/tabular/key-build.ts": {
-      "engine": "b79381d962f61e158ad442f0f5d6ff82b78fee51697342bb24eed52ee10fe0a4",
-      "here": "ff43b16b4dc7dc8a50f65409e99fac7c51ec0e2469410851acf2e85af95bce40"
+      "engine": "b3971348fedd5a94f693f3c7961220b47855592d4641f46503267a3a47e08e37",
+      "here": "756d32845772329c3bc63051864e4ea3878277ea576414fe99bbdba7ed60f2c5"
     },
     "packages/cli/src/tabular/key-messages.ts": {
       "engine": "3ef3fe4ddc5ded4a6c69519293f594b6b5f78749de605d56cf2f14d5327ea574",
@@ -192,8 +192,8 @@
       "here": "32c2c87824d776aba786cb7937f23df158c9405940d9dc8d5c8ba5b696fc5dc9"
     },
     "packages/cli/src/tabular/permissions.ts": {
-      "engine": "8a4aec5ac5ff954df5bb9b771784e304bc4324563d659b9dd53597424985b41a",
-      "here": "8a4aec5ac5ff954df5bb9b771784e304bc4324563d659b9dd53597424985b41a"
+      "engine": "0c494381b064c1341c8247c88347cdef61db8378f99af3ccee2c6ca2fb2826af",
+      "here": "0c494381b064c1341c8247c88347cdef61db8378f99af3ccee2c6ca2fb2826af"
     },
     "packages/cli/src/tabular/records-of-entries.ts": {
       "engine": "eb0ba9c65d26fc5f9e82568140ea116b337fb62028feb6b2b06628e8dde7c968",
