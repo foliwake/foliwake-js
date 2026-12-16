@@ -13,6 +13,7 @@
       "@foliwake/react",
       "@foliwake/server",
       "@foliwake/next",
+      "@foliwake/indexed-file",
       "create-foliwake",
       "@foliwake/cli",
       "foliwake"

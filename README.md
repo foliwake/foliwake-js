@@ -49,6 +49,7 @@ Its README shows a custom element; a Vue or Svelte adapter has the same three ca
 
 ## What works without a Foliwake server
 
+- `npx foliwake index build | verify` and `@foliwake/indexed-file` work offline.
 - `create-foliwake`, `@foliwake/site-check` and the types of `@foliwake/block-kit` work offline.
 - Pages and block examples are rendered by the platform only.
   The local preview needs [the Foliwake CLI](https://docs.foliwake.org/guide/quickstart#install-the-cli) and a local Foliwake server.
@@ -65,6 +66,7 @@ Its README shows a custom element; a Vue or Svelte adapter has the same three ca
 | [`@foliwake/react`](packages/react/README.md) | app developers | `<FoliwakePage>`, `useFoliwakeEvents`: a thin, SSR-safe wrapper of `@foliwake/client` |
 | [`@foliwake/server`](packages/server/README.md) | app developers | config, origin client, page check and preparation, code and media proxies, CSP; no framework |
 | [`@foliwake/client`](packages/client/README.md) | app developers | framework-free browser client: `mountFoliwakePage`, `createHost`, `subscribeBlockEvents`; `/indexed-file` reads indexed data files |
+| [`@foliwake/indexed-file`](packages/indexed-file/README.md) | data files | writes and checks indexed files (`.fwix`) from a Node.js script; `npx foliwake index build` does it from CSV or JSONL |
 | [`@foliwake/blocks-contract`](packages/blocks-contract/README.md) | both | the types of the blocks contract `foliwake-blocks/2` and the page types the others share |
 
 Each package's README has its purpose, a minimal example, task examples, compatibility and its API.

@@ -19,8 +19,9 @@ export default class AssetAdd extends AssetCommand {
 
   static description =
     'A pointer stands for a large file in a source: commit the pointer, not the file. The file is always read and ' +
-    'hashed again; the pointer is written only after the server said the file is stored. An interrupted upload ' +
-    'goes on from the part the server has when the command runs again.';
+    'hashed again; the pointer is written only after the server said the file is stored. An indexed file (.fwix) is ' +
+    'checked whole on this computer before it is sent, unless the server has it already; a large one takes minutes. ' +
+    'An interrupted upload goes on from the part the server has when the command runs again.';
 
   static examples = ['<%= config.bin %> asset add content/maps/basemap.mp3'];
 
@@ -62,10 +63,8 @@ export default class AssetAdd extends AssetCommand {
   }
 
   private async add(client: FilesClient, file: string, tally: Tally): Promise<AddedAsset> {
-    const { addAsset, addableFormat } = await import('../../files/assets.js');
+    const { addAsset } = await import('../../files/assets.js');
     this.currentFile = file;
-    const isCheckedWhole = addableFormat(file).validate === 'stream';
-    if (isCheckedWhole) this.say(`${file}: not checked on this computer; the server checks the whole file.`);
     const one = await addAsset(client, file, tally);
     const sent = one.sent === 0 ? 'already stored' : `${one.sent} bytes sent`;
     this.log(`${one.pointer}: ${one.sha256.slice(0, 12)}… (${one.bytes} bytes; ${sent})`);

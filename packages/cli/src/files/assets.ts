@@ -1,12 +1,15 @@
 // `foliwake asset add` and `status` (file-layer §6.3), ported from the engine's src/files/local/assets.ts
 // (foliwake/foliwake), which this package cannot import. Keep them in step. `push` is asset-push.ts, `fetch` is
 // asset-fetch.ts.
-//   add     reads and hashes each file (never the hash cache: the pointer is durable truth), uploads it unless the
-//           store has it, and only after the server said `present` writes `<file>.ptr` (and ignores the file in git);
+//   add     reads and hashes each file (never the hash cache: the pointer is durable truth), checks an indexed one
+//           whole, uploads it unless the store has it, and only after the server said `present` writes `<file>.ptr`
+//           (and ignores the file in git);
 //   status  what the store has of each pointer of a folder, whether the user's cache holds it, and whether a page
 //           of the folder links it.
 import { lstat } from 'node:fs/promises';
 
+import { isCheckedLater } from './acceptance.js';
+import { checkHere } from './check-here.js';
 import type { DataFormat } from './data-kinds.js';
 import { isPointerPath, pointedFormatOf, pointedPathOf } from './data-paths.js';
 import { fileProblem } from './file-end.js';
@@ -57,6 +60,18 @@ async function requireUnchanged(client: FilesClient, file: string, hashed: { sha
 }
 
 /**
+ * Refuses a damaged indexed file before its bytes are sent. A large one takes minutes to check, so the server is asked
+ * first: when it has the file, only its own check counts.
+ */
+async function checkBeforeUpload(client: FilesClient, file: string, blob: BlobId): Promise<void> {
+  if (isCheckedLater(blob)) {
+    const [answer] = await checkBlobs(client, [blob]);
+    if (answer?.status !== 'missing') return;
+  }
+  await checkHere(client, file, blob.bytes);
+}
+
+/**
  * Adds one file: hash, upload unless stored, then the pointer. Nothing is written when the upload fails; `tally` has
  * the bytes it sent all the same.
  */
@@ -65,7 +80,9 @@ export async function addAsset(client: FilesClient, file: string, tally: Tally):
   await requireRegularFile(file);
   client.onTransfer?.({ state: 'reading', file });
   const { sha256, size } = await fileDigest(file);
-  await uploadFile(client, { path: file, sha256, bytes: size, ext: format.ext.slice(1) }, { tally });
+  const blob: BlobId = { sha256, bytes: size, ext: format.ext.slice(1) };
+  if (format.validate === 'stream') await checkBeforeUpload(client, file, blob);
+  await uploadFile(client, { path: file, ...blob }, { tally });
   await requireUnchanged(client, file, { sha256, size });
   const ignored = await ignoreInGit(file); // before the pointer: a refused .gitignore leaves no pointer
   const pointer = await writePointerFile(file, { sha256, bytes: size, type: format.contentType });

@@ -1,0 +1,170 @@
+{
+  "builds": {
+    "stops": {
+      "file": "stops",
+      "dataset": "stops",
+      "rows": 400,
+      "notPublic": 58,
+      "records": 342,
+      "blocks": 2,
+      "leaves": 0,
+      "levels": 1,
+      "bytes": 5938,
+      "schemaDigest": "sha256:ebceb99a47ceabac7e57f7be77317a20c35719e0a65916358100e4bac92f3c27",
+      "columns": [
+        "id",
+        "line",
+        "title",
+        "lat",
+        "lng",
+        "opened"
+      ],
+      "secretCheck": "no secret check: no site configuration here",
+      "sort": {
+        "runs": 0,
+        "mergePasses": 0
+      },
+      "scratchLeft": []
+    },
+    "stops-near": {
+      "file": "stops-near",
+      "dataset": "stops",
+      "rows": 400,
+      "notPublic": 58,
+      "records": 342,
+      "blocks": 9,
+      "leaves": 0,
+      "levels": 1,
+      "bytes": 10497,
+      "schemaDigest": "sha256:ebceb99a47ceabac7e57f7be77317a20c35719e0a65916358100e4bac92f3c27",
+      "columns": [
+        "id",
+        "line",
+        "title",
+        "lat",
+        "lng",
+        "opened"
+      ],
+      "secretCheck": "no secret check: no site configuration here",
+      "sort": {
+        "runs": 0,
+        "mergePasses": 0
+      },
+      "scratchLeft": []
+    },
+    "by-line": {
+      "file": "by-line",
+      "dataset": "stops",
+      "rows": 400,
+      "notPublic": 58,
+      "records": 9,
+      "blocks": 3,
+      "leaves": 0,
+      "levels": 1,
+      "bytes": 4922,
+      "schemaDigest": "sha256:ebceb99a47ceabac7e57f7be77317a20c35719e0a65916358100e4bac92f3c27",
+      "columns": [
+        "id",
+        "line",
+        "title",
+        "lat",
+        "lng",
+        "opened"
+      ],
+      "secretCheck": "no secret check: no site configuration here",
+      "sort": {
+        "runs": 0,
+        "mergePasses": 0
+      },
+      "scratchLeft": []
+    }
+  },
+  "refusals": {
+    "a key twice": {
+      "code": 1,
+      "message": "ROW_INVALID: rows 1 and 3 have the same key"
+    },
+    "an empty key": {
+      "code": 1,
+      "message": "ROW_INVALID: row 2: column \"id\": a required value is missing"
+    },
+    "a wrong date": {
+      "code": 1,
+      "message": "ROW_INVALID: row 2: column \"opened\": not a date (YYYY-MM-DD)"
+    },
+    "a row cut short": {
+      "code": 1,
+      "message": "INPUT_INVALID: a-row-cut-short.csv: record 3 has 2 fields, the header 7"
+    },
+    "an empty line at the end": {
+      "code": 1,
+      "message": "INPUT_INVALID: an-empty-line-at-the-end.csv: record 3 has 1 fields, the header 7"
+    },
+    "a key column with another name": {
+      "code": 1,
+      "message": "ROW_INVALID: row 1: column \"id\": a required value is missing"
+    },
+    "a quote never closed": {
+      "code": 1,
+      "message": "INPUT_INVALID: a-quote-never-closed.csv: CSV record 2: a quoted field is not closed"
+    },
+    "a quote inside a cell": {
+      "code": 1,
+      "message": "INPUT_INVALID: a-quote-inside-a-cell.csv: CSV record 2: a quote inside an unquoted field"
+    },
+    "a header name twice": {
+      "code": 1,
+      "message": "INPUT_INVALID: a-header-name-twice.csv: header field 2 is empty or repeated"
+    },
+    "an empty file": {
+      "code": 1,
+      "message": "INPUT_INVALID: an-empty-file.csv: a CSV input needs a header row"
+    },
+    "JSONL: not JSON": {
+      "code": 1,
+      "message": "INPUT_INVALID: JSONL-not-JSON.jsonl: JSONL line 2: not JSON"
+    },
+    "JSONL: no key in the first object": {
+      "code": 1,
+      "message": "ROW_INVALID: row 1: column \"id\": a required value is missing"
+    },
+    "JSONL: a key twice": {
+      "code": 1,
+      "message": "ROW_INVALID: rows 1 and 2 have the same key"
+    },
+    "not UTF-8": {
+      "code": 1,
+      "message": "INPUT_INVALID: not-UTF-8.csv: not UTF-8 text"
+    }
+  },
+  "sorted": {
+    "answer": {
+      "file": "stops",
+      "dataset": "stops",
+      "rows": 30000,
+      "notPublic": 0,
+      "records": 30000,
+      "blocks": 174,
+      "leaves": 0,
+      "levels": 1,
+      "bytes": 358154,
+      "schemaDigest": "sha256:ebceb99a47ceabac7e57f7be77317a20c35719e0a65916358100e4bac92f3c27",
+      "columns": [
+        "id",
+        "line",
+        "title",
+        "lat",
+        "lng",
+        "opened"
+      ],
+      "secretCheck": "no secret check: no site configuration here",
+      "sort": {
+        "runs": 4,
+        "mergePasses": 1
+      },
+      "scratchLeft": []
+    },
+    "sha256": "954ba61dc74bea39a9de729db9f17f08e2ed37a9203244cef0ac2d605557671a",
+    "refusal": "ROW_INVALID: rows 1 and 30001 have the same key"
+  }
+}

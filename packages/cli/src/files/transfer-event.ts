@@ -12,7 +12,7 @@ export type TransferEvent =
   /** Bytes; the first event of an upload that goes on says what the server has already. */
   | ({ state: 'sending' | 'receiving'; file: string } & Amount)
   /**
-   * `checking`: the server checks the whole file; `queued`: it is stored and the server checks another one first;
-   * `elsewhere`: another caller is uploading the same file.
+   * `checking-here`: this computer checks the whole file; `checking`: the server does; `queued`: it is stored and the
+   * server checks another one first; `elsewhere`: another caller is uploading the same file.
    */
-  | { state: 'checking' | 'queued' | 'elsewhere'; file: string; progress?: Amount | undefined };
+  | { state: 'checking-here' | 'checking' | 'queued' | 'elsewhere'; file: string; progress?: Amount | undefined };

@@ -175,6 +175,19 @@ if (has('@foliwake/client')) {
   const { IndexedFileError, openIndexedFile } = await import('@foliwake/client/indexed-file');
   await assert.rejects(openIndexedFile('https://origin.example/x.fwix', { parallel: 0 }), IndexedFileError);
 }
+if (has('@foliwake/indexed-file')) {
+  const { buildIndexedFile, encodeKey } = await import('@foliwake/indexed-file');
+  const meta = { key: [{ name: 'id', type: 'string' }], payload: 'bytes', tag: 'smoke/1' };
+  const records = [{ key: encodeKey(meta.key, ['a']), payload: Uint8Array.of(1) }];
+  const built = await buildIndexedFile('smoke.fwix', { meta, records });
+  assert.equal(built.records, 1);
+  if (has('@foliwake/cli')) {
+    const { execFileSync } = await import('node:child_process');
+    const bin = fileURLToPath(new URL('dist/bin.js', import.meta.resolve('@foliwake/cli/package.json')));
+    const said = execFileSync(process.execPath, [bin, 'index', 'verify', 'smoke.fwix'], { encoding: 'utf8' });
+    assert.match(said, /^smoke\\.fwix: valid \\(fwix\\/2, /);
+  }
+}
 if (has('@foliwake/react')) {
   const react = await import('@foliwake/react');
   assert.equal(typeof react.FoliwakePage, 'function');

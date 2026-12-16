@@ -1,0 +1,24 @@
+{
+  "name": "@foliwake/indexed-file",
+  "version": "0.16.0",
+  "description": "Write and check Foliwake indexed files (.fwix) from a Node.js script: many records sorted by key in one static file, of any size, in bounded memory. The browser reads them with @foliwake/client/indexed-file.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "engines": { "node": ">=22.22" },
+  "repository": { "type": "git", "url": "git+https://github.com/foliwake/foliwake-js.git", "directory": "packages/indexed-file" },
+  "homepage": "https://sdk.foliwake.org/reference/packages/indexed-file",
+  "bugs": { "url": "https://github.com/foliwake/foliwake-js/issues" },
+  "keywords": ["foliwake", "fwix", "indexed-file", "static", "range-requests"],
+  "publishConfig": { "access": "public", "provenance": true },
+  "foliwake": { "indexedFile": 2 },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./format": { "types": "./dist/format/index.d.ts", "default": "./dist/format/index.js" },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "fflate": "0.8.3"
+  },
+  "files": ["dist/", "!dist/**/*.map", "LICENSE", "README.md", "CHANGELOG.md"]
+}

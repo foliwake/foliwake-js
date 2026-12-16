@@ -1,0 +1,76 @@
+{
+  "datasets": [
+    {
+      "name": "stops",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "line",
+          "type": "int"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "from": "name"
+        },
+        {
+          "name": "lat",
+          "type": "decimal"
+        },
+        {
+          "name": "lng",
+          "type": "decimal"
+        },
+        {
+          "name": "opened",
+          "type": "date"
+        }
+      ],
+      "public": {
+        "when": {
+          "column": "is_public",
+          "equals": "true"
+        }
+      },
+      "acceptedSchema": "sha256:ebceb99a47ceabac7e57f7be77317a20c35719e0a65916358100e4bac92f3c27",
+      "files": [
+        {
+          "name": "stops",
+          "key": [
+            "id"
+          ],
+          "tag": "stops/1"
+        },
+        {
+          "name": "stops-near",
+          "key": [
+            {
+              "geo": [
+                "lat",
+                "lng"
+              ],
+              "bits": 28
+            },
+            "id"
+          ],
+          "tag": "stops-near/1"
+        },
+        {
+          "name": "by-line",
+          "key": [
+            "line"
+          ],
+          "primaryKey": [
+            "id"
+          ],
+          "tag": "stops-by-line/1",
+          "payload": "row-json-group/1"
+        }
+      ]
+    }
+  ]
+}
