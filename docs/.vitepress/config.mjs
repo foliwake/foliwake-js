@@ -20,6 +20,7 @@ export default defineConfig({
   description: 'Write blocks for a Foliwake site, and embed its pages in React, Next.js or any web app.',
   // Served at the root of sdk.foliwake.org (public/CNAME). DOCS_BASE builds for a sub-path instead.
   base: process.env.DOCS_BASE || '/',
+  sitemap: { hostname: 'https://sdk.foliwake.org' },
   cleanUrls: true,
   lastUpdated: false,
   // Internal links are checked during the build; a dead link fails it.
