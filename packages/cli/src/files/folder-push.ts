@@ -1,6 +1,6 @@
 // What `foliwake preview` pushes of content/ (file-layer §8.4, slice 4d), ported from the engine's
-// src/files/local/folder-assets.ts (`planFolder`, `ensureBlobs`, `pushFolder`; foliwake/foliwake), which this package
-// cannot import. Keep them in step.
+// src/files/local/folder-assets.ts (`pushFolder`; foliwake/foliwake), which this package cannot import. Keep them in
+// step. The split of the folder is folder-plan.ts, the uploads are ensure-blobs.ts.
 //   - Every pointer file (`<file>.ptr`) and every data file over the threshold stands for a blob the site's store
 //     must hold. A real file beside its pointer is never in the `sources.push` payload: the pointer stands for it,
 //     and it is used only as the local copy to upload, when its size and SHA-256 are the pointer's
@@ -11,118 +11,28 @@
 //   - One `check` batch asks which blobs are stored, one entry per distinct blob (SHA-256, extension and size): the
 //     missing ones are uploaded from any local copy of theirs (the server decides how: one PUT, parts, spooled).
 //     Only then does the push carry pointers in their place.
-// The engine keeps a hash cache (§8.4); this port does not, a performance omission: its trust rules (allow-listed file
-// systems, sub-second ctime, signed entries) are not mirrored, so every large or pointed file is hashed on each run.
+// A preview does not use the hash cache of `asset push` (local/hash-cache.ts): every large or pointed file is hashed on
+// each run.
 import { open } from 'node:fs/promises';
 
-import { isPointerPath, pointedFormatOf, pointedPathOf, pointerPathOf } from './data-paths.js';
+import { pointedFormatOf, pointerPathOf } from './data-paths.js';
 import type { DataFormat } from './data-kinds.js';
-import {
-  type BlobId,
-  type CheckAnswer,
-  type FilesClient,
-  FilesApiError,
-  MAX_BATCH_OBJECTS,
-  checkBlobs,
-} from './files-api.js';
-import { type FolderFile, fileDigest, pushablePath, unpushableLine } from './folder-scan.js';
-import { ENGINE_CLI, type Pointer, pointerBytes, readPointerFor } from './pointer.js';
-import { uploadFile } from './upload.js';
+import { type AssetBlob, type AssetOutcome, ensureBlobs, isStored, outcomeLine } from './ensure-blobs.js';
+import type { FilesClient } from './files-http.js';
+import { ASSET_THRESHOLD_BYTES, type FolderPlan, dataBlob, planFolder, pointerFits } from './folder-plan.js';
+import type { FolderFile } from './folder-scan.js';
+import { type Pointer, pointerBytes } from './pointer.js';
 
-/** Data files above this size go by pointer in a push (the engine's ASSET_THRESHOLD_BYTES). */
-export const ASSET_THRESHOLD_BYTES = 256 * 1024;
 /** The raw bytes one push carries at most: their base64 stays below the engine's 700 KB (MAX_PUSH_BASE64). */
 export const MAX_INLINE_BYTES = 500_000;
 /** The most files one push carries (the engine's push schema). */
 const MAX_PUSH_FILES = 2000;
-
-/** A blob a push relies on. */
-export interface AssetBlob extends BlobId {
-  /** The data path it stands for, folder-relative. */
-  path: string;
-  type: string;
-  /** A local copy with exactly these bytes (absolute path), or null: the pointer alone. */
-  local: string | null;
-  /** True: the folder holds its pointer file; false: a data file sent by pointer. */
-  pointed: boolean;
-}
-
-/** Where a blob ended: stored before, uploaded now, missing with no local copy, or refused by the server. */
-export interface AssetOutcome {
-  blob: AssetBlob;
-  state: 'present' | 'uploaded' | 'missing' | 'refused';
-  code?: string;
-  message?: string;
-}
-
-/** The folder split into what a push carries as it is and the blobs it relies on, and what cannot be used. */
-export interface FolderPlan {
-  inline: FolderFile[];
-  blobs: AssetBlob[];
-  problems: string[];
-}
 
 /** The pushed files of a folder that a push could not carry: the problems, one per line. */
 export class FolderPushError extends Error {
   constructor(readonly problems: string[]) {
     super(`The folder cannot be pushed:\n${problems.map((line) => `  ${line}`).join('\n')}`);
   }
-}
-
-/** The initial `check` failed as a server without the files API (or without `check`) fails: an older engine. */
-export class FilesApiMissing extends Error {
-  constructor(readonly cause: FilesApiError) {
-    super(cause.message);
-  }
-}
-
-const extOf = (format: { ext: string }): string => format.ext.slice(1);
-
-async function pointerBlob(file: FolderFile, local: FolderFile | undefined): Promise<AssetBlob | { problem: string }> {
-  const dataPath = pointedPathOf(file.path);
-  const read = await readPointerFor(file.absolute, dataPath, file.path);
-  if (!read.ok) return { problem: `${file.path}: ${read.code}: ${read.message} ${read.fix}` };
-  const { pointer, format } = read;
-  const blob = { path: dataPath, ...pointer, ext: extOf(format), pointed: true };
-  if (local === undefined) return { ...blob, local: null };
-  const hashed = await fileDigest(local.absolute);
-  if (hashed.sha256 !== pointer.sha256 || hashed.size !== pointer.bytes) {
-    const fix = `write its pointer again with ${ENGINE_CLI}, or remove the file or its pointer`;
-    return { problem: `CONTENT_POINTER_MISMATCH: ${dataPath} is not the file its pointer names; ${fix}` };
-  }
-  return { ...blob, local: local.absolute };
-}
-
-async function dataBlob(file: FolderFile, format: DataFormat): Promise<AssetBlob> {
-  const { sha256, size } = await fileDigest(file.absolute);
-  const type = format.contentType;
-  return { path: file.path, sha256, bytes: size, ext: extOf(format), type, local: file.absolute, pointed: false };
-}
-
-/** Whether a data file may go by pointer: its pointer's path is one the push takes. */
-const pointerFits = (file: string): boolean => pushablePath(pointerPathOf(file));
-
-/** Splits the folder: blobs for pointers and large data files, everything else inline. */
-export async function planFolder(files: readonly FolderFile[], thresholdBytes: number): Promise<FolderPlan> {
-  const byPath = new Map(files.map((file) => [file.path, file]));
-  const plan: FolderPlan = { inline: [], blobs: [], problems: [] };
-  for (const file of files) {
-    const data = pointedFormatOf(file.path);
-    if (isPointerPath(file.path)) {
-      const blob = await pointerBlob(file, byPath.get(pointedPathOf(file.path)));
-      if ('problem' in blob) plan.problems.push(blob.problem);
-      else plan.blobs.push(blob); // carried as the canonical bytes checked here, never read again
-    } else if (data !== null && byPath.has(pointerPathOf(file.path))) {
-      continue; // the real file beside a pointer: its pointer stands for it
-    } else if (data !== null && file.size > thresholdBytes && !pointerFits(file.path)) {
-      plan.problems.push(unpushableLine(pointerPathOf(file.path)));
-    } else if (data !== null && file.size > thresholdBytes) {
-      plan.blobs.push(await dataBlob(file, data));
-    } else {
-      plan.inline.push(file);
-    }
-  }
-  return plan;
 }
 
 const pointerSize = (blob: Pointer): number => pointerBytes(blob).length;
@@ -205,106 +115,6 @@ export async function fitInline(plan: FolderPlan): Promise<void> {
   if (!fits(weight)) plan.problems.push(tooLarge(weight));
   const count = plan.inline.length + plan.blobs.length;
   if (count > MAX_PUSH_FILES) plan.problems.push(`${count} files, more than one push takes (${MAX_PUSH_FILES})`);
-}
-
-/** How the blobs of a push went: each blob's outcome, and how many bytes the uploads sent. */
-export interface EnsuredBlobs {
-  outcomes: AssetOutcome[];
-  sent: number;
-}
-
-/** The answers that say the server has no files API, or no `check` (slice 4c): an older engine. */
-const NO_ROUTE_CODES = new Set(['HTTP_ERROR', 'NOT_FOUND', 'METHOD_NOT_ALLOWED']);
-
-function isOlderEngineAnswer(error: unknown): error is FilesApiError {
-  if (!(error instanceof FilesApiError)) return false;
-  if ((error.status === 404 || error.status === 405) && NO_ROUTE_CODES.has(error.code)) return true;
-  return error.status === 400 && error.code === 'BATCH_INVALID' && /operation/i.test(error.detail);
-}
-
-/**
- * The `check` batch. A recognisable failure of its first request (no such route, no `check` operation) is an older
- * engine; any later failure, and any other answer, is the server's own error.
- */
-async function checkOrMissing(client: FilesClient, blobs: readonly BlobId[]): Promise<CheckAnswer[]> {
-  const first = blobs.slice(0, MAX_BATCH_OBJECTS);
-  const answers = await checkBlobs(client, first).catch((error: unknown) => {
-    throw isOlderEngineAnswer(error) ? new FilesApiMissing(error) : error;
-  });
-  return [...answers, ...(await checkBlobs(client, blobs.slice(MAX_BATCH_OBJECTS)))];
-}
-
-/** One distinct blob: the paths that rely on it, and a local copy of its bytes when any has one. */
-interface BlobGroup {
-  id: AssetBlob;
-  blobs: AssetBlob[];
-}
-
-const blobKey = (blob: BlobId): string => `${blob.sha256}.${blob.ext}.${blob.bytes}`;
-
-function groupBlobs(blobs: readonly AssetBlob[]): BlobGroup[] {
-  const groups = new Map<string, BlobGroup>();
-  for (const blob of blobs) {
-    const group = groups.get(blobKey(blob)) ?? { id: blob, blobs: [] };
-    group.blobs.push(blob);
-    if (group.id.local === null && blob.local !== null) group.id = blob; // any local copy uploads it
-    groups.set(blobKey(blob), group);
-  }
-  return [...groups.values()];
-}
-
-/** A blob's outcome, and the bytes its upload sent. */
-type Outcome = Omit<AssetOutcome, 'blob'> & { sent: number };
-
-async function uploadGroup(client: FilesClient, id: AssetBlob & { local: string }): Promise<Outcome> {
-  try {
-    const { local, sha256, bytes, ext } = id;
-    const { sent } = await uploadFile(client, { path: local, sha256, bytes, ext });
-    return { state: 'uploaded', sent };
-  } catch (error) {
-    if (!(error instanceof FilesApiError) || error.status !== 422) throw error;
-    return { state: 'refused', code: error.code, message: error.detail, sent: 0 };
-  }
-}
-
-async function outcomeOf(client: FilesClient, group: BlobGroup, answer: CheckAnswer): Promise<Outcome> {
-  if (answer.status === 'refused') return { state: 'refused', code: answer.code, message: answer.message, sent: 0 };
-  if (answer.status === 'present') return { state: 'present', sent: 0 };
-  const { local } = group.id;
-  if (local === null) return { state: 'missing', sent: 0 };
-  return uploadGroup(client, { ...group.id, local });
-}
-
-/**
- * Asks which blobs are stored (one `check` batch, one entry per distinct blob) and uploads the missing ones that have
- * a local copy; every path of a blob shares its outcome.
- */
-export async function ensureBlobs(client: FilesClient, blobs: readonly AssetBlob[]): Promise<EnsuredBlobs> {
-  const groups = groupBlobs(blobs);
-  const answers = await checkOrMissing(
-    client,
-    groups.map((group) => group.id),
-  );
-  const outcomes: AssetOutcome[] = [];
-  let sent = 0;
-  for (const [index, group] of groups.entries()) {
-    const { sent: uploaded, ...outcome } = await outcomeOf(client, group, answers[index]!);
-    sent += uploaded;
-    for (const blob of group.blobs) outcomes.push({ blob, ...outcome });
-  }
-  return { outcomes, sent };
-}
-
-const isStored = (outcome: AssetOutcome): boolean => outcome.state === 'present' || outcome.state === 'uploaded';
-
-/** Why a blob is not stored, as a line. */
-export function outcomeLine(outcome: AssetOutcome): string {
-  const { blob } = outcome;
-  if (outcome.state === 'missing') {
-    const why = "its pointer names a file the site's store does not hold, and there is no local copy to upload";
-    return `${blob.path}: ${why}`;
-  }
-  return `${blob.path}: refused (${outcome.code}): ${outcome.message}`;
 }
 
 /** One file a push carries: folder-relative path and bytes. */

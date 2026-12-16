@@ -18,6 +18,7 @@
     "core-contract:sync": "node tools/core-contract-sync.mjs",
     "data-kinds:sync": "node tools/data-kinds-sync.mjs",
     "indexed-file:sync": "node tools/indexed-file-sync.mjs",
+    "asset-files:sync": "node tools/asset-files-sync.mjs",
     "cli:reference": "node tools/build.mjs && node tools/cli-reference.mjs",
     "changeset": "changeset",
     "version-packages": "changeset version"

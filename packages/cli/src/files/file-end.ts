@@ -1,0 +1,60 @@
+// How far a failure reaches: an error of the files API or of this computer that says something about one file ends the
+// work on that file only; a server that cannot be used ends the command. `asset add`, `push`, `fetch` and `preview` go
+// on with their other files after the first kind. The codes are those of the engine's files API.
+import { FilesApiError } from './files-http.js';
+
+/** The server's code of a check that ended without a verdict: out of time, a failed read, a thread that ended. */
+export const UNFINISHED = 'CHECK_UNFINISHED';
+/** A check that gave no verdict: the server was busy, it ran out of time or failed, or this client waited too long. */
+const NO_VERDICT = /^FILE_CHECK_/;
+
+/**
+ * What refuses the bytes or the kind of a file. A session that another request ended, or that was completed before its
+ * check refused the file, repeats the code with the status of a session (409, 410).
+ */
+const REFUSALS = new Set([
+  'FILE_STORED_DIFFERENT',
+  'FILE_KIND_NOT_ALLOWED',
+  'FILES_NOT_ENABLED',
+  'UPLOAD_HASH_MISMATCH',
+  'UPLOAD_SIZE_MISMATCH',
+]);
+
+const isRefusalCode = (code: string): boolean => code.startsWith('CONTENT_') || REFUSALS.has(code);
+
+/** Codes that begin so name a file, its session, a part or the body of a request. */
+const ABOUT_FILE = /^(UPLOAD|PART|BODY|SPOOL|FILE|CONTENT)_/;
+
+/** Whether the server refuses this file: the same bytes would be refused again. */
+export function isRefusal(error: unknown): boolean {
+  if (!(error instanceof FilesApiError)) return false;
+  return error.status === 422 || ((error.status === 409 || error.status === 410) && isRefusalCode(error.code));
+}
+
+/** Whether an error says that the server has not accepted a file, and nothing against the file. */
+export const isNotAccepted = ({ code }: FilesApiError): boolean => code === UNFINISHED || NO_VERDICT.test(code);
+
+/** Whether a request checked a file and came to no verdict; a busy server (FILE_CHECK_BUSY) has begun no check. */
+export const isWithoutVerdict = (code: string | undefined): boolean =>
+  code === 'FILE_CHECK_TIMEOUT' || code === 'FILE_CHECK_FAILED';
+
+/** A request too large is about its file, also where a proxy says so. */
+function isAboutFile(error: FilesApiError): boolean {
+  if (isRefusal(error) || isNotAccepted(error) || error.status === 413) return true;
+  return error.status >= 400 && error.status < 500 && ABOUT_FILE.test(error.code);
+}
+
+/**
+ * Whether a failure ends the whole command: no sign-in, no grant, a site without its store, a server that fails or
+ * cannot be reached (a TypeError of fetch). Any other failure is the end of one file.
+ */
+export function endsCommand(error: unknown): boolean {
+  if (error instanceof FilesApiError) return !isAboutFile(error);
+  return error instanceof TypeError || !(error instanceof Error);
+}
+
+/** The line of a file whose work failed on this computer; throws what ends the command. */
+export function fileProblem(file: string, error: unknown): string {
+  if (endsCommand(error)) throw error;
+  return `${file}: ${(error as Error).message}`;
+}

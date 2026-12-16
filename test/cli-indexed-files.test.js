@@ -10,7 +10,7 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { DATA_KINDS } from '../packages/cli/dist/files/data-kinds.js';
+import { DATA_KINDS, LARGE_FILE_BYTES } from '../packages/cli/dist/files/data-kinds.js';
 import { isPushedFile, pointedFormatOf, unknownKinds } from '../packages/cli/dist/files/data-paths.js';
 import { publishProject } from '../packages/cli/dist/project-publish.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
@@ -28,7 +28,7 @@ const LIMITS = { geojson: {}, audio: {}, text: {}, indexed: {}, image: {} };
 
 describe('the kinds', () => {
   test('the list has the form the sync tool writes', async () => {
-    assert.equal(await readFile(KINDS_FILE, 'utf8'), kindsModule(DATA_KINDS));
+    assert.equal(await readFile(KINDS_FILE, 'utf8'), kindsModule(DATA_KINDS, LARGE_FILE_BYTES));
   });
 
   test('--check tells a registry with other kinds from the same one, and writes nothing', async () => {
@@ -36,7 +36,9 @@ describe('the kinds', () => {
     try {
       const registry = path.join(checkout, 'dist/files/kinds.js');
       await mkdir(path.dirname(registry), { recursive: true });
-      const check = async (kinds) => {
+      const limits = path.join(path.dirname(registry), 'limits.js');
+      const check = async (kinds, largeFileBytes = LARGE_FILE_BYTES) => {
+        await writeFile(limits, `export const WHOLE_VALIDATION_MAX = ${largeFileBytes};\n`);
         const source = `export const DATA_KINDS = ${JSON.stringify(kinds)};\n`;
         await writeFile(registry, source);
         return run(process.execPath, [SYNC_TOOL, checkout, '--check']).then(
@@ -45,7 +47,8 @@ describe('the kinds', () => {
         );
       };
       const before = await readFile(KINDS_FILE, 'utf8');
-      const video = { id: 'video', formats: [{ ext: '.mp4', contentType: 'video/mp4' }] };
+      const mp4 = { ext: '.mp4', contentType: 'video/mp4', validate: 'head' };
+      const video = { id: 'video', availability: 'allow', formats: [mp4] };
       const otherType = DATA_KINDS.map((kind) => ({
         ...kind,
         formats: kind.formats.map((each) => ({ ...each, contentType: 'application/octet-stream' })),
@@ -55,6 +58,7 @@ describe('the kinds', () => {
       assert.equal(await check([...DATA_KINDS, video]), 1);
       assert.equal(await check(DATA_KINDS.slice(1)), 1);
       assert.equal(await check(otherType), 1);
+      assert.equal(await check(DATA_KINDS, 2 * LARGE_FILE_BYTES), 1);
       assert.equal(await readFile(KINDS_FILE, 'utf8'), before);
     } finally {
       await rm(checkout, { recursive: true, force: true });

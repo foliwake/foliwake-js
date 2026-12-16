@@ -15,7 +15,8 @@ import { after, before, describe, test } from 'node:test';
 
 import { isPushedFile, isReservedDataPath, pointedFormatOf } from '../packages/cli/dist/files/data-paths.js';
 import { parsePointer, pointerBytes } from '../packages/cli/dist/files/pointer.js';
-import { FolderPushError, fitInline, planFolder, pushFolder } from '../packages/cli/dist/files/folder-push.js';
+import { planFolder } from '../packages/cli/dist/files/folder-plan.js';
+import { FolderPushError, fitInline, pushFolder } from '../packages/cli/dist/files/folder-push.js';
 import { scanFolder } from '../packages/cli/dist/files/folder-scan.js';
 import { NEEDED_ENGINE } from '../packages/cli/dist/project-files.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
@@ -539,7 +540,7 @@ describe('preview of a folder with data files and pointers', () => {
   test('an upload session the server does not know (UPLOAD_UNKNOWN) is its error, not an older engine', async () => {
     const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': bytesOf(300 * KB, 51) }, fakeCore(), 'session-gone');
     assert.equal(run.outcome.exit, 1);
-    assert.match(run.err, /The files API refused \(UPLOAD_UNKNOWN\): There is no such upload/);
+    assert.match(run.err, /^ *a\.mp3: not stored \(UPLOAD_UNKNOWN\): There is no such upload/m);
     assert.ok(!run.err.includes(NEEDED_ENGINE), run.err);
   });
 

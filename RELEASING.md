@@ -38,6 +38,9 @@ The owner releases; agents never tag or publish.
   `main`, then run `node tools/data-kinds-sync.mjs <engine checkout> --check`. Exit 1 means the engine has other kinds:
   run `pnpm data-kinds:sync <engine checkout>` and release that change first. No test here can notice it, because the
   engine is another repository.
+- In the same checkout, check the modules that `foliwake asset` shares with the engine:
+  `node tools/asset-files-sync.mjs <engine checkout> --check`. Exit 1 names the modules that the engine has changed:
+  run `pnpm asset-files:sync <engine checkout>` and release that change first.
 - To release: review and merge the "Version packages" pull request (update the compatibility table of `README.md` in it
   when it changes, and run `pnpm packages:reference`), then approve the `publish` job. A pull request opened
   with the workflow token starts no CI run by itself: close and reopen it (or push a commit to it) so the
