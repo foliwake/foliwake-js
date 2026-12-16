@@ -7,9 +7,7 @@ kilobytes of the file, not for all of it.
 This page covers the reading. [Data files on a page](/data/datasets) shows how to build such a file, link it and
 bundle the reader into a site.
 
-::: warning Needs the next release
-`@foliwake/client/indexed-file` comes with version **0.16.0**. On 15 December 2026 npm has 0.15.0, without it.
-:::
+The reader is in `@foliwake/client` 0.16.0 and newer.
 
 The examples read the two files of that guide: `airports.fwix` with the key `code`, and `airports-by-country.fwix`
 with the key `country`, `code`. Build the second one like the first, with
@@ -221,11 +219,11 @@ The reader is plain browser code and works with any framework. The question is t
 files, and no setting of Foliwake adds it. A page on `https://app.example.org` that opens a file on `https://site.example.org`
 gets `HTTP` with `status: null`. A `fetch` of a GeoJSON file fails in the same way.
 
-**The packages do not pass data files on yet.** The media proxies of `@foliwake/server` and `@foliwake/next` serve
+**The packages do not pass data files on.** In 0.16.0 the media proxies of `@foliwake/server` and `@foliwake/next` serve
 pictures only. In a [page shown in your app](/embed/any-framework), the link of a data file stays
 `/media/<hash>.fwix`, an address that your app does not answer.
 
-Until then, answer it with a route of your own. This one works on any server with the Web Fetch API:
+So answer it with a route of your own. This one works on any server with the Web Fetch API:
 
 ```ts
 const ORIGIN = 'https://site.example.org'; // the live site

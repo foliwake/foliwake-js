@@ -29,19 +29,17 @@ If the whole file is small enough to load, load it whole. It is less work, and y
 
 ## What you need {#versions}
 
-::: warning Parts of this need the next release
-On 15 December 2026 npm has version 0.15.0 of the packages. `@foliwake/client/indexed-file`, which reads `.fwix` files,
-is not in it. It comes with **0.16.0**.
-:::
+- **Version 0.16.0 or newer** of `foliwake` and of the `@foliwake/*` packages. Version 0.15.0 cannot read `.fwix` files
+  from code and does not send them to a server.
+- **The server image of 16 December 2026 or newer.** The example was run with that one. Update a server you already have with `foliwake docker update`,
+  and the copy on your computer with `docker pull ghcr.io/foliwake/foliwake:main`.
+
+Two things need more:
 
 | To do this | You need |
 | --- | --- |
-| Link a GeoJSON, CSV or JSON file and load it whole | 0.15.0 |
-| See a page with a `.fwix` file in `foliwake dev` | 0.15.0 with the current server image |
-| Read a `.fwix` file from code | `@foliwake/client` 0.16.0 |
-| Build and check a `.fwix` file (`index build`, `index verify`) | the engine's own command, which is in the server image; the npm command does not have it |
-| Send a `.fwix` file to a server with `foliwake preview` | a `foliwake` from npm newer than 0.15.0, which leaves these files out |
-| A `.fwix` file over 64 MiB | a server newer than the image of 15 December 2026 |
+| Build and check a `.fwix` file (`index build`, `index verify`) | the engine's own command. The npm command does not have it; the server image does, and the example runs it there |
+| A `.fwix` file over 64 MiB | a server that keeps its sites in an S3-compatible store. A server with a local folder, the default, refuses the file |
 
 The format of `.fwix` files is a draft. A later version may ask you to build your files again.
 
@@ -105,7 +103,8 @@ Save this as `data/airports.dataset.json`:
 
 ### 3. Build the file
 
-`index build` is in the server image, so run it from there:
+`index build` is in the server image, so run it from there.
+`--config` is needed, because the image names a configuration of its own:
 
 ```sh
 docker run --rm -v "$PWD":/site -w /site ghcr.io/foliwake/foliwake:main \
@@ -147,7 +146,8 @@ Built /site/content/data/airports.fwix: dataset airports, file airports
 
 A change of the columns, the keys or the tags gives another digest, and you are asked again. New rows do not.
 
-On Linux the container writes as user id 1000. If yours is another one, make `content/data` writable for it.
+On Linux the container writes as user id 1000. If yours is another one, make `content/data` writable for it:
+the command does not run with `--user`.
 
 ### 4. Allow the kind of file
 
@@ -194,7 +194,7 @@ The browser loads a block's files as they are, and a block can import only files
 So bundle the reader into one file of the site, once, and commit it:
 
 ```sh
-npm install --save-dev @foliwake/client@0.16.0 esbuild
+npm install --save-dev @foliwake/client esbuild
 npx esbuild @foliwake/client/indexed-file --bundle --format=esm --outfile=scripts/vendor/indexed-file.js
 cp node_modules/@foliwake/client/LICENSE scripts/vendor/indexed-file.LICENSE.txt
 ```
@@ -358,14 +358,18 @@ foliwake preview
 foliwake publish
 ```
 
-`preview` sends the new file with the page (see [what you need](#versions) for the version of the command).
-A server checks the whole file before it accepts it.
+`preview` sends the new file with the page. The server checks the whole file before it accepts it.
+In a folder that is linked to a site, `foliwake page check` checks the pages you sent last, not the files on your disk.
 
-The first time, the site on the server must allow the kind too. The settings of a site on a server are its own:
+The folder must be linked to a site on a server: see
+[the quickstart](https://docs.foliwake.org/guide/quickstart#_3-create-a-site). A site that you create from this folder
+takes `files` from the last commit of `foliwake.config.json`. On a site that exists already, set it on the server:
 
 ```sh
 foliwake site set files.allow '["indexed"]'
 ```
+
+The value replaces the whole list. Name `text` too if the site uses it.
 
 To take the last change back, page and data together:
 
@@ -379,17 +383,25 @@ A large file does not belong in Git. Upload it to the site, and commit a small p
 
 ```sh
 foliwake asset add content/data/airports.fwix
+git add content/data/airports.fwix.ptr content/data/.gitignore
 ```
 
-This writes `airports.fwix.ptr` beside the file and adds the file itself to `.gitignore`.
+`asset add` writes `airports.fwix.ptr` beside the file, and adds the file itself to `.gitignore`.
 The page goes on linking `./data/airports.fwix`. After each new build, run the command again and commit the new pointer.
 If you forget, `preview` stops with `CONTENT_POINTER_MISMATCH`.
 
-- A `.fwix` file over 64 MiB must go this way. The server then checks all of it, which takes minutes for gigabytes.
-  Its storage must be S3-compatible; a server that keeps its sites in a local folder refuses such a file.
+- If the file is in Git already, take it out once: `git rm --cached content/data/airports.fwix`.
+- In another clone, `foliwake asset fetch --beside` brings the files back next to their pointers.
+
+### A file over 64 MiB
+
+- The server needs an S3-compatible store. Without one, `preview` and `asset add` stop with `FILE_STORE_NO_MULTIPART`.
+- `preview` and `asset add` upload the file and wait while the server checks all of it. That takes seconds for
+  70 MB and minutes for gigabytes.
+- `foliwake dev` shows the page, but answers `404` for the file. Develop with a smaller file, and look at the large one
+  in the preview.
 - Above 100 MB, raise the limit of the site first:
   `foliwake site set files.limits.indexed.maxBytes 2000000000`.
-- `foliwake asset` is a command of the engine. The npm command 0.15.0 does not have it.
 
 The details are in the engine's guide to [data files](https://docs.foliwake.org/guide/writing-content#data-files).
 
