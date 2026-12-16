@@ -3,12 +3,14 @@
 // block and one index page, however large the file is; the disk holds the data twice for a moment.
 import { createHash, type Hash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, type FileHandle, open, rename } from 'node:fs/promises';
+import fs, { type FileHandle, rename } from 'node:fs/promises';
 import path from 'node:path';
 
+import { abortable } from './abortable.js';
 import { openFileSource } from './file-source.js';
 import { verifyIndexedFile } from './format/verify.js';
 import { IndexedFileWriter, type MetaInput, type RecordSource, type WriterResult } from './format/writer.js';
+import { keepPermissions } from './permissions.js';
 import { withStaging } from './staging.js';
 
 const COPY_CHUNK_BYTES = 1 << 20;
@@ -21,6 +23,12 @@ export interface BuildFileOptions {
   records: RecordSource;
   /** Uncompressed bytes of a data block: a power of two from 4 KiB to 1 MiB; 16 KiB when left out. */
   blockSize?: number;
+  /**
+   * Stops the build, also while it waits for the next record: it ends with the reason of the signal, and `out` is as it
+   * was. What is being written to the disk at that moment is finished first. `return()` of the records is called and
+   * not waited for. A build whose file has its name already has succeeded.
+   */
+  signal?: AbortSignal;
 }
 
 /** The file that was built and checked. */
@@ -32,6 +40,8 @@ export interface BuiltFile {
   blocks: number;
   /** Levels of the index: 1, or 2 for a large file. */
   levels: number;
+  /** The staging folder, when the file was built and the folder could not be removed; mostly empty. */
+  scratchLeft: string[];
 }
 
 interface Sections {
@@ -39,9 +49,9 @@ interface Sections {
   leaves: string;
 }
 
-/** Runs `work` with a new private file, closed at the end. */
+/** Runs `work` with a new file, closed at the end. It has the program's usual permissions; its folder is private. */
 async function withNewFile<T>(file: string, work: (handle: FileHandle) => Promise<T>): Promise<T> {
-  const handle = await open(file, 'wx', 0o600);
+  const handle = await fs.open(file, 'wx');
   try {
     return await work(handle);
   } finally {
@@ -50,14 +60,15 @@ async function withNewFile<T>(file: string, work: (handle: FileHandle) => Promis
 }
 
 async function writeRecords(data: FileHandle, leaves: FileHandle, options: BuildFileOptions): Promise<WriterResult> {
-  const { meta, blockSize, records } = options;
+  const { meta, blockSize, records, signal } = options;
   const writer = new IndexedFileWriter({
     meta,
     ...(blockSize === undefined ? {} : { blockSize }),
     onData: (block) => data.writeFile(block),
     onLeaf: (page) => leaves.writeFile(page),
   });
-  for await (const { key, payload } of records) await writer.add(key, payload);
+  const source = signal === undefined ? records : abortable(records, signal);
+  for await (const { key, payload } of source) await writer.add(key, payload);
   return writer.finish();
 }
 
@@ -71,38 +82,49 @@ async function append(out: FileHandle, hash: Hash, chunk: Uint8Array): Promise<v
   await out.writeFile(chunk);
 }
 
-async function copyInto(out: FileHandle, hash: Hash, file: string): Promise<void> {
+type Signal = AbortSignal | undefined;
+
+async function copyInto(out: FileHandle, hash: Hash, file: string, signal: Signal): Promise<void> {
   const chunks = createReadStream(file, { highWaterMark: COPY_CHUNK_BYTES });
-  for await (const chunk of chunks) await append(out, hash, chunk as Buffer);
+  for await (const chunk of chunks) {
+    signal?.throwIfAborted();
+    await append(out, hash, chunk as Buffer);
+  }
+  signal?.throwIfAborted();
 }
 
 /** Head, index pages (two levels only), data blocks; returns the SHA-256 of the file. */
-const assemble = (file: string, { head, header }: WriterResult, sections: Sections): Promise<string> =>
+const assemble = (file: string, written: WriterResult, sections: Sections, signal: Signal): Promise<string> =>
   withNewFile(file, async (out) => {
     const hash = createHash('sha256');
-    await append(out, hash, head);
-    if (header.levels === 2) await copyInto(out, hash, sections.leaves);
-    await copyInto(out, hash, sections.data);
+    signal?.throwIfAborted();
+    await append(out, hash, written.head);
+    if (written.header.levels === 2) await copyInto(out, hash, sections.leaves, signal);
+    await copyInto(out, hash, sections.data, signal);
     await out.sync();
     return hash.digest('hex');
   });
 
-async function verifyFile(file: string): Promise<void> {
+async function verifyFile(file: string, signal: Signal): Promise<void> {
   const source = await openFileSource(file);
   try {
-    await verifyIndexedFile(source);
+    await verifyIndexedFile(source, { onProgress: () => signal?.throwIfAborted() });
   } finally {
     await source.close();
   }
 }
 
-async function buildIn(folder: string, out: string, options: BuildFileOptions): Promise<BuiltFile> {
+type Built = Omit<BuiltFile, 'scratchLeft'>;
+
+async function buildIn(folder: string, out: string, options: BuildFileOptions): Promise<Built> {
   const sections = { data: path.join(folder, 'data.bin'), leaves: path.join(folder, 'leaves.bin') };
   const file = path.join(folder, 'file.fwix');
   const written = await writeSections(sections, options);
-  const sha256 = await assemble(file, written, sections);
-  await verifyFile(file);
-  await chmod(file, 0o644);
+  const sha256 = await assemble(file, written, sections, options.signal);
+  options.signal?.throwIfAborted();
+  await verifyFile(file, options.signal);
+  await keepPermissions(file, out);
+  options.signal?.throwIfAborted();
   await rename(file, out);
   const { fileSize, recordCount, blockCount, levels } = written.header;
   return { sha256, bytes: fileSize, records: recordCount, blocks: blockCount, levels };
@@ -110,10 +132,12 @@ async function buildIn(folder: string, out: string, options: BuildFileOptions): 
 
 /**
  * Builds one indexed file from records in key order, reads it back whole to check it, and only then gives it its name
- * `out`, in place of a file that has the name already. When a record is refused, the disk is full or the program is
- * stopped, `out` is as it was before. The folder of `out` must exist.
+ * `out`, in place of a file that has the name already. When a record is refused, the disk is full or `signal` stops the
+ * build, `out` is as it was before. The folder of `out` must exist.
  */
-export function buildIndexedFile(out: string, options: BuildFileOptions): Promise<BuiltFile> {
+export async function buildIndexedFile(out: string, options: BuildFileOptions): Promise<BuiltFile> {
+  options.signal?.throwIfAborted();
   const target = path.resolve(out);
-  return withStaging(target, (folder) => buildIn(folder, target, options));
+  const { result, left } = await withStaging(target, (folder) => buildIn(folder, target, options));
+  return { ...result, scratchLeft: left };
 }

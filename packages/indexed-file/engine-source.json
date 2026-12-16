@@ -1,8 +1,11 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/0cd812db1679d0b0db7004e4125f23a219634c2f",
-  "commit": "0cd812db1679d0b0db7004e4125f23a219634c2f",
+  "source": "https://github.com/foliwake/foliwake/tree/3a32eac1358ef4a28843d6965b061d819b41c8b9",
+  "commit": "3a32eac1358ef4a28843d6965b061d819b41c8b9",
   "license": "Apache-2.0",
   "changes": "CHANGES in tools/indexed-writer-sync.mjs: where imports lead, and no path or plan of the engine",
+  "compressor": {
+    "fflate": "0.8.3"
+  },
   "files": {
     "packages/indexed-file/src/format/canonical-json.ts": {
       "engine": "a9c23cf0b5e8be7a4115c375f315449c9604e38ff6ae5ee26ed0bd1f73e00753",
@@ -169,24 +172,28 @@
       "here": "ee1cafdb724fe93916ca6259ebf20995eeac21662f30620b1a09e13a6857183a"
     },
     "packages/cli/src/tabular/index-build.ts": {
-      "engine": "a6402c9d90f1848fe7dcb7f95e94a3b1952d0d2bff6d76bf22b3889de019dc71",
-      "here": "b6788c2acfa977ba2901393b01085a0e6e7220baed3beb5810529fc22bcfae12"
+      "engine": "da16195425b2e3d2329ca0b86bb8da22d5dd2be91d2c524b566ff8e862be78e0",
+      "here": "9477b05ce5bdb536652309fb8062eafd5762bb1d413087c3035be8f266af9483"
     },
     "packages/cli/src/tabular/input-rows.ts": {
-      "engine": "c8cf1cd6732dc7162463267d95a4ee8aa671a5872d136c27b0adb51a255a4ca0",
-      "here": "1aacaddb733aa0fdeb71017e6a937a45463372cd738d5bbbcb96647ac2323512"
+      "engine": "ac586fb1fc68373019e84ed68315ef2188469dad02ee6c3ad737adb193efbd56",
+      "here": "5b777dd02fa88d57044d8fea4850211534dddab541665d4304578961df0d36cb"
     },
     "packages/cli/src/tabular/key-build.ts": {
-      "engine": "21d66849e612598a4433d1a7c58cf6a80429fcda5a79b924d3f0ddeaaacaa34b",
-      "here": "86d9dd2128b0dcbd86d6d013bf72a52065706d2c4c922549722658d883ad3b63"
+      "engine": "b79381d962f61e158ad442f0f5d6ff82b78fee51697342bb24eed52ee10fe0a4",
+      "here": "ff43b16b4dc7dc8a50f65409e99fac7c51ec0e2469410851acf2e85af95bce40"
     },
     "packages/cli/src/tabular/key-messages.ts": {
-      "engine": "85985db5f74afeacb1d14980a74d62a7d35700d1b550f2c59735c4392a974066",
-      "here": "51d76548523343f3d12623e73c4177883d3983b62d017aab8594d1edc06f00b0"
+      "engine": "3ef3fe4ddc5ded4a6c69519293f594b6b5f78749de605d56cf2f14d5327ea574",
+      "here": "bf96dfcc9cb65abc7db7638ca635234467c63f8edc7a2f30f9bf797b6642797c"
     },
     "packages/cli/src/tabular/key-table.ts": {
-      "engine": "cfdd68edf998542712ed15a4d28cb34305d6b2bbb1973338c84595bc0ad060c0",
-      "here": "9fd5631ddf08cdac42199ecd85bd419da02d8bd83afcad3d1c0c2fbd0ecbc034"
+      "engine": "b4bebab3536fbf0c04ed0bbb251a6ceb15143dd2c27efd222216e964fc1e4cad",
+      "here": "32c2c87824d776aba786cb7937f23df158c9405940d9dc8d5c8ba5b696fc5dc9"
+    },
+    "packages/cli/src/tabular/permissions.ts": {
+      "engine": "8a4aec5ac5ff954df5bb9b771784e304bc4324563d659b9dd53597424985b41a",
+      "here": "8a4aec5ac5ff954df5bb9b771784e304bc4324563d659b9dd53597424985b41a"
     },
     "packages/cli/src/tabular/records-of-entries.ts": {
       "engine": "eb0ba9c65d26fc5f9e82568140ea116b337fb62028feb6b2b06628e8dde7c968",
@@ -217,8 +224,8 @@
       "here": "9ae17d2fc6cac77b9a36302f9a4300997aee731f40d49fa77adbe17d178a6b47"
     },
     "packages/cli/src/commands/index/build.ts": {
-      "engine": "c132b1199c3a684d607d82988fca5c1c8f398e450f58c393757caaeed4c0257a",
-      "here": "88eee7de3d16cb468f91a0aa7e1c0dd8256769e695c36eb6ce224862aa4385f3"
+      "engine": "03ca411ae8b29ddc3fdcf1222f7f23fcd8b74fbfa98e01697ebf4a05dfa9e9b2",
+      "here": "0a07d3ca5116196701e017dafcdaad626ef4c3bb804ae09de1a4677ce48dbf47"
     },
     "packages/cli/src/commands/index/verify.ts": {
       "engine": "b2a70c0527289a5602fab626985fc529ebc2900825919fcbc881c0a63d9987f7",

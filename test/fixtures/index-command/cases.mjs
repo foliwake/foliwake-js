@@ -36,10 +36,17 @@ export const REFUSALS = [
   { name: 'a quote inside a cell', csv: `${HEADER}a,1,An"n,1.5,2.5,,true\n` },
   { name: 'a header name twice', csv: 'id,id\na,b\n' },
   { name: 'an empty file', csv: '' },
+  { name: 'JSONL: not JSON', jsonl: '{"id":"a","is_public":"true"}\n{"id":\n' },
+  { name: 'JSONL: no key in the first object', jsonl: '{"name":"Ann","is_public":"true"}\n' },
+  { name: 'JSONL: a key twice', jsonl: '{"id":"a","is_public":"true"}\n'.repeat(2) },
   { name: 'not UTF-8', csv: Buffer.from([...Buffer.from(`${HEADER}a,1,`), 0xe9, 0x0a]) },
 ];
 
-const inputOf = (name) => `${name.replaceAll(' ', '-')}.csv`;
+/** The file of a refused input: its name, with the ending of its format. */
+function inputOf(name) {
+  const { jsonl } = REFUSALS.find((refusal) => refusal.name === name);
+  return `${name.replaceAll(/[: ]+/g, '-')}.${jsonl === undefined ? 'csv' : 'jsonl'}`;
+}
 
 /** The command line of a refusal, for `refusalFolder()`. */
 export const refusalArgs = (name) => ['build', inputOf(name), ...DATASET, '--file', 'stops', '--out', 'out.fwix'];
@@ -51,6 +58,27 @@ export const keyArgs = (name) => ['build', inputOf(name), '--key', 'id', '--out'
 export function refusalFolder() {
   const folder = mkdtempSync(path.join(os.tmpdir(), 'foliwake-index-refusals-'));
   copyFileSync(path.join(FIXTURES, 'dataset.json'), path.join(folder, 'dataset.json'));
-  for (const { name, csv } of REFUSALS) writeFileSync(path.join(folder, inputOf(name)), csv);
+  for (const { name, csv, jsonl } of REFUSALS) writeFileSync(path.join(folder, inputOf(name)), csv ?? jsonl);
   return folder;
 }
+
+const SORTED_ROWS = 30_000;
+/** A prime, so that every row comes once, in an order far from the one of the keys. */
+const STEP = 7919;
+
+function sortedRow(i) {
+  const id = String((i * STEP) % SORTED_ROWS).padStart(6, '0');
+  return `s${id},${(i % 9) + 1},Stop ${i},41.5,44.5,,true\n`;
+}
+
+/** A table larger than the sort buffer of SORTED_ARGS: its rows are sorted in files. Always the same text. */
+export const sortedTable = () => HEADER + Array.from({ length: SORTED_ROWS }, (_, i) => sortedRow(i)).join('');
+
+/** The same with one key twice, which is seen only when the sorted files are merged. */
+export const sortedTableWithTwin = () => sortedTable() + sortedRow(0);
+
+/** The command line for `sorted.csv` beside the dataset document; `work` is the folder of its temporary files. */
+export const SORTED_ARGS = [
+  ...['build', 'sorted.csv', ...DATASET, '--file', 'stops', '--out', 'sorted.fwix'],
+  ...['--memory', '1m', '--work', 'work'],
+];

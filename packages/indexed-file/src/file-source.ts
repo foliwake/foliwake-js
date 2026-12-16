@@ -1,5 +1,5 @@
 // A file on disk as the reader and the whole check want it: exactly the bytes they ask for, with positioned reads.
-import { open, type FileHandle } from 'node:fs/promises';
+import fs, { type FileHandle } from 'node:fs/promises';
 
 import type { RangeSource } from './format/open.js';
 
@@ -22,7 +22,7 @@ async function readRange(handle: FileHandle, offset: number, length: number): Pr
 
 /** Opens a file on disk for `openIndexedFile` and `verifyIndexedFile`. */
 export async function openFileSource(file: string): Promise<FileSource> {
-  const handle = await open(file, 'r');
+  const handle = await fs.open(file, 'r');
   try {
     const { size } = await handle.stat();
     return { size, read: (offset, length) => readRange(handle, offset, length), close: () => handle.close() };

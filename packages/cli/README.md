@@ -261,8 +261,9 @@ npx foliwake index build data/airports.csv --key code --out content/data/airport
 
 ```text
 These 5 columns become public: code, name, city, lat, lng
-Built content/data/airports.fwix: 3 rows, 574 bytes, checked.
+Built content/data/airports.fwix: 3 rows, 574 bytes, checked. Tag: airports/1
 Look rows up by code.
+Not compared with passwords and keys (no secret check): there is no site configuration here.
 ```
 
 - **`--key`** is the column to look rows up by, or several: `--key country,city`. Each row needs a key, and its own.
@@ -274,15 +275,19 @@ Look rows up by code.
 - **Every value is text**, so `007` stays `007`. An empty cell is `null`. The page makes a number itself:
   `Number(row.lat)`. Keys are sorted as text too: `"10"` comes before `"9"`.
 - The table is CSV in UTF-8 with the names of the columns in its first line, also packed (`.csv.gz`). Commas, semicolons
-  and tabs are recognised, and a table that Excel saved as "CSV UTF-8" works as it is. Several tables with the same
-  columns become one file.
+  and tabs are recognised, and a table that Excel saved as "CSV UTF-8" works as it is. When a first line can be read in
+  two ways, the command shows both and asks for `--delimiter`.
+- Several tables become one file: `index build 2023.csv 2024.csv --key id …`. They must have the same columns, in any
+  order, unless `--columns` names the ones to take.
 - A page opens the file with
-  [`openIndexedFile`](https://sdk.foliwake.org/reference/packages/client#read-an-indexed-file). The file says what it
-  holds with a tag, its own name and `/1`: `airports.fwix` has `airports/1`.
+  [`openIndexedFile`](https://sdk.foliwake.org/reference/packages/client#read-an-indexed-file). It can ask for the tag
+  that the command printed: `accept: ['airports/1']`. The tag comes from the name of the file, in lower case, with `-`
+  for everything but `a` to `z` and digits, and 32 characters at most. A name in other letters, Georgian for example,
+  gives `table/1`.
 - **The tag does not change when the columns do.** New columns harm no page. When you rename or remove a column, or it
-  means something else now, give the file a new name, for example `airports-2.fwix`, and change the page with it. An old
-  page, also one that a browser keeps, would otherwise read the new file and show empty or wrong values without a
-  message.
+  means something else now, give the file a new name that gives another tag, for example `airports-2.fwix`, and change
+  the page with it. An old page, also one that a browser keeps, would otherwise read the new file and show empty or
+  wrong values without a message.
 
 `npx foliwake index verify content/data/airports.fwix` checks a file whole, for example after you copied it.
 
