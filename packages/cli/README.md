@@ -135,6 +135,30 @@ serves `dev` (local content, and `--remote` with its block catalog), `operation 
 local state lock, and `--timings` reports the engine's phase timings. The hook is for the engine; its shape may
 change with it.
 
+## publish --json
+
+`foliwake publish --json` (and `project publish --json`) answers one object, also when nothing was published, and
+`project unpublish --json` answers the same one:
+
+- `outcome`: `published` (or `unpublished`); `nothing` (there was nothing to do); `refused` (exit 1, live did not
+  change); or `unknown` (exit 1, the server did not say whether live changed: look at `foliwake site status` before you
+  run the command again);
+- `pages`: the IDs of the pages that went live (or off live), `[]` when none did. New code can go live with no page in
+  the list;
+- `siteRelease`: the live release this made, else `null`;
+- `code`: the code release that went live with the pages, else `null`;
+- `operation`: the operation that published the pages on the live code or took them off live. When the outcome is
+  unknown, it is as the server accepted it, or `null` when that answer was lost too. It is `null` when they went live
+  with new code;
+- `messages`: what people get on stderr: the reason of a refusal and what to do, or a warning of a publication that
+  succeeded, for example that the preview could not be built again after it.
+
+New code and pages go live in one release (`migration.prepare`, then `migration.commit`), and one `release rollback`
+takes back both. The command checks that live is still the release it started from, right before it commits. The
+server does not repeat that check: when another author publishes pages in that last moment and this release holds the
+same versions of them, it still goes live, and one rollback then goes back to the other author's publication. Any
+other change of live in that moment makes the server refuse the release.
+
 ## Data files and pointers in preview
 
 `foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages
@@ -722,7 +746,7 @@ Preview this project's pages on its site's server (a folder linked with site cre
 Publish the pages your last preview changed (or the pages of the given files and folders) to live
 
 - `--expect <value>`: the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made
-- `--with-code`: with --yes: also release the preview's new site code (styles, scripts, blocks) with the pages
+- `--with-code`: also release the preview's new site code (styles, scripts, blocks), in one release with the pages
 - `--yes`: do not ask (scripts)
 
 ### `foliwake project unpublish [paths]`

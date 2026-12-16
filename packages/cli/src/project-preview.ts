@@ -59,15 +59,27 @@ export async function saveLastPreview(cwd: string, last: LastPreview): Promise<v
 
 /**
  * How to publish the preview just built. With new site code (its code is not live), publishing also releases
- * that code; `publish` asks for both, so no `--expect` command is offered that the server would refuse.
+ * that code; `publish` asks for both, so no `--expect` command is offered that the server would refuse. Code that a
+ * migration prepared waits in the preview, and its pages can also go live without it.
  */
 export function publishAdvice(status: SiteStatus, siteRelease: string, commit: string): string[] {
   const newCode = newCodeOf(status, siteRelease, commit);
   if (!newCode)
-    return [`Publish it with \`${C} publish --expect ${siteRelease} <page-id>…\` on the server, or in the admin.`];
+    return [
+      `Review it, then publish every change with \`${C} publish\`, or some pages with ` +
+        `\`${C} publish ${CONTENT}/<file>.md\` (files and folders of ${CONTENT}/). The admin can publish it too.`,
+    ];
+  const code = `${newCode.code}, commit ${commit.slice(0, 7)}`;
+  if (newCode.waiting)
+    return [
+      `New site code (${code}) waits in this preview for its release.`,
+      `\`${C} publish --with-code\` releases it together with the pages and changes every page of the site ` +
+        `(in scripts with --yes). \`${C} publish\` publishes the pages alone, on the live code, and the new code ` +
+        'goes on waiting.',
+    ];
   return [
-    `This preview uses new site code (${newCode.code}, commit ${commit.slice(0, 7)}). Publishing it also ` +
-      'releases that code, which changes every page of the site.',
+    `This preview uses new site code (${code}). Publishing it also releases that code, which changes every page of ` +
+      'the site.',
     `Publish both with \`${C} publish\` (it asks first), or in scripts \`${C} publish --yes --with-code\`.`,
   ];
 }
