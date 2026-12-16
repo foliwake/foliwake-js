@@ -1,6 +1,6 @@
 // How far a failure reaches: an error of the files API or of this computer that says something about one file ends the
 // work on that file only; a server that cannot be used ends the command. `asset add`, `push`, `fetch` and `preview` go
-// on with their other files after the first kind. The codes are those of the engine's docs/contracts/files-api.md.
+// on with their other files after the first kind. The codes are those of the engine's files API.
 import { FilesApiError } from './files-http.js';
 
 /** The server's code of a check that ended without a verdict: out of time, a failed read, a thread that ended. */
