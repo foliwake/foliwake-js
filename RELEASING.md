@@ -41,6 +41,10 @@ The owner releases; agents never tag or publish.
 - In the same checkout, check the modules that `foliwake asset` shares with the engine:
   `node tools/asset-files-sync.mjs <engine checkout> --check`. Exit 1 names the modules that the engine has changed:
   run `pnpm asset-files:sync <engine checkout>` and release that change first.
+- In the same checkout, check the writer of indexed files: `node tools/indexed-writer-sync.mjs <engine checkout>
+  --check`. Exit 1 names the files that the engine has changed: run `pnpm indexed-writer:sync` and `pnpm
+  indexed-file:sync` with that checkout and release that change first. Otherwise npm and the engine may write different
+  bytes for the same data.
 - To release: review and merge the "Version packages" pull request (update the compatibility table of `README.md` in it
   when it changes, and run `pnpm packages:reference`), then approve the `publish` job. A pull request opened
   with the workflow token starts no CI run by itself: close and reopen it (or push a commit to it) so the

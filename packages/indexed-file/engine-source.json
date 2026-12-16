@@ -1,0 +1,224 @@
+{
+  "source": "https://github.com/foliwake/foliwake/tree/03c04c0fc71e9ec411e25fd3a983ff9fa5916204",
+  "commit": "03c04c0fc71e9ec411e25fd3a983ff9fa5916204",
+  "license": "Apache-2.0",
+  "changes": "CHANGES in tools/indexed-writer-sync.mjs: where imports lead, and no path or plan of the engine",
+  "files": {
+    "packages/indexed-file/src/format/canonical-json.ts": {
+      "engine": "a9c23cf0b5e8be7a4115c375f315449c9604e38ff6ae5ee26ed0bd1f73e00753",
+      "here": "a9c23cf0b5e8be7a4115c375f315449c9604e38ff6ae5ee26ed0bd1f73e00753"
+    },
+    "packages/indexed-file/src/format/constants.ts": {
+      "engine": "92b7c4b7820f4dbf4f96afe5ef6bea2bc035ba75e101b7c8424664ffdea78924",
+      "here": "1e1e1eb55108dd7f0db151186021af7c4372d7b6365bba9d8b6b0b06ba56d8cd"
+    },
+    "packages/indexed-file/src/format/crc32.ts": {
+      "engine": "7e0bbb20f7a4151734cf25eac84d5025db256886e0bc4ff95fa7a5c9433ee626",
+      "here": "7e0bbb20f7a4151734cf25eac84d5025db256886e0bc4ff95fa7a5c9433ee626"
+    },
+    "packages/indexed-file/src/format/cursor.ts": {
+      "engine": "06c9f9b115b79f46b02ffb7bb8f90c05a049447270e6ebae79f59eb2f28e4b75",
+      "here": "06c9f9b115b79f46b02ffb7bb8f90c05a049447270e6ebae79f59eb2f28e4b75"
+    },
+    "packages/indexed-file/src/format/errors.ts": {
+      "engine": "2dad20c9129d1fdf258c6bd18bd3cf893e07ce66130938b89ef762d7c40e9369",
+      "here": "2dad20c9129d1fdf258c6bd18bd3cf893e07ce66130938b89ef762d7c40e9369"
+    },
+    "packages/indexed-file/src/format/freeze.ts": {
+      "engine": "314c39d1f1dc3a3570ad55e6b283e5243613337376601494d6229abfc1547bed",
+      "here": "314c39d1f1dc3a3570ad55e6b283e5243613337376601494d6229abfc1547bed"
+    },
+    "packages/indexed-file/src/format/geo.ts": {
+      "engine": "da340b1312221d8fa4213112db5ed0a97c82ff4ce3d16a0e4217ced482dda139",
+      "here": "b445b9feebfe79ff71a2ee26a376696d509ea2f08154d37a8f4267143e725ee9"
+    },
+    "packages/indexed-file/src/format/gzip.ts": {
+      "engine": "0b9e940f42d631f88ae764d8292bd5e875b6630744fe8f7819a1d4dd978afc95",
+      "here": "0b9e940f42d631f88ae764d8292bd5e875b6630744fe8f7819a1d4dd978afc95"
+    },
+    "packages/indexed-file/src/format/header.ts": {
+      "engine": "38f5cfacdaa7a7d971f11c59fece26634d9b6d5b16fc7dd7d85302b6fbd6333f",
+      "here": "38f5cfacdaa7a7d971f11c59fece26634d9b6d5b16fc7dd7d85302b6fbd6333f"
+    },
+    "packages/indexed-file/src/format/index-pages.ts": {
+      "engine": "b502356f25e7c0c61f16be9eaa8a8f85cfa9494bb0f96f4776b92b014566f548",
+      "here": "b502356f25e7c0c61f16be9eaa8a8f85cfa9494bb0f96f4776b92b014566f548"
+    },
+    "packages/indexed-file/src/format/index.ts": {
+      "engine": "a89cff2195d53a9baae661a51ba4fb01729f35278e08f95f2cdb470ec9687099",
+      "here": "4ac791e28ee0394a30b270d221cbe13fc23e2201ae2b34db4f24b81f065aff56"
+    },
+    "packages/indexed-file/src/format/inflate.ts": {
+      "engine": "4d983a2d5e9cd336aa608caa1f0903f42a213f714a25bcb3485fec1ddd29cb56",
+      "here": "4d983a2d5e9cd336aa608caa1f0903f42a213f714a25bcb3485fec1ddd29cb56"
+    },
+    "packages/indexed-file/src/format/interval.ts": {
+      "engine": "24119bcc932332bc10e002131e0bca393429f01596ec3dd96a2b4c9eea7a269c",
+      "here": "24119bcc932332bc10e002131e0bca393429f01596ec3dd96a2b4c9eea7a269c"
+    },
+    "packages/indexed-file/src/format/key-check.ts": {
+      "engine": "f6dd7c5924c5f650e4ed2fa99eabefabc15c936589bc09a3857dcde1adb8a668",
+      "here": "f6dd7c5924c5f650e4ed2fa99eabefabc15c936589bc09a3857dcde1adb8a668"
+    },
+    "packages/indexed-file/src/format/keys.ts": {
+      "engine": "8b3847dac9bd11f2e22b2e6f1fb5422b0dcf1c27a4e2b7ab099377ba7012d9e6",
+      "here": "8b3847dac9bd11f2e22b2e6f1fb5422b0dcf1c27a4e2b7ab099377ba7012d9e6"
+    },
+    "packages/indexed-file/src/format/meta.ts": {
+      "engine": "f6d7e1c20b35967601770a1cb862b21e9b09269097894c1c65e125e71b1cddbc",
+      "here": "f6d7e1c20b35967601770a1cb862b21e9b09269097894c1c65e125e71b1cddbc"
+    },
+    "packages/indexed-file/src/format/open.ts": {
+      "engine": "fd5dd1e1bf4e2a1033a5a87af24d344f74b3b78f992157887403c044eebffe63",
+      "here": "fd5dd1e1bf4e2a1033a5a87af24d344f74b3b78f992157887403c044eebffe63"
+    },
+    "packages/indexed-file/src/format/reader.ts": {
+      "engine": "dde8d6df5432f4be0a1b41da1c4202c2e6e1c98e7e03cea0f52f7cf83af83ee1",
+      "here": "dde8d6df5432f4be0a1b41da1c4202c2e6e1c98e7e03cea0f52f7cf83af83ee1"
+    },
+    "packages/indexed-file/src/format/records.ts": {
+      "engine": "d68839504aee33340034e2553ee2ac7ad7fcf451763f3ca9005f0cacaa30c5cc",
+      "here": "d68839504aee33340034e2553ee2ac7ad7fcf451763f3ca9005f0cacaa30c5cc"
+    },
+    "packages/indexed-file/src/format/rows.ts": {
+      "engine": "522c063cc8afff5a48ac05492fc9dc951f6d8ba410bc5082cdf59c9aba2bd667",
+      "here": "522c063cc8afff5a48ac05492fc9dc951f6d8ba410bc5082cdf59c9aba2bd667"
+    },
+    "packages/indexed-file/src/format/unicode-assigned.ts": {
+      "engine": "4f80c1e5b5a01c514e493c8ee1bab91c8bf0619e83811ccef3c816912a1c9bdb",
+      "here": "4f80c1e5b5a01c514e493c8ee1bab91c8bf0619e83811ccef3c816912a1c9bdb"
+    },
+    "packages/indexed-file/src/format/unicode.ts": {
+      "engine": "03d1e2152600040d2b1f4da4cf461e5490522a0cb2a8600be2d50879ab6f1fd7",
+      "here": "03d1e2152600040d2b1f4da4cf461e5490522a0cb2a8600be2d50879ab6f1fd7"
+    },
+    "packages/indexed-file/src/format/varint.ts": {
+      "engine": "4763afe733ca55c04a3865c56c25a18c38884021c1880b5cf4db9f0670c0365f",
+      "here": "4763afe733ca55c04a3865c56c25a18c38884021c1880b5cf4db9f0670c0365f"
+    },
+    "packages/indexed-file/src/format/verify.ts": {
+      "engine": "27ab67c780347ae46a6eb2e5e7d7a8f27cf05b11ba1954175b41efb920fc246b",
+      "here": "27ab67c780347ae46a6eb2e5e7d7a8f27cf05b11ba1954175b41efb920fc246b"
+    },
+    "packages/indexed-file/src/format/writer.ts": {
+      "engine": "c94c3f757db03492f66d4241eb94eb28f1f51bdd94c3604d270a55608ee61a14",
+      "here": "c94c3f757db03492f66d4241eb94eb28f1f51bdd94c3604d270a55608ee61a14"
+    },
+    "packages/cli/src/tabular-core/csv.ts": {
+      "engine": "3d713984106a9ed25e763aca4674524c8847b5f020b618b5bb0a9e85a680cde7",
+      "here": "3d713984106a9ed25e763aca4674524c8847b5f020b618b5bb0a9e85a680cde7"
+    },
+    "packages/cli/src/tabular-core/dataset.ts": {
+      "engine": "b611ef00f0ac62943ec61f7903d3fe0282764845c29d99730a7d04c17f04e720",
+      "here": "fef10fb7068e56ae9e6b79fe021d58d516957d2a267ed49f7378fe7bddd892d6"
+    },
+    "packages/cli/src/tabular-core/errors.ts": {
+      "engine": "3f16f9dc972cc7f00c336d49618ff3abe8dc3d68be0596679e6f5529ad66fcad",
+      "here": "3f16f9dc972cc7f00c336d49618ff3abe8dc3d68be0596679e6f5529ad66fcad"
+    },
+    "packages/cli/src/tabular-core/index.ts": {
+      "engine": "9ae0a65521dc61c2f539ed8f193ab2a8d23ab9f79d5009a41ee5e30bea7582bf",
+      "here": "9ae0a65521dc61c2f539ed8f193ab2a8d23ab9f79d5009a41ee5e30bea7582bf"
+    },
+    "packages/cli/src/tabular-core/json-text.ts": {
+      "engine": "cc19f17fecf7a710bc3b677f96a2c469340bff40481dd9078a0a069d7c5072b9",
+      "here": "cc19f17fecf7a710bc3b677f96a2c469340bff40481dd9078a0a069d7c5072b9"
+    },
+    "packages/cli/src/tabular-core/jsonl.ts": {
+      "engine": "26c5bc257e4c20e53246a7be1583178614bb88c565bb7401fce8cf953afa8105",
+      "here": "26c5bc257e4c20e53246a7be1583178614bb88c565bb7401fce8cf953afa8105"
+    },
+    "packages/cli/src/tabular-core/limits.ts": {
+      "engine": "d29c0904d2b824ca7b1712d7486495f35c87e3ddf23538816e4ba1df84b9bfd1",
+      "here": "2fad45ebb5004084b18dd2c551a1e76e2029e096b0cb3594cae8ff4e6251bdd1"
+    },
+    "packages/cli/src/tabular-core/normalize.ts": {
+      "engine": "64a592577f61a4277db15d6df5da98ef29d417296ed765868e25022b6ce73fa4",
+      "here": "9d28e55be8c47ffb7e23a73d64229298ae4c33ce2ac5fa86e479b0669e4dc797"
+    },
+    "packages/cli/src/tabular-core/personal.ts": {
+      "engine": "01b36096b4580109bfa412cf18ebd4cd07fcb4ad7cd5651920dc378c88cb0946",
+      "here": "01b36096b4580109bfa412cf18ebd4cd07fcb4ad7cd5651920dc378c88cb0946"
+    },
+    "packages/cli/src/tabular-core/policy.ts": {
+      "engine": "471750474c2fc3e38a02a7f08b403a6b70557d645087e6032cf33dd10c726649",
+      "here": "c28e28a0814892ef24cc09ef3979182aa098d268f61292d596ce01c537ef587a"
+    },
+    "packages/cli/src/tabular-core/projector.ts": {
+      "engine": "f7f933e613e26dc40567b2d0ef78bdf963d07feb5d56d2c233efb8bacc16e49b",
+      "here": "d1e7e87e750225dc0cb2258cbf3f3f13d62f3226d739b7af3b655de259009c6c"
+    },
+    "packages/cli/src/tabular-core/schema.ts": {
+      "engine": "826903726c9299bce7d4549ddbad9de310604a5b797b971293e2bb1b66e5b791",
+      "here": "df5d5f85fe66aa46f07aafc6ff1ab86ffc651ca7b2cb9419bb8421fb391dd7a0"
+    },
+    "packages/cli/src/tabular/describe.ts": {
+      "engine": "ceda14a9735fbe0bb8140a83f280c2893ad3b2a2d7acf9379d008a6cf2f0c0bf",
+      "here": "85b8bc44356e74b5627010912bf36b1de0ba8f911d4e74e7676f5cded8e5746a"
+    },
+    "packages/cli/src/tabular/existing-file.ts": {
+      "engine": "eb12c79cb9564f690735141915dff0d64706db88dfd27177ccec1cdcac042fd1",
+      "here": "37961ddb333cd95a06252c55cb991fba56857843f406540532986fc450cd5b7d"
+    },
+    "packages/cli/src/tabular/external-sort.ts": {
+      "engine": "346e521c6657785b6f30624bf6d1346c1c09dc197af6be5aeb28a06b48b8c7c2",
+      "here": "3448fc590b4cd50c270fdb8279c78845fb8f62b01104290ed799a63646a92a91"
+    },
+    "packages/cli/src/tabular/file-source.ts": {
+      "engine": "1673b01ff6ecee3934378f5f563ddf3316c2a8f9bfb4d5532b7e3d64a1a710df",
+      "here": "ee1cafdb724fe93916ca6259ebf20995eeac21662f30620b1a09e13a6857183a"
+    },
+    "packages/cli/src/tabular/index-build.ts": {
+      "engine": "943638ea80e211f76b590624ede800579e59b60caefcdc9b77ff3076b5fc70f9",
+      "here": "e493aa7fb7b5fb72b8b1d351300c84c5258aa6c17a39176439263293c3733a08"
+    },
+    "packages/cli/src/tabular/input-rows.ts": {
+      "engine": "eb6b30759b7f460a89dab255396ccbb05b38417f30d1313ed22dd493ea468bcb",
+      "here": "9af6ca4d73a3bf0f2ee9c7d9ea836695813fce4e58698143bda7110fdd7b261f"
+    },
+    "packages/cli/src/tabular/records-of-entries.ts": {
+      "engine": "59fafd802b78c16b6ad9cda579e941053c367cc77004f38b674e8d81dd1eb4d0",
+      "here": "3e7cd785084feb199b3a520ada18e08446aa95073c40d9a0a309b4ce44c77f65"
+    },
+    "packages/cli/src/tabular/run-reader.ts": {
+      "engine": "1e6f5311277ad84d73b149b3c868c1329d0cb8751734bada11532ffd335fce7b",
+      "here": "c75af1316f9c1b6d95176354489aa72446c2462af2f6ceb5137e7c28123ef3a0"
+    },
+    "packages/cli/src/tabular/run-writer.ts": {
+      "engine": "06b2ea4f3da85f735582734c215df4cffffa684d6b0e460eb5172a4515bbc036",
+      "here": "ee6fc168fe6941017730e467284e7889819e5c130734b5ddc95605a1b82f49a3"
+    },
+    "packages/cli/src/tabular/scratch.ts": {
+      "engine": "90e4772e2cc858149e27b7d2858cd034dc5d594f999f369bc9688c1101373525",
+      "here": "bffc186c7235a2be415a3bb240cd5fbeb0a5a9d89a250e17c60979516d9a0311"
+    },
+    "packages/cli/src/tabular/sizes.ts": {
+      "engine": "3846cf4b261064853f8ac7a3024e2dcd5db0e5c2e93ab6e367bd99ab837ac818",
+      "here": "3846cf4b261064853f8ac7a3024e2dcd5db0e5c2e93ab6e367bd99ab837ac818"
+    },
+    "packages/cli/src/tabular/sort-buffer.ts": {
+      "engine": "b10cb6a89a2ce347e7cd6532ea31925f7a307da057cdad632e1934ec118173e8",
+      "here": "b10cb6a89a2ce347e7cd6532ea31925f7a307da057cdad632e1934ec118173e8"
+    },
+    "packages/cli/src/tabular/write-all.ts": {
+      "engine": "9ae17d2fc6cac77b9a36302f9a4300997aee731f40d49fa77adbe17d178a6b47",
+      "here": "9ae17d2fc6cac77b9a36302f9a4300997aee731f40d49fa77adbe17d178a6b47"
+    },
+    "packages/cli/src/commands/index/build.ts": {
+      "engine": "6e451ee5f771885bd29d88c5657b4f63cfc11af5ec709b7925ab64b7cfa2d8d0",
+      "here": "1ffb507fe94d9b9c8fa87e45df40b0d4dae6960e0a4ba54f334b73ab898da248"
+    },
+    "packages/cli/src/commands/index/verify.ts": {
+      "engine": "b2a70c0527289a5602fab626985fc529ebc2900825919fcbc881c0a63d9987f7",
+      "here": "f0095f393c85180237effbf1ca39d3be15ac7cc966ca15e84e65596fec2299f3"
+    },
+    "test/fixtures/indexed-file/inputs/inputs.mjs": {
+      "engine": "f81b8c46b22ab391955cc2a67511a74476c57ff8196ccff9683e3eace8c89581",
+      "here": "f81b8c46b22ab391955cc2a67511a74476c57ff8196ccff9683e3eace8c89581"
+    },
+    "test/fixtures/indexed-file/inputs/records.mjs": {
+      "engine": "a24c7e873ddb5f057a47ba3d38d9392258a3fc2d2dee83ccee15e0715ff47b48",
+      "here": "a24c7e873ddb5f057a47ba3d38d9392258a3fc2d2dee83ccee15e0715ff47b48"
+    }
+  }
+}

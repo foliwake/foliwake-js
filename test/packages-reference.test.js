@@ -1,4 +1,4 @@
-// The API sections of the five package READMEs are generated from the
+// The API sections of the package READMEs are generated from the
 // packages' type declarations; a change of a public export must regenerate them (`pnpm packages:reference`).
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -27,4 +27,5 @@ test('the references document the main export of every package', () => {
   has('next', '#### `withFoliwake()`');
   has('blocks-contract', '#### `BlocksModule`');
   has('server', '#### `preparePage()`');
+  has('indexed-file', '#### `buildIndexedFile()`');
 });

@@ -57,6 +57,7 @@ const STATE_TEXT: Readonly<Record<TransferView['state'], string>> = {
   reading: 'reading',
   sending: 'sent',
   receiving: 'received',
+  'checking-here': 'checking on this computer',
   checking: 'checking on the server',
   queued: 'stored; the server checks another file first',
   elsewhere: 'waiting for another upload of this file',

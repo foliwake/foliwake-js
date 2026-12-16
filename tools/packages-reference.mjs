@@ -18,7 +18,10 @@ import ts from 'typescript';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** The published packages, in the order they are documented. */
-export const PACKAGES = ['client', 'react', 'next', 'blocks-contract', 'server'];
+export const PACKAGES = ['client', 'react', 'next', 'blocks-contract', 'server', 'indexed-file'];
+
+/** Entry points for Foliwake's own packages, which their README names without documenting them. */
+const UNDOCUMENTED = new Set(['@foliwake/indexed-file/format']);
 
 /** The files that hold a generated API section, per package. */
 export const targets = (name) => [path.join(REPO, 'packages', name, 'README.md')];
@@ -32,6 +35,7 @@ function entries(name) {
   for (const [key, value] of Object.entries(pkg.exports ?? {})) {
     if (key === './package.json') continue;
     const spec = key === '.' ? pkg.name : `${pkg.name}/${key.slice(2)}`;
+    if (UNDOCUMENTED.has(spec)) continue;
     if (typeof value === 'object' && value.types) out.push({ spec, types: path.join(REPO, 'packages', name, value.types) });
     else out.push({ spec, file: typeof value === 'string' ? value : value.default });
   }

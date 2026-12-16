@@ -45,3 +45,12 @@
   `packages/cli/asset-files.json` records the engine commit, the licence, the change and the checksums;
   `test/cli-asset-files.test.js` checks them. Whether the engine has changed since is checked before a release
   (`--check`, RELEASING.md), since both commands use one cache folder.
+- Writing indexed files is the engine's own code too, copied by `pnpm indexed-writer:sync <engine checkout>`; never edit
+  the copies here: `packages/indexed-file/src/format/`, and in `packages/cli/src/` the folders `tabular-core/`,
+  `tabular/` and `commands/index/`. Imports lead elsewhere and references to the engine's plans are left out; the tool
+  lists these changes. `packages/indexed-file/engine-source.json` records the engine commit, the licence and the
+  checksums; `test/indexed-writer-sync.test.js` checks them, and that the browser reader has the same version of the
+  format. Sync both together. After a sync, `node tools/index-command-fixtures.mjs <built engine checkout>` writes what
+  the engine's own `foliwake index build` answers to the inputs in `test/fixtures/index-command/`; a difference there is
+  a change that users see. What `foliwake index` has of its own here is `packages/cli/src/index-command/`: the check
+  against credential values without a server's configuration, the next step after a refusal, and the progress.

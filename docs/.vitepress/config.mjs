@@ -11,6 +11,7 @@ const referenceItems = [
   { text: '@foliwake/client', link: '/reference/packages/client' },
   { text: '@foliwake/blocks-contract', link: '/reference/packages/blocks-contract' },
   { text: '@foliwake/cli', link: '/reference/packages/cli' },
+  { text: '@foliwake/indexed-file', link: '/reference/packages/indexed-file' },
   { text: '@foliwake/core-contract', link: '/reference/packages/core-contract' },
   { text: 'foliwake', link: '/reference/packages/foliwake' },
 ];

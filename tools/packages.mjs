@@ -20,6 +20,7 @@ export const PACKAGES = Object.freeze([
   { dir: 'react', name: '@foliwake/react' },
   { dir: 'server', name: '@foliwake/server' },
   { dir: 'next', name: '@foliwake/next' },
+  { dir: 'indexed-file', name: '@foliwake/indexed-file' },
   { dir: 'create-foliwake', name: 'create-foliwake' },
   { dir: 'cli', name: '@foliwake/cli' },
   { dir: 'foliwake', name: 'foliwake' },

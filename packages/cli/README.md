@@ -51,6 +51,8 @@ Each command calls one operation of the server and prints the same text and `--j
 - `code prepare | release | deploy | rollback`, `release rollback`, `migration prepare | commit`
 - `branch list | history | update | delete | bootstrap`
 - `operation get | list | cancel | recover`
+- `asset add | push | status | fetch`: large files behind pointers (see [Large files](#large-files))
+- `index build | verify`: indexed files (`.fwix`) from CSV or JSONL, without a server (see [Indexed files](#indexed-files))
 - `credential set | list | rm`
 - `account keys create | list | revoke`
 - `docker install | list | status | start | stop | restart | logs | link | update | backup | restore | configure |
@@ -227,8 +229,10 @@ that fails as a whole prints its reason on stderr and no JSON.
   release before it can store files, and its `files` setting must allow the kind.
 - A file larger than one part (the server decides, 16 MiB) is read and sent part by part. After an interruption, also
   Ctrl-C, run the command again: it goes on from the part the server has, for 7 days.
-- An indexed file (`.fwix`) is not checked on this computer. The server checks the whole file before it accepts it, so a
-  damaged file is refused only after it was sent.
+- An indexed file (`.fwix`) is checked whole on this computer by `add` before anything is sent, so a damaged file costs
+  no upload. One over 64 MiB takes a while, about a minute or more for each gigabyte; the progress says so, and the
+  check is left out when the server has the file already. `push` and `foliwake preview` do not check first: run
+  `foliwake index verify <file>`. The server checks every file again before it accepts it.
 - **Indexed files over 64 MiB** are stored first and checked afterwards, which takes minutes for gigabytes. `add`,
   `push` and `foliwake preview` wait for it: as long as the server gives the check (3 minutes and 1 more for each
   100 MiB) and 5 minutes more. After that, or after Ctrl-C, the same command waits again and sends nothing. `asset
@@ -245,6 +249,57 @@ that fails as a whole prints its reason on stderr and no JSON.
   every file.
 - `asset status` calls a pointer unused when no page of the folder has a link to its file. Links inside code examples
   count as links. When a page cannot be read, no pointer is called unused.
+
+## Indexed files
+
+An indexed file (`.fwix`) answers lookups by key among millions of rows, from one static file. `foliwake index build`
+makes one from CSV or JSONL. It works in any folder, offline: no server, no sign-in, no Docker.
+
+First describe the data in a small JSON file, here `stores.dataset.json`. A published file can be read whole by anybody,
+so you list the columns that may go into it and say that the rows are public:
+
+```json
+{
+  "datasets": [
+    {
+      "name": "stores",
+      "columns": [
+        { "name": "id", "type": "string", "required": true },
+        { "name": "city", "type": "string" }
+      ],
+      "public": { "acknowledge": "every row of stores is public" },
+      "files": [{ "name": "stores", "key": ["id"], "tag": "stores/1" }]
+    }
+  ]
+}
+```
+
+```sh
+npx foliwake index build stores.csv --dataset stores.dataset.json --file stores --out content/data/stores.fwix
+npx foliwake index verify content/data/stores.fwix
+```
+
+The first build stops and prints what the file would hold, with a digest. Read it, add the digest to the dataset as
+`"acceptedSchema": "sha256:…"`, and run the command again. After that it stops only when the columns change.
+
+- Both commands are the engine's own: the same options, the same output and, for the same data, the same file byte for
+  byte. They exit 0 when the file is good, 1 when the data or the file is refused, 2 when the command line is wrong.
+- A refusal names the row and the column and says how rows are counted; it never prints a value. Nothing is written to
+  `--out` until the whole file was built and checked: after a refusal or Ctrl-C the file that was there before is
+  still there.
+- CSV is UTF-8 with a header line; `--delimiter` takes `;` or `tab`. Quotes, line breaks in quoted cells, Windows line
+  ends and a byte order mark are fine. A key must be there and unique. Rows need no order.
+- **A column of the dataset that the header line does not have counts as empty.** Only a key column or a
+  `"required": true` column stops the build then. Look at "rows read", "not public" and "records" in the answer: a wrong
+  name in `"public": { "when": … }`, or a wrong `--delimiter`, gives a file without records.
+- Data larger than `--memory` (256 MB) is sorted in temporary files. `index verify` reads a file of gigabytes in
+  little memory and shows how far it is.
+- In a folder with a `foliwake.config.json` (or with `--config` or `FOLIWAKE_CONFIG`) rows are also compared with the
+  credential values that the file names, as far as the environment of the command has them. The last line of the answer
+  says how many. Credentials stored on a server are not known here.
+
+A script that has its records elsewhere writes the file with
+[`@foliwake/indexed-file`](https://sdk.foliwake.org/reference/packages/indexed-file).
 
 ## publish --json
 
@@ -761,6 +816,28 @@ Pull the instance's image; when it changed, back up the data volume (`docker bac
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--pull <value>`: always (default): pull, a failed pull stops the update; missing: use the image if it is on this
   engine already (e.g. the id of a local build to roll back to)
+
+### `foliwake index build [input]`
+
+Build one indexed file (.fwix) from CSV or JSONL rows, under the public-projection policy of a dataset document: only
+authorized columns, only public rows, an accepted schema, and no credential value that the site configuration names
+(when there is one; otherwise it says "no secret check"). Prints names and counts, never row values
+
+- `--block-size <value>`: uncompressed block size: 4k to 1m, a power of two
+- `--config <value>`: the site configuration whose credential values rows are checked against
+- `--dataset <value>`: the dataset document (tabular-dataset/1)
+- `--delimiter <value>`: CSV delimiter
+- `--file <value>`: the file entry of the document to build
+- `--format <value>`: input format when the names do not tell
+- `--memory <value>`: the sort buffer capacity, at least 1m; growing, sorting and merging add short-lived copies and
+  small buffers (see the limitations)
+- `--out <value>`: the .fwix to write (replaced only after the whole check passes)
+- `--work <value>`: the folder for a private work folder (default: the system temp folder)
+
+### `foliwake index verify [file]`
+
+Check a whole indexed file (.fwix): header, meta, every index page, every block and every payload. Prints counts and the
+key spec, never keys or values
 
 ### `foliwake login [server]`
 

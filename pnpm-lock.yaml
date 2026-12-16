@@ -26,6 +26,9 @@ importers:
       '@foliwake/core-contract':
         specifier: workspace:*
         version: link:packages/core-contract
+      '@foliwake/indexed-file':
+        specifier: workspace:*
+        version: link:packages/indexed-file
       '@foliwake/next':
         specifier: workspace:*
         version: link:packages/next
@@ -140,6 +143,9 @@ importers:
       '@foliwake/core-contract':
         specifier: workspace:*
         version: link:../core-contract
+      '@foliwake/indexed-file':
+        specifier: workspace:*
+        version: link:../indexed-file
       '@foliwake/server':
         specifier: workspace:*
         version: link:../server
@@ -209,6 +215,12 @@ importers:
       '@foliwake/cli':
         specifier: workspace:*
         version: link:../cli
+
+  packages/indexed-file:
+    dependencies:
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
 
   packages/next:
     dependencies:
@@ -1526,6 +1538,9 @@ packages:
     peerDependenciesMeta:
       picomatch:
         optional: true
+
+  fflate@0.8.3:
+    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
 
   focus-trap@7.8.0:
     resolution: {integrity: sha512-/yNdlIkpWbM0ptxno3ONTuf+2g318kh2ez3KSeZN5dZ8YC6AAmgeWz+GasYYiBJPFaYcSAPeu4GfhUaChzIJXA==}
@@ -3265,6 +3280,8 @@ snapshots:
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
+
+  fflate@0.8.3: {}
 
   focus-trap@7.8.0:
     dependencies:

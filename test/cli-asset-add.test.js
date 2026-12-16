@@ -2,6 +2,7 @@
 // server said the file is stored; parts, and the rest of them after an interruption; a server that checks the file
 // after it stored it; refusals with the step that gets past them.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { appendFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
@@ -17,6 +18,8 @@ const IGNORE = 'content/.gitignore';
 const bytesOf = (size, seed) => Buffer.alloc(size, seed);
 /** Three parts, the last one short. */
 const LARGE = bytesOf(2 * PART_BYTES + 100, 7);
+/** A small indexed file: a golden vector of the format. */
+const INDEXED = readFileSync(new URL('./fixtures/indexed-file/vectors/string-row.fwix', import.meta.url));
 const pointerText = (bytes, type = 'audio/mpeg') =>
   pointerBytes({ sha256: sha256Of(bytes), bytes: bytes.length, type }).toString('utf8');
 const refused = (status, code, more = {}) => ({ status, body: { error: { code, message: `Said ${code}.`, ...more } } });
@@ -256,21 +259,64 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
     assert.equal(requests(/complete$/).length, 3);
   });
 
-  test('an indexed file: the output says that only the server checks it', async () => {
-    const project = await home.folder({ 'content/b.fwix': bytesOf(100, 1), [FILE]: bytesOf(100, 2) });
-    const run = await project.asset(['add', 'content/b.fwix', FILE]);
-    assert.equal(run.code, 0, run.stderr);
-    assert.match(run.stderr, /b\.fwix: not checked on this computer; the server checks the whole file\./);
-    assert.doesNotMatch(run.stderr, /a\.mp3: not checked/);
-    const type = 'application/vnd.foliwake.fwix';
-    assert.equal(await project.text('content/b.fwix.ptr'), pointerText(bytesOf(100, 1), type));
+  describe('an indexed file is checked on this computer before it is sent', () => {
+    const NAME = 'content/b.fwix';
+    const asked = () => requests(/PUT|parts|sessions/);
+
+    test('a good one is sent; nothing is said about the check of a small file', async () => {
+      const project = await home.folder({ [NAME]: INDEXED });
+      const run = await project.asset(['add', NAME]);
+      assert.equal(run.code, 0, run.stderr);
+      assert.equal(run.stderr, `Site docs on ${api.origin} (this folder's link)\n`);
+      assert.equal(await project.text(`${NAME}.ptr`), pointerText(INDEXED, 'application/vnd.foliwake.fwix'));
+    });
+
+    test('a damaged one is refused and nothing is sent; the other files go on', async () => {
+      const damaged = Buffer.from(INDEXED);
+      damaged[damaged.length - 40] ^= 1;
+      const project = await home.folder({ [NAME]: damaged, [FILE]: bytesOf(100, 2) });
+      const run = await project.asset(['add', NAME, FILE]);
+      assert.equal(run.code, 1);
+      const refusal = /Error: CONTENT_DATA_INVALID: content\/b\.fwix is not a valid indexed file \(DAMAGED\): .*/;
+      assert.match(run.stderr, refusal);
+      assert.match(run.stderr, /Nothing was sent\. Build the file again with `foliwake index build`/);
+      assert.equal(await project.has(`${NAME}.ptr`), false);
+      assert.equal(await project.has(POINTER), true);
+      assert.deepEqual([...api.state.stored.keys()], [`${sha256Of(bytesOf(100, 2))}.mp3`]);
+    });
+
+    describe('over 64 MiB: the server is asked first', () => {
+      const LARGE_BYTES = 64 * 1024 * 1024 + 1;
+      // No indexed file at all: a check on this computer would refuse it.
+      const large = Buffer.alloc(LARGE_BYTES);
+      const answered = (answer) => api.state.batchAnswers.set(sha256Of(large), [answer]);
+
+      test('one that the server has is not checked here', async () => {
+        const project = await home.folder({ [NAME]: large });
+        answered({ status: 'present' });
+        api.state.stored.set(`${sha256Of(large)}.fwix`, large);
+        const run = await project.asset(['add', NAME]);
+        assert.equal(run.code, 0, run.stderr);
+        assert.match(run.stdout, /already stored\)\n$/);
+      });
+
+      test('a damaged one that the server lacks is refused, and no upload is begun', async () => {
+        const project = await home.folder({ [NAME]: large });
+        answered({ status: 'missing' });
+        const run = await project.asset(['add', NAME]);
+        assert.equal(run.code, 1);
+        assert.match(run.stderr, /CONTENT_DATA_INVALID: .* \(NOT_FWIX\)/);
+        assert.deepEqual(api.state.requests, ['POST /batch']);
+        assert.deepEqual(asked(), []);
+      });
+    });
   });
 
   describe('refusals leave nothing behind and say what to do', () => {
     async function refusedAdd(answer, live = { site_release: 'sr_1' }) {
       api.state.live = live;
       api.state.intercept = () => answer;
-      const project = await home.folder({ 'content/b.fwix': bytesOf(100, 1) });
+      const project = await home.folder({ 'content/b.fwix': INDEXED });
       const run = await project.asset(['add', 'content/b.fwix']);
       assert.equal(run.code, 1);
       assert.equal(run.stdout, '');
@@ -278,7 +324,7 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
       return run.stderr;
     }
     const inBatch = (code) => {
-      const objects = [{ sha256: sha256Of(bytesOf(100, 1)), status: 'refused', code, message: `Said ${code}.` }];
+      const objects = [{ sha256: sha256Of(INDEXED), status: 'refused', code, message: `Said ${code}.` }];
       return { status: 200, body: { objects } };
     };
 
