@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { pointedFormatOf } from './data-paths.js';
+import { fileProblem } from './file-end.js';
 import type { FolderFile } from './folder-scan.js';
 
 /** `](<destination>)` or `](destination)`, with one level of balanced parentheses in it. */
@@ -46,12 +47,16 @@ export function dataLinksOf(document: string, markdown: string): string[] {
   return paths.filter((file): file is string => file !== null && pointedFormatOf(file) !== null);
 }
 
-/** The data files that the pages among `files` link. */
-export async function linkedPaths(files: readonly FolderFile[]): Promise<Set<string>> {
+/** The data files that the pages among `files` link; a page that cannot be read gets a line in `problems`. */
+export async function linkedPaths(files: readonly FolderFile[], problems: string[]): Promise<Set<string>> {
   const linked = new Set<string>();
   for (const file of files) {
     if (!file.path.endsWith('.md')) continue;
-    for (const each of dataLinksOf(file.path, await readFile(file.absolute, 'utf8'))) linked.add(each);
+    try {
+      for (const each of dataLinksOf(file.path, await readFile(file.absolute, 'utf8'))) linked.add(each);
+    } catch (error) {
+      problems.push(fileProblem(file.path, error));
+    }
   }
   return linked;
 }

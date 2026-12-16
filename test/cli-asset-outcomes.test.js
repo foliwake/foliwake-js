@@ -8,6 +8,8 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { ensureBlobs, outcomeLine } from '../packages/cli/dist/files/ensure-blobs.js';
+import { folderPointers } from '../packages/cli/dist/files/assets.js';
+import { planFolder } from '../packages/cli/dist/files/folder-plan.js';
 import { pointerBytes } from '../packages/cli/dist/files/pointer.js';
 import { assetHome } from './helpers/asset-project.js';
 import { PART_BYTES, SITE, TOKEN, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
@@ -318,6 +320,86 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
       const before = await ensureBlobs(clientWith(), [blobs.small]);
       assert.equal('sent' in before.outcomes[0], false);
       assert.equal(before.sent, 0);
+    });
+
+    test('a whole file whose check gave no verdict after it was read', async () => {
+      for (const code of ['FILE_CHECK_TIMEOUT', 'FILE_CHECK_FAILED']) {
+        api.reset();
+        api.state.intercept = (request) => (request.startsWith('PUT') ? said(503, code) : undefined);
+        const { outcomes, sent } = await ensureBlobs(clientWith(), [blobs.small]);
+        const { state, code: told, sent: own } = outcomes[0];
+        assert.deepEqual([state, told, own, sent], ['unverified', code, 1000, 1000]);
+      }
+    });
+  });
+
+  describe('a pointer that cannot be read, between two others', () => {
+    const contents = { a: bytesOf(20, 21), b: bytesOf(20, 22), c: bytesOf(20, 23) };
+    const POINTER = 'content/b.mp3.ptr';
+    const IS_FOLDER = /^b\.mp3\.ptr: is a folder, not a pointer file/;
+
+    /** How the pointer of b cannot be read, and how its problem begins. */
+    const ways = {
+      'no permission': [(file) => chmod(file, 0), /^b\.mp3\.ptr: EACCES/],
+      'an empty folder': [(file) => rm(file).then(() => mkdir(file)), IS_FOLDER],
+      'a folder with a file': [
+        async (file) => {
+          await rm(file);
+          await mkdir(file);
+          await writeFile(path.join(file, 'x.txt'), 'x');
+        },
+        IS_FOLDER,
+      ],
+    };
+    /** What each command tells of the two others. */
+    const commands = {
+      fetch: ({ fetched }) => fetched.map((each) => each.path),
+      status: ({ states }) => states.filter((each) => each.store === 'present').map((each) => each.path),
+      push: ({ outcomes }) => outcomes.filter((each) => each.state === 'present').map(({ blob }) => blob.path),
+    };
+
+    for (const [way, [breakPointer, problem]] of Object.entries(ways)) {
+      for (const [command, pathsOf] of Object.entries(commands)) {
+        test(`${command}: ${way}`, async (context) => {
+          if (way === 'no permission' && process.getuid?.() === 0) return context.skip('root reads every file');
+          const files = Object.entries(contents).map(([name, bytes]) => [`content/${name}.mp3.ptr`, pointerOf(bytes)]);
+          for (const bytes of Object.values(contents)) api.state.stored.set(`${sha256Of(bytes)}.mp3`, bytes);
+          const project = await home.folder(Object.fromEntries(files));
+          await breakPointer(path.join(project.cwd, POINTER));
+          const run = await project.asset([command, '--json']);
+          assert.equal(run.code, 1, run.stderr);
+          assert.deepEqual(pathsOf(run.json), ['a.mp3', 'c.mp3']);
+          assert.equal(run.json.problems.length, 1);
+          assert.match(run.json.problems[0], problem);
+          assert.ok(run.stderr.split('\n').includes(run.json.problems[0]), run.stderr);
+        });
+      }
+    }
+
+    test('it vanished after the folder was listed', async () => {
+      const listed = [];
+      for (const name of ['a', 'b', 'c']) {
+        const absolute = path.join(root, `${name}.mp3.ptr`);
+        if (name !== 'b') await writeFile(absolute, pointerOf(contents[name]));
+        listed.push({ path: `${name}.mp3.ptr`, absolute, size: 100 });
+      }
+      const { pointers, problems } = await folderPointers(listed);
+      const plan = await planFolder(listed, 1000);
+      for (const paths of [pointers, plan.blobs]) assert.deepEqual(paths.map((each) => each.path), ['a.mp3', 'c.mp3']);
+      for (const lines of [problems, plan.problems]) {
+        assert.equal(lines.length, 1);
+        assert.match(lines[0], /^b\.mp3\.ptr: ENOENT/);
+      }
+    });
+
+    test('status: a page that cannot be read', async (context) => {
+      if (process.getuid?.() === 0) return context.skip('root reads every file');
+      const project = await home.folder({ 'content/a.mp3.ptr': pointerOf(contents.a), 'content/p.md': '# Hi\n' });
+      await chmod(path.join(project.cwd, 'content/p.md'), 0);
+      const run = await project.asset(['status', '--json']);
+      assert.equal(run.code, 1);
+      assert.deepEqual(run.json.states.map((each) => each.path), ['a.mp3']);
+      assert.match(run.json.problems[0], /^p\.md: EACCES/);
     });
   });
 

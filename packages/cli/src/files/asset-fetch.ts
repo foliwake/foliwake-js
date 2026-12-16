@@ -6,14 +6,14 @@ import { link, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform, type Readable, pipeline } from 'node:stream';
 
-import { AssetError, type FolderPointer, blobOf, folderPointers } from './assets.js';
+import { AssetError, type FolderPointer, blobOf, listPointers } from './assets.js';
 import { endsCommand } from './file-end.js';
 import { downloadBlob } from './files-api.js';
 import type { FilesClient } from './files-http.js';
 import { fileDigest } from './folder-scan.js';
 import { onInterrupt } from './interrupt.js';
 import { type BlobCache, openBlobCache, writeHashed } from './local/blob-cache.js';
-import { folderFiles, withTemporary } from './local/folder.js';
+import { withTemporary } from './local/folder.js';
 import { ignoreInGit } from './local/pointer-files.js';
 
 /** What `asset fetch` did with one pointer. */
@@ -115,7 +115,7 @@ async function fetchOne(client: FilesClient, cache: BlobCache, each: FolderPoint
 /** Downloads every pointer's bytes of the folder (or of `only`) into the user's cache; `beside`: also beside it. */
 export async function fetchAssets(client: FilesClient, root: string, options: FetchOptions): Promise<AssetFetch> {
   const { beside, only, onFile } = options;
-  const { pointers, problems } = await folderPointers(await folderFiles(root));
+  const { pointers, problems } = await listPointers(root);
   const isWanted = (each: FolderPointer) => only === undefined || path.resolve(each.absolute) === path.resolve(only);
   const wanted = pointers.filter(isWanted);
   const cache = openBlobCache();

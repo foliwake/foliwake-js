@@ -12,7 +12,15 @@ const NO_VERDICT = /^FILE_CHECK_/;
  * What refuses the bytes or the kind of a file. A session that another request ended, or that was completed before its
  * check refused the file, repeats the code with the status of a session (409, 410).
  */
-const REFUSAL = /^(CONTENT_.+|FILE_STORED_DIFFERENT|FILE_KIND_NOT_ALLOWED|FILES_NOT_ENABLED|UPLOAD_(HASH|SIZE)_MISMATCH)$/;
+const REFUSALS = new Set([
+  'FILE_STORED_DIFFERENT',
+  'FILE_KIND_NOT_ALLOWED',
+  'FILES_NOT_ENABLED',
+  'UPLOAD_HASH_MISMATCH',
+  'UPLOAD_SIZE_MISMATCH',
+]);
+
+const isRefusalCode = (code: string): boolean => code.startsWith('CONTENT_') || REFUSALS.has(code);
 
 /** Codes that begin so name a file, its session, a part or the body of a request. */
 const ABOUT_FILE = /^(UPLOAD|PART|BODY|SPOOL|FILE|CONTENT)_/;
@@ -20,13 +28,13 @@ const ABOUT_FILE = /^(UPLOAD|PART|BODY|SPOOL|FILE|CONTENT)_/;
 /** Whether the server refuses this file: the same bytes would be refused again. */
 export function isRefusal(error: unknown): boolean {
   if (!(error instanceof FilesApiError)) return false;
-  return error.status === 422 || ((error.status === 409 || error.status === 410) && REFUSAL.test(error.code));
+  return error.status === 422 || ((error.status === 409 || error.status === 410) && isRefusalCode(error.code));
 }
 
 /** Whether an error says that the server has not accepted a file, and nothing against the file. */
 export const isNotAccepted = ({ code }: FilesApiError): boolean => code === UNFINISHED || NO_VERDICT.test(code);
 
-/** Whether the check of a file ended without a verdict in a request. A busy server has begun none, and is another matter. */
+/** Whether a request checked a file and came to no verdict; a busy server (FILE_CHECK_BUSY) has begun no check. */
 export const isWithoutVerdict = (code: string | undefined): boolean =>
   code === 'FILE_CHECK_TIMEOUT' || code === 'FILE_CHECK_FAILED';
 

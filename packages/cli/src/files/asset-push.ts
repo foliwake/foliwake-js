@@ -11,6 +11,7 @@ import { fileDigest } from './folder-scan.js';
 import { folderFiles } from './local/folder.js';
 import type { HashCache } from './local/hash-cache.js';
 import { hasLineBreak, ignoreInGit, writePointerFile } from './local/pointer-files.js';
+import { pointerFolderProblems } from './pointer-folders.js';
 
 export interface PushOptions {
   cache: HashCache;
@@ -63,8 +64,9 @@ export async function pushAssets(client: FilesClient, root: string, options: Pus
     return cache.hash(file);
   };
   const plan = await planFolder(await folderFiles(root), thresholdBytes, { hash, nameProblem });
+  const problems = [...plan.problems, ...(await pointerFolderProblems(root))];
   const { outcomes, sent } = await ensureBlobs(client, plan.blobs);
-  const push: AssetPush = { outcomes, problems: [...plan.problems], written: [], sent, reread: 0 };
+  const push: AssetPush = { outcomes, problems, written: [], sent, reread: 0 };
   for (const { blob } of outcomes.filter(isStored)) {
     if (!hasLocalCopy(blob)) continue;
     // On every push a pointed file is ignored again: an interrupted one is repaired.

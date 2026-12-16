@@ -9,6 +9,7 @@ import { lstat } from 'node:fs/promises';
 
 import type { DataFormat } from './data-kinds.js';
 import { isPointerPath, pointedFormatOf, pointedPathOf } from './data-paths.js';
+import { fileProblem } from './file-end.js';
 import { type BlobId, type CheckAnswer, checkBlobs } from './files-api.js';
 import type { FilesClient } from './files-http.js';
 import { type FolderFile, fileDigest } from './folder-scan.js';
@@ -16,6 +17,7 @@ import { openBlobCache } from './local/blob-cache.js';
 import { folderFiles } from './local/folder.js';
 import { hasLineBreak, ignoreInGit, writePointerFile } from './local/pointer-files.js';
 import { linkedPaths } from './page-links.js';
+import { pointerFolderProblems } from './pointer-folders.js';
 import { type Pointer, readPointerFor } from './pointer.js';
 import { type Tally, uploadFile } from './upload.js';
 
@@ -80,20 +82,32 @@ export interface FolderPointer {
   ext: string;
 }
 
+async function folderPointer(file: FolderFile): Promise<FolderPointer | { problem: string }> {
+  const dataPath = pointedPathOf(file.path);
+  const read = await readPointerFor(file.absolute, dataPath, file.path);
+  if (!read.ok) return { problem: `${file.path}: ${read.message}` };
+  const absolute = pointedPathOf(file.absolute);
+  return { path: dataPath, absolute, pointer: read.pointer, ext: read.format.ext.slice(1) };
+}
+
 /** Every readable pointer among the files of a folder, and the lines of those that cannot be read. */
 export async function folderPointers(files: readonly FolderFile[]) {
   const pointers: FolderPointer[] = [];
   const problems: string[] = [];
   for (const file of files) {
     if (!isPointerPath(file.path)) continue;
-    const dataPath = pointedPathOf(file.path);
-    const read = await readPointerFor(file.absolute, dataPath, file.path);
-    if (read.ok) {
-      const absolute = pointedPathOf(file.absolute);
-      pointers.push({ path: dataPath, absolute, pointer: read.pointer, ext: read.format.ext.slice(1) });
-    } else problems.push(`${file.path}: ${read.message}`);
+    const found = await folderPointer(file).catch((error: unknown) => ({ problem: fileProblem(file.path, error) }));
+    if ('problem' in found) problems.push(found.problem);
+    else pointers.push(found);
   }
   return { pointers, problems };
+}
+
+/** The files and pointers of the folder `root`; the problems name each pointer that cannot be used. */
+export async function listPointers(root: string) {
+  const files = await folderFiles(root);
+  const { pointers, problems } = await folderPointers(files);
+  return { files, pointers, problems: [...problems, ...(await pointerFolderProblems(root))] };
 }
 
 export const blobOf = ({ pointer, ext }: FolderPointer): BlobId => ({
@@ -122,10 +136,9 @@ const codeOf = (answer: CheckAnswer): { code?: string } =>
 
 /** The state of every pointer of the folder. Asks the server with a `check` batch: nothing is begun there. */
 export async function assetStatus(client: FilesClient, root: string) {
-  const files = await folderFiles(root);
-  const { pointers, problems } = await folderPointers(files);
+  const { files, pointers, problems } = await listPointers(root);
   const answers = await checkBlobs(client, pointers.map(blobOf));
-  const linked = await linkedPaths(files);
+  const linked = await linkedPaths(files, problems);
   const cache = openBlobCache();
   const states: PointerStatus[] = [];
   for (const [index, each] of pointers.entries()) {

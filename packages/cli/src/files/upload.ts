@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 
 import { type Pending, type Settled, awaitAcceptance, reasonOf, waitForCheck } from './acceptance.js';
-import { isRefusal } from './file-end.js';
+import { isRefusal, isWithoutVerdict } from './file-end.js';
 import type { BlobId } from './files-api.js';
 import {
   type FilesClient,
@@ -105,6 +105,10 @@ async function readRange(file: string, offset: number, length: number): Promise<
 
 const CHANGED = 'changed since it was hashed; run the command again';
 
+/** Whether the server had the bytes of a whole file before it answered: a refusal, or a check without a verdict. */
+const isAnswerToBytes = (error: unknown): boolean =>
+  isRefusal(error) || (error instanceof FilesApiError && isWithoutVerdict(error.code));
+
 async function putWhole(upload: Upload, href: string): Promise<Stored> {
   const { file } = upload;
   const bytes = await readRange(file.path, 0, file.bytes);
@@ -120,7 +124,7 @@ async function putWhole(upload: Upload, href: string): Promise<Stored> {
     upload.tally.sent += file.bytes;
     return stored;
   } catch (error) {
-    if (isRefusal(error)) upload.tally.sent += sentNow; // the server had them before it said no
+    if (isAnswerToBytes(error)) upload.tally.sent += sentNow;
     throw error;
   }
 }
