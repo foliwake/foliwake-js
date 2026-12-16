@@ -30,6 +30,7 @@ export default class Logout extends Command {
     const { args, flags } = await this.parse(Logout);
     const origin = this.originOf(args.server);
     if (origin === null) this.error('This computer is not signed in to any server.', { exit: 1 });
+    process.stderr.write(`Server ${origin}\n`);
     const { forgetSignIn, storedSignIn } = await import('../remote/session.js');
     const { revokeToken } = await import('../remote/device-login.js');
     // The sign-in kept for this server, also one issued elsewhere (the name `cloud` moved since).

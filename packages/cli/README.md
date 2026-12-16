@@ -66,6 +66,24 @@ in when needed), then whether to create a new site (as `site create`, the folder
 link one you may develop (as `site link`); without a terminal, `--create <id>` or `--link <id>`. A folder that
 is linked already is refused: `--force` replaces the link, `foliwake site unlink` removes it.
 
+A new site (`connect --create`, `site create`) takes the settings of `foliwake.config.json` that say how `content/` is
+read: `mappings`, `owns` and `displayName` of the enabled source that reads `content/`, and `media`, `sitemap`,
+`codeRelease` and `files` (or `data`) of the site. When the last commit is sent, they come from the file in that commit,
+and the output says so; with `--no-code` they come from the file in the folder.
+
+- Other enabled sources and unknown settings, also inside `media`, `sitemap`, `files` and the address rules, stop the
+  command before anything is created, and it names them. `--skip-settings` creates the site without them; the settings
+  it can take are still taken. Address rules with an unknown key are left out together, and so is what is not valid
+  without the unknown key, such as a sitemap without its `origin`; a known setting that is lost this way is named too.
+- Values are the server's to judge, and so are the names of the file kinds in `files.limits`: which kinds there are
+  depends on the version of the server. A wrong one is refused after the site was created (see below).
+- A file that is no JSON, or has no list of `sites` or `sources`, always stops the command.
+- Addresses, caches and the branch settings of `code` are the server owner's: they are named and not taken.
+- The settings are put on the site right after its creation. When the server refuses them, the command ends with exit 1,
+  but the site exists and the folder is linked to it. `connect --json` then answers `created: true` with the site,
+  `site create --json` the creation that succeeded, in `operation` and `result`. The reason and the `foliwake site set`
+  commands that set them are on stderr, also with `--json`.
+
 ## Which server a command calls
 
 1. `--server <origin or host>`;
@@ -74,14 +92,45 @@ is linked already is refused: `--force` replaces the link, `foliwake site unlink
 3. `FOLIWAKE_SERVER`;
 4. the default server (the first `login`, or the one `servers use` chose).
 
-Without any of these a command stops and says so. Unlike the engine's CLI, nothing runs locally:
-`FOLIWAKE_CONFIG` and `foliwake.config.json` are not read, and `--config` or `--content` answer that they need
-the engine (`dev` excepted: it passes them to the engine in Docker).
+Without any of these a command stops and says so. `FOLIWAKE_CONFIG` is not read, and `--config` or `--content` answer
+that they need the engine (`dev` excepted: it passes them to the engine in Docker).
 
 ## CI
 
 Create a CI key on the server (`foliwake account keys create`), then set `FOLIWAKE_SERVER` and
 `FOLIWAKE_TOKEN` in the job. The key is sent only to `FOLIWAKE_SERVER`, never to a server another flag names.
+
+## In a project folder
+
+A folder with a `foliwake.config.json` that is not linked to a site is a local project. The default server (4 above) is
+not used there for a command that works on one site, so that it never acts on a site the project has nothing to do with.
+
+- `page check` checks the files of the project. Without the engine on this computer it runs the engine in Docker, with
+  the same image as `dev`, this folder mounted and no network.
+- Every other command for one site stops and says what to add: link the folder with `foliwake connect`, or pass
+  `--server` (or set `FOLIWAKE_SERVER`). `--site` alone is not enough, because another server can have a site of the
+  same name: `foliwake page unpublish home --site docs --latest-live` would act on the default server's `docs`.
+- Commands for the whole server, such as `site list` and `whoami`, use the default server as everywhere.
+
+Commands that go to a server name it on stderr, also with `--json`. For one site they name the site too, and what chose
+them: `Site docs (--site) on https://foliwake.example (FOLIWAKE_SERVER)`.
+
+**What a pass of `page check` means.** With `--server`, `FOLIWAKE_SERVER` or in a linked folder it checks the server's
+copy of the pages: what was last sent or synced, not the files of this checkout. A CI job that must know whether its
+checkout is right needs the local check, which needs Docker and a folder without a link. The local check refuses a
+folder it cannot read completely: a source or `code.root` that is missing, cannot be read, is outside the project, or
+is reached through a symbolic link (name the real folder instead). Below these folders the engine reports what it
+cannot read, but it skips symbolic links without a word.
+
+`page check --json` prints one JSON object on stdout:
+
+| Case | stdout | Exit |
+| --- | --- | --- |
+| Checked, no errors | `{ "pages", "errors", "warnings", "provisional", "diagnostics" }` | 0 |
+| Checked, errors found | the same, `errors` above 0 | 1 |
+| The engine or the server refused | `{ "error": { "code", "message", … } }` | 1 |
+| Not checked: the folder was refused, or Docker does not answer | `{ "error": { "code": "PROJECT_NOT_CHECKED", … } }` | 2 |
+| Not checked: no `docker` command, Docker could not run the engine, or its answer is no finished check | the same | 1 |
 
 ## Docker
 
@@ -135,6 +184,92 @@ serves `dev` (local content, and `--remote` with its block catalog), `operation 
 local state lock, and `--timings` reports the engine's phase timings. The hook is for the engine; its shape may
 change with it.
 
+## Large files
+
+`foliwake asset` puts large data files into the site's store and small pointer files into your repository:
+
+```sh
+foliwake asset add content/data/stops.fwix   # uploads it, writes stops.fwix.ptr, ignores stops.fwix in git
+git add content/data/stops.fwix.ptr content/data/.gitignore
+foliwake asset status                        # what the server has of each pointer
+foliwake asset fetch --beside                # in another clone: the files back next to their pointers
+foliwake asset push                          # every data file over 256 KiB, and the missing files of pointers
+```
+
+Pages keep linking the file itself (`./data/stops.fwix`). The commands are the engine CLI's own, with the same flags and
+the same output on stdout.
+
+| Command | Exit 0 | Exit 1 | The answer of `--json` |
+| --- | --- | --- | --- |
+| `add` | every file is stored and has its pointer | a file was refused, or changed while it was sent | `{ added: [{ file, pointer, sha256, bytes, sent, ignored }], failed?: [{ file, problem, sent }] }` |
+| `push` | every large and pointed file is stored | a file is missing or not stored, or a pointer cannot be used | `{ outcomes: [{ blob, state, code?, message?, sent? }], problems, written, sent, reread, hashed }` |
+| `status` | the report was made, also when files are missing or refused | a pointer cannot be read, or the server does not answer | `{ states: [{ path, sha256, bytes, store, code?, cached, unused }], problems }` |
+| `fetch` | every pointer's file is in the cache | a file is not stored, or another file is in its place | `{ fetched: [{ path, downloaded, beside }], problems }` |
+
+All exit 2 when the command line names too little (a file, a site, a server) or a path that does not exist or is
+outside this folder, and when this computer is not signed in. `status`
+reports and does not judge: a script that needs every file stored reads `store` in its JSON, or runs `push`. A command
+that fails as a whole prints its reason on stderr and no JSON.
+
+- The server is `--server`, else the one of the folder's link, `FOLIWAKE_SERVER` or the default server; the site is
+  `--site`, else the folder's link. Both are named on stderr. In a project folder that is not linked, the default server
+  is not used: name one. The sign-in needs a role that may write files (admin, developer or author; no CI key).
+- A file that fails does not stop the others: the command goes on, names each such file on stderr and exits 1. In the
+  outcomes of `push` it is `refused` (the server said no to the file), `unverified` (the server has no verdict on it;
+  run the command again), `failed` (its upload came to nothing, or the file changed or cannot be read) or `missing`
+  (only its pointer is here); `sent` is what was uploaded of it all the same. A pointer that cannot be read is named in
+  `problems`. The command stops when nothing else could be stored either: no sign-in, no grant, a site without its
+  store, a server that fails or cannot be reached.
+- Only files inside the folder that the command runs in are read and written, and the output names each by its real
+  path from there. A content folder or a file that is a symbolic link is refused, and so is a link that leads out.
+- A pointer is written only after the server accepted the file, and only when the file is still the one that was sent.
+  The file is added to the `.gitignore` of its folder unless Git ignores it already. The site needs its first code
+  release before it can store files, and its `files` setting must allow the kind.
+- A file larger than one part (the server decides, 16 MiB) is read and sent part by part. After an interruption, also
+  Ctrl-C, run the command again: it goes on from the part the server has, for 7 days.
+- An indexed file (`.fwix`) is not checked on this computer. The server checks the whole file before it accepts it, so a
+  damaged file is refused only after it was sent.
+- **Indexed files over 64 MiB** are stored first and checked afterwards, which takes minutes for gigabytes. `add`,
+  `push` and `foliwake preview` wait for it: as long as the server gives the check (3 minutes and 1 more for each
+  100 MiB) and 5 minutes more. After that, or after Ctrl-C, the same command waits again and sends nothing. `asset
+  status` shows such a file as `verifying` or `unverified`. A pointer is enough to have the server check a stored file:
+  `push` does it in a clone without the file. The server needs an S3-compatible store for such files.
+- A server that is busy with other files, and another upload of the same file, are waited for up to 30 minutes. The time
+  that sending takes does not count.
+- Progress is one line on stderr in a terminal. In a log, and with `--json`, it is a plain line for each tenth of a
+  file, and none for a fast transfer.
+- `asset fetch` keeps the files in the user's cache (`~/Library/Caches/foliwake`, `$XDG_CACHE_HOME/foliwake` or
+  `%LOCALAPPDATA%\foliwake\cache`; `FOLIWAKE_CACHE_DIR` names another), each checked against its pointer. It never
+  writes over an existing file. A download that broke off starts again.
+- `asset push` remembers the hashes of files that did not change; `--verify`, `FOLIWAKE_HASH_CACHE=off` or `CI` read
+  every file.
+- `asset status` calls a pointer unused when no page of the folder has a link to its file. Links inside code examples
+  count as links. When a page cannot be read, no pointer is called unused.
+
+## publish --json
+
+`foliwake publish --json` (and `project publish --json`) answers one object, also when nothing was published, and
+`project unpublish --json` answers the same one:
+
+- `outcome`: `published` (or `unpublished`); `nothing` (there was nothing to do); `refused` (exit 1, live did not
+  change); or `unknown` (exit 1, the server did not say whether live changed: look at `foliwake site status` before you
+  run the command again);
+- `pages`: the IDs of the pages that went live (or off live), `[]` when none did. New code can go live with no page in
+  the list;
+- `siteRelease`: the live release this made, else `null`;
+- `code`: the code release that went live with the pages, else `null`;
+- `operation`: the operation that published the pages on the live code or took them off live. When the outcome is
+  unknown, it is as the server accepted it, or `null` when that answer was lost too. It is `null` when they went live
+  with new code;
+- `messages`: what people get on stderr: the reason of a refusal and what to do, or a warning of a publication that
+  succeeded, for example that the preview could not be built again after it.
+
+New code and pages go live in one release (`migration.prepare`, then `migration.commit`), and one `release rollback`
+takes back both. The command checks that live is still the release it started from, right before it commits. The
+server does not repeat that check: when another author publishes pages in that last moment and this release holds the
+same versions of them, it still goes live, and one rollback then goes back to the other author's publication. Any
+other change of live in that moment makes the server refuse the release.
+
 ## Data files and pointers in preview
 
 `foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages (`.md`),
@@ -164,9 +299,9 @@ check `files.allow` of the site (`foliwake site show`) when a page links a new k
 `publish --json` answers the problems of refused pages in `operation.result.diagnostics`. Both commands print the same
 problems on stderr, also with `--json`.
 
-- A pointer file stands for a file already in the site's store. It must be exactly what the Foliwake engine CLI's
-  `foliwake asset add` writes (`@foliwake/cli` has no `asset` commands); any other spelling is refused here with
-  `CONTENT_POINTER_INVALID`, before anything is sent.
+- A pointer file stands for a file already in the site's store. It must be exactly what `foliwake asset add` writes
+  (see [Large files](#large-files)); any other spelling is refused here with `CONTENT_POINTER_INVALID`, before
+  anything is sent.
 - When a real file sits beside its pointer, the real file is not in the push (`sources.push`) payload: it is used
   only to upload the bytes the pointer names when the store lacks them, and only when its size and SHA-256 are the
   pointer's (`CONTENT_POINTER_MISMATCH` otherwise). Committed files of `content/` still travel in the Git bundle
@@ -205,7 +340,8 @@ engine and contract.
 
 - No command renders or stores content locally: `blocks render`, `serve`, `server`, `api serve`, `admin`,
   `config trust`, `account bootstrap|invite|link` need the engine (a server in Docker runs them:
-  `foliwake docker exec -- <command>`). `dev` without `--remote` runs the engine in Docker.
+  `foliwake docker exec -- <command>`). `dev` without `--remote`, and `page check` of a project that is not linked to a
+  site, run the engine in Docker.
 - `--config`, `--content`, `preview|publish --site`, and `operation recover --break-lock` (they act on a local
   configuration or state) answer that they need the engine.
 - `--timings` prints only the total time; the phase timings are measured by the engine.
@@ -223,6 +359,8 @@ engine and contract.
   one chosen (`--org`, or asked in a terminal); a server still answers a call without `org` with its own default.
   The repository defaults to the folder's Git `origin` as an https:// address; there is no check that the server
   can fetch it until the first `code deploy --rev`.
+- `site create` / `connect --create` check the names of the settings they take, not their values, nor the file kinds in
+  `files.limits`, which depend on the server: what the server refuses there is known only after the site exists.
 - `site delete` keeps the site's bucket: the operator empties it before a site with the same id can be created.
   Organisations cannot be renamed or deleted, and only the installation's owner creates them.
 - `org list` / `org create` / `site delete` need a server with core `org.create` and `sites.delete`
@@ -261,6 +399,34 @@ and account.keys.ci)
 
 Revoke a key at once: a CI key of an organisation you administer (ci_…), or one of your signed-in computers (key_…)
 (core account.keys.revoke)
+
+### `foliwake asset add`
+
+Upload files to the site and put a pointer (&lt;file&gt;.ptr) beside each
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset fetch [folder]`
+
+Download the files a folder's pointers stand for into the local cache
+
+- `--beside`: also write each file beside its pointer (never over an existing file)
+- `--file <value>`: only the pointer of this file (the path without .ptr)
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset push [folder]`
+
+Upload the large files and the missing pointed files of a folder; write their pointers
+
+- `--assets-over <value>`: files larger than this many bytes go by pointer
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+- `--verify`: read and hash every file; trust no cached hash
+
+### `foliwake asset status [folder]`
+
+The pointers of a folder: stored, missing or refused; cached locally; unused
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake branch bootstrap`
 
@@ -374,6 +540,8 @@ Link this project folder to a site on your Foliwake server: a new one or an exis
   terminal, refused without one)
 - `--repository <value>`: the new site's repository (default: this folder's Git origin as an https:// address; `none`:
   no repository yet)
+- `--skip-settings`: create the site even when it cannot take every setting of foliwake.config.json (they are listed);
+  default: refused before anything is created
 
 ### `foliwake create [folder]`
 
@@ -401,7 +569,7 @@ Create a new site frontend: blocks, styles, local pages, checks and workflows
 - `--storybook` / --no-storybook: add Storybook for the blocks: .storybook/ and npm scripts; default: asked in a
   terminal, else no
 - `--template <value>`: minimal: one page and one block (default); examples: two pages and three blocks, one with
-  JavaScript
+  JavaScript; or the name of a demo of the Foliwake showroom, such as australia: downloaded from GitHub
 
 ### `foliwake credential list`
 
@@ -743,7 +911,7 @@ Preview this project's pages on its site's server (a folder linked with site cre
 Publish the pages your last preview changed (or the pages of the given files and folders) to live
 
 - `--expect <value>`: the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made
-- `--with-code`: with --yes: also release the preview's new site code (styles, scripts, blocks) with the pages
+- `--with-code`: also release the preview's new site code (styles, scripts, blocks), in one release with the pages
 - `--yes`: do not ask (scripts)
 
 ### `foliwake project unpublish [paths]`
@@ -792,6 +960,8 @@ Create this project's site on your Foliwake server (core sites.create; admin)
 - `--relink`: replace the link of this folder (.foliwake/connection.json) to another server or site without asking
 - `--repository <value>`: where the code lives, e.g. https://github.com/acme/mytest (the server checkout's origin;
   default: this folder's Git origin as an https:// address; `none`: no repository yet)
+- `--skip-settings`: create the site even when it cannot take every setting of foliwake.config.json (they are listed);
+  default: refused before anything is created
 
 ### `foliwake site delete`
 

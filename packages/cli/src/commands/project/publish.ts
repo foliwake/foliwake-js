@@ -9,8 +9,12 @@ export default class ProjectPublish extends Command {
     `this folder changed, refused when the preview changed since; with paths (files or folders under content/), ` +
     `their pages. Lists them and asks in a terminal; --yes for scripts. --expect sr_… publishes a preview you ` +
     `reviewed elsewhere. When the preview was built with new site code (the last commit's styles, scripts or ` +
-    `blocks, not live yet), that code goes live with the pages: the one question names both, and scripts pass ` +
-    `--yes --with-code (--yes alone refuses). In a linked folder, \`foliwake publish\` runs this command.`;
+    `blocks, not live yet), that code goes live with the pages in one release, which one \`release rollback\` ` +
+    `undoes: the one question names both, and scripts pass --yes --with-code (--yes alone refuses). That release ` +
+    `takes every live page as the sources have it, so it is refused when you chose some pages and another live ` +
+    `page has edits too. Code that a migration prepared waits in the preview: then the pages go live alone, also ` +
+    `with --yes, unless you pass --with-code. --json answers what happened in outcome. In a linked folder, ` +
+    `\`foliwake publish\` runs this command.`;
 
   static examples = [
     '<%= config.bin %> publish',
@@ -33,7 +37,7 @@ export default class ProjectPublish extends Command {
     }),
     yes: Flags.boolean({ description: 'do not ask (scripts)' }),
     'with-code': Flags.boolean({
-      description: "with --yes: also release the preview's new site code (styles, scripts, blocks) with the pages",
+      description: "also release the preview's new site code (styles, scripts, blocks), in one release with the pages",
     }),
   };
 
@@ -42,6 +46,7 @@ export default class ProjectPublish extends Command {
     const { publishProject, terminalConfirm } = await import('../../project-publish.js');
     const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
+    (await import('../../project-folder.js')).announceLinkedSite();
     const outcome = await publishProject(
       {
         cwd: process.cwd(),
@@ -55,6 +60,7 @@ export default class ProjectPublish extends Command {
       commandIO((text) => this.log(text), json),
     );
     process.exitCode = outcome.exit;
-    return { pages: outcome.pages, operation: outcome.operation, code: outcome.code };
+    const { exit: _exit, ...answer } = outcome;
+    return answer;
   }
 }

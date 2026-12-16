@@ -4,7 +4,7 @@
 import { Config, flush, handle, run, settings } from '@oclif/core';
 
 import { commandWordsFirst, engineOnlyProject, projectCommand } from './command-words.js';
-import { NEEDS_ENGINE } from './core-command.js';
+import { NEEDS_ENGINE } from './core-flags.js';
 
 /** The command line for oclif: as given, or with the command words moved before the flags given first. */
 async function forOclif(argv: string[]): Promise<string[]> {

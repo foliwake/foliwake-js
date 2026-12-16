@@ -37,4 +37,10 @@ export default class ProjectPreview extends Command {
     process.exitCode = exit;
     return answer;
   }
+
+  async init(): Promise<void> {
+    await super.init();
+    const { announceLinkedSite } = await import('../../project-folder.js');
+    announceLinkedSite();
+  }
 }

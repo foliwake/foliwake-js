@@ -17,11 +17,13 @@ In a terminal it asks for what you left open. Useful options:
 | --- | --- |
 | `--template minimal` | one page, one block (`note`); the default |
 | `--template examples` | two pages, three blocks, one with JavaScript (`quiz`) |
+| `--template australia` | a complete demo site, downloaded from the Foliwake showroom on GitHub |
 | `--react` | React vendored in `scripts/vendor/`, and a React example block (`poll`) |
 | `--storybook` | Storybook for the blocks (needs the Foliwake CLI to render them) |
 | `--no-git` | no Git repository and no first commit |
 
-Everything comes with the package: no network, except installing Storybook's packages when you ask for it.
+The built-in templates come with the package: no network, except installing Storybook's packages when you ask for it.
+A demo is downloaded; the [reference](/reference/packages/create-foliwake#start-from-a-demo) says what you get.
 
 ### The site id
 

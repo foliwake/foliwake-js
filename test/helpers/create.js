@@ -48,6 +48,8 @@ export async function workspace({ identity = IDENTITY } = {}) {
     GIT_CONFIG_NOSYSTEM: '1',
     // No identity from the environment: the configuration decides.
     NODE_NO_WARNINGS: '1',
+    // Never the real showroom: a test that takes a demo names its own server (helpers/showroom.js).
+    FOLIWAKE_SHOWROOM_ARCHIVE: 'http://127.0.0.1:9/no-showroom',
   };
   return { dir, cwd, env, remove: () => rm(dir, { recursive: true, force: true }) };
 }

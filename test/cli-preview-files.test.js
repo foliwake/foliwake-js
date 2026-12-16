@@ -15,7 +15,8 @@ import { after, before, describe, test } from 'node:test';
 
 import { isPushedFile, isReservedDataPath, pointedFormatOf } from '../packages/cli/dist/files/data-paths.js';
 import { parsePointer, pointerBytes } from '../packages/cli/dist/files/pointer.js';
-import { FolderPushError, fitInline, planFolder, pushFolder } from '../packages/cli/dist/files/folder-push.js';
+import { planFolder } from '../packages/cli/dist/files/folder-plan.js';
+import { FolderPushError, fitInline, pushFolder } from '../packages/cli/dist/files/folder-push.js';
 import { scanFolder } from '../packages/cli/dist/files/folder-scan.js';
 import { NEEDED_ENGINE } from '../packages/cli/dist/project-files.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
@@ -299,8 +300,14 @@ async function startFilesApi() {
   return { state, origin, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
-/** A fake core: one cli-push source, the push recorded (or refused with `pushError`), every operation succeeded. */
-function fakeCore({ pushError = null } = {}) {
+/** The release 1 of a site that was created with its code. */
+const FIRST_RELEASE = { site_release: `sr_${'0'.repeat(32)}`, code_release: `cd_${'0'.repeat(64)}`, generation: 1 };
+
+/**
+ * A fake core: one cli-push source, the push recorded (or refused with `pushError`), every operation succeeded.
+ * `live`: the live release, null for a site that was created without code.
+ */
+function fakeCore({ pushError = null, live = FIRST_RELEASE } = {}) {
   const pushes = [];
   const core = {
     sources: {
@@ -313,7 +320,7 @@ function fakeCore({ pushError = null } = {}) {
     },
     operations: { wait: async () => operation('preview', { siteRelease: `sr_${'1'.repeat(32)}`, diagnostics: [] }) },
     sites: {
-      status: async () => ({ live: null, preview: null, previewVersion: null }),
+      status: async () => ({ live, preview: null, previewVersion: null }),
       list: async () => ({ sites: [{ id: SITE, previewUrl: '-' }] }),
     },
     channels: { preview: async () => operation('preview', { siteRelease: `sr_${'1'.repeat(32)}` }) },
@@ -471,6 +478,14 @@ describe('preview of a folder with data files and pointers', () => {
     assert.ok(run.err.includes(NEEDED_ENGINE), run.err);
   });
 
+  test('a site without release 1: the missing step is named and nothing is sent', async () => {
+    const run = await preview({ 'index.md': '# Home\n' }, fakeCore({ live: null }));
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /has no release 1 yet: it was created without code/);
+    assert.match(run.err, /foliwake code prepare/);
+    assert.deepEqual(run.pushes, []);
+  });
+
   test('pages and images only: no files API request at all', async () => {
     const before = api.state.requests.length;
     const run = await preview({ 'index.md': '# Hi\n', 'a.png': 'png' }, fakeCore(), 'old');
@@ -525,7 +540,7 @@ describe('preview of a folder with data files and pointers', () => {
   test('an upload session the server does not know (UPLOAD_UNKNOWN) is its error, not an older engine', async () => {
     const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': bytesOf(300 * KB, 51) }, fakeCore(), 'session-gone');
     assert.equal(run.outcome.exit, 1);
-    assert.match(run.err, /The files API refused \(UPLOAD_UNKNOWN\): There is no such upload/);
+    assert.match(run.err, /^ *a\.mp3: not stored \(UPLOAD_UNKNOWN\): There is no such upload/m);
     assert.ok(!run.err.includes(NEEDED_ENGINE), run.err);
   });
 
