@@ -244,9 +244,10 @@ the way may keep for a year. The reader uses them by itself where the server off
 - **Fallback**: when a slice answers with another status (a redirect too), a `Content-Encoding` or another length, or
   when its bytes are damaged, the reader reads the range instead and stays on ranges until the file is opened again.
   After damage it also tries once, if the budget allows, to load those slices past the browser's cache, which replaces
-  a bad copy there when it succeeds. This goes on behind the answer for at most 10 seconds, as one of the `parallel`
-  background reads, and ends with the signal of the call. A lost connection is an error, as before. `file.stats` has `transport` (`slices`, `ranges`, or `memory` when all of the file
-  is there) and `fallback` (`status`, `encoding`, `length`, `damaged`, or null).
+  a bad copy there when it succeeds. This goes on behind the answer: it waits for its turn among the `parallel`
+  background reads, may then take 10 seconds, and ends with the signal of the call. A lost connection is an error, as
+  before. `file.stats` has `transport` (`slices`, `ranges`, or `memory` when all of the file is there) and `fallback`
+  (`status`, `encoding`, `length`, `damaged`, or null).
 - **Not found out**: a wrong copy of a slice whose blocks are well formed. The checks of the format find damage only.
 
 **If your app has a proxy of its own before the file's address**, nothing has to change: a proxy that drops

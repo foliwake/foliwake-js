@@ -31,7 +31,7 @@ export interface ReadSignals {
   caller: AbortSignal | undefined;
 }
 
-/** The longest a reload of damaged slices may take, in milliseconds. Nobody waits for it. */
+/** The longest a reload of damaged slices may take from its first request, in milliseconds. Nobody waits for it. */
 const RELOAD_LIMIT_MS = 10_000;
 
 /** Why slices were not good enough; null when the failure is no reason to read the part another way. */
@@ -109,7 +109,8 @@ export class PartReader {
   /**
    * Asks once more for slices whose bytes were damaged, past the browser's cache, when the budget allows it: a wrong
    * copy there is replaced by what the network gives now. It is an attempt beside the answer, which the range decides:
-   * nobody waits for it, a failure is silent, and it takes its turn among the background reads.
+   * nobody waits for it, a failure is silent, and it waits for its turn among the background reads. Its time limit
+   * counts from that turn.
    */
   private reloadSlices({ slices, budget }: ReadPlan, caller: AbortSignal | undefined): void {
     if (!budget.take(slicesCost(slices))) return;

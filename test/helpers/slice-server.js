@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 
 import { openFile } from '../../packages/client/dist/indexed-file/format/open.js';
+import { until } from './until.js';
 
 export const SLICE = 16_384;
 
@@ -122,9 +123,8 @@ export async function startSliceServer(file, pages = new Map()) {
   state.origin = `http://127.0.0.1:${server.address().port}`;
   state.url = `${state.origin}${path}`;
   /** Waits until this many requests have come and none is open: what goes on behind an answer is over. */
-  state.idle = async (count) => {
-    while (state.requests.length < count || state.open > 0) await new Promise((resolve) => setTimeout(resolve, 5));
-  };
+  state.idle = (count) =>
+    until(() => state.requests.length >= count && state.open === 0, `${count} requests, none of a slice open`);
   state.close = () => {
     server.closeAllConnections();
     return new Promise((resolve) => server.close(resolve));

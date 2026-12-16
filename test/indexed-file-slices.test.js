@@ -17,6 +17,7 @@ import {
 } from './helpers/indexed-file-fixtures.js';
 import { buildFile, bytesRecord, chunks, member, rowRecords } from './helpers/indexed-file-writer.js';
 import { bytesAsked, partsOf, SLICE, SLICE_LIES, slicesOf, withSliceServer } from './helpers/slice-server.js';
+import { until } from './helpers/until.js';
 
 const TIMEOUT = { timeout: 30_000 };
 const aborted = { name: 'AbortError' };
@@ -27,11 +28,6 @@ const PER_BLOCK = 7;
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 const ofKind = (server, kind) => server.requests.filter((entry) => entry.kind === kind);
 const numbersOf = (server) => ofKind(server, 'slice').map(({ n }) => n).sort((a, b) => a - b);
-
-/** Waits until `holds` is true; the test's own timeout ends a wait in vain. */
-async function until(holds) {
-  while (!holds()) await tick(5);
-}
 
 /** The first departure of a block of the flat file. */
 const departureIn = (block) => DEPARTURES[block * PER_BLOCK];
@@ -260,7 +256,7 @@ describe('a fallback to ranges', () => {
         await until(() => reloads() === 2);
         assert.equal(server.closed, 0, 'the reload goes on');
         if (!isRangeWell) return;
-        await until(() => server.closed === 2);
+        await until(() => server.closed === 2, 'the time limit of the reload', 15_000);
         assert.ok(performance.now() - start < 15_000);
       });
     }
