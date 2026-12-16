@@ -1,0 +1,370 @@
+// Slices of large indexed files in `foliwake docker` (src/docker/slice-*.ts) on the fake engine: Varnish's storage for
+// them, the offer to readers as a step of its own, switching off, and that nothing changes for who does neither.
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+import YAML from 'yaml';
+
+import { runBackup, runRestore } from '../packages/cli/dist/docker/backup.js';
+import { composeFile } from '../packages/cli/dist/docker/compose-file.js';
+import { DockerFailure, DockerUsageError } from '../packages/cli/dist/docker/context.js';
+import { parseEnv } from '../packages/cli/dist/docker/env-block.js';
+import { runInstall } from '../packages/cli/dist/docker/install.js';
+import { discoverInstances } from '../packages/cli/dist/docker/instance.js';
+import { runLifecycle } from '../packages/cli/dist/docker/lifecycle.js';
+import { runRemove } from '../packages/cli/dist/docker/remove.js';
+import { instanceStatus, statusLines } from '../packages/cli/dist/docker/report.js';
+import { sliceSizeOf } from '../packages/cli/dist/docker/slice-storage.js';
+import { runConfigure, runUpdate } from '../packages/cli/dist/docker/update.js';
+import { FakeDocker, fakeContext } from './helpers/fake-docker.js';
+
+const T = { timeout: 60_000 };
+const IMAGE = 'ghcr.io/foliwake/foliwake:main';
+const OLD = 'foliwake:old';
+const OWNER = { ownerEmail: 'a@example.com' };
+const SLICE_KEYS = ['VARNISH_SLICES_SIZE', 'FOLIWAKE_CACHE_SLICE_STORAGE', 'FOLIWAKE_SLICES'];
+
+const cleanups = [];
+after(() => cleanups.forEach((fn) => fn()));
+
+/** An instance `foliwake` whose engine knows slices, and one older image on the same Docker engine. */
+async function installed({ cache = 'varnish', ...request } = {}) {
+  const docker = new FakeDocker({ images: { [IMAGE]: 'sha256:aaaa1111', [OLD]: 'sha256:0000dddd' } });
+  docker.knowSlices.add('sha256:aaaa1111');
+  const made = fakeContext({ docker });
+  cleanups.push(made.remove);
+  await runInstall(made.ctx, { ...OWNER, cache, ...request });
+  const instance = async () => (await discoverInstances(made.ctx))[0];
+  const file = (name) => path.join(made.dir, 'docker', 'foliwake', name);
+  return {
+    ...made,
+    instance,
+    file,
+    read: (name) => readFileSync(file(name), 'utf8'),
+    env: () => parseEnv(readFileSync(file('.env'), 'utf8')).values,
+    configure: async (asked) => runConfigure(made.ctx, await instance(), asked, { rulesTimeoutMs: 20 }),
+    update: async (image, pull) => {
+      return runUpdate(made.ctx, await instance(), image, pull, { backup: false, rulesTimeoutMs: 20 });
+    },
+    status: async () => statusLines(await instanceStatus(made.ctx, await instance())).join('\n'),
+    ups: () => docker.calls.filter((call) => call.args.includes('up')).length,
+  };
+}
+
+const both = (made) => ({ compose: made.read('compose.yaml'), env: made.read('.env') });
+
+/** `run` is refused with `pattern`, and neither the files nor the containers change. */
+async function assertRefused(made, run, pattern) {
+  const [before, ups] = [both(made), made.ups()];
+  await assert.rejects(run, (error) => {
+    assert.ok(error instanceof DockerUsageError, String(error));
+    assert.match(error.message, pattern);
+    return true;
+  });
+  assert.deepEqual(both(made), before);
+  assert.equal(made.ups(), ups);
+}
+
+async function assertServerStarts(made) {
+  const values = made.env();
+  const isRefused = values.FOLIWAKE_SLICES && values.FOLIWAKE_CACHE_VCL_OUTPUT && !values.FOLIWAKE_CACHE_SLICE_STORAGE;
+  assert.ok(!isRefused, 'the engine refuses to start with an offer, a Varnish and no storage for slices');
+  const service = YAML.parse(made.read('compose.yaml')).services.varnish;
+  if (service === undefined) return;
+  const script = service.command.at(-1);
+  const hasStorage = script.includes('-s "slices=malloc,');
+  assert.equal(hasStorage, values.FOLIWAKE_CACHE_SLICE_STORAGE === 'slices', 'Varnish has the storage the rules name');
+  const rules = hasStorage ? 'slices.vcl' : 'default.vcl';
+  assert.ok(script.includes(`vcl=/etc/varnish/foliwake/${rules}\n`), 'Varnish reads the rules for its storages');
+  assert.equal(values.FOLIWAKE_CACHE_VCL_OUTPUT, `/varnish/${rules}`, 'the server writes the file Varnish reads');
+}
+
+test('without slices compose.yaml is, to the byte, what version 0.16.0 wrote', T, async () => {
+  for (const traces of ['none', 'jaeger']) {
+    for (const cache of ['none', 'varnish']) {
+      const name = `traces-${traces}-cache-${cache}.yaml`;
+      const before = readFileSync(new URL(`fixtures/docker-compose/${name}`, import.meta.url), 'utf8');
+      assert.equal(await composeFile({ name: 'blog', traces, cliVersion: '1.2.3', cache }), before, name);
+    }
+  }
+});
+
+test('without slices no setting is added, and no command asks an image or Varnish about them', T, async () => {
+  const made = await installed();
+  const before = both(made);
+  await made.update();
+  await made.configure({ cache: 'varnish' });
+  assert.deepEqual(both(made), before);
+  for (const key of SLICE_KEYS) assert.ok(!before.env.includes(key), key);
+  const status = await made.status();
+  assert.match(status, /^ {2}Cache memory\s+pages 256M, slices none$/m);
+  assert.doesNotMatch(status, /^ {2}Slices/m);
+  for (const { args } of made.docker.calls) {
+    assert.notEqual(args[0], 'run');
+    assert.ok(!args.includes('node'), args.join(' '));
+  }
+});
+
+test('--cache-slices: a second storage, its own file of rules, the mark seen, and nothing offered', T, async () => {
+  const made = await installed();
+  assert.equal(await made.configure({ cacheSlices: '256m' }), 0);
+  const env = made.env();
+  assert.equal(env.VARNISH_SLICES_SIZE, '256M');
+  assert.equal(env.FOLIWAKE_CACHE_SLICE_STORAGE, 'slices');
+  assert.equal(env.FOLIWAKE_SLICES, undefined);
+  await assertServerStarts(made);
+  const { varnish } = YAML.parse(made.read('compose.yaml')).services;
+  const storages = '-s "malloc,$${VARNISH_SIZE:-256M}" -s "slices=malloc,$${VARNISH_SLICES_SIZE}" &';
+  assert.ok(varnish.command.at(-1).includes(storages), 'the storage of the pages stays the first');
+  assert.equal(varnish.environment.VARNISH_SLICES_SIZE, '${VARNISH_SLICES_SIZE}');
+  const said = made.out.join('\n');
+  assert.match(said, /storage of their own: up to 256M of memory, besides the pages/);
+  assert.match(said, /cache is empty now/);
+  assert.match(made.err.at(-1), /live sites do not answer for 10 to 20 seconds/);
+  assert.match(said, /Nothing is offered to readers yet\. Next: .*configure foliwake --offer-slices/);
+  const status = await made.status();
+  assert.match(status, /^ {2}Cache memory\s+pages 256M, slices 256M$/m);
+  assert.match(status, /^ {2}Slices\s+not offered to readers; Varnish keeps them apart from pages$/m);
+});
+
+test('the rules of an earlier activation are removed before Varnish gets the storage, and only then', T, async () => {
+  const made = await installed();
+  const removals = () => made.docker.calls.filter(({ args }) => args[0] === 'run' && args.includes('rm'));
+  await made.configure({ cacheSlices: '256M' });
+  const [removal] = removals();
+  const volume = ['-v', 'foliwake_vcl:/varnish', '--entrypoint', 'rm', IMAGE, '-f', '/varnish/slices.vcl'];
+  assert.deepEqual(removal.args, ['run', '--rm', '--network', 'none', ...volume]);
+  const lastUp = made.docker.calls.findLast(({ args }) => args.includes('up'));
+  assert.ok(made.docker.calls.indexOf(removal) < made.docker.calls.indexOf(lastUp));
+  await made.configure({ offerSlices: true });
+  await made.configure({ cacheSlices: '512M' });
+  await made.configure({ cacheSlices: 'none' });
+  assert.equal(removals().length, 1, 'the rules in use are never removed');
+  await made.configure({ cacheSlices: '256M' });
+  assert.equal(removals().length, 2);
+  const bare = await installed({ cache: 'none' });
+  await bare.configure({ cache: 'varnish', cacheSlices: '256M' });
+  const runs = bare.docker.calls.filter(({ args }) => args[0] === 'run');
+  assert.ok(!runs.some(({ args }) => args.includes('rm')), 'a volume that is not there is not made');
+});
+
+test('--cache-slices: sizes, and what is refused before anything changes', T, async () => {
+  for (const [typed, size] of [
+    ['256M', '256M'],
+    ['1g', '1G'],
+    ['none', null],
+  ])
+    assert.equal(sliceSizeOf(typed), size);
+  for (const typed of ['', '0M', '256', '256MB', '1.5G', '-1M', '12k', '1M,x', '$(id)M'])
+    assert.throws(() => sliceSizeOf(typed), DockerUsageError, typed);
+  const made = await installed();
+  await assertRefused(made, () => made.configure({ cacheSlices: 'lots' }), /must be a size such as 256M or 1G/);
+  const bare = await installed({ cache: 'none' });
+  await assertRefused(bare, () => bare.configure({ cacheSlices: '256M' }), /needs a Varnish.*--cache varnish/);
+  await assertRefused(
+    made,
+    () => made.configure({ cache: 'none', cacheSlices: '256M' }),
+    /needs a Varnish, and foliwake has none/,
+  );
+  assert.equal(await bare.configure({ cache: 'varnish', cacheSlices: '64M' }), 0, 'both in one command');
+  await assertServerStarts(bare);
+});
+
+test('an engine image that does not know slices is refused before anything changes', T, async () => {
+  const made = await installed();
+  made.docker.knowSlices.clear();
+  await assertRefused(made, () => made.configure({ cacheSlices: '256M' }), /too old for slices.*Nothing was changed/);
+  await assertRefused(made, () => made.configure({ offerSlices: true }), /too old for slices/);
+  const asked = made.docker.calls.filter((call) => call.args[0] === 'run');
+  assert.ok(asked.every(({ args }) => args.includes('--rm') && args.includes('none') && args.at(-2) === IMAGE));
+  made.docker.knowSlices.add('sha256:aaaa1111');
+  await assertRefused(made, () => made.configure({ cacheSlices: '256M', image: OLD }), /foliwake:old\) is too old/);
+  const missing = { cacheSlices: '256M', image: 'foliwake:gone' };
+  await assert.rejects(made.configure(missing), /Could not ask foliwake:gone/);
+  assert.equal(made.env().FOLIWAKE_IMAGE, IMAGE);
+});
+
+test('a Varnish that does not show the mark: the command says why and fails, and nothing is offered', T, async () => {
+  const cases = [
+    [{ mark: null }, /answers, but not with the rules for slices/],
+    [{ refused: 'ECONNREFUSED' }, /does not answer \(ECONNREFUSED\)/],
+    [{ mark: 'pages' }, /rules for another storage \("pages"\)/],
+    [{ mark: '1' }, /rules for another storage/],
+  ];
+  for (const [answer, pattern] of cases) {
+    const made = await installed();
+    made.docker.varnishAnswers = answer;
+    await assert.rejects(made.configure({ cacheSlices: '256M' }), (error) => {
+      assert.ok(error instanceof DockerFailure);
+      assert.match(error.message, pattern);
+      assert.match(error.message, /settings of foliwake were applied.*Nothing is offered.*foliwake-varnish-1/s);
+      assert.match(error.message, /To go back: .*--cache-slices none/);
+      return true;
+    });
+    assert.equal(made.env().FOLIWAKE_SLICES, undefined);
+    await assertRefused(made, () => made.configure({ offerSlices: true }), pattern);
+    assert.match(await made.status(), /^ {2}Slices\s+not offered to readers; not kept apart: /m);
+  }
+});
+
+test('the mark may name the storage, alone or among other words', T, async () => {
+  for (const mark of ['slices', 'slices; id=3f2a', 'storage=slices id=3f2a']) {
+    const made = await installed();
+    made.docker.varnishAnswers = { mark };
+    assert.equal(await made.configure({ cacheSlices: '256M' }), 0, mark);
+  }
+});
+
+test('--offer-slices: refused without the storage; then on, and Varnish is left as it runs', T, async () => {
+  const made = await installed();
+  await assertRefused(
+    made,
+    () => made.configure({ offerSlices: true }),
+    /no storage for slices.*Nothing was changed.*--cache-slices 256M/,
+  );
+  await made.configure({ cacheSlices: '256M' });
+  const compose = made.read('compose.yaml');
+  assert.equal(await made.configure({ offerSlices: true }), 0);
+  assert.equal(made.env().FOLIWAKE_SLICES, '16k');
+  assert.equal(made.read('compose.yaml'), compose, 'the service of Varnish is unchanged, so Compose keeps it');
+  assert.match(made.out.join('\n'), /Slices are offered for every site of this server/);
+  assert.match(await made.status(), /^ {2}Slices\s+offered to readers; Varnish keeps them apart from pages$/m);
+  await assertServerStarts(made);
+});
+
+test('--offer-slices is a step of its own: not together with a change of the cache or the image', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '256M' });
+  const others = [{ cacheSlices: '512M' }, { cache: 'varnish' }, { cachePort: '8095' }, { image: OLD }];
+  for (const other of others) {
+    await assertRefused(made, () => made.configure({ ...other, offerSlices: true }), /a step of its own/);
+  }
+});
+
+test('another size, another port and other settings keep the storage and the offer', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '256M' });
+  await made.configure({ offerSlices: true });
+  await made.configure({ cacheSlices: '1G' });
+  await made.configure({ cachePort: '8095' });
+  await made.configure({ traces: 'jaeger' });
+  const env = made.env();
+  assert.equal(env.VARNISH_SLICES_SIZE, '1G');
+  assert.equal(env.VARNISH_PORT, '8095');
+  assert.equal(env.FOLIWAKE_SLICES, '16k');
+  await assertServerStarts(made);
+});
+
+test('switching off works in one step from any state, and leaves the files as they were', T, async () => {
+  const steps = [
+    [{ cacheSlices: 'none' }],
+    [{ offerSlices: false }, { cacheSlices: 'none' }],
+    [{ offerSlices: false, cacheSlices: 'none' }],
+    [{ cacheSlices: 'none' }, { offerSlices: false }],
+    [{ cache: 'none' }, { cache: 'varnish' }],
+  ];
+  for (const order of steps) {
+    const made = await installed();
+    const before = both(made);
+    await made.configure({ cacheSlices: '256M' });
+    await made.configure({ offerSlices: true });
+    for (const step of order) {
+      assert.equal(await made.configure(step), 0);
+      await assertServerStarts(made);
+      assert.equal(made.env().FOLIWAKE_SLICES, undefined, JSON.stringify(step));
+    }
+    assert.deepEqual(both(made), before, JSON.stringify(order));
+    assert.match(made.out.join('\n'), /no longer offered: readers use ranges/);
+  }
+});
+
+test('an instance without Varnish: the offer is allowed and says what it means; a Varnish is added after ' +
+  'it is withdrawn', T, async () => {
+  const made = await installed({ cache: 'none' });
+  assert.equal(await made.configure({ offerSlices: true }), 0);
+  assert.match(made.out.join('\n'), /no Varnish: only browsers keep slices/);
+  assert.match(await made.status(), /^ {2}Slices\s+offered to readers; no Varnish keeps them$/m);
+  await assertRefused(made, () => made.configure({ cache: 'varnish' }), /offers slices without a Varnish/);
+  await assertRefused(made, () => made.configure({ cache: 'varnish', cacheSlices: '64M' }), /--no-offer-slices/);
+  assert.equal(await made.configure({ cache: 'varnish', cacheSlices: '64M', offerSlices: false }), 0);
+  await assertServerStarts(made);
+  assert.equal(await made.configure({ offerSlices: true }), 0);
+});
+
+test('update to an image that does not know slices takes the storage and the offer away in the same step, and ' +
+  'says how to get them back', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '256M' });
+  await made.configure({ offerSlices: true });
+  const ups = made.ups();
+  assert.equal(await made.update(OLD, 'missing'), 0);
+  assert.equal(made.ups(), ups + 1);
+  for (const key of SLICE_KEYS) assert.equal(made.env()[key], undefined, key);
+  await assertServerStarts(made);
+  const again = /foliwake:old is too old for slices.*--cache-slices 256M`, then `.*--offer-slices`/;
+  assert.match(made.err.join('\n'), again);
+  assert.equal(await made.update(IMAGE), 0);
+  assert.equal(await made.configure({ cacheSlices: '256M' }), 0);
+  assert.equal(await made.configure({ offerSlices: true }), 0);
+});
+
+test('configure --image does the same; an update to an image that knows slices keeps them', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '256M' });
+  made.docker.pullTo = 'sha256:cccc2222';
+  made.docker.knowSlices.add('sha256:cccc2222');
+  assert.equal(await made.update(), 0);
+  assert.equal(made.env().VARNISH_SLICES_SIZE, '256M');
+  assert.equal(await made.configure({ image: OLD }), 0);
+  assert.equal(made.env().VARNISH_SLICES_SIZE, undefined);
+  await assertServerStarts(made);
+});
+
+test('a failed pull of an update puts the files back, the settings of slices too', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '256M' });
+  const before = both(made);
+  made.docker.pullFails = 'denied';
+  await assert.rejects(made.update('ghcr.io/foliwake/foliwake:sha-1'), DockerFailure);
+  assert.deepEqual(both(made), before);
+});
+
+test('backup and restore hold the data only: the settings of slices stay with the instance', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '256M' });
+  await made.configure({ offerSlices: true });
+  const before = both(made);
+  const archive = path.join(made.dir, 'data.tar.gz');
+  assert.equal(await runBackup(made.ctx, await made.instance(), archive), 0);
+  await runLifecycle(made.ctx, await made.instance(), 'stop');
+  assert.match(await made.status(), /^ {2}Slices\s+offered to readers; Varnish was not asked \(not running\)$/m);
+  assert.equal(await runRestore(made.ctx, await made.instance(), { from: archive, replace: true }), 0);
+  await runLifecycle(made.ctx, await made.instance(), 'start');
+  assert.deepEqual(both(made), before);
+  assert.match(await made.status(), /^ {2}Slices\s+offered to readers; Varnish keeps them apart from pages$/m);
+});
+
+test('remove and a new install on the kept data start without slices', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '256M' });
+  await runRemove(made.ctx, await made.instance(), { yes: true });
+  assert.equal(await runInstall(made.ctx, { cache: 'varnish' }), 0);
+  for (const key of SLICE_KEYS) assert.equal(made.env()[key], undefined, key);
+  await assertServerStarts(made);
+});
+
+test('a compose.yaml edited by hand is written anew, as by every configure; lines of .env set by hand are ' +
+  'refused', T, async () => {
+  const made = await installed();
+  const byHand = made.read('compose.yaml').replace(' &\n', ' -s "slices=malloc,64M" &\n');
+  assert.match(byHand, /slices=malloc,64M/);
+  writeFileSync(made.file('compose.yaml'), byHand);
+  assert.equal(await made.configure({ cacheSlices: '256M' }), 0);
+  const compose = made.read('compose.yaml');
+  assert.equal(compose.split('slices=malloc,').length, 2, 'one storage for slices');
+  assert.doesNotMatch(compose, /64M/);
+  writeFileSync(made.file('.env'), `FOLIWAKE_SLICES=16k\n${made.read('.env')}`);
+  await assertRefused(made, () => made.configure({ offerSlices: true }), /line 1: FOLIWAKE_SLICES is set outside/);
+});

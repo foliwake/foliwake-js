@@ -96,6 +96,10 @@ export class FakeDocker {
     this.configFails = null;
     /** Values Compose is made to read differently from the file (a test of the CLI's check after a write). */
     this.configOverrides = null;
+    /** The images (by id) whose engine knows slices of large files. */
+    this.knowSlices = new Set();
+    /** What Varnish answers instead of what its settings and the server's say: `{mark}` or `{refused}`. */
+    this.varnishAnswers = null;
   }
 
   noteDigest(ref, id) {
@@ -182,6 +186,7 @@ export class FakeDocker {
       if (!this.server) return fail('Cannot connect to the Docker daemon');
       return ok(JSON.stringify({ Client: {}, Server: { Version: '29.0.0' } }));
     }
+    if (first === 'run' && args.includes('FOLIWAKE_SLICES=16k')) return this.refuseSettings(args.at(-2));
     // `foliwake dev` in Docker: the throwaway container of the engine's dev; nothing to model, it ends at once.
     if (first === 'run') return ok();
     if (first === 'ps') {
@@ -224,6 +229,25 @@ export class FakeDocker {
     if (first === 'compose') return this.compose(args.slice(1), env);
     if (['create', 'start', 'cp', 'rm'].includes(first)) return this.helper(args);
     return fail(`fake docker: unexpected ${args.join(' ')}`);
+  }
+
+  /** An engine asked with settings it refuses (src/docker/slice-rules.ts): one that knows slices names theirs. */
+  refuseSettings(image) {
+    const id = this.images[image] ?? image;
+    if (!this.seen.has(id)) return fail(`No such image: ${image}`, 125);
+    if (this.knowSlices.has(id)) return fail('FOLIWAKE_SLICES needs FOLIWAKE_CACHE_SLICE_STORAGE', 2);
+    return fail('FOLIWAKE_STORAGE_ENDPOINT must be an http(s) S3 endpoint', 2);
+  }
+
+  /** What the server's container gets from Varnish: a mark when both were started with the storage for slices. */
+  askVarnish(project) {
+    if (this.varnishAnswers) return ok(JSON.stringify(this.varnishAnswers));
+    const isOf = ({ Config: { Labels } }, role) =>
+      Labels['dev.foliwake.instance'] === project && Labels['dev.foliwake.role'] === role;
+    const envOf = (role) => this.containers.find((container) => isOf(container, role))?.Config.Env ?? [];
+    const storage = envOf('server').find((line) => /^FOLIWAKE_CACHE_SLICE_STORAGE=./.test(line));
+    const isStarted = envOf('cache').some((line) => /^VARNISH_SLICES_SIZE=./.test(line));
+    return ok(JSON.stringify({ mark: storage && isStarted ? storage.split('=')[1] : null }));
   }
 
   /**
@@ -277,6 +301,7 @@ export class FakeDocker {
       return ok();
     }
     if (verb === 'config') return this.config(args, file, envFile, env);
+    if (verb === 'exec' && args.includes('node')) return this.askVarnish(project);
     if (verb === 'exec') {
       this.execs = [...(this.execs ?? []), args.slice(args.indexOf('exec') + 1)];
       return this.execFails ? fail(this.execFails) : ok('mytest: refreshed\n');

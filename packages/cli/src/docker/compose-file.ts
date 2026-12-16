@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 
 import { LABEL, type TracesMode } from './instance.js';
+import { PAGE_RULES, SLICE_RULES, SLICE_STORAGE } from './slice-storage.js';
 
 /** The template in the package (dist/docker/ → ../../config/docker). */
 export const TEMPLATE_FILE = path.resolve(
@@ -31,14 +32,43 @@ export interface ComposeChoice {
   cliVersion: string;
   /** Default `none`. */
   cache?: CacheMode;
+  /** With `varnish`: a second storage, for slices of large indexed files (slice-storage.ts). Default: none. */
+  sliceStorage?: boolean;
 }
 
 type Labels = (role: string) => Record<string, string>;
 
+interface VarnishService {
+  command: string[];
+  environment: Record<string, string>;
+}
+
+/** `text` with `part`, which it must hold exactly once, replaced. */
+function replaceOnce(text: string, part: string, by: string): string {
+  const pieces = text.split(part);
+  if (pieces.length !== 2) throw new Error(`The Varnish template does not hold ${part} exactly once.`);
+  return pieces.join(by);
+}
+
+/** The Varnish service with a storage for slices, after that of the pages, and the rules written for such a Varnish. */
+function withSliceStorage(service: VarnishService): VarnishService {
+  const script = service.command.at(-1) as string;
+  const pageStorage = '-s "malloc,$${VARNISH_SIZE:-256M}"';
+  const bothStorages = `${pageStorage} -s "${SLICE_STORAGE}=malloc,$\${VARNISH_SLICES_SIZE}"`;
+  const withRules = replaceOnce(script, `/${PAGE_RULES}`, `/${SLICE_RULES}`);
+  return {
+    ...service,
+    command: [...service.command.slice(0, -1), replaceOnce(withRules, pageStorage, bothStorages)],
+    environment: { ...service.environment, VARNISH_SLICES_SIZE: '${VARNISH_SLICES_SIZE}' },
+  };
+}
+
 /** The Varnish service, the `vcl` volume it shares with the server, and the server's mount of it. */
-async function addVarnish(doc: YAML.Document, name: string, labels: Labels): Promise<void> {
-  const fragment = YAML.parse(await readFile(VARNISH_FILE, 'utf8')) as { services: { varnish: object } };
-  doc.setIn(['services', 'varnish'], doc.createNode({ ...fragment.services.varnish, labels: labels('cache') }));
+async function addVarnish(doc: YAML.Document, choice: ComposeChoice, labels: Labels): Promise<void> {
+  const { name } = choice;
+  const fragment = YAML.parse(await readFile(VARNISH_FILE, 'utf8')) as { services: { varnish: VarnishService } };
+  const service = choice.sliceStorage ? withSliceStorage(fragment.services.varnish) : fragment.services.varnish;
+  doc.setIn(['services', 'varnish'], doc.createNode({ ...service, labels: labels('cache') }));
   const volumes = doc.getIn(['services', 'foliwake', 'volumes']) as YAML.YAMLSeq;
   volumes.add('vcl:/varnish');
   doc.setIn(['volumes', 'vcl'], doc.createNode({ labels: { [LABEL.instance]: name, [LABEL.role]: 'vcl' } }));
@@ -63,7 +93,7 @@ export async function composeFile(choice: ComposeChoice, template?: string): Pro
   doc.setIn(['services', 'foliwake', 'labels'], doc.createNode(labels('server')));
   doc.setIn(['volumes', 'data'], doc.createNode({ labels: { [LABEL.instance]: choice.name, [LABEL.role]: 'data' } }));
   doc.setIn(['networks'], doc.createNode({ default: { labels: { [LABEL.instance]: choice.name } } }));
-  if (choice.cache === 'varnish') await addVarnish(doc, choice.name, labels);
+  if (choice.cache === 'varnish') await addVarnish(doc, choice, labels);
   if (choice.traces === 'jaeger') {
     doc.setIn(['services', 'jaeger', 'labels'], doc.createNode(labels('jaeger')));
     doc.setIn(['services', 'foliwake', 'depends_on'], doc.createNode({ jaeger: { condition: 'service_started' } }));

@@ -18,6 +18,16 @@ import type { EnvFile } from './env-block.js';
 import type { EnvValues } from './env-keys.js';
 import { writeVerified } from './env-verify.js';
 import { composeArgs, composeEnv, instanceDir, readEnvFile, undoWrite } from './settings-files.js';
+import {
+  type SliceRequest,
+  RULES_TIMEOUT_MS,
+  applySlices,
+  dropSlicesFor,
+  prepareVarnish,
+  reportSlices,
+  settleSlices,
+  slicesOf,
+} from './slice-steps.js';
 
 async function filesOf(ctx: DockerContext, instance: Instance): Promise<EnvFile> {
   const files = await readEnvFile(ctx.env, instance.name);
@@ -36,10 +46,12 @@ const tracesOf = (files: EnvFile, instance: Instance): TracesMode => {
   return (TRACES_MODES as readonly string[]).includes(value) ? (value as TracesMode) : 'none';
 };
 
-/** The compose.yaml of the instance's settings (its traces and its cache). */
+/** The compose.yaml of the instance's settings (its traces, its cache and the storages of that cache). */
 function composeFileOf(ctx: DockerContext, instance: Instance, files: EnvFile): Promise<string> {
   const traces = tracesOf(files, instance);
-  return composeFile({ name: instance.name, traces, cliVersion: ctx.cliVersion, cache: cacheOf(files.values) });
+  const cache = cacheOf(files.values);
+  const sliceStorage = slicesOf(files.values).storage !== null;
+  return composeFile({ name: instance.name, traces, cliVersion: ctx.cliVersion, cache, sliceStorage });
 }
 
 async function writeAndUp(ctx: DockerContext, instance: Instance, files: EnvFile): Promise<void> {
@@ -102,16 +114,18 @@ async function refreshCaches(ctx: DockerContext, instance: Instance): Promise<vo
 /**
  * `update [--image REF] [--pull missing] [--no-backup]`: pull, compare; when the image changed, back up the
  * data volume, recreate, then refresh every site's cached HTML. A failed pull fails; `--pull missing`
- * (explicit) uses an image already on this engine, e.g. to roll back to a local build by its id.
+ * (explicit) uses an image already on this engine, e.g. to roll back to a local build by its id. With an image that
+ * does not know slices of large files, their settings go in the same step (slice-steps.ts).
  */
 export async function runUpdate(
   ctx: DockerContext,
   instance: Instance,
   image: string | undefined,
   pull: PullPolicy = 'always',
-  { backup = true }: { backup?: boolean } = {},
+  { backup = true, rulesTimeoutMs = RULES_TIMEOUT_MS }: { backup?: boolean } & WaitOptions = {},
 ): Promise<number> {
   const files = await filesOf(ctx, instance);
+  const slicesBefore = slicesOf(files.values);
   const server = containerOf(instance, 'server');
   if (image !== undefined) files.values.FOLIWAKE_IMAGE = image;
   const ref = files.values.FOLIWAKE_IMAGE as string;
@@ -119,6 +133,7 @@ export async function runUpdate(
   const written = await writeVerified(ctx, instance.name, { compose, env: files });
   try {
     await pullImage(ctx, instance.name, ref, pull);
+    await dropSlicesFor(ctx, instance.name, files.values, ref);
   } catch (error) {
     // A failed pull changes nothing: both files go back exactly as they were (an --image is not kept).
     await undoWrite(ctx.env, instance.name, written.previous);
@@ -130,6 +145,7 @@ export async function runUpdate(
     // Compose recreates the container only if its settings changed (a line added to .env).
     await writeAndUp(ctx, instance, files);
     ctx.out(`${instance.name} is already up to date (${ref} @${short(now.id)}); its settings are applied.`);
+    await reportSlices(ctx, instance.name, files.values, slicesBefore, rulesTimeoutMs);
     return 0;
   }
   const before = server ? await imageFacts(ctx, server.imageId) : null;
@@ -139,6 +155,7 @@ export async function runUpdate(
   const rollbackPull = before?.digest ? '' : ' --pull missing';
   if (previous) files.values.FOLIWAKE_PREVIOUS_IMAGE = previous;
   await backupBeforeSwitch(ctx, instance, now.id, backup);
+  await prepareVarnish(ctx, instance, files.values, slicesBefore);
   await writeAndUp(ctx, instance, files);
   await refreshCaches(ctx, instance);
   ctx.out(
@@ -146,10 +163,16 @@ export async function runUpdate(
       `→ ${ref} @${short(now.id)}. The data volume is unchanged.`,
   );
   if (previous) ctx.out(`Roll back: foliwake docker update ${instance.name} --image ${previous}${rollbackPull}`);
+  await reportSlices(ctx, instance.name, files.values, slicesBefore, rulesTimeoutMs);
   return 0;
 }
 
-export interface ConfigureRequest {
+interface WaitOptions {
+  /** How long Varnish may take to run the rules for slices after a start (ms). */
+  rulesTimeoutMs?: number;
+}
+
+export interface ConfigureRequest extends SliceRequest {
   traces?: string;
   port?: string;
   bind?: string;
@@ -283,13 +306,17 @@ async function configureCache(
 }
 
 /** `configure`: change the given settings, then recreate (the data volume stays). */
-export async function runConfigure(ctx: DockerContext, instance: Instance, request: ConfigureRequest): Promise<number> {
+export async function runConfigure(
+  ctx: DockerContext,
+  instance: Instance,
+  request: ConfigureRequest,
+  { rulesTimeoutMs = RULES_TIMEOUT_MS }: WaitOptions = {},
+): Promise<number> {
   if (Object.values(request).every((value) => value === undefined)) {
     throw new DockerUsageError(
       'Nothing to change: pass --traces, --port, --bind, --public-origin, --domain, --image, --jaeger-store, ' +
-        '--jaeger-port, --otlp-endpoint, --trace-url-template, --cache or --cache-port. The storage is fixed at ' +
-        'the first start ' +
-        '(see the Docker guide).',
+        '--jaeger-port, --otlp-endpoint, --trace-url-template, --cache, --cache-port, --cache-slices or ' +
+        '--offer-slices. The storage is fixed at the first start (see the Docker guide).',
     );
   }
   if (request.traceUrlTemplate !== undefined && request.traces !== undefined && request.traces !== 'external') {
@@ -303,6 +330,7 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
   }
   const files = await filesOf(ctx, instance);
   const values = files.values;
+  const slicesBefore = slicesOf(values);
   const others = (await discoverInstances(ctx)).filter((other) => other.name !== instance.name);
   const used = portsInUse(others);
   if (request.bind !== undefined) values.FOLIWAKE_BIND = request.bind;
@@ -347,6 +375,9 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
     }
     applyTraceUrl(values, request.traceUrlTemplate);
   }
+  applySlices(instance.name, values, request, slicesBefore);
+  await settleSlices(ctx, instance.name, values, request);
+  await prepareVarnish(ctx, instance, values, slicesBefore);
   await writeAndUp(ctx, instance, files);
   const changed = Object.entries(request)
     .filter(([, value]) => value !== undefined)
@@ -355,5 +386,6 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
     `Reconfigured ${instance.name} (${changed.join(', ')}); the data volume is unchanged. ` +
       `\`foliwake docker status ${instance.name}\` shows the result.`,
   );
+  await reportSlices(ctx, instance.name, values, slicesBefore, rulesTimeoutMs);
   return 0;
 }

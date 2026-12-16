@@ -43,6 +43,11 @@ export interface ShownEnv {
   otlpEndpoint: string | null;
   storageKeySet: boolean;
   otlpHeadersSet: boolean;
+  /** Of the Varnish container: the size of its storage for pages, and of the one for slices (null: none). */
+  pageStorage: string | null;
+  sliceStorage: string | null;
+  /** FOLIWAKE_SLICES of the server: the offer of slices to readers; null: off. */
+  slices: string | null;
 }
 
 export interface PublishedPort {
@@ -97,6 +102,9 @@ export function shownEnv(entries: readonly string[]): ShownEnv {
     otlpEndpoint: value('OTEL_EXPORTER_OTLP_ENDPOINT'),
     storageKeySet: value('FOLIWAKE_STORAGE_SECRET_ACCESS_KEY') !== null,
     otlpHeadersSet: value('OTEL_EXPORTER_OTLP_HEADERS') !== null,
+    pageStorage: value('VARNISH_SIZE'),
+    sliceStorage: value('VARNISH_SLICES_SIZE'),
+    slices: value('FOLIWAKE_SLICES'),
   };
 }
 

@@ -13,6 +13,8 @@ export default class DockerConfigure extends DockerCommand {
   static examples = [
     '<%= config.bin %> docker configure --traces jaeger',
     '<%= config.bin %> docker configure --cache varnish --cache-port 8090',
+    '<%= config.bin %> docker configure --cache-slices 256M',
+    '<%= config.bin %> docker configure --offer-slices',
     '<%= config.bin %> docker configure staging --port 8082',
     '<%= config.bin %> docker configure --traces external --otlp-endpoint https://otlp.example.com',
   ];
@@ -41,6 +43,18 @@ export default class DockerConfigure extends DockerCommand {
     }),
     'cache-port': Flags.string({
       description: 'with --cache varnish: its port (default: the first free one from 8090)',
+    }),
+    'cache-slices': Flags.string({
+      description:
+        'with Varnish: a storage of this size for slices of large indexed files, such as 256M, in addition to the ' +
+        'memory of the pages; none removes it and the offer. Varnish starts again: the live sites do not ' +
+        'answer for 10 to 20 seconds, and its cache is empty',
+    }),
+    'offer-slices': Flags.boolean({
+      allowNo: true,
+      description:
+        'tell readers of large indexed files that slices exist, for every site; a step of its own, refused until ' +
+        'Varnish keeps slices in the storage of --cache-slices',
     }),
     'jaeger-store': Flags.string({
       options: ['memory', 'badger'],
@@ -76,6 +90,8 @@ export default class DockerConfigure extends DockerCommand {
       traceUrlTemplate: flags['trace-url-template'],
       cache: flags.cache,
       cachePort: flags['cache-port'],
+      cacheSlices: flags['cache-slices'],
+      offerSlices: flags['offer-slices'],
     });
   }
 }
