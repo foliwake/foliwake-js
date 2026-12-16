@@ -57,12 +57,14 @@ export default class DockerInstall extends DockerCommand {
     }),
     storage: Flags.string({
       options: ['volume', 's3'],
-      description: 'where sites are kept: the data volume (default) or S3-compatible storage; fixed at the first start',
+      description:
+        'where sites are kept: the data volume (default) or S3-compatible storage; `docker configure` changes it ' +
+        'for sites created later',
     }),
     'storage-endpoint': Flags.string({ description: 'with --storage s3: the S3 endpoint (https://…)' }),
     'storage-region': Flags.string({ description: 'with --storage s3: the region (default us-east-1; `auto` on R2)' }),
     'storage-bucket': Flags.string({
-      description: 'with --storage s3: the bucket name of each site (default foliwake-{org}-{site})',
+      description: 'with --storage s3: the bucket name of each site; it must hold {site} (default foliwake-{org}-{site})',
     }),
     'storage-create-buckets': Flags.boolean({
       allowNo: true,

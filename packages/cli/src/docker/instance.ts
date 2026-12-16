@@ -4,6 +4,7 @@
 import type { DockerContext } from './context.js';
 import { DockerFailure, DockerUsageError } from './context.js';
 import { failureText, jsonLines, printable } from './runner.js';
+import { shownEndpoint } from './storage-rules.js';
 
 /** The form of an instance name: the form of a site or org id (and of FOLIWAKE_ENVIRONMENT) in the engine. */
 const ID_FORM = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -93,7 +94,7 @@ export function shownEnv(entries: readonly string[]): ShownEnv {
     publicOrigin: value('FOLIWAKE_PUBLIC_ORIGIN'),
     ownerEmail: value('FOLIWAKE_OWNER_EMAIL'),
     domain: value('FOLIWAKE_DOMAIN'),
-    storageEndpoint: value('FOLIWAKE_STORAGE_ENDPOINT'),
+    storageEndpoint: shownEndpoint(value('FOLIWAKE_STORAGE_ENDPOINT')),
     otlpEndpoint: value('OTEL_EXPORTER_OTLP_ENDPOINT'),
     storageKeySet: value('FOLIWAKE_STORAGE_SECRET_ACCESS_KEY') !== null,
     otlpHeadersSet: value('OTEL_EXPORTER_OTLP_HEADERS') !== null,

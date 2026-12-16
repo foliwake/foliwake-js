@@ -640,6 +640,11 @@ its .env are kept.
 - `--port <value>`: port on this computer (the public address follows when it was the default
   http://localhost:&lt;port&gt;)
 - `--public-origin <value>`: where browsers and `foliwake login` reach the server
+- `--storage-bucket <value>`: the bucket name of each new site; it must hold {site} (default: as it is, else
+  foliwake-{org}-{site})
+- `--storage-create-buckets` / --no-storage-create-buckets: the key may create buckets (default: as it is, else yes)
+- `--storage-endpoint <value>`: the S3 endpoint (https://…) for sites created from now on
+- `--storage-region <value>`: its region (default: as it is, else us-east-1; `auto` on R2)
 - `--trace-url-template <value>`: with traces to your own collector: its trace page with {traceId}
   (FOLIWAKE_TRACE_URL_TEMPLATE; "" removes it). With Jaeger the CLI sets it
 - `--traces <value>`: traces: none, Jaeger beside the server, or your own OTLP collector
@@ -676,9 +681,10 @@ Install a Foliwake instance in Docker: questions, then pull, start, and the owne
   http://localhost:&lt;port&gt;)
 - `--pull <value>`: always (default): pull the image, a failed pull stops the install; missing: use the image if it is
   on this engine already (a local build), pull only otherwise
-- `--storage <value>`: where sites are kept: the data volume (default) or S3-compatible storage; fixed at the first
-  start
-- `--storage-bucket <value>`: with --storage s3: the bucket name of each site (default foliwake-{org}-{site})
+- `--storage <value>`: where sites are kept: the data volume (default) or S3-compatible storage; `docker configure`
+  changes it for sites created later
+- `--storage-bucket <value>`: with --storage s3: the bucket name of each site; it must hold {site} (default
+  foliwake-{org}-{site})
 - `--storage-create-buckets` / --no-storage-create-buckets: with --storage s3: the key may create buckets (default yes)
 - `--storage-endpoint <value>`: with --storage s3: the S3 endpoint (https://…)
 - `--storage-region <value>`: with --storage s3: the region (default us-east-1; `auto` on R2)

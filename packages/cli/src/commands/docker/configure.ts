@@ -6,8 +6,10 @@ export default class DockerConfigure extends DockerCommand {
   static description = [
     'Change settings of an instance, then recreate it (the data volume stays). Only the given flags change; ' +
       'other lines of its .env are kept.',
-    'It has no storage flags yet: the storage of new sites follows FOLIWAKE_STORAGE_* of the instance ' +
-      'at each start (the Docker guide says how).',
+    'The storage flags hold for sites created afterwards; existing sites stay where they are. The S3 key is never ' +
+      'a flag: it is read from FOLIWAKE_STORAGE_ACCESS_KEY_ID and FOLIWAKE_STORAGE_SECRET_ACCESS_KEY in the ' +
+      'environment of this command, else the one the instance has is kept, else it is asked hidden. ' +
+      'A new key is also that of the existing sites that use the key of the instance: it must open their buckets too.',
   ].join('\n');
 
   static examples = [
@@ -15,6 +17,7 @@ export default class DockerConfigure extends DockerCommand {
     '<%= config.bin %> docker configure --cache varnish --cache-port 8090',
     '<%= config.bin %> docker configure staging --port 8082',
     '<%= config.bin %> docker configure --traces external --otlp-endpoint https://otlp.example.com',
+    '<%= config.bin %> docker configure --storage-endpoint https://s3.example.com',
   ];
 
   static args = {
@@ -41,6 +44,18 @@ export default class DockerConfigure extends DockerCommand {
     }),
     'cache-port': Flags.string({
       description: 'with --cache varnish: its port (default: the first free one from 8090)',
+    }),
+    'storage-endpoint': Flags.string({
+      description: 'the S3 endpoint (https://…) for sites created from now on',
+    }),
+    'storage-region': Flags.string({ description: 'its region (default: as it is, else us-east-1; `auto` on R2)' }),
+    'storage-bucket': Flags.string({
+      description:
+        'the bucket name of each new site; it must hold {site} (default: as it is, else foliwake-{org}-{site})',
+    }),
+    'storage-create-buckets': Flags.boolean({
+      allowNo: true,
+      description: 'the key may create buckets (default: as it is, else yes)',
     }),
     'jaeger-store': Flags.string({
       options: ['memory', 'badger'],
@@ -76,6 +91,10 @@ export default class DockerConfigure extends DockerCommand {
       traceUrlTemplate: flags['trace-url-template'],
       cache: flags.cache,
       cachePort: flags['cache-port'],
+      storageEndpoint: flags['storage-endpoint'],
+      storageRegion: flags['storage-region'],
+      storageBucket: flags['storage-bucket'],
+      storageCreateBuckets: flags['storage-create-buckets'],
     });
   }
 }
