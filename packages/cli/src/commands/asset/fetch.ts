@@ -20,8 +20,12 @@ export default class AssetFetch extends AssetCommand {
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(AssetFetch);
     const { fetchAssets } = await import('../../files/asset-fetch.js');
-    const options = { beside: flags.beside ?? false, only: flags.file };
     const folder = await this.assetPath(args.folder);
+    const only = flags.file === undefined ? undefined : await this.pointedFile(flags.file);
+    const onFile = (file: string) => {
+      this.currentFile = file;
+    };
+    const options = { beside: flags.beside ?? false, only, onFile };
     const report = await fetchAssets(await this.filesClient(flags), folder, options);
     this.transfersDone();
     for (const one of report.fetched) {
@@ -31,5 +35,11 @@ export default class AssetFetch extends AssetCommand {
     for (const problem of report.problems) this.say(problem);
     if (report.problems.length > 0) process.exitCode = 1;
     return report;
+  }
+
+  /** The file itself may not be there yet, so its place is that of its pointer. */
+  private async pointedFile(file: string): Promise<string> {
+    const { pointedPathOf, pointerPathOf } = await import('../../files/data-paths.js');
+    return pointedPathOf(await this.assetPath(pointerPathOf(file)));
   }
 }

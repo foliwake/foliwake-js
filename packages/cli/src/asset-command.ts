@@ -2,6 +2,9 @@
 // so they are no core commands; flags, output and exit codes are those of the engine's own `asset` commands.
 // The server: --server, then the folder's link, then FOLIWAKE_SERVER, then the last `login`. The site: --site, else
 // the folder's link. The key is this computer's sign-in to that server.
+import { realpath } from 'node:fs/promises';
+import path from 'node:path';
+
 import { Command, Errors, Flags } from '@oclif/core';
 
 import type { FilesClient } from './files/files-http.js';
@@ -58,14 +61,16 @@ export abstract class AssetCommand extends Command {
   }
 
   /**
-   * The path of a file or folder named on the command line, to be used in place of it; refused when it is outside the
-   * folder the command runs in.
+   * The path a command uses for a file or folder named on its command line, and the only one: where it really is, from
+   * the folder the command runs in. Refused when it is outside that folder.
    */
   protected async assetPath(target: string): Promise<string> {
-    const { FolderError, pathInProject } = await import('./files/project-boundary.js');
-    return pathInProject(target, process.cwd()).catch((error: unknown) => {
+    const { FolderError, pathInProject } = await import('./files/local/folder.js');
+    const cwd = process.cwd();
+    const place = await pathInProject(target, cwd).catch((error: unknown) => {
       throw error instanceof FolderError ? new UsageError(error.message) : error;
     });
+    return path.relative(await realpath(cwd), place) || '.';
   }
 
   private async namedTarget(server: string | undefined): Promise<Target> {

@@ -2,10 +2,10 @@
 // missing ones uploaded from a local copy. `foliwake preview` (folder-push.ts) and `foliwake asset push`
 // (asset-push.ts) share it. Ported from the engine's src/files/local/folder-assets.ts (`ensureBlobs`,
 // foliwake/foliwake), which this package cannot import. Keep them in step.
-import { type Pending, NOT_VERIFIED, WAIT_OVER, awaitAcceptance, waitForFile } from './acceptance.js';
+import { type Pending, isNotAccepted } from './acceptance.js';
 import { type BlobId, type CheckAnswer, MAX_BATCH_OBJECTS, checkBlobs } from './files-api.js';
 import { type FilesClient, FilesApiError } from './files-http.js';
-import { uploadFile } from './upload.js';
+import { awaitStored, uploadFile } from './upload.js';
 
 /** A blob a push relies on. */
 export interface AssetBlob extends BlobId {
@@ -19,12 +19,12 @@ export interface AssetBlob extends BlobId {
 }
 
 /**
- * Where a blob ended: stored before, uploaded now, missing with no local copy, stored without a passed check of the
- * whole file (`verifying`: the server checks it now), or refused by the server.
+ * Where a blob ended: stored before, uploaded now, missing with no local copy, stored and not accepted by the server
+ * (`unverified`: its check did not end, or ended without a verdict), or refused by it.
  */
 export interface AssetOutcome {
   blob: AssetBlob;
-  state: 'present' | 'uploaded' | 'missing' | 'verifying' | 'unverified' | 'refused';
+  state: 'present' | 'uploaded' | 'missing' | 'unverified' | 'refused';
   code?: string;
   message?: string;
 }
@@ -89,8 +89,7 @@ type Outcome = Omit<AssetOutcome, 'blob'> & { sent: number };
 function refusedOutcome(error: unknown): Outcome {
   if (!(error instanceof FilesApiError)) throw error;
   const said = { code: error.code, message: error.detail, sent: 0 };
-  if (error.code === NOT_VERIFIED) return { state: 'unverified', ...said };
-  if (error.code === WAIT_OVER) return { state: 'verifying', ...said };
+  if (isNotAccepted(error)) return { state: 'unverified', ...said };
   if (error.status === 422) return { state: 'refused', ...said };
   throw error;
 }
@@ -101,10 +100,9 @@ async function uploadGroup(client: FilesClient, id: AssetBlob & { local: string 
   return { state: 'uploaded', sent };
 }
 
-/** A stored file without a copy here: waits for the end of its check by asking only; no upload is begun. */
+/** A stored file that the server has not accepted needs no copy here: its check is waited for. */
 async function awaitGroup(client: FilesClient, id: AssetBlob, first: Pending): Promise<Outcome> {
-  const wait = waitForFile(client, id.bytes);
-  const { status } = await awaitAcceptance({ client, wait, start: null }, { ...id, label: id.path }, first);
+  const { status } = await awaitStored(client, id, first);
   return { state: status, sent: 0 };
 }
 
@@ -148,7 +146,6 @@ export function outcomeLine(outcome: AssetOutcome): string {
     const why = "its pointer names a file the site's store does not hold, and there is no local copy to upload";
     return `${blob.path}: ${why}`;
   }
-  if (outcome.state === 'verifying') return `${blob.path}: ${outcome.message}`;
-  if (outcome.state === 'unverified') return `${blob.path}: ${outcome.message}`;
+  if (outcome.state === 'unverified') return `${blob.path}: not accepted (${outcome.code}): ${outcome.message}`;
   return `${blob.path}: refused (${outcome.code}): ${outcome.message}`;
 }

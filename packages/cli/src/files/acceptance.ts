@@ -1,6 +1,7 @@
 // How a client waits until the server accepts a file: it is stored and its whole check is not over (`verifying`,
 // `unverified`), or another caller is uploading it (`uploading`). One waiting phase (wait.ts) bounds it all. Ported
 // from the engine's src/files/upload/client-check.ts (foliwake/foliwake), which this package cannot import.
+import { DATA_KINDS, LARGE_FILE_BYTES } from './data-kinds.js';
 import { type BlobId, type CheckAnswer, type Unaccepted, checkBlob } from './files-api.js';
 import { type FilesClient, FilesApiError, TIMED_OUT, askAgainMs, maxWaitOf } from './files-http.js';
 import type { Amount } from './transfer-event.js';
@@ -26,27 +27,31 @@ export interface Awaited extends BlobId {
   label: string;
 }
 
-/** The code of a file that is stored without a passed check of the whole file. */
-export const NOT_VERIFIED = 'FILE_NOT_VERIFIED';
-/** The code of a wait whose time is over. */
-export const WAIT_OVER = 'UPLOAD_WAIT_TIMEOUT';
+/** The codes of a wait whose time is over: for another caller's upload, and for the server's check. */
+const OTHER_UPLOAD_OVER = 'UPLOAD_WAIT_TIMEOUT';
+const CHECK_OVER = 'FILE_CHECK_WAIT_TIMEOUT';
+/** The server's code of a check that ended without a verdict: out of time, a failed read, a thread that ended. */
+const UNFINISHED = 'CHECK_UNFINISHED';
 
-type Unverified = Extract<Unaccepted, { status: 'unverified' }>;
+/** Whether an error says that a stored file is not accepted, and nothing about the file. */
+export const isNotAccepted = ({ code }: FilesApiError): boolean => code === UNFINISHED || code === CHECK_OVER;
 
-/** Why the server will not accept a stored file now: its check ended without a verdict, or nobody checks it. */
-export function notVerified({ code, message }: Unverified): FilesApiError {
-  const why = code === undefined ? '' : ` ${code}: ${message ?? ''}`;
-  return new FilesApiError(409, NOT_VERIFIED, `The file is stored, but no check of the whole file has passed.${why}`);
+function waitOver({ status }: Pending): FilesApiError {
+  if (status === 'uploading') {
+    const text = 'Another upload of the file is still running. Run the command again later.';
+    return new FilesApiError(409, OTHER_UPLOAD_OVER, text);
+  }
+  const text =
+    'The server has not accepted the file in time. Run the same command again: it goes on where the server is, and ' +
+    'nothing the server has is sent twice.';
+  return new FilesApiError(409, CHECK_OVER, text);
 }
 
-const WAIT_OVER_TEXT: Readonly<Record<Pending['status'], string>> = {
-  uploading: 'Another upload of the file is still running. Run the command again later.',
-  verifying: 'The file is stored and the server still checks it. Run the command again later: nothing is sent again.',
-  unverified: 'The file is stored and waits for its check. Run the command again later: nothing is sent again.',
-};
-
-const waitOver = (answer: Pending): FilesApiError =>
-  new FilesApiError(409, WAIT_OVER, WAIT_OVER_TEXT[answer.status]);
+/** Throws when the server says that its check ended without a verdict: waiting longer would not bring one. */
+function requireNoEnd(answer: Pending): void {
+  if (answer.status !== 'unverified' || answer.code !== UNFINISHED) return;
+  throw new FilesApiError(503, UNFINISHED, answer.message ?? 'The check did not finish; try again.');
+}
 
 /**
  * How far the server says it is: the parts of another caller's upload. For a check the files API has no progress yet;
@@ -65,54 +70,62 @@ const isPassing = (error: unknown): boolean => {
   return error.status >= 500 || error.status === 429 || error.code === TIMED_OUT;
 };
 
-/** The wait of one file: where it is asked about, for how long, and how its check is started when nobody runs it. */
+/** The server's check of a large file may take 3 minutes and 1 more for each 100 MiB; 5 are for the files before it. */
+const checkLimitMs = (bytes: number): number => (8 + bytes / (100 * 1024 * 1024)) * 60_000;
+
+/** Whether the server stores the file first and checks it apart from the upload. */
+export function isCheckedLater({ bytes, ext }: BlobId): boolean {
+  const format = DATA_KINDS.flatMap((kind) => kind.formats).find((each) => each.ext === `.${ext}`);
+  return format?.validate === 'stream' && bytes > LARGE_FILE_BYTES;
+}
+
+/** The waiting phase for the server's check of a file, and for a server that is busy with others. */
+export function waitForCheck(client: FilesClient, file: BlobId): Wait {
+  const limitMs = isCheckedLater(file) ? checkLimitMs(file.bytes) : maxWaitOf(client);
+  return new Wait(client.maxWaitMs ?? limitMs);
+}
+
+/** The wait of one file: its phase, and the upload batch, which starts the check of a stored file. */
 export interface Waiting {
   client: FilesClient;
   wait: Wait;
-  /** The upload batch, which starts or joins the check of a stored file; null: this client only asks. */
-  start: (() => Promise<CheckAnswer | Pending | Settled>) | null;
+  start: (wait: Wait) => Promise<CheckAnswer | Pending | Settled>;
 }
 
-/** The check of a very large file takes the server 3 minutes and 1 more for each 100 MiB; 5 are for its queue. */
-const checkLimitMs = (bytes: number): number => (8 + bytes / (100 * 1024 * 1024)) * 60_000;
-
-/** The waiting phase of a file of this size, the same with a copy of it here and without one. */
-export const waitForFile = (client: FilesClient, bytes: number): Wait =>
-  new Wait(client.maxWaitMs ?? Math.max(maxWaitOf(client), checkLimitMs(bytes)));
-
-/** The next answer: `check` while a check runs; the upload batch when the server runs none. */
-async function ask({ client, wait, start }: Waiting, file: Awaited, last: Pending) {
+/** Asks; a question that fails on its way is no answer, so the last one stands. */
+async function askAgain(question: () => Promise<CheckAnswer | Pending | Settled>, last: Pending) {
   try {
-    const isRunning = last.status === 'verifying';
-    return isRunning || start === null ? await checkBlob(client, file, wait) : await start();
+    return await question();
   } catch (error) {
     if (!isPassing(error)) throw error;
     return last;
   }
 }
 
-/** An `unverified` that no waiting changes: the check ended without a verdict, or nobody will start one. */
-function isFinal(answer: Pending, isStarted: boolean): answer is Unverified {
-  if (answer.status !== 'unverified' || answer.code === 'FILE_CHECK_BUSY') return false;
-  return answer.code !== undefined || !isStarted;
-}
+const stateOf = (answer: Pending): 'elsewhere' | 'queued' | 'checking' => {
+  if (answer.status === 'uploading') return 'elsewhere';
+  return answer.status === 'unverified' && answer.code === 'FILE_CHECK_BUSY' ? 'queued' : 'checking';
+};
 
 /**
  * Waits from the pending answer `first` until the server has accepted the file (`present`) or does not have it
- * (`missing`); throws its refusal, a check without a verdict or the end of the wait. `unverified` without a code does
- * not end the wait once a check was seen or may be started: another process of the server may have answered.
+ * (`missing`); throws its refusal, a check without a verdict or the end of the wait. The upload batch is asked until a
+ * check runs, then `check` only, which starts none. `unverified` without a code claims nothing: another process of the
+ * server may have answered, so the wait goes on.
  */
 export async function awaitAcceptance(waiting: Waiting, file: Awaited, first: Pending): Promise<Settled> {
   const { client, wait, start } = waiting;
-  let isStarted = start !== null;
+  const otherUpload = new Wait(maxWaitOf(client));
+  let isChecking = false;
   let last = first;
   for (;;) {
-    isStarted ||= last.status === 'verifying';
-    if (isFinal(last, isStarted)) throw notVerified(last);
-    const state = last.status === 'uploading' ? 'elsewhere' : 'checking';
-    client.onTransfer?.({ state, file: file.label, progress: progressOf(last) });
-    if (!(await wait.pause(askAgainMs(client, last.retryAfter)))) throw waitOver(last);
-    const answer = await ask(waiting, file, last);
+    requireNoEnd(last);
+    isChecking ||= last.status === 'verifying';
+    client.onTransfer?.({ state: stateOf(last), file: file.label, progress: progressOf(last) });
+    const phase = last.status === 'uploading' ? otherUpload : wait;
+    if (!(await phase.pause(askAgainMs(client, last.retryAfter)))) throw waitOver(last);
+    const question = () => (isChecking ? checkBlob(client, file, phase) : start(phase));
+    const answer = await askAgain(question, last);
     if (answer.status === 'refused') throw new FilesApiError(422, answer.code, answer.message);
     if (isSettled(answer)) return { status: answer.status };
     last = answer as Pending;

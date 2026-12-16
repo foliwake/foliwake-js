@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 
-import { type Pending, awaitAcceptance, waitForFile } from './acceptance.js';
+import { type Pending, type Settled, awaitAcceptance, waitForCheck } from './acceptance.js';
 import type { BlobId } from './files-api.js';
 import {
   type FilesClient,
@@ -237,15 +237,24 @@ const putFile = (upload: Upload, action: UploadAction): Promise<Stored> =>
 
 // A session that ended under the upload (410), or that another client of the same caller completed meanwhile (the
 // batch asked again answers present when its file is stored).
-const isSessionOver = (error: FilesApiError): boolean => error.status === 410 || error.code === 'UPLOAD_COMPLETE';
+const isSessionOver = (error: unknown): boolean =>
+  error instanceof FilesApiError && (error.status === 410 || error.code === 'UPLOAD_COMPLETE');
 
 // The answer was lost or is an error of the server: the server may have done its work all the same, so it is asked.
-const isAnswerLost = (error: FilesApiError): boolean => error.status >= 500 || error.code === TIMED_OUT;
-
-/** Whether an upload that failed so goes on when the batch is asked again. */
-function mayGoOn(error: unknown): boolean {
+// A check without a verdict (FILE_CHECK_*) is an answer.
+function isAnswerLost(error: unknown): boolean {
   if (!(error instanceof FilesApiError)) return error instanceof TypeError;
-  return isSessionOver(error) || isAnswerLost(error);
+  return error.code === TIMED_OUT || (error.status >= 500 && !error.code.startsWith('FILE_CHECK_'));
+}
+
+/** Seconds after a lost answer before the server is asked, so that it or a proxy can come back. */
+const LOST_PAUSE_S = 3;
+
+/** Whether an upload that failed so goes on when the batch is asked again; a lost answer is waited for first. */
+async function mayGoOn({ client, wait }: Upload, error: unknown): Promise<boolean> {
+  if (wait.left() === 0) return false;
+  if (isAnswerLost(error)) return wait.pause(askAgainMs(client, LOST_PAUSE_S));
+  return isSessionOver(error);
 }
 
 /** How many times an upload that failed under way asks the batch again. */
@@ -271,7 +280,7 @@ async function sendMissing(upload: Upload, action: UploadAction): Promise<Stored
   try {
     return await putFile(upload, action);
   } catch (error) {
-    if (mayFail && mayGoOn(error) && upload.wait.left() > 0) return null;
+    if (mayFail && (await mayGoOn(upload, error))) return null;
     throw error;
   }
 }
@@ -279,8 +288,8 @@ async function sendMissing(upload: Upload, action: UploadAction): Promise<Stored
 /** One question to the batch and what follows from it; whether the file is stored and accepted now. */
 async function step(upload: Upload): Promise<boolean> {
   const { client, file, wait } = upload;
-  const start = () => batchUpload(client, file, wait);
-  const answer = await start();
+  const start = (phase: Wait) => batchUpload(client, file, phase);
+  const answer = await start(wait);
   if (answer.status === 'refused') throw new FilesApiError(422, answer.code, answer.message);
   const stored = answer.status === 'missing' ? await sendMissing(upload, answer.upload) : answer;
   if (stored === null) return false;
@@ -293,8 +302,21 @@ async function step(upload: Upload): Promise<boolean> {
 
 /** Uploads one file unless the server has it; how many of its bytes this client sent. */
 export async function uploadFile(client: FilesClient, file: LocalFile): Promise<{ sent: number }> {
-  const wait = waitForFile(client, file.bytes);
+  const wait = waitForCheck(client, file);
   const upload: Upload = { client, file, wait, sent: 0, triesLeft: NEW_TRIES };
   while (!(await step(upload)));
   return { sent: upload.sent };
+}
+
+/**
+ * Waits for a file that the store has and the server has not accepted, when there is no copy of it here. An
+ * `unverified` one is asked about with the upload batch, which starts its check and asks for no bytes of a stored file.
+ */
+export async function awaitStored(client: FilesClient, file: LocalFile, first: Pending): Promise<Settled> {
+  const wait = waitForCheck(client, file);
+  const start = (phase: Wait) => batchUpload(client, file, phase);
+  const answer = first.status === 'unverified' ? await start(wait) : first;
+  if (answer.status === 'refused') throw new FilesApiError(422, answer.code, answer.message);
+  if (answer.status === 'present' || answer.status === 'missing') return { status: answer.status };
+  return awaitAcceptance({ client, wait, start }, { ...file, label: file.path }, answer);
 }

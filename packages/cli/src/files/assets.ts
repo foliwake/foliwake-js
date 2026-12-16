@@ -17,7 +17,6 @@ import { folderFiles } from './local/folder.js';
 import { hasLineBreak, ignoreInGit, writePointerFile } from './local/pointer-files.js';
 import { linkedPaths } from './page-links.js';
 import { type Pointer, readPointerFor } from './pointer.js';
-import { AssetError, refuseLink } from './project-boundary.js';
 import { uploadFile } from './upload.js';
 
 /** What `asset add` did with one file. */
@@ -38,6 +37,9 @@ export function addableFormat(file: string): DataFormat {
   if (hasLineBreak(file)) throw new AssetError(`${JSON.stringify(file)}: rename the file; its name has a line break.`);
   return format;
 }
+
+/** A file or folder an `asset` command cannot take. */
+export class AssetError extends Error {}
 
 async function requireRegularFile(file: string): Promise<void> {
   const found = await lstat(file).catch(() => null); // a link is not followed: its pointer would stand for another file
@@ -117,7 +119,6 @@ const codeOf = (answer: CheckAnswer): { code?: string } =>
 
 /** The state of every pointer of the folder. Asks the server with a `check` batch: nothing is begun there. */
 export async function assetStatus(client: FilesClient, root: string) {
-  await refuseLink(root);
   const files = await folderFiles(root);
   const { pointers, problems } = await folderPointers(files);
   const answers = await checkBlobs(client, pointers.map(blobOf));

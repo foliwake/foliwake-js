@@ -165,17 +165,22 @@ that fails as a whole prints its reason on stderr and no JSON.
 - The server is `--server`, else the one of the folder's link, `FOLIWAKE_SERVER` or the default server; the site is
   `--site`, else the folder's link. Both are named on stderr. In a project folder that is not linked, the default server
   is not used: name one. The sign-in needs a role that may write files (admin, developer or author; no CI key).
-- Only files inside the folder that the command runs in are read and written. A symbolic link is refused, also one on
-  the way that leads out of that folder.
+- Only files inside the folder that the command runs in are read and written, and the output names each by its real
+  path from there. A content folder or a file that is a symbolic link is refused, and so is a link that leads out.
 - A pointer is written only after the server accepted the file, and only when the file is still the one that was sent.
-  The site needs its first code release before it can store files, and its `files` setting must allow the kind.
+  The file is added to the `.gitignore` of its folder unless Git ignores it already. The site needs its first code
+  release before it can store files, and its `files` setting must allow the kind.
 - A file larger than one part (the server decides, 16 MiB) is read and sent part by part. After an interruption, also
   Ctrl-C, run the command again: it goes on from the part the server has, for 7 days.
 - An indexed file (`.fwix`) is not checked on this computer. The server checks the whole file before it accepts it, so a
   damaged file is refused only after it was sent.
-- When the server still checks a file that is stored, or is busy with others, `add`, `push` and `foliwake preview` wait:
-  at most 30 minutes after the last byte was sent, longer for files over 2 GB. A pointer without its file here waits
-  for a running check too; nothing is uploaded for it.
+- **Indexed files over 64 MiB** are stored first and checked afterwards, which takes minutes for gigabytes. `add`,
+  `push` and `foliwake preview` wait for it: as long as the server gives the check (3 minutes and 1 more for each
+  100 MiB) and 5 minutes more. After that, or after Ctrl-C, the same command waits again and sends nothing. `asset
+  status` shows such a file as `verifying` or `unverified`. A pointer is enough to have the server check a stored file:
+  `push` does it in a clone without the file. The server needs an S3-compatible store for such files.
+- A server that is busy with other files, and another upload of the same file, are waited for up to 30 minutes. The time
+  that sending takes does not count.
 - Progress is one line on stderr in a terminal. In a log, and with `--json`, it is a plain line for each tenth of a
   file, and none for a fast transfer.
 - `asset fetch` keeps the files in the user's cache (`~/Library/Caches/foliwake`, `$XDG_CACHE_HOME/foliwake` or

@@ -70,10 +70,11 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
     });
 
     test('a pause longer than the limit is cut', async () => {
-      for (const answer of [{ status: 'verifying', retryAfter: 3600 }, { status: 'uploading', retryAfter: 3600 }]) {
-        alwaysAnswer(answer);
+      const codes = { verifying: 'FILE_CHECK_WAIT_TIMEOUT', uploading: 'UPLOAD_WAIT_TIMEOUT' };
+      for (const [status, code] of Object.entries(codes)) {
+        alwaysAnswer({ status, retryAfter: 3600 });
         const waited = await timed(upload({ maxWaitMs: LIMIT_MS }));
-        assert.equal(waited.error?.code, 'UPLOAD_WAIT_TIMEOUT', answer.status);
+        assert.equal(waited.error?.code, code);
         assertWithinLimit(waited);
       }
     });
@@ -83,7 +84,7 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
       const first = api.state.intercept;
       api.state.intercept = (request) => (api.state.requests.length > 1 ? 'hold' : first(request));
       const waited = await timed(upload({ maxWaitMs: LIMIT_MS }));
-      assert.equal(waited.error?.code, 'UPLOAD_WAIT_TIMEOUT');
+      assert.equal(waited.error?.code, 'FILE_CHECK_WAIT_TIMEOUT');
       assertWithinLimit(waited);
     });
 
@@ -138,26 +139,37 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
       });
     });
 
-    test('a very large file has the longer limit, with a copy here and without one', async (context) => {
-      const bytes = 5 * 1024 ** 3;
+    test("the check of a large indexed file has the engine's limit, with a copy and without", async (context) => {
+      const minutes = 60_000;
       const real = globalThis.setTimeout;
+      /** The longest pause that was asked for, in minutes; it is not made. */
       const longest = async (run) => {
         const delays = [];
-        api.state.batchAnswers.set(SHA256, [{ status: 'verifying', retryAfter: 36_000 }, PRESENT]);
+        api.state.batchAnswers.set(SHA256, [{ status: 'verifying', retryAfter: 360_000 }, PRESENT]);
         const mocked = context.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
           delays.push(ms);
-          return real(callback, ms > 20 * 60_000 ? 0 : ms, ...args);
+          return real(callback, ms > 6 * minutes ? 0 : ms, ...args);
         });
         try {
           await run();
         } finally {
           mocked.mock.restore();
         }
-        return Math.round(Math.max(...delays) / 60_000);
+        return Math.round(Math.max(...delays) / minutes);
       };
-      const blob = { path: 'a.mp3', sha256: SHA256, bytes, ext: 'mp3', local: null, pointed: true };
-      assert.equal(await longest(() => uploadFile(clientWith(), { ...file, bytes })), 59);
-      assert.equal(await longest(() => ensureBlobs(clientWith(), [blob])), 59);
+      // 3 minutes and 1 more for each 100 MiB, as the engine gives its check, and 5 for the files before this one.
+      const cases = [
+        { ext: 'fwix', mib: 100, limit: 9 },
+        { ext: 'fwix', mib: 2000, limit: 28 },
+        { ext: 'fwix', mib: 64, limit: 30 },
+        { ext: 'mp3', mib: 100, limit: 30 },
+      ];
+      for (const { ext, mib, limit } of cases) {
+        const bytes = mib * 1024 * 1024;
+        const blob = { path: 'a', sha256: SHA256, bytes, ext, local: null, pointed: true };
+        assert.equal(await longest(() => uploadFile(clientWith(), { ...file, bytes, ext })), limit, `${ext} ${mib}`);
+        assert.equal(await longest(() => ensureBlobs(clientWith(), [blob])), limit, `${ext} ${mib}, no copy`);
+      }
     });
 
     test('the time of sending does not count', async () => {
@@ -216,7 +228,7 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
           api.state.stored.set(`${SHA256}.mp3`, BYTES);
           return answer;
         };
-        assert.deepEqual(await upload(), { sent: BYTES.length });
+        assert.deepEqual(await upload({ pollMs: 5 }), { sent: BYTES.length });
         assert.equal(requests(/parts/).length, 3, 'no part is sent twice');
       }
     });
@@ -272,39 +284,74 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
     });
   });
 
-  describe('a pointer whose file is not here', () => {
-    const blob = { path: 'a.mp3', sha256: SHA256, bytes: BYTES.length, ext: 'mp3', local: null, pointed: true };
-    /** The outcome, and the operations the server was asked for. */
-    async function outcomeOf(answers) {
-      api.state.batchAnswers.set(SHA256, answers);
+  test('a check without a verdict in a request is an answer: the file is not sent again', async () => {
+    api.state.intercept = (request) =>
+      request.endsWith('/complete') ? refused(503, 'FILE_CHECK_TIMEOUT') : undefined;
+    await assert.rejects(upload(), { code: 'FILE_CHECK_TIMEOUT' });
+    assert.equal(requests(/complete$/).length, 1);
+  });
+
+  describe('the answers about a stored file', () => {
+    const busy = { status: 'unverified', code: 'FILE_CHECK_BUSY', message: 'Busy.', retryAfter: 0 };
+    const unknown = { status: 'unverified', retryAfter: 0 };
+    const unfinished = { status: 'unverified', code: 'CHECK_UNFINISHED', message: 'Out of time.' };
+    const refusal = { status: 'refused', code: 'CONTENT_DATA_INVALID', message: 'Damaged.' };
+
+    /** Gives `answers` to the batch and records which operation each question was. */
+    function answering(answers) {
+      api.reset();
+      api.state.batchAnswers.set(SHA256, [...answers]);
       const operations = [];
       api.state.intercept = (_request, body) => void operations.push(JSON.parse(body.toString()).operation);
-      const { outcomes } = await ensureBlobs(clientWith({ maxWaitMs: LIMIT_MS }), [blob]);
-      assert.deepEqual([...new Set(operations)], ['check'], 'no upload is begun');
-      return { state: outcomes[0].state, code: outcomes[0].code, asked: operations.length };
+      return operations;
     }
 
-    test('its check is waited for by asking only', async () => {
-      const busy = { status: 'unverified', code: 'FILE_CHECK_BUSY', message: 'Busy.', retryAfter: 0 };
-      const unknown = { status: 'unverified', retryAfter: 0 };
-      const found = await outcomeOf([busy, VERIFYING, unknown, VERIFYING, PRESENT]);
-      assert.deepEqual(found, { state: 'present', code: undefined, asked: 5 });
+    test('the upload batch is asked until a check runs, then `check` only', async () => {
+      const operations = answering([unknown, busy, VERIFYING, unknown, busy, PRESENT]);
+      const states = [];
+      const { sent } = await upload({ onTransfer: ({ state }) => states.push(state) });
+      assert.equal(sent, 0);
+      assert.deepEqual(operations, ['upload', 'upload', 'upload', 'check', 'check', 'check']);
+      assert.deepEqual(states, ['checking', 'queued', 'checking', 'checking', 'queued']);
     });
 
-    test('a refusal, a check without a verdict, and the end of the wait are outcomes', async () => {
-      const refusal = { status: 'refused', code: 'CONTENT_DATA_INVALID', message: 'Damaged.' };
-      assert.equal((await outcomeOf([VERIFYING, refusal])).state, 'refused');
-      const unfinished = { status: 'unverified', code: 'CHECK_UNFINISHED', message: 'Out of time.' };
-      assert.equal((await outcomeOf([VERIFYING, unfinished])).state, 'unverified');
-      const endless = Array.from({ length: 1000 }, () => VERIFYING);
-      assert.deepEqual((await outcomeOf(endless)).code, 'UPLOAD_WAIT_TIMEOUT');
+    test('a refusal and a check without a verdict end the wait', async () => {
+      answering([VERIFYING, refusal]);
+      await assert.rejects(upload(), { code: 'CONTENT_DATA_INVALID', detail: 'Damaged.' });
+      answering([VERIFYING, unfinished]);
+      await assert.rejects(upload(), { code: 'CHECK_UNFINISHED', detail: 'Out of time.' });
     });
 
-    test('a file that nobody checks is not waited for', async () => {
-      assert.deepEqual(await outcomeOf([{ status: 'unverified' }]), {
-        state: 'unverified',
-        code: 'FILE_NOT_VERIFIED',
-        asked: 1,
+    describe('without the file here', () => {
+      const blob = { path: 'a.mp3', sha256: SHA256, bytes: BYTES.length, ext: 'mp3', local: null, pointed: true };
+      async function outcomeOf(answers) {
+        const operations = answering(answers);
+        const { outcomes } = await ensureBlobs(clientWith({ maxWaitMs: LIMIT_MS }), [blob]);
+        const { state, code } = outcomes[0];
+        assert.equal(requests(/PUT/).length, 0);
+        return { state, code, operations };
+      }
+
+      test('a running check is waited for with `check` only', async () => {
+        const found = await outcomeOf([VERIFYING, unknown, VERIFYING, PRESENT]);
+        assert.deepEqual(found, { state: 'present', code: undefined, operations: Array(4).fill('check') });
+      });
+
+      test('a file that nobody checks: the upload batch starts its check', async () => {
+        for (const first of [unknown, busy, unfinished]) {
+          const { state, operations } = await outcomeOf([first, busy, VERIFYING, PRESENT]);
+          assert.equal(state, 'present');
+          assert.deepEqual(operations, ['check', 'upload', 'upload', 'check']);
+        }
+      });
+
+      test('a refusal, no verdict, and the end of the wait are outcomes of this file', async () => {
+        assert.equal((await outcomeOf([VERIFYING, refusal])).state, 'refused');
+        const ended = await outcomeOf([VERIFYING, unfinished]);
+        assert.deepEqual([ended.state, ended.code], ['unverified', 'CHECK_UNFINISHED']);
+        const endless = await outcomeOf(Array.from({ length: 1000 }, () => VERIFYING));
+        assert.deepEqual([endless.state, endless.code], ['unverified', 'FILE_CHECK_WAIT_TIMEOUT']);
+        assert.equal((await outcomeOf([unknown, { status: 'refused', ...refusal }])).state, 'refused');
       });
     });
   });

@@ -85,6 +85,9 @@ const viewOf = (phase: Phase, now: number): TransferView => ({
   elapsedMs: now - phase.since,
 });
 
+/** The states in which the server has a part of the work, so that the next run goes on from there. */
+const GOES_ON: readonly TransferEvent['state'][] = ['sending', 'checking', 'queued'];
+
 /** What was transferred in all: for the line at the end. */
 interface Total {
   files: Set<string>;
@@ -198,7 +201,7 @@ export class TransferDisplay {
 
   /** Ctrl-C: the line goes, so the shell's prompt starts on a line of its own. */
   private sayStopped(): void {
-    const isUpload = this.phase?.state === 'sending' || this.phase?.state === 'checking';
+    const isUpload = this.phase !== null && GOES_ON.includes(this.phase.state);
     this.eraseLine();
     this.output.write(isUpload ? 'Stopped. The same command goes on from here.\n' : 'Stopped.\n');
   }

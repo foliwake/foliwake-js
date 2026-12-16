@@ -190,6 +190,12 @@ class RequestLimit {
     this.goOnWaiting();
   }
 
+  /** An answer that comes after the phase does not count: a busy computer may hear it before the timer. */
+  requireInTime(): void {
+    if (this.wait.left() === 0) this.abort.abort();
+    this.signal.throwIfAborted();
+  }
+
   /** The error of a request that this limit ended, else the one it failed with. */
   reasonOf(error: unknown): unknown {
     return this.signal.aborted ? timedOut(this.ms) : error;
@@ -214,7 +220,9 @@ async function sendOnce<T>(
   try {
     const response = await (client.fetch ?? globalThis.fetch)(url, initOf(client, outgoing, limit));
     if (isRedirect(response)) throw redirected(response.status);
-    return await read(response);
+    const result = await read(response);
+    limit.requireInTime();
+    return result;
   } catch (error) {
     throw limit.reasonOf(error);
   } finally {

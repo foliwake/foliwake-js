@@ -3,7 +3,7 @@
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 
 import { BIN, cliHome, runCli } from './cli.js';
 import { SITE, TOKEN } from './fake-files-api.js';
@@ -52,11 +52,13 @@ export async function assetHome(api) {
     FOLIWAKE_CACHE_DIR: path.join(home.root, 'cache'),
   };
 
-  /** A folder with these files, linked to the site unless `linked` is false. */
-  async function folder(files, { linked = true } = {}) {
+  /** A folder with these files, linked to the site unless `linked` is false; `git`: a real repository. */
+  async function folder(files, { linked = true, git = false } = {}) {
     const cwd = await mkdtemp(path.join(home.root, 'project-'));
     const link = JSON.stringify({ server: api.origin, site: SITE, org: 'acme' });
-    await writeFiles(cwd, { '.git/HEAD': 'ref: refs/heads/main\n', ...files });
+    await writeFiles(cwd, files);
+    if (git) execFileSync('git', ['init', '--quiet'], { cwd });
+    else await writeFiles(cwd, { '.git/HEAD': 'ref: refs/heads/main\n' }); // git cannot read it
     if (linked) await writeFiles(cwd, { '.foliwake/connection.json': link });
     const asset = (args, more = {}) => runCli(['asset', ...args], { cwd, env: { ...env, ...more } });
     const has = (file) => exists(path.join(cwd, file));

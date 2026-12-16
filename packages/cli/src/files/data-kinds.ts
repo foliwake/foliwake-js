@@ -18,6 +18,9 @@ export interface DataKind {
   readonly formats: readonly DataFormat[];
 }
 
+/** A `stream` file over this size is stored first, and accepted only after a check that takes minutes. */
+export const LARGE_FILE_BYTES = 67108864;
+
 /** The engine's data kinds, in its lookup order. */
 export const DATA_KINDS: readonly DataKind[] = Object.freeze([
   {

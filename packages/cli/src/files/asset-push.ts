@@ -10,7 +10,6 @@ import { fileDigest } from './folder-scan.js';
 import { folderFiles } from './local/folder.js';
 import type { HashCache } from './local/hash-cache.js';
 import { hasLineBreak, ignoreInGit, writePointerFile } from './local/pointer-files.js';
-import { refuseLink } from './project-boundary.js';
 
 export interface PushOptions {
   cache: HashCache;
@@ -58,7 +57,6 @@ const hasLocalCopy = (blob: AssetBlob): blob is LocalBlob => blob.local !== null
  */
 export async function pushAssets(client: FilesClient, root: string, options: PushOptions): Promise<AssetPush> {
   const { cache, thresholdBytes = ASSET_THRESHOLD_BYTES } = options;
-  await refuseLink(root);
   const hash = (file: string) => {
     client.onTransfer?.({ state: 'reading', file: path.relative(root, file) });
     return cache.hash(file);

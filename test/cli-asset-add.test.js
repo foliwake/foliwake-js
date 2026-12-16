@@ -110,7 +110,7 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
         continue;
       }
       assert.equal(run.code, 1, end);
-      const why = { refused: /CONTENT_DATA_INVALID: Not a valid file/, unfinished: /no check of the.*Out of time/ };
+      const why = { refused: /CONTENT_DATA_INVALID: Not a valid file/, unfinished: /CHECK_UNFINISHED: Out of time/ };
       assert.match(run.stderr, why[end]);
       await assertNothingWritten(project, end);
     }
@@ -210,20 +210,37 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
     assert.deepEqual(api.state.requests, []);
   });
 
-  test('a path is read where it was checked: `..` behind a link is refused, a plain one is not', async () => {
-    const outside = await home.folder({ 'a.mp3': bytesOf(100, 1), 'deep/x.txt': 'x' });
-    const project = await home.folder({ 'a.mp3': bytesOf(100, 2), 'content/b.mp3': bytesOf(100, 3) });
-    await symlink(path.join(outside.cwd, 'deep'), path.join(project.cwd, 'linked'));
-    const behindLink = await project.asset(['add', 'linked/../a.mp3']);
-    assert.equal(behindLink.code, 2, behindLink.stdout);
-    assert.match(behindLink.stderr, /linked\/\.\.\/a\.mp3 goes through a symbolic link and back; name the place/);
-    const folder = await project.asset(['push', 'linked/..']);
-    assert.equal(folder.code, 2);
-    assert.deepEqual(api.state.requests, []);
-    for (const each of [outside, project]) assert.equal(await each.has('a.mp3.ptr'), false);
-    const plain = await project.asset(['add', './content/../content/b.mp3']);
-    assert.equal(plain.code, 0, plain.stderr);
-    assert.match(plain.stdout, /^content\/b\.mp3\.ptr: /);
+  test('`..` after a link: the one file that was checked is sent, pointed to and ignored', async () => {
+    const [meant, other] = [bytesOf(100, 2), bytesOf(100, 1)];
+    const outside = await home.folder({ 'a.mp3': other, 'deep/x.txt': 'x' });
+    const project = await home.folder({ 'sub/a.mp3': meant });
+    await symlink(path.join(outside.cwd, 'deep'), path.join(project.cwd, 'sub/away'));
+    const run = await project.asset(['add', 'sub/away/../a.mp3']);
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, /^sub\/a\.mp3\.ptr: /);
+    assert.deepEqual([...api.state.stored.values()], [meant]);
+    assert.equal(await project.text('sub/a.mp3.ptr'), pointerText(meant));
+    assert.equal(await outside.has('a.mp3.ptr'), false);
+    const folder = await project.asset(['push', 'sub/away/..', '--assets-over', '9']);
+    assert.equal(folder.code, 0, folder.stderr);
+    assert.equal(await outside.has('a.mp3.ptr'), false);
+  });
+
+  test('the project is reached through a link to it: the same paths, and nothing is outside', async () => {
+    const project = await home.folder({ [FILE]: bytesOf(100, 4) });
+    const link = `${project.cwd}-link`;
+    await symlink(project.cwd, link);
+    const run = await runCli(['asset', 'add', path.join(link, FILE)], { cwd: link, env: home.env });
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, /^content\/a\.mp3\.ptr: /);
+  });
+
+  test('a file that git ignores already changes no .gitignore', async () => {
+    const project = await home.folder({ 'content/a.mp3': bytesOf(100, 5), '.gitignore': '*.mp3\n' }, { git: true });
+    const run = await project.asset(['add', FILE, '--json']);
+    assert.equal(run.json.added[0].ignored, false, run.stderr);
+    assert.equal(await project.has(IGNORE), false);
+    assert.equal(await project.has(POINTER), true);
   });
 
   test('a server whose check threads are all busy is asked again', async () => {
