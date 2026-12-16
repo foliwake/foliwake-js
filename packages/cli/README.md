@@ -66,6 +66,24 @@ in when needed), then whether to create a new site (as `site create`, the folder
 link one you may develop (as `site link`); without a terminal, `--create <id>` or `--link <id>`. A folder that
 is linked already is refused: `--force` replaces the link, `foliwake site unlink` removes it.
 
+A new site (`connect --create`, `site create`) takes the settings of `foliwake.config.json` that say how `content/` is
+read: `mappings`, `owns` and `displayName` of the enabled source that reads `content/`, and `media`, `sitemap`,
+`codeRelease` and `files` (or `data`) of the site. When the last commit is sent, they come from the file in that commit,
+and the output says so; with `--no-code` they come from the file in the folder.
+
+- Other enabled sources and unknown settings, also inside `media`, `sitemap`, `files` and the address rules, stop the
+  command before anything is created, and it names them. `--skip-settings` creates the site without them; the settings
+  it can take are still taken. Address rules with an unknown key are left out together, and so is what is not valid
+  without the unknown key, such as a sitemap without its `origin`; a known setting that is lost this way is named too.
+- Values are the server's to judge, and so are the names of the file kinds in `files.limits`: which kinds there are
+  depends on the version of the server. A wrong one is refused after the site was created (see below).
+- A file that is no JSON, or has no list of `sites` or `sources`, always stops the command.
+- Addresses, caches and the branch settings of `code` are the server owner's: they are named and not taken.
+- The settings are put on the site right after its creation. When the server refuses them, the command ends with exit 1,
+  but the site exists and the folder is linked to it. `connect --json` then answers `created: true` with the site,
+  `site create --json` the creation that succeeded, in `operation` and `result`. The reason and the `foliwake site set`
+  commands that set them are on stderr, also with `--json`.
+
 ## Which server a command calls
 
 1. `--server <origin or host>`;
@@ -74,9 +92,8 @@ is linked already is refused: `--force` replaces the link, `foliwake site unlink
 3. `FOLIWAKE_SERVER`;
 4. the default server (the first `login`, or the one `servers use` chose).
 
-Without any of these a command stops and says so. Unlike the engine's CLI, nothing runs locally:
-`FOLIWAKE_CONFIG` and `foliwake.config.json` are not read, and `--config` or `--content` answer that they need
-the engine (`dev` excepted: it passes them to the engine in Docker).
+Without any of these a command stops and says so. `FOLIWAKE_CONFIG` is not read, and `--config` or `--content` answer
+that they need the engine (`dev` excepted: it passes them to the engine in Docker).
 
 ## CI
 
@@ -228,6 +245,8 @@ engine and contract.
   one chosen (`--org`, or asked in a terminal); a server still answers a call without `org` with its own default.
   The repository defaults to the folder's Git `origin` as an https:// address; there is no check that the server
   can fetch it until the first `code deploy --rev`.
+- `site create` / `connect --create` check the names of the settings they take, not their values, nor the file kinds in
+  `files.limits`, which depend on the server: what the server refuses there is known only after the site exists.
 - `site delete` keeps the site's bucket: the operator empties it before a site with the same id can be created.
   Organisations cannot be renamed or deleted, and only the installation's owner creates them.
 - `org list` / `org create` / `site delete` need a server with core `org.create` and `sites.delete`
@@ -379,6 +398,8 @@ Link this project folder to a site on your Foliwake server: a new one or an exis
   terminal, refused without one)
 - `--repository <value>`: the new site's repository (default: this folder's Git origin as an https:// address; `none`:
   no repository yet)
+- `--skip-settings`: create the site even when it cannot take every setting of foliwake.config.json (they are listed);
+  default: refused before anything is created
 
 ### `foliwake create [folder]`
 
@@ -795,6 +816,8 @@ Create this project's site on your Foliwake server (core sites.create; admin)
 - `--relink`: replace the link of this folder (.foliwake/connection.json) to another server or site without asking
 - `--repository <value>`: where the code lives, e.g. https://github.com/acme/mytest (the server checkout's origin;
   default: this folder's Git origin as an https:// address; `none`: no repository yet)
+- `--skip-settings`: create the site even when it cannot take every setting of foliwake.config.json (they are listed);
+  default: refused before anything is created
 
 ### `foliwake site delete`
 
