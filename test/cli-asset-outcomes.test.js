@@ -394,11 +394,12 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
 
     test('status: a page that cannot be read', async (context) => {
       if (process.getuid?.() === 0) return context.skip('root reads every file');
-      const project = await home.folder({ 'content/a.mp3.ptr': pointerOf(contents.a), 'content/p.md': '# Hi\n' });
+      const project = await home.folder({ 'content/a.mp3.ptr': pointerOf(contents.a), 'content/p.md': '[A](a.mp3)\n' });
       await chmod(path.join(project.cwd, 'content/p.md'), 0);
       const run = await project.asset(['status', '--json']);
       assert.equal(run.code, 1);
-      assert.deepEqual(run.json.states.map((each) => each.path), ['a.mp3']);
+      const states = run.json.states.map((each) => [each.path, each.unused]);
+      assert.deepEqual(states, [['a.mp3', false]], 'that page may link it, so it is not called unused');
       assert.match(run.json.problems[0], /^p\.md: EACCES/);
     });
   });

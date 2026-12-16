@@ -47,16 +47,24 @@ export function dataLinksOf(document: string, markdown: string): string[] {
   return paths.filter((file): file is string => file !== null && pointedFormatOf(file) !== null);
 }
 
+/** What the pages of a folder link: `isComplete` is false when a page could not be read. */
+export interface PageLinks {
+  linked: Set<string>;
+  isComplete: boolean;
+}
+
 /** The data files that the pages among `files` link; a page that cannot be read gets a line in `problems`. */
-export async function linkedPaths(files: readonly FolderFile[], problems: string[]): Promise<Set<string>> {
+export async function linkedPaths(files: readonly FolderFile[], problems: string[]): Promise<PageLinks> {
   const linked = new Set<string>();
+  let isComplete = true;
   for (const file of files) {
     if (!file.path.endsWith('.md')) continue;
     try {
       for (const each of dataLinksOf(file.path, await readFile(file.absolute, 'utf8'))) linked.add(each);
     } catch (error) {
       problems.push(fileProblem(file.path, error));
+      isComplete = false;
     }
   }
-  return linked;
+  return { linked, isComplete };
 }

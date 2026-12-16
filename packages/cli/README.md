@@ -244,7 +244,7 @@ that fails as a whole prints its reason on stderr and no JSON.
 - `asset push` remembers the hashes of files that did not change; `--verify`, `FOLIWAKE_HASH_CACHE=off` or `CI` read
   every file.
 - `asset status` calls a pointer unused when no page of the folder has a link to its file. Links inside code examples
-  count as links.
+  count as links. When a page cannot be read, no pointer is called unused.
 
 ## publish --json
 

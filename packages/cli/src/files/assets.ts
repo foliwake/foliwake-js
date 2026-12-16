@@ -127,7 +127,7 @@ export interface PointerStatus {
   code?: string;
   /** The user's cache holds the bytes. */
   cached: boolean;
-  /** No page of the folder links it. */
+  /** No page of the folder links it; false when a page could not be read, which may link it. */
   unused: boolean;
 }
 
@@ -138,14 +138,14 @@ const codeOf = (answer: CheckAnswer): { code?: string } =>
 export async function assetStatus(client: FilesClient, root: string) {
   const { files, pointers, problems } = await listPointers(root);
   const answers = await checkBlobs(client, pointers.map(blobOf));
-  const linked = await linkedPaths(files, problems);
+  const { linked, isComplete } = await linkedPaths(files, problems);
   const cache = openBlobCache();
   const states: PointerStatus[] = [];
   for (const [index, each] of pointers.entries()) {
     const { sha256, bytes } = each.pointer;
     const answer = answers[index]!;
     const cached = await cache.has(sha256, bytes);
-    const unused = !linked.has(each.path);
+    const unused = isComplete && !linked.has(each.path);
     states.push({ path: each.path, sha256, bytes, store: answer.status, ...codeOf(answer), cached, unused });
   }
   return { states, problems };
