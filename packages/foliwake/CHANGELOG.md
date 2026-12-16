@@ -1,5 +1,39 @@
 # foliwake
 
+## 0.16.0
+
+### Minor Changes
+
+- 18891af: `foliwake asset add`, `push`, `status` and `fetch`: large data files go into the site's store, and small pointer files
+  (`<file>.ptr`) into your repository. Until now only the engine's own command had them.
+  
+  - `npx foliwake asset add content/data/stops.fwix` uploads the file in parts, goes on after an interruption, and writes
+    the pointer and the `.gitignore` line only after the server has the file.
+  - `asset push` does this for every data file over 256 KiB of a folder, `asset status` lists what the server has, and
+    `asset fetch --beside` brings the files back in another clone.
+  - The site and the server are named on stderr. A refusal says the next step, for example on a site that has no code
+    release yet.
+  - A large transfer shows its progress in one line: percent, speed and time left, then the check on the server.
+    `foliwake preview` shows it too.
+  - `foliwake preview` waits when the server still checks a large file or is busy checking others.
+  - A file that the server refuses, or that cannot be read, does not stop the other files of `asset add`, `push` and
+    `fetch`: each is named, with the bytes that were sent of it, and the command exits 1.
+- 740208d: Start from a demo with one command: `npx foliwake create my-australia --template australia`, or
+  `npm create foliwake@latest my-australia -- --template australia`. `--template` takes the name of a demo of the
+  Foliwake showroom besides `minimal` and `examples`. The demo is downloaded from GitHub with Node alone, checked, named
+  after your folder and committed as the first commit. The built-in templates still need no network. In the API of
+  `create-foliwake`, `template` of a request is now any string, and a result has `demo`.
+
+### Patch Changes
+
+- Updated dependencies [18891af]
+- Updated dependencies [740208d]
+- Updated dependencies [1d0eebf]
+- Updated dependencies [fbbf5f1]
+- Updated dependencies [87b67a2]
+- Updated dependencies [efd3fbf]
+  - @foliwake/cli@0.16.0
+
 ## 0.15.0
 
 ### Patch Changes
