@@ -6,7 +6,7 @@ import { CACHE_MODES, type CacheMode } from './compose-file.js';
 import { type DockerContext, DockerUsageError } from './context.js';
 import type { EnvValues } from './env-keys.js';
 import { firstFreePort, parsePort, portProblem } from './ports.js';
-import { rulesFileOf, setSliceStorage, sliceStorageOf } from './slice-storage.js';
+import { rulesFileOf, setSliceStorage } from './slice-storage.js';
 
 export const DEFAULT_CACHE_PORT = 8090;
 
@@ -58,13 +58,13 @@ export async function chooseCache(
   return { cache, cachePort: await cachePortOf(ctx, request.cachePort, used, bind) };
 }
 
-/** Writes the plan into the .env values (and removes what a cache no longer there left). */
+/** Writes the plan into the .env values (and removes what a cache no longer there left, the offer of slices too). */
 export function applyCache(values: EnvValues, plan: CachePlan): void {
   values.FOLIWAKE_CACHE = plan.cache;
   const keys = ['FOLIWAKE_CACHE_VCL_OUTPUT', ...Object.keys(SERVER_VALUES), 'VARNISH_PORT'] as const;
   for (const key of keys) delete values[key as keyof EnvValues];
   if (plan.cache === 'none' || plan.cachePort === null) {
-    if (sliceStorageOf(values) !== null) setSliceStorage(values, null);
+    setSliceStorage(values, null);
     return;
   }
   Object.assign(values, SERVER_VALUES);

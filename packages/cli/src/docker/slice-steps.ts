@@ -4,7 +4,7 @@
 import { cacheOf } from './cache-plan.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import type { EnvValues } from './env-keys.js';
-import type { Instance } from './instance.js';
+import { type Instance, containerOf } from './instance.js';
 import { imageKnowsSlices, removeOldSliceRules, sliceRulesProblem, waitForSliceRules } from './slice-rules.js';
 import { offersSlices, setSliceOffer, setSliceStorage, sliceSizeOf, sliceStorageOf } from './slice-storage.js';
 
@@ -18,40 +18,41 @@ export interface SliceRequest {
   offerSlices?: boolean;
 }
 
-interface CacheRequest extends SliceRequest {
-  cache?: string;
-  cachePort?: string;
-  image?: string;
-}
-
-interface SliceState {
+export interface SliceState {
+  /** The size of Varnish's storage for slices, or null. */
   storage: string | null;
   offered: boolean;
 }
 
+/** What the settings say. */
 export const slicesOf = (values: EnvValues): SliceState => ({
   storage: sliceStorageOf(values),
   offered: offersSlices(values),
+});
+
+/** What the containers were started with: after an interrupted command this differs from the settings. */
+export const runningSlices = (instance: Instance): SliceState => ({
+  storage: containerOf(instance, 'cache')?.env.sliceStorage ?? null,
+  offered: Boolean(containerOf(instance, 'server')?.env.slices),
 });
 
 const isOn = ({ storage, offered }: SliceState): boolean => storage !== null || offered;
 
 const configure = (name: string, flags: string): string => `\`foliwake docker configure ${name} ${flags}\``;
 
-/** The offer rests on the Varnish and the engine that run now, so it is not made in one go with a change of either. */
-function refuseOfferWithChange(name: string, request: CacheRequest): void {
+/** The offer rests on the Varnish and the engine that run now, so nothing that could start them anew goes with it. */
+export function refuseOfferWithChange(name: string, request: SliceRequest): void {
   if (request.offerSlices !== true) return;
-  const { cache, cachePort, cacheSlices, image } = request;
-  if ([cache, cachePort, cacheSlices, image].every((value) => value === undefined)) return;
+  const others = Object.entries(request).filter(([key, value]) => key !== 'offerSlices' && value !== undefined);
+  if (others.length === 0) return;
   throw new DockerUsageError(
-    '--offer-slices is a step of its own: it is made only after Varnish was seen to keep slices apart. ' +
-      `Change the cache or the image first, then run ${configure(name, '--offer-slices')}.`,
+    '--offer-slices is a step of its own: it is made only after Varnish was seen to keep slices apart, and no other ' +
+      `setting changes with it. Make the other changes first, then run ${configure(name, '--offer-slices')}.`,
   );
 }
 
 /** Writes the request into the values, after the cache of the instance was settled there. Nothing else is changed. */
-export function applySlices(name: string, values: EnvValues, request: CacheRequest, before: SliceState): void {
-  refuseOfferWithChange(name, request);
+export function applySlices(name: string, values: EnvValues, request: SliceRequest, before: SliceState): void {
   const size = request.cacheSlices === undefined ? undefined : sliceSizeOf(request.cacheSlices);
   const hasVarnish = cacheOf(values) === 'varnish';
   if (size && !hasVarnish) {
@@ -96,18 +97,24 @@ const whereToLook = (name: string): string =>
 
 /**
  * An engine that does not know slices would write rules without them for a Varnish that has their storage, and pages
- * would fill it. So the storage and the offer go together with the engine that knew them.
+ * would fill it. So the storage and the offer go together with the engine that knew them. Only the values change here;
+ * the result is what to tell the operator once the instance runs with them, or null when nothing had to go.
  */
-export async function dropSlicesFor(ctx: DockerContext, name: string, values: EnvValues, image: string): Promise<void> {
+export async function dropSlicesFor(
+  ctx: DockerContext,
+  name: string,
+  values: EnvValues,
+  image: string,
+): Promise<string | null> {
   const { storage, offered } = slicesOf(values);
-  if (!isOn({ storage, offered })) return;
-  if (await imageKnowsSlices(ctx, image)) return;
+  if (!isOn({ storage, offered })) return null;
+  if (await imageKnowsSlices(ctx, image)) return null;
   setSliceStorage(values, null);
   const again = [storage === null ? null : `--cache-slices ${storage}`, offered ? '--offer-slices' : null];
   const commands = again.filter((flags) => flags !== null).map((flags) => configure(name, flags));
-  ctx.err(
-    `${image} is too old for slices of large files: they are switched off with it, and readers use ranges. ` +
-      `After an update to a newer image: ${commands.join(', then ')}.`,
+  return (
+    `${image} is too old for slices of large files: they were switched off with it, and readers use ranges. ` +
+    `After an update to a newer image: ${commands.join(', then ')}.`
   );
 }
 
@@ -117,26 +124,23 @@ export async function settleSlices(
   name: string,
   values: EnvValues,
   request: SliceRequest,
-): Promise<void> {
-  if (!isOn(slicesOf(values))) return;
+): Promise<string | null> {
+  if (!isOn(slicesOf(values))) return null;
   const isAsked = request.offerSlices === true || (request.cacheSlices ?? 'none') !== 'none';
-  if (isAsked) await checkRequest(ctx, name, values, request);
-  else await dropSlicesFor(ctx, name, values, values.FOLIWAKE_IMAGE as string);
+  if (!isAsked) return dropSlicesFor(ctx, name, values, values.FOLIWAKE_IMAGE as string);
+  await checkRequest(ctx, name, values, request);
+  return null;
 }
 
 /**
  * Right before the containers change. A Varnish with other storages is a new one, with an empty cache: the live sites
  * wait for it, and the first with a storage for slices must find no rules but those the server writes for it.
  */
-export async function prepareVarnish(
-  ctx: DockerContext,
-  instance: Instance,
-  values: EnvValues,
-  before: SliceState,
-): Promise<void> {
+export async function prepareVarnish(ctx: DockerContext, instance: Instance, values: EnvValues): Promise<void> {
+  if (cacheOf(values) === 'none') return;
   const storage = sliceStorageOf(values);
-  if (cacheOf(values) === 'none' || storage === before.storage) return;
-  if (before.storage === null) await removeOldSliceRules(ctx, instance, values.FOLIWAKE_IMAGE as string);
+  if (storage !== null) await removeOldSliceRules(ctx, instance, values.FOLIWAKE_IMAGE as string);
+  if (!containerOf(instance, 'cache') || storage === runningSlices(instance).storage) return;
   ctx.err('Varnish is started again: the live sites do not answer for 10 to 20 seconds.');
 }
 
