@@ -178,13 +178,32 @@ other change of live in that moment makes the server refuse the release.
 
 ## Data files and pointers in preview
 
-`foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages
-(`.md`), images, data files (`.geojson`, `.mp3`, `.csv`, `.json`, `.txt`), companion records
-(`<file>.companions.json`), narration sidecars (`<file>.mp3.source.json`), prepared companion files
-(`.shp.zip`) and pointer files (`<file>.ptr`). Whether the site takes a kind is the server's decision (its
-`files` setting); the preview names a refused kind with its code. `content/` must be a real folder, not a symbolic
-link. A file of these types whose path the push cannot carry (a folder or file name with a space, more than 16
-names, more than 400 characters, also once `.ptr` is added) stops the preview with its path; it is never left out.
+`foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages (`.md`),
+images, data files (`.geojson`, `.mp3`, `.csv`, `.json`, `.txt`, `.fwix`), companion records
+(`<file>.companions.json`), narration sidecars (`<file>.mp3.source.json`), prepared companion files (`.shp.zip`) and
+pointer files (`<file>.ptr`). Whether the site takes a kind is the server's decision (its `files` setting); a large or
+pointed file of a kind the site does not take is refused with its code. `content/` must be a real folder, not a
+symbolic link. A file of these types whose path the push cannot carry (a folder or file name with a space, more than
+16 names, more than 400 characters, also once `.ptr` is added) stops the preview with its path; it is never left out.
+Files of other types and symbolic links are not sent, and the preview names every one of them. Names that start with a
+dot are never sent and not listed. When a file was left out for its type and the server has kinds of data files that
+this version does not know, the preview names those kinds; it cannot tell whether the file is one of them.
+
+**Known gap:** a page that links a small data file of a kind the site does not take gets no error and no warning from
+the server. The preview is built, the page can be published, and its link leads nowhere. Until the engine reports it,
+check `files.allow` of the site (`foliwake site show`) when a page links a new kind of file.
+
+`preview --json` answers one object, also when it is refused (exit 1):
+
+- `siteRelease`, `previewUrl`: the preview, or `null`;
+- `notSent`: every path of `content/` that was left out, `{ "path", "reason" }` with the reason `type` or `symlink`;
+- `unknownKinds`: the kinds of data files that only the server knows (see above);
+- `problems`: what the server found in the pages (`code`, `severity`, `file`, `line`, `message`, `hint` and so on), or
+  one problem that says why the preview stopped. With exit 0 there are warnings only, for example that the address of
+  the new preview could not be read. Such a warning can also stand after the error of a refused preview.
+
+`publish --json` answers the problems of refused pages in `operation.result.diagnostics`. Both commands print the same
+problems on stderr, also with `--json`.
 
 - A pointer file stands for a file already in the site's store. It must be exactly what the Foliwake engine CLI's
   `foliwake asset add` writes (`@foliwake/cli` has no `asset` commands); any other spelling is refused here with
@@ -761,6 +780,8 @@ Remove pages from the live site; refused when live is not the release you expect
 ### `foliwake project preview`
 
 Preview this project's pages on its site's server (a folder linked with site create / site link)
+
+- `--verbose`: when the server does not take the pages: also the attempt and the engine's own text
 
 ### `foliwake project publish [paths]`
 

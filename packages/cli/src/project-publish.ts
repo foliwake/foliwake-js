@@ -11,6 +11,7 @@ import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 import type { ChannelChanges, CoreCaller, Operation } from './core-types.js';
+import { operationProblemLines } from './render/operation-problems.js';
 import { COMMAND } from './settings.js';
 import { frontMatterId } from './lib/front-matter.js';
 import { ConnectRefused, type ConnectIO, signedInTo } from './connect.js';
@@ -116,6 +117,7 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
       `${verbs.failed} ` +
         `(${operation.state}${operation.error ? `: ${operation.error.code}: ${operation.error.message}` : ''}).`,
     );
+    for (const line of operationProblemLines(operation)) io.err(line);
     const advice = refusalAdvice(operation.error);
     if (advice) io.err(advice);
     return 1;

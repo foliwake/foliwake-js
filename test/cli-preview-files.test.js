@@ -20,6 +20,7 @@ import { scanFolder } from '../packages/cli/dist/files/folder-scan.js';
 import { NEEDED_ENGINE } from '../packages/cli/dist/project-files.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
 import { operation } from './fixtures/cli-answers.js';
+import { timetableFile } from './helpers/indexed-file-fixtures.js';
 
 const run = promisify(execFile);
 const KB = 1024;
@@ -411,6 +412,19 @@ describe('preview of a folder with data files and pointers', () => {
     assert.ok(checks.length >= 1);
   });
 
+  test('a real indexed file above 256 KiB is uploaded; the push has its pointer and none of its bytes', async () => {
+    const bytes = timetableFile();
+    assert.ok(bytes.length > 256 * KB, `${bytes.length} bytes`);
+    const run = await preview({ 'index.md': '[Times](./data/times.fwix)\n', 'data/times.fwix': bytes });
+    assert.equal(run.outcome.exit, 0, run.err);
+    const [push] = run.pushes;
+    assert.deepEqual(pushedPaths(push).sort(), ['data/times.fwix.ptr', 'index.md']);
+    const pointer = pointerOf(bytes, 'application/vnd.foliwake.fwix').toString();
+    assert.equal(pushedText(push, 'data/times.fwix.ptr'), pointer);
+    assert.deepEqual(api.state.stored.get(`${sha256Of(bytes)}.fwix`), bytes);
+    assert.deepEqual(run.outcome.notSent, []);
+  });
+
   test('a pointer to a blob the store lacks, with no local copy, stops the preview before the push', async () => {
     const run = await preview({ 'index.md': '# Hi\n', 'a.mp3.ptr': pointerOf(bytesOf(10, 21), 'audio/mpeg') });
     assert.equal(run.outcome.exit, 1);
@@ -492,7 +506,8 @@ describe('preview of a folder with data files and pointers', () => {
     const run = await preview({ 'index.md': '# Hi\n', 'my data/places.geojson': '{}', 'my data/notes.html': '<p>' });
     assert.equal(run.outcome.exit, 1);
     assert.match(run.err, /my data\/places\.geojson: the push cannot carry this path/);
-    assert.doesNotMatch(run.err, /notes\.html/);
+    assert.doesNotMatch(run.err, /notes\.html: the push cannot/, 'of no pushed type: no problem to solve');
+    assert.deepEqual(run.outcome.notSent, [{ path: 'my data/notes.html', reason: 'type' }]);
     assert.deepEqual(run.pushes, []);
   });
 

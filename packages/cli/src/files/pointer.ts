@@ -4,7 +4,8 @@
 // spelling is refused, with the engine's code and wording. Keep both in step.
 import { open } from 'node:fs/promises';
 
-import { type DataFormat, pointedFormatOf } from './data-paths.js';
+import type { DataFormat } from './data-kinds.js';
+import { pointedFormatOf } from './data-paths.js';
 
 /** The schema a pointer names. */
 export const POINTER_SCHEMA = 'foliwake-pointer/1';

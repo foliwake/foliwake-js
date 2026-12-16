@@ -34,6 +34,10 @@ The owner releases; agents never tag or publish.
       order: `tools/packages.mjs`.
   - Dry run: Actions → "Publish" → Run workflow on `main` with `dry-run` checked (the default); it runs `pack`
     only. Locally: `pnpm check:tarballs`, then `npm publish .tarballs/<tarball> --dry-run`.
+- Before a release, check the list of data file kinds against the engine it is for: build a checkout of the engine's
+  `main`, then run `node tools/data-kinds-sync.mjs <engine checkout> --check`. Exit 1 means the engine has other kinds:
+  run `pnpm data-kinds:sync <engine checkout>` and release that change first. No test here can notice it, because the
+  engine is another repository.
 - To release: review and merge the "Version packages" pull request (update the compatibility table of `README.md` in it
   when it changes, and run `pnpm packages:reference`), then approve the `publish` job. A pull request opened
   with the workflow token starts no CI run by itself: close and reopen it (or push a commit to it) so the
