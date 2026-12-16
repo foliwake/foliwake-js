@@ -94,6 +94,21 @@ await source.close();
 
 `npx foliwake index verify content/data/stores.fwix` does the same check in a terminal.
 
+### Stop a long build with Ctrl-C
+
+A `signal` stops the build and removes what it has written:
+
+```ts
+import { buildIndexedFile, type FileRecord, type MetaInput } from '@foliwake/indexed-file';
+
+declare const meta: MetaInput;
+declare const records: AsyncIterable<FileRecord>;
+
+const stop = new AbortController();
+process.once('SIGINT', () => stop.abort(new Error('Stopped.')));
+await buildIndexedFile('content/data/words.fwix', { meta, records, signal: stop.signal });
+```
+
 ### Send the parts somewhere else
 
 `IndexedFileWriter` is the writer without a disk: it hands over each compressed block as soon as it is full. The index
@@ -124,9 +139,12 @@ console.log(file.length === header.fileSize);
 - **Everything in the file is public** once a page links it: anybody with its address can read every record. Leave out
   what nobody should see. `foliwake index build` asks which columns may be published; this package does not.
 - `buildIndexedFile` writes into a hidden folder next to the file, reads the result back whole, and only then gives it
-  its name. When a record is refused, the disk is full or you press Ctrl-C, the file that was there before stays, and
-  the folder is removed. A program with its own `SIGINT` or `SIGTERM` handler keeps its say: the folder is then removed
-  when the build ends.
+  its name. Until then the file that was there before stays as it is, whatever happens. When the build ends or fails,
+  the folder is removed; if that is impossible, `scratchLeft` or the error names it.
+- The package handles no signals: what Ctrl-C does is up to your program. Without more, it ends the program, the file
+  that was there before stays, and the hidden folder (`.<file>.staging-…`) is left for you to delete. The example
+  below removes it.
+- A new file gets the permissions that your program gives every file (its umask). A file that is replaced keeps its own.
 - The same records, meta and block size give the same bytes on every computer, and the bytes `foliwake index build`
   would write.
 - Small blocks (4 KiB) make one lookup cheap; large ones (up to 1 MiB) make the file smaller and its index shorter. A
@@ -161,7 +179,7 @@ Apache-2.0), copied without changes to what it does.
 
 #### `buildIndexedFile()`
 
-Builds one indexed file from records in key order, reads it back whole to check it, and only then gives it its name `out`, in place of a file that has the name already. When a record is refused, the disk is full or the program is stopped, `out` is as it was before. The folder of `out` must exist.
+Builds one indexed file from records in key order, reads it back whole to check it, and only then gives it its name `out`, in place of a file that has the name already. When a record is refused, the disk is full or `signal` stops the build, `out` is as it was before. The folder of `out` must exist.
 
 ```ts
 function buildIndexedFile(out: string, options: BuildFileOptions): Promise<BuiltFile>
@@ -316,6 +334,7 @@ interface BuildFileOptions
 | `meta` | `MetaInput` | What the keys and the payloads are, and the tag a reader can ask for. |
 | `records` | `RecordSource` | The records in strictly rising key order (`compareBytes`); an async generator streams any number of them. |
 | `blockSize?` | `number` | Uncompressed bytes of a data block: a power of two from 4 KiB to 1 MiB; 16 KiB when left out. |
+| `signal?` | `AbortSignal` | Stops the build: it ends with the reason of the signal, and `out` is as it was. |
 
 #### `BuiltFile`
 
@@ -332,6 +351,7 @@ interface BuiltFile
 | `records` | `number` |  |
 | `blocks` | `number` |  |
 | `levels` | `number` | Levels of the index: 1, or 2 for a large file. |
+| `scratchLeft` | `string[]` | The staging folder, when the file was built and the folder could not be removed; mostly empty. |
 
 #### `Column`
 

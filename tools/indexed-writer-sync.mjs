@@ -41,6 +41,11 @@ export const FOLDERS = Object.freeze([
   },
 ]);
 
+/** The compressor: its exact version decides the bytes of a file, as the copied code does. */
+const COMPRESSOR = 'fflate';
+const MANIFEST = path.join(ROOT, 'packages/indexed-file/package.json');
+export const compressorHere = () => JSON.parse(readFileSync(MANIFEST, 'utf8')).dependencies[COMPRESSOR];
+
 const COPIED = /\.(ts|mjs)$/;
 
 const CORE = 'packages/cli/src/tabular-core';
@@ -92,7 +97,8 @@ function engineFiles(checkout, ref) {
       .filter((name) => COPIED.test(name) && !leave.includes(name))
       .map((name) => ({ to, name, text: git('show', `${commit}:${from}/${name}`) })),
   );
-  return { commit, files };
+  const manifest = JSON.parse(git('show', `${commit}:packages/indexed-file/package.json`));
+  return { commit, files, compressor: manifest.dependencies[COMPRESSOR] };
 }
 
 /** The changes that no file needs any more. */
@@ -102,7 +108,7 @@ export const uselessChanges = (files) =>
     return !own.some(({ text }) => text.search(from) >= 0);
   });
 
-function recordOf({ commit, files }) {
+function recordOf({ commit, files, compressor }) {
   const entries = files.map(({ to, name, text }) => [
     `${to}/${name}`,
     { engine: sha256(text), here: sha256(changed(to, text)) },
@@ -112,6 +118,7 @@ function recordOf({ commit, files }) {
     commit,
     license: 'Apache-2.0',
     changes: 'CHANGES in tools/indexed-writer-sync.mjs: where imports lead, and no path or plan of the engine',
+    compressor: { [COMPRESSOR]: compressor },
     files: Object.fromEntries(entries),
   };
 }
@@ -126,6 +133,7 @@ function write(engine) {
   for (const { to, name, text } of engine.files) writeFileSync(path.join(ROOT, to, name), changed(to, text));
   writeFileSync(RECORD_FILE, `${JSON.stringify(recordOf(engine), null, 2)}\n`);
   console.log(`indexed-writer: ${engine.files.length} files from ${engine.commit}`);
+  for (const problem of compressorProblem(engine)) console.log(`indexed-writer: ${problem}`);
 }
 
 /** Every copied file that is here, as the record names it. */
@@ -143,8 +151,14 @@ export function differences({ files }, here = copiesHere()) {
   return [...other, ...here.filter((name) => !names.includes(name))];
 }
 
+/** The line that says that the engine compresses with another version, or none. */
+export function compressorProblem({ compressor }, here = compressorHere()) {
+  if (compressor === here) return [];
+  return [`${COMPRESSOR} ${here} here, ${compressor} in the engine: set it in packages/indexed-file/package.json`];
+}
+
 function check(engine) {
-  const found = differences(engine);
+  const found = [...differences(engine), ...compressorProblem(engine)];
   const named = `${engine.commit} of the engine`;
   if (found.length === 0) console.log(`indexed-writer: the same text as ${named}`);
   else console.log(`indexed-writer: differ from ${named}; run pnpm indexed-writer:sync:\n  ${found.join('\n  ')}`);
@@ -163,7 +177,7 @@ function main(args) {
   const engine = engineFiles(path.resolve(checkout), ref);
   if (args.includes('--check')) return check(engine);
   write(engine);
-  return 0;
+  return compressorProblem(engine).length;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

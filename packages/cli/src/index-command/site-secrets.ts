@@ -28,10 +28,19 @@ export interface SiteSecrets {
   summary: string;
 }
 
+/** A configuration that would weaken the check without a word. */
+class Malformed extends Error {}
+
 type JsonObject = Record<string, unknown>;
 
 const isObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** What a `credentials` field holds; anything but names by key would hide them from the check. */
+function credentialMap(value: unknown): JsonObject {
+  if (isObject(value)) return value;
+  throw new Malformed('"credentials" must be an object of names of environment variables');
+}
 
 /** Every value of the file that must be the name of a credential variable, with its key. */
 function* namedIn(value: unknown): Generator<[key: string, name: unknown]> {
@@ -39,27 +48,39 @@ function* namedIn(value: unknown): Generator<[key: string, name: unknown]> {
   if (!isObject(value)) return;
   for (const [key, inner] of Object.entries(value)) {
     if (CREDENTIAL_KEY.test(key)) yield [key, inner];
-    else if (key === 'credentials' && isObject(inner)) yield* Object.entries(inner);
+    else if (key === 'credentials') yield* Object.entries(credentialMap(inner));
     else yield* namedIn(inner);
   }
 }
 
-const usesDefaults = ({ storage }: JsonObject): boolean => {
-  if (!isObject(storage) || storage.accessKeyEnv !== undefined) return false;
-  return !(typeof storage.endpoint === 'string' && storage.endpoint.startsWith('file:'));
-};
+/** Whether a site's storage names no key variables, so that the default ones are used. A local folder needs none. */
+function usesDefaults({ storage }: JsonObject): boolean {
+  if (storage === undefined) return false;
+  if (!isObject(storage)) throw new Malformed('"storage" must be an object');
+  const { accessKeyEnv, secretKeyEnv, endpoint } = storage;
+  if ((accessKeyEnv === undefined) !== (secretKeyEnv === undefined)) {
+    throw new Malformed('declare both "storage.accessKeyEnv" and "storage.secretKeyEnv", or neither');
+  }
+  const isLocalFolder = typeof endpoint === 'string' && endpoint.startsWith('file:');
+  return accessKeyEnv === undefined && !isLocalFolder;
+}
 
-/** The credential variables a configuration names. A name that is none stops the build: it would weaken the check. */
-export function credentialNames(config: JsonObject, file: string): Set<string> {
+/** The sites of a configuration, each an object: another shape could hide a credential from the check. */
+function sitesOf({ sites = [] }: JsonObject): JsonObject[] {
+  if (Array.isArray(sites) && sites.every(isObject)) return sites;
+  throw new Malformed('"sites" must be a list of objects');
+}
+
+/** The credential variables a configuration names. What cannot be read as names stops the build. */
+export function credentialNames(config: JsonObject): Set<string> {
   const names = new Set<string>();
   for (const [key, name] of namedIn(config)) {
     if (typeof name !== 'string' || !ENV_NAME.test(name)) {
-      throw new ConfigError(file, `"${key}" must be the name of an environment variable, never the secret itself`);
+      throw new Malformed(`"${key}" must be the name of an environment variable, never the secret itself`);
     }
     names.add(name);
   }
-  const sites = Array.isArray(config.sites) ? config.sites.filter(isObject) : [];
-  if (sites.some(usesDefaults)) STORAGE_DEFAULTS.forEach((name) => names.add(name));
+  if (sitesOf(config).filter(usesDefaults).length > 0) STORAGE_DEFAULTS.forEach((name) => names.add(name));
   return names;
 }
 
@@ -80,6 +101,14 @@ async function readConfig(file: string): Promise<JsonObject> {
   return config;
 }
 
+function namesOf(config: JsonObject, file: string): Set<string> {
+  try {
+    return credentialNames(config);
+  } catch (error) {
+    throw error instanceof Malformed ? new ConfigError(file, error.message) : error;
+  }
+}
+
 /** Whether a text holds one of the values: a long one anywhere in it, a short one as the whole text. */
 export function secretMatcher(values: readonly string[]): LeaksSecret {
   const long = values.filter((value) => value.length >= ANYWHERE_MIN);
@@ -90,7 +119,7 @@ export function secretMatcher(values: readonly string[]): LeaksSecret {
 /** The secret check of a build, with the configuration file the command chose (none: no secret check). */
 export async function siteSecrets(file: string | undefined, env = process.env): Promise<SiteSecrets> {
   if (file === undefined) return { leaksSecret: null, summary: 'no secret check: no site configuration here' };
-  const names = credentialNames(await readConfig(file), file);
+  const names = namesOf(await readConfig(file), file);
   const found = [...names].map((name) => env[name]).filter((value) => value !== undefined && value !== '');
   const values = [...new Set(found as string[])];
   const summary = `secret check: ${values.length} credential value(s) of ${file}`;

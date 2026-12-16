@@ -4,11 +4,21 @@
 // (answers.json). test/cli-index-command.test.js compares this repository's command with them, byte for byte.
 // Run it when the engine changes the format, the command or its words, together with `pnpm indexed-writer:sync`.
 import { spawnSync } from 'node:child_process';
-import { rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BUILDS, FIXTURES, REFUSALS, refusalArgs, refusalFolder } from '../test/fixtures/index-command/cases.mjs';
+import {
+  BUILDS,
+  FIXTURES,
+  REFUSALS,
+  refusalArgs,
+  refusalFolder,
+  SORTED_ARGS,
+  sortedTable,
+  sortedTableWithTwin,
+} from '../test/fixtures/index-command/cases.mjs';
+import { sha256 } from './indexed-file-sync.mjs';
 
 /** The engine's answer, run in the folder of the inputs; no FOLIWAKE_ setting of this computer takes part. */
 function engine(checkout, cwd, args) {
@@ -37,13 +47,34 @@ function refusalsOf(checkout) {
   }
 }
 
+/** What the engine makes of the table that is sorted in files: the answer, the SHA-256 of the file, the refusal. */
+function sortedOf(checkout) {
+  const folder = refusalFolder();
+  const table = path.join(folder, 'sorted.csv');
+  try {
+    mkdirSync(path.join(folder, 'work'));
+    writeFileSync(table, sortedTable());
+    const { answer } = engine(checkout, folder, SORTED_ARGS);
+    const digest = sha256(readFileSync(path.join(folder, 'sorted.fwix')));
+    writeFileSync(table, sortedTableWithTwin());
+    const refused = engine(checkout, folder, SORTED_ARGS);
+    return { answer, sha256: digest, refusal: refused.answer.error.message };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 function main([checkout]) {
   if (!checkout) {
     console.error('usage: node tools/index-command-fixtures.mjs <built engine checkout>');
     return 2;
   }
   const builds = BUILDS.map(({ name, args }) => [name, builtBy(checkout, name, args)]);
-  const answers = { builds: Object.fromEntries(builds), refusals: Object.fromEntries(refusalsOf(checkout)) };
+  const answers = {
+    builds: Object.fromEntries(builds),
+    refusals: Object.fromEntries(refusalsOf(checkout)),
+    sorted: sortedOf(checkout),
+  };
   writeFileSync(path.join(FIXTURES, 'answers.json'), `${JSON.stringify(answers, null, 2)}\n`);
   console.log(`index-command: ${builds.length} files and ${REFUSALS.length} refusals of the engine`);
   return 0;

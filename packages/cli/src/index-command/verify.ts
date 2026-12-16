@@ -9,9 +9,13 @@ export type OnRead = (done: number, total: number) => void;
 /** Checks the file; resolves with its counts or rejects with the first rule it breaks. */
 export async function verifyFile(file: string, onRead: OnRead, options: VerifyOptions = {}) {
   const source = await openFileSource(file);
+  // Between blocks the check goes back to the index at the front of the file: the furthest byte says how far it is.
+  let furthest = 0;
   const read = async (offset: number, length: number) => {
-    onRead(offset, source.size);
-    return source.read(offset, length);
+    const bytes = await source.read(offset, length);
+    furthest = Math.max(furthest, offset + bytes.length);
+    onRead(furthest, source.size);
+    return bytes;
   };
   try {
     return await verifyIndexedFile({ size: source.size, read }, options);

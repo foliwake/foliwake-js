@@ -9,6 +9,8 @@ import { readRecord as readerRecord, sha256 } from '../tools/indexed-file-sync.m
 import {
   CHANGES,
   changed,
+  compressorHere,
+  compressorProblem,
   copiesHere,
   differences,
   readRecord,
@@ -45,6 +47,13 @@ test('the check before a release names what the engine has changed, added and re
   assert.deepEqual(differences(engine({}), here), []);
   assert.deepEqual(differences(engine({ text: `${text}// changed` }), here), here);
   assert.deepEqual(differences(engine({ name: 'new.ts' }), here), [`${FORMAT}/new.ts`, ...here]);
+});
+
+test('another version of the compressor in the engine is a difference too: it changes the bytes', () => {
+  assert.deepEqual(readRecord().compressor, { fflate: compressorHere() });
+  assert.deepEqual(compressorProblem({ compressor: compressorHere() }), []);
+  const [problem] = compressorProblem({ compressor: '9.9.9' });
+  assert.match(problem, /^fflate \S+ here, 9\.9\.9 in the engine: set it in packages\/indexed-file\/package\.json$/);
 });
 
 test('only imports and references to the engine are changed, and a change that does nothing is noticed', () => {

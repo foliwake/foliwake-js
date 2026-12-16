@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
@@ -68,7 +69,6 @@ test('a generator of records goes in, and each is found again', T, async () => {
   }
   const built = await api.buildIndexedFile(out, { meta: META, blockSize: 4096, records: records() });
   assert.equal(built.records, 5000);
-  assert.equal(statSync(out).mode & 0o777, 0o644);
   const source = await api.openFileSource(out);
   const file = await api.openIndexedFile(source, { accept: ['test/1'] });
   assert.equal((await file.get(keyOf('004321'))).payload.length, 300);
@@ -97,19 +97,96 @@ describe('a build that fails leaves the file that was there, and nothing else', 
     await assertRefused(records(), /the database went away/);
   });
 
-  test('Ctrl-C', { skip: process.platform === 'win32' }, async () => {
+  test('an abort by the caller, also while the file is checked', async () => {
+    const stop = new AbortController();
+    async function* records() {
+      yield record('a');
+      stop.abort(new Error('stopped by the caller'));
+      yield record('b');
+    }
     writeFileSync(out, 'before');
-    const script = `
-      import { buildIndexedFile } from ${JSON.stringify(import.meta.resolve('@foliwake/indexed-file'))};
-      async function* records() { console.log('started'); await new Promise((go) => setTimeout(go, 30_000)); }
-      await buildIndexedFile(${JSON.stringify(out)}, { meta: ${JSON.stringify(META)}, records: records() });`;
-    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { timeout: 30_000 });
-    await once(child.stdout, 'data');
-    assert.equal(readdirSync(folder).length, 2, 'the staging folder is there while it builds');
-    child.kill('SIGINT');
-    const [, signal] = await once(child, 'exit');
-    assert.equal(signal, 'SIGINT');
+    const building = api.buildIndexedFile(out, { meta: META, records: records(), signal: stop.signal });
+    await assert.rejects(building, /stopped by the caller/);
     assert.deepEqual(readdirSync(folder), ['data.fwix']);
     assert.equal(readFileSync(out, 'utf8'), 'before');
+  });
+});
+
+const WITH_SIGNALS = { ...T, skip: process.platform === 'win32' };
+
+test('a build leaves the signals to the program, also one that it handles once', WITH_SIGNALS, async () => {
+  const script = `
+    import { buildIndexedFile } from ${JSON.stringify(import.meta.resolve('@foliwake/indexed-file'))};
+    const stop = new AbortController();
+    const alive = setInterval(() => {}, 1000);
+    process.once('SIGINT', () => stop.abort(new Error('the program decides')));
+    async function* records() {
+      console.log('started', process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'));
+      await new Promise((go) => stop.signal.addEventListener('abort', go));
+      yield { key: Uint8Array.of(97), payload: Uint8Array.of(1) };
+    }
+    const options = { meta: ${JSON.stringify(META)}, records: records(), signal: stop.signal };
+    await buildIndexedFile(${JSON.stringify(out)}, options).catch((error) => console.log(error.message));
+    clearInterval(alive);
+    console.log('the program goes on');`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { timeout: 30_000 });
+  let said = '';
+  child.stdout.on('data', (text) => {
+    if (said === '') child.kill('SIGINT');
+    said += text;
+  });
+  const [code, signal] = await once(child, 'close');
+  assert.deepEqual([code, signal], [0, null]);
+  assert.equal(said, 'started 1 0\nthe program decides\nthe program goes on\n');
+  assert.deepEqual(readdirSync(folder), []);
+});
+
+describe('a staging folder that cannot be removed', { ...T, skip: process.platform === 'win32' }, () => {
+  test('the file is there: the build succeeded and names what is left', async (t) => {
+    t.mock.method(fs, 'rm', async () => {
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    });
+    const built = await api.buildIndexedFile(out, { meta: META, records: [record('a')] });
+    assert.equal(built.records, 1);
+    assert.equal(built.scratchLeft.length, 1);
+    assert.ok(readdirSync(folder).includes('data.fwix'));
+    assert.ok(readdirSync(folder).includes(path.basename(built.scratchLeft[0])));
+  });
+
+  test('the build failed: its own error, with what is left', async (t) => {
+    t.mock.method(fs, 'rm', async () => {
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    });
+    const building = api.buildIndexedFile(out, { meta: META, records: [record('b'), record('a')] });
+    await assert.rejects(building, /records are not in key order \(could not remove: .*\.staging-/);
+  });
+});
+
+describe('who may read the file', { ...T, skip: process.platform === 'win32' }, () => {
+  const modeOf = () => statSync(out).mode & 0o777;
+  const build = () => api.buildIndexedFile(out, { meta: META, records: [record('a')] });
+
+  for (const [umask, mode] of [
+    [0o022, 0o644],
+    [0o077, 0o600],
+  ]) {
+    test(`a new file: the umask ${umask.toString(8)} of the program`, async () => {
+      const before = process.umask(umask);
+      try {
+        await build();
+      } finally {
+        process.umask(before);
+      }
+      assert.equal(modeOf(), mode);
+    });
+  }
+
+  test('a file that is replaced keeps its permissions', async () => {
+    for (const mode of [0o600, 0o664]) {
+      writeFileSync(out, 'before');
+      chmodSync(out, mode);
+      await build();
+      assert.equal(modeOf(), mode);
+    }
   });
 });

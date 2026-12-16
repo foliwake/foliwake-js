@@ -3,12 +3,23 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 
-import { BUILDS, FIXTURES, REFUSALS, refusalArgs, refusalFolder } from './fixtures/index-command/cases.mjs';
+import { sha256 } from '../tools/indexed-file-sync.mjs';
+import {
+  BUILDS,
+  FIXTURES,
+  REFUSALS,
+  refusalArgs,
+  refusalFolder,
+  SORTED_ARGS,
+  sortedTable,
+  sortedTableWithTwin,
+} from './fixtures/index-command/cases.mjs';
+import { verifyFile } from '../packages/cli/dist/index-command/verify.js';
 import { BIN, runCli } from './helpers/cli.js';
 
 const ANSWERS = JSON.parse(readFileSync(path.join(FIXTURES, 'answers.json'), 'utf8'));
@@ -53,6 +64,24 @@ describe('index build', T, () => {
     assert.deepEqual(readFileSync(at('stops.fwix')), readFileSync(path.join(FIXTURES, 'stops.fwix')));
   });
 
+  test('a table larger than --memory is sorted in files: the bytes of the engine, and no file is left', async () => {
+    const { answer, sha256: expected, refusal } = ANSWERS.sorted;
+    assert.ok(answer.sort.runs > 1 && answer.sort.mergePasses > 0, 'the engine sorted it in files');
+    mkdirSync(at('work'));
+    write('sorted.csv', sortedTable());
+    const run = await index([...SORTED_ARGS, '--json']);
+    assert.deepEqual(run.json, answer, run.stderr);
+    assert.equal(sha256(readFileSync(at('sorted.fwix'))), expected);
+    assert.deepEqual(readdirSync(at('work')), []);
+
+    write('sorted.csv', sortedTableWithTwin());
+    const refused = await index([...SORTED_ARGS, '--json']);
+    assert.equal(refused.json.error.message.split('\n')[0], refusal);
+    assert.equal(sha256(readFileSync(at('sorted.fwix'))), expected, 'the file of the build before');
+    assert.deepEqual(readdirSync(at('work')), []);
+    assert.ok(!readdirSync(folder).some((name) => name.includes('staging')));
+  });
+
   test('a command line that cannot be run: exit status 2', async () => {
     const noInput = await index(['build', ...STOPS.args.slice(2)]);
     assert.equal(noInput.code, 2);
@@ -77,15 +106,26 @@ describe('an input that is refused', T, () => {
       assert.equal(run.code, code);
       const [line, ...next] = run.json.error.message.split('\n');
       assert.equal(line, message);
-      assert.match(next.at(-1), /counted from 1.*run the command again; nothing was written to --out\.$/);
+      assert.match(next.at(-1), /run the command again; nothing was written to --out\.$/);
       assert.equal(readFileSync(path.join(inputs, 'out.fwix'), 'utf8'), 'before');
       assert.deepEqual(readdirSync(inputs).filter((file) => file.includes('staging')), []);
     });
   }
 
-  test('a key column that the header line does not have: the text points to the header line', async () => {
-    const run = await runCli(['index', ...refusalArgs('a key column with another name')], { cwd: inputs });
-    assert.match(words(run.stderr), /compare the header line with the column names .* in the dataset document/);
+  const adviceFor = async (name) => words((await runCli(['index', ...refusalArgs(name)], { cwd: inputs })).stderr);
+
+  test('a key column under another name: the text says what to compare', async () => {
+    const text = /compare the names in the data with the column names .* in the dataset document\./;
+    assert.match(await adviceFor('a key column with another name'), text);
+    assert.match(await adviceFor('JSONL: no key in the first object'), text);
+  });
+
+  test('how records are counted is said for CSV only; JSONL has lines', async () => {
+    assert.match(await adviceFor('a row cut short'), /record 1 is the header line/);
+    const jsonl = await adviceFor('JSONL: not JSON');
+    assert.match(jsonl, /JSONL line 2: /);
+    assert.doesNotMatch(jsonl, /CSV|header/);
+    assert.doesNotMatch(await adviceFor('not UTF-8'), /record 1/);
   });
 });
 
@@ -138,6 +178,24 @@ describe('the check against credential values', T, () => {
     const run = await index(STOPS.args, { FOLIWAKE_S3_SECRET_KEY: SECRET });
     assert.match(run.stderr, /SECRET_IN_ROW/);
   });
+
+  test('what would hide a credential from the check is refused; the file that was there stays', async () => {
+    const cases = [
+      [site({ storage: { accessKeyEnv: 'DEMO_KEY' } }), /declare both "storage\.accessKeyEnv" and "storage\.secret/],
+      [site({ storage: { secretKeyEnv: 'DEMO_KEY' } }), /declare both/],
+      [site({ storage: 'https://s3.example' }), /"storage" must be an object/],
+      [site({ sources: [{ id: 'content', credentials: ['DEMO_KEY'] }] }), /"credentials" must be an object/],
+      [{ version: 1, sites: { demo: {} } }, /"sites" must be a list of objects/],
+    ];
+    write('stops.fwix', 'before');
+    for (const [config, refusal] of cases) {
+      write(CONFIG, config);
+      const run = await index(STOPS.args, { FOLIWAKE_S3_SECRET_KEY: SECRET });
+      assert.equal(run.code, 1);
+      assert.match(words(run.stderr), refusal);
+      assert.equal(readFileSync(at('stops.fwix'), 'utf8'), 'before');
+    }
+  });
 });
 
 test('Ctrl-C while the build reads: the file that was there stays, and nothing else', T, async () => {
@@ -165,6 +223,15 @@ describe('index verify', T, () => {
     const counts = `  ${records} records, ${blocks} blocks, 1 index level(s), ${bytes} bytes`;
     assert.deepEqual(rest, [counts, '  key id:string; payload row-json/1', '']);
     assert.equal(run.stderr, '');
+  });
+
+  test('the progress never goes back, also when the check returns to the index for its next page', async () => {
+    const file = path.join(FIXTURES, '../indexed-file/vectors/two-levels.fwix');
+    const seen = [];
+    const { leaves, header } = await verifyFile(file, (done, total) => seen.push([done, total]));
+    assert.ok(leaves > 1, 'an index of several pages');
+    assert.deepEqual(seen, seen.toSorted(([a], [b]) => a - b));
+    assert.deepEqual(seen.at(-1), [header.fileSize, header.fileSize]);
   });
 
   test('a changed byte, a file cut off, another file, no file', async () => {

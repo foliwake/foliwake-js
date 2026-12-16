@@ -3,6 +3,9 @@
   "commit": "03c04c0fc71e9ec411e25fd3a983ff9fa5916204",
   "license": "Apache-2.0",
   "changes": "CHANGES in tools/indexed-writer-sync.mjs: where imports lead, and no path or plan of the engine",
+  "compressor": {
+    "fflate": "0.8.3"
+  },
   "files": {
     "packages/indexed-file/src/format/canonical-json.ts": {
       "engine": "a9c23cf0b5e8be7a4115c375f315449c9604e38ff6ae5ee26ed0bd1f73e00753",

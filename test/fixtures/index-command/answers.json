@@ -120,9 +120,51 @@
       "code": 1,
       "message": "INPUT_INVALID: an-empty-file.csv: a CSV input needs a header row"
     },
+    "JSONL: not JSON": {
+      "code": 1,
+      "message": "INPUT_INVALID: JSONL-not-JSON.jsonl: JSONL line 2: not JSON"
+    },
+    "JSONL: no key in the first object": {
+      "code": 1,
+      "message": "ROW_INVALID: row 1: column \"id\": a required value is missing"
+    },
+    "JSONL: a key twice": {
+      "code": 1,
+      "message": "ROW_INVALID: rows 1 and 2 have the same key"
+    },
     "not UTF-8": {
       "code": 1,
       "message": "INPUT_INVALID: not-UTF-8.csv: not UTF-8 text"
     }
+  },
+  "sorted": {
+    "answer": {
+      "file": "stops",
+      "dataset": "stops",
+      "rows": 30000,
+      "notPublic": 0,
+      "records": 30000,
+      "blocks": 174,
+      "leaves": 0,
+      "levels": 1,
+      "bytes": 358154,
+      "schemaDigest": "sha256:ebceb99a47ceabac7e57f7be77317a20c35719e0a65916358100e4bac92f3c27",
+      "columns": [
+        "id",
+        "line",
+        "title",
+        "lat",
+        "lng",
+        "opened"
+      ],
+      "secretCheck": "no secret check: no site configuration here",
+      "sort": {
+        "runs": 4,
+        "mergePasses": 1
+      },
+      "scratchLeft": []
+    },
+    "sha256": "954ba61dc74bea39a9de729db9f17f08e2ed37a9203244cef0ac2d605557671a",
+    "refusal": "ROW_INVALID: rows 1 and 30001 have the same key"
   }
 }

@@ -55,12 +55,49 @@ The owner releases; agents never tag or publish.
   tag `v<version>` pushed by the owner on a `main` commit with that version still publishes it.
 - Owner setup (once, before the first publish):
   1. npm: on every package (Settings → Trusted Publisher → GitHub Actions): organisation `foliwake`, repository
-     `foliwake-js`, workflow `publish.yml`, environment `packages-publish`, **Allow npm publish** on. A package
-     that does not exist yet on npm has no settings page: publish its first version once by hand
-     (`npm publish --access public` with a short-lived token), then add the trusted publisher.
+     `foliwake-js`, workflow `publish.yml`, environment `packages-publish`, **Allow npm publish** on. A package that
+     does not exist yet on npm must be put there first: [A new package](#a-new-package).
   2. GitHub: Settings → Environments → `packages-publish`: required reviewer = the owner, deployment branches
      and tags = selected: tag rule `v*` (publish.yml always runs on the release tag). No
      npm secret. Settings → Rules: a tag ruleset on `v*` that lets only the
      owner and the GitHub Actions app (release.yml tags releases) create such tags and nobody update or delete
      them, and a branch ruleset on `main` (pull requests, the `CI` check required). Settings → Actions →
      General: allow GitHub Actions to create pull requests (the "Version packages" pull request).
+
+## A new package
+
+npm accepts a trusted publisher only for a package that exists
+([npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust)), and one that has published nothing after 2 days
+expires ([trusted publishing](https://docs.npmjs.com/trusted-publishers)). So the owner does this once for each new
+package, on the day of its first release and **before** the "Version packages" pull request is merged. Otherwise the
+`publish` job stops at this package, after it has published the ones before it.
+
+The first version is a placeholder with a number of its own. It must not be the number of the coming release, because
+`publish.yml` refuses a version that exists. It has no provenance: npm makes that only in a supported CI
+([provenance](https://docs.npmjs.com/generating-provenance-statements)), while our `package.json` files ask for it, so
+the command turns it off. For `@foliwake/indexed-file`, in a clean checkout of `main` with Node.js 22.22 or later:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm check:tarballs                     # packs every package and checks and uses the files
+mkdir .bootstrap
+tar -xzf .tarballs/foliwake-indexed-file-*.tgz -C .bootstrap
+cd .bootstrap/package
+npm pkg set version=0.0.1-bootstrap.0
+npm publish --dry-run --access public --provenance=false --tag bootstrap     # read the list of files
+npm login                               # in the browser, with two-factor authentication
+npm publish --access public --provenance=false --tag bootstrap
+cd ../.. && rm -r .bootstrap
+```
+
+A package that depends on other packages of this repository has their versions in its `package.json`: they must be on
+npm. Then, on npmjs.com, in the settings of the new package:
+
+1. Trusted Publisher → GitHub Actions, with the values above. Merge the "Version packages" pull request and approve
+   the `publish` job within 2 days.
+2. After the release: `npm view <package> dist-tags` must show the new version as `latest`. Then
+   `npm deprecate <package>@0.0.1-bootstrap.0 "Placeholder: install the latest version."`, and
+   `npm dist-tag rm <package> bootstrap`.
+3. Settings → Publishing access: require two-factor authentication and disallow tokens. The trusted publisher goes on
+   working.
