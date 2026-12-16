@@ -7,7 +7,7 @@ export default class ProjectUnpublish extends Command {
   static description =
     `In a folder linked to a site: the pages of the given files or folders under content/ go off ` +
     `live, if live is still the release read just before (or --expect). Lists them and asks in a terminal; --yes ` +
-    `for scripts.`;
+    `for scripts. --json answers what happened in outcome.`;
 
   static examples = ['<%= config.bin %> project unpublish content/old.md'];
 
@@ -27,7 +27,9 @@ export default class ProjectUnpublish extends Command {
   async run(): Promise<unknown> {
     const { argv, flags } = await this.parse(ProjectUnpublish);
     const { unpublishProject, terminalConfirm } = await import('../../project-publish.js');
+    const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
+    (await import('../../project-folder.js')).announceLinkedSite();
     const outcome = await unpublishProject(
       {
         cwd: process.cwd(),
@@ -37,9 +39,10 @@ export default class ProjectUnpublish extends Command {
         yes: flags.yes,
         confirm: json ? null : terminalConfirm(process.stdin, process.stdout),
       },
-      { out: (text = '') => (json ? undefined : this.log(text)), err: (text = '') => this.logToStderr(text) },
+      commandIO((text) => this.log(text), json),
     );
-    process.exitCode = outcome.exit;
-    return { pages: outcome.pages, operation: outcome.operation };
+    const { exit, ...answer } = outcome;
+    process.exitCode = exit;
+    return answer;
   }
 }

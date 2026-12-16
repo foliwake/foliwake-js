@@ -1,5 +1,93 @@
 # @foliwake/cli
 
+## 0.16.0
+
+### Minor Changes
+
+- 18891af: `foliwake asset add`, `push`, `status` and `fetch`: large data files go into the site's store, and small pointer files
+  (`<file>.ptr`) into your repository. Until now only the engine's own command had them.
+  
+  - `npx foliwake asset add content/data/stops.fwix` uploads the file in parts, goes on after an interruption, and writes
+    the pointer and the `.gitignore` line only after the server has the file.
+  - `asset push` does this for every data file over 256 KiB of a folder, `asset status` lists what the server has, and
+    `asset fetch --beside` brings the files back in another clone.
+  - The site and the server are named on stderr. A refusal says the next step, for example on a site that has no code
+    release yet.
+  - A large transfer shows its progress in one line: percent, speed and time left, then the check on the server.
+    `foliwake preview` shows it too.
+  - `foliwake preview` waits when the server still checks a large file or is busy checking others.
+  - A file that the server refuses, or that cannot be read, does not stop the other files of `asset add`, `push` and
+    `fetch`: each is named, with the bytes that were sent of it, and the command exits 1.
+- 740208d: Start from a demo with one command: `npx foliwake create my-australia --template australia`, or
+  `npm create foliwake@latest my-australia -- --template australia`. `--template` takes the name of a demo of the
+  Foliwake showroom besides `minimal` and `examples`. The demo is downloaded from GitHub with Node alone, checked, named
+  after your folder and committed as the first commit. The built-in templates still need no network. In the API of
+  `create-foliwake`, `template` of a request is now any string, and a result has `demo`.
+- 1d0eebf: `foliwake connect --create` and `foliwake site create` no longer ignore `foliwake.config.json`.
+  
+  - The new site takes the settings that say how `content/` is read: `mappings`, `owns` and `displayName` of its source,
+    and `media`, `sitemap`, `codeRelease` and `files` (or its older name `data`) of the site. They come from the commit
+    that is sent, and the output names what it took.
+  - What a new site cannot take (other sources, unknown settings) stops the command before anything is created, with a
+    list. The new flag `--skip-settings` creates the site without them and still takes the others. Wrong values, and file
+    kinds in `files.limits` that the server does not have, are found by the server only.
+  - When the server refuses the settings, the site exists already. The command exits 1 and prints the `foliwake site set`
+    commands that set them. `connect` and `site create` now print problems on stderr with `--json` too.
+  - `foliwake preview` of a site that was created without code names the missing first release before it sends anything.
+    Before, it ended with `SITE_NOT_ADOPTED`, which names another cause.
+- fbbf5f1: `foliwake page check` in a project folder (`foliwake.config.json`) that is not linked to a site now checks that project.
+  Before, it checked a site of the server you were signed in to, and its pass said nothing about your pages.
+  
+  - Without the engine on this computer, the check runs the engine in Docker, as `foliwake dev` does. Without Docker it
+    fails and never uses a server instead. It also refuses folders that the container would not see. `--json` prints one
+    object in every case; when nothing was checked, its `error.code` is `PROJECT_NOT_CHECKED`.
+  - **BREAKING**: other commands for one site (`site status`, `page unpublish`, `source sync` and so on) stop in such a
+    folder instead of using your default server, also with `--site`. Link the folder with `foliwake connect`, or name the
+    server: `foliwake site status --site docs` becomes
+    `foliwake site status --site docs --server https://foliwake.example` (or set `FOLIWAKE_SERVER`). Linked folders,
+    `--server` and `FOLIWAKE_SERVER` work as before.
+  - Commands that go to a server name the server on stderr, and for one site the site and what chose them, also with
+    `--json`.
+- 87b67a2: `foliwake preview` sends indexed files (`.fwix`), and leaves nothing out without a word.
+  
+  - The kinds of data files a preview sends now come from the engine's own registry. Indexed files were missing, so a
+    page that links one could not be previewed or published from a project folder.
+  - Every file of `content/` that a preview does not send (another type, a symbolic link) is named. When the server has
+    kinds of data files that this version does not know, the preview names those kinds.
+  - `preview --json` has the new fields `notSent`, `unknownKinds` and `problems`. `preview`, `publish` and
+    `project unpublish` now print problems on stderr with `--json` too.
+  - When the server does not accept the pages or cannot build the preview, `preview` prints each problem with its page,
+    line and fix; `--verbose` adds the attempt and the engine's own text. Before, it said only that "its result says why".
+  - A refused `publish` prints the problems of the pages too.
+- efd3fbf: `foliwake publish` of a preview with new site code now makes the code and the pages live as **one release**, so one
+  `foliwake release rollback` takes back both. Before, the code went live first and the pages in a second release: one
+  rollback took back only the pages, and the live site showed the old pages on the new code in between.
+  
+  - Nothing goes live until the whole release is ready: when the preparation or the release is refused, live stays as it
+    was. A role that may not release code is told before anything changes.
+  - With paths, new pages that you did not choose stay off live. New code takes every live page as the preview has it, so
+    the publication is refused, with the names, when a live page you did not choose has edits too.
+  - `publish` never takes a preview that nobody reviewed: when a refused release had already replaced the reviewed
+    preview, and after a release with new code, the next `publish` needs a new `foliwake preview`.
+  - When the server's answer does not arrive, the outcome is reported as unknown, and nothing is sent again. This holds
+    for publications of pages and for `project unpublish` too.
+  - **BREAKING** for scripts that read `--json`: a publication with new code answers `operation: null`, and `pages` is
+    empty when nothing went live. New fields: `outcome` (`published`, `nothing`, `refused`, `unknown`), `siteRelease` and
+    `messages`. `project unpublish --json` answers the same fields, with the outcome `unpublished`.
+  - Where new code already waits in the preview (`migration prepare`), `publish --with-code` releases it with the pages;
+    without the flag only the pages go live, as before.
+  - The hint after `foliwake preview` names the publish commands that work in the linked folder.
+
+### Patch Changes
+
+- Updated dependencies [740208d]
+  - create-foliwake@0.16.0
+  - @foliwake/block-kit@0.16.0
+  - @foliwake/blocks-contract@0.16.0
+  - @foliwake/core-contract@0.16.0
+  - @foliwake/server@0.16.0
+  - @foliwake/site-check@0.16.0
+
 ## 0.15.0
 
 ### Minor Changes

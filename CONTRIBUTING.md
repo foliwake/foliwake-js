@@ -35,3 +35,13 @@
   engine commit and the checksums; `test/indexed-file-format.test.js` checks them. Before a release, sync from the
   engine's `main`, so that its fixes of the format code are in. `node tools/indexed-file-engine-check.mjs <built engine
   checkout>` runs the reader in Chrome against the engine's preview, live and development servers.
+- `packages/cli/src/files/data-kinds.ts` is the list of data file kinds that `foliwake preview` sends, written by
+  `pnpm data-kinds:sync <built engine checkout>` from the engine's registry; never edit it here. Before a release, run
+  `node tools/data-kinds-sync.mjs <built engine checkout> --check` against the engine's `main`. `foliwake preview` also
+  says when a server has a kind that the list lacks.
+- `packages/cli/src/files/local/` is the local half of the engine's `foliwake asset` commands (the caches of files and
+  hashes, the pointer file and its `.gitignore` line), copied by `pnpm asset-files:sync <engine checkout>`; never edit
+  it here. Both repositories are under Apache-2.0. One import is changed: `fileDigest` comes from this package.
+  `packages/cli/asset-files.json` records the engine commit, the licence, the change and the checksums;
+  `test/cli-asset-files.test.js` checks them. Whether the engine has changed since is checked before a release
+  (`--check`, RELEASING.md), since both commands use one cache folder.

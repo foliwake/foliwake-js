@@ -57,14 +57,14 @@ function replaceOnce(text, from, to, file) {
 }
 
 /** The engine's text of a module as this repository keeps it. */
-export function rewritten(file, text) {
-  const own = REWRITES.filter((rewrite) => rewrite.file === file);
+export function rewritten(file, text, rewrites = REWRITES) {
+  const own = rewrites.filter((rewrite) => rewrite.file === file);
   return own.reduce((result, { from, to }) => replaceOnce(result, from, to, file), text);
 }
 
 /** The engine's text of a module, from the copy this repository keeps. */
-export function original(file, text) {
-  const own = REWRITES.filter((rewrite) => rewrite.file === file);
+export function original(file, text, rewrites = REWRITES) {
+  const own = rewrites.filter((rewrite) => rewrite.file === file);
   return own.reduce((result, { from, to }) => replaceOnce(result, to, from, file), text);
 }
 

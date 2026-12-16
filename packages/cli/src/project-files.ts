@@ -7,11 +7,13 @@
 import path from 'node:path';
 
 import { ConnectRefused, type ConnectIO } from './connect.js';
-import { isPageOrImage } from './files/data-paths.js';
-import { type FilesClient, FilesApiError } from './files/files-api.js';
-import { type AssetOutcome, FilesApiMissing, FolderPushError, pushFolder } from './files/folder-push.js';
-import { type FolderScan, FolderRootError, scanFolder } from './files/folder-scan.js';
+import { dataExtensions, isPageOrImage } from './files/data-paths.js';
+import { type AssetOutcome, FilesApiMissing } from './files/ensure-blobs.js';
+import { type FilesClient, FilesApiError } from './files/files-http.js';
+import { FolderPushError, pushFolder } from './files/folder-push.js';
+import { type FolderScan, FolderRootError, type SkippedPath, scanFolder } from './files/folder-scan.js';
 import { COMMAND } from './settings.js';
+import { cliVersion } from './version.js';
 
 const C = COMMAND;
 const CONTENT = 'content';
@@ -39,23 +41,27 @@ export interface FilesTarget {
   fetch?: typeof globalThis.fetch;
 }
 
-async function contentFolderScan(cwd: string): Promise<FolderScan> {
-  const scan = await scanFolder(path.join(cwd, CONTENT), `${CONTENT}/`).catch((error: NodeJS.ErrnoException) => {
+/** The files of content/, and the paths it has that a push leaves out. */
+export async function contentScan(cwd: string): Promise<FolderScan> {
+  return scanFolder(path.join(cwd, CONTENT), `${CONTENT}/`).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') throw new ConnectRefused(`This folder has no ${CONTENT}/ folder of pages.`);
     if (error instanceof FolderRootError) throw new ConnectRefused(error.message);
     throw error;
   });
-  if (!scan.files.some((file) => file.path.endsWith('.md'))) {
-    throw new ConnectRefused(`${CONTENT}/ holds no page (.md).`);
-  }
-  return scan;
 }
 
-function filesClientOf(target: FilesTarget): () => FilesClient {
+/** Refuses a folder without a page; needs no server, so it comes before any request. */
+export function requirePage(scan: FolderScan): void {
+  if (scan.files.some((file) => file.path.endsWith('.md'))) return;
+  throw new ConnectRefused(`${CONTENT}/ holds no page (.md).`);
+}
+
+function filesClientOf(target: FilesTarget, { transfers }: ConnectIO): () => FilesClient {
   return () => {
     if (target.token === null)
       throw new ConnectRefused(`Not signed in to ${target.origin}. Sign in first: \`${C} login ${target.origin}\`.`);
-    return { origin: target.origin, site: target.site, token: target.token, fetch: target.fetch };
+    const { origin, site, token, fetch } = target;
+    return { origin, site, token, fetch, ...(transfers ? { onTransfer: transfers.show } : {}) };
   };
 }
 
@@ -67,7 +73,7 @@ export function olderEngine(server: string, what: string, happened: string): Con
   );
 }
 
-const FILES_GRANT =
+export const FILES_GRANT =
   'Data files and pointers are stored with a sign-in whose role on the site may write files (admin, developer or ' +
   'author; not a CI key).';
 
@@ -80,11 +86,11 @@ function filesApiRefusal(error: FilesApiError): ConnectRefused {
   return new ConnectRefused(line);
 }
 
-/** Reads content/, stores its large and pointed files, and returns what the push carries. */
-export async function contentPush(cwd: string, target: FilesTarget, io: ConnectIO): Promise<ContentPush> {
-  const scan = await contentFolderScan(cwd);
+/** Stores the large and pointed files of content/, and returns what the push carries. */
+export async function contentPush(scan: FolderScan, target: FilesTarget, io: ConnectIO): Promise<ContentPush> {
   try {
-    const pushed = await pushFolder(scan, filesClientOf(target));
+    const pushed = await pushFolder(scan, filesClientOf(target, io)).finally(() => io.transfers?.clear());
+    io.transfers?.finish();
     reportBlobs(pushed.outcomes, pushed.sent, io);
     const data = pushed.files.map((file) => ({ path: file.path, data: file.bytes.toString('base64') }));
     return { files: data, outcomes: pushed.outcomes, sent: pushed.sent };
@@ -96,6 +102,29 @@ export async function contentPush(cwd: string, target: FilesTarget, io: ConnectI
     if (error instanceof FilesApiError) throw filesApiRefusal(error);
     throw error;
   }
+}
+
+const skippedLine = ({ path: file, reason }: SkippedPath): string =>
+  reason === 'symlink' ? `  ${file} (a symbolic link)` : `  ${file}`;
+
+/** Every path a push leaves out, and once what it takes. */
+export function skippedLines(skipped: readonly SkippedPath[]): string[] {
+  if (skipped.length === 0) return [];
+  const lead =
+    `Not sent from ${CONTENT}/ (a preview takes pages (.md), images and data files: ${dataExtensions().join(', ')}; ` +
+    'symbolic links are never followed):';
+  return [lead, ...skipped.map(skippedLine)];
+}
+
+/**
+ * Said when a file was left out for its type. Whether such a file is of one of these kinds cannot be known here: the
+ * server names its kinds without their extensions.
+ */
+export function kindsNotKnownLine(kinds: readonly string[]): string {
+  return (
+    `This server has kinds of data files that ${C} ${cliVersion()} does not know: ${kinds.join(', ')}. ` +
+    'It cannot tell whether a file above is one of them.'
+  );
 }
 
 /** How many distinct blobs (SHA-256, extension, size) the outcomes name. */

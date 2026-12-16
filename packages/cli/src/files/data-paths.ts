@@ -1,41 +1,14 @@
 // How a push from a project folder classifies a path (file-layer slice 4d), ported from the engine because this
 // package cannot import it. Keep it in step with the engine (foliwake/foliwake):
-//   - the data kinds and formats: src/files/kinds.ts, src/files/{geojson,audio,text}.ts and the media types of
-//     packages/release-formats/src/data-files.ts;
+//   - the data kinds and formats are not typed here: data-kinds.ts is generated from the engine's registry
+//     (`pnpm data-kinds:sync <built engine checkout>`);
 //   - the reserved data paths: src/files/pointer.ts `isReservedDataPath`, src/files/companions.ts,
 //     src/content/narration.ts `isNarrationSidecar`, src/files/prepared.ts;
 //   - what `sources.push` takes: src/core/sources/push-schema.ts.
 // Whether a site takes a kind is decided by the server (its `files` setting), never here.
 import path from 'node:path';
 
-/** One data file format: its canonical extension (with the dot), its aliases and the media type it is stored with. */
-export interface DataFormat {
-  readonly ext: string;
-  readonly aliases: readonly string[];
-  readonly contentType: string;
-}
-
-/** One data kind of the engine's registry (images are not data files). */
-export interface DataKind {
-  readonly id: 'geojson' | 'audio' | 'text';
-  readonly formats: readonly DataFormat[];
-}
-
-const format = (ext: string, contentType: string): DataFormat => Object.freeze({ ext, aliases: [], contentType });
-
-/** The engine's data kinds, in its lookup order (src/files/kinds.ts DATA_KINDS). */
-export const DATA_KINDS: readonly DataKind[] = Object.freeze([
-  { id: 'geojson', formats: [format('.geojson', 'application/geo+json')] },
-  { id: 'audio', formats: [format('.mp3', 'audio/mpeg')] },
-  {
-    id: 'text',
-    formats: [
-      format('.csv', 'text/csv; charset=utf-8'),
-      format('.json', 'application/json'),
-      format('.txt', 'text/plain; charset=utf-8'),
-    ],
-  },
-]);
+import { DATA_KINDS, type DataFormat, type DataKind } from './data-kinds.js';
 
 /** The suffix of a pointer file: `basemap.mp3.ptr` stands for `basemap.mp3`. */
 export const POINTER_SUFFIX = '.ptr';
@@ -104,6 +77,16 @@ const DATA_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.zip',
   POINTER_SUFFIX,
 ]);
+
+/** The extensions of the data files a push takes, for people. */
+export const dataExtensions = (): string[] => DATA_KINDS.flatMap(extensionsOf);
+
+/**
+ * Kinds of data files a server has and this list lacks: `served` are the kind ids of a site's file limits
+ * (`sites.status`), which name images too.
+ */
+export const unknownKinds = (served: readonly string[]): string[] =>
+  served.filter((id) => id !== 'image' && !DATA_KINDS.some((kind) => kind.id === id));
 
 /** Whether `sources.push` of an engine with file layer slice 4d takes a file of this name. */
 export const isPushedFile = (file: string): boolean =>

@@ -1,6 +1,6 @@
 // create-foliwake: installing the project's npm packages, only when the project has some (Storybook) and the
-// user asked for it. The only step of create that uses the network. The package manager is the one that ran
-// `create` (npm_config_user_agent: `pnpm/10.33.0 npm/? node/v22 …`), else npm.
+// user asked for it. Only this step and the download of a demo (showroom.ts) use the network. The package manager is
+// the one that ran `create` (npm_config_user_agent: `pnpm/10.33.0 npm/? node/v22 …`), else npm.
 import { spawn } from 'node:child_process';
 
 export const PACKAGE_MANAGERS = ['npm', 'pnpm', 'yarn', 'bun'] as const;
