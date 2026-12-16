@@ -18,6 +18,7 @@ import type { EnvFile } from './env-block.js';
 import type { EnvValues } from './env-keys.js';
 import { writeVerified } from './env-verify.js';
 import { composeArgs, composeEnv, instanceDir, readEnvFile, undoWrite } from './settings-files.js';
+import { type StorageRequest, configureStorage, reportStorage } from './storage-settings.js';
 
 async function filesOf(ctx: DockerContext, instance: Instance): Promise<EnvFile> {
   const files = await readEnvFile(ctx.env, instance.name);
@@ -149,7 +150,7 @@ export async function runUpdate(
   return 0;
 }
 
-export interface ConfigureRequest {
+export interface ConfigureRequest extends StorageRequest {
   traces?: string;
   port?: string;
   bind?: string;
@@ -287,9 +288,8 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
   if (Object.values(request).every((value) => value === undefined)) {
     throw new DockerUsageError(
       'Nothing to change: pass --traces, --port, --bind, --public-origin, --domain, --image, --jaeger-store, ' +
-        '--jaeger-port, --otlp-endpoint, --trace-url-template, --cache or --cache-port. The storage is fixed at ' +
-        'the first start ' +
-        '(see the Docker guide).',
+        '--jaeger-port, --otlp-endpoint, --trace-url-template, --cache, --cache-port, --storage-endpoint, ' +
+        '--storage-region, --storage-bucket or --storage-create-buckets.',
     );
   }
   if (request.traceUrlTemplate !== undefined && request.traces !== undefined && request.traces !== 'external') {
@@ -347,6 +347,7 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
     }
     applyTraceUrl(values, request.traceUrlTemplate);
   }
+  await configureStorage(ctx, values, request);
   await writeAndUp(ctx, instance, files);
   const changed = Object.entries(request)
     .filter(([, value]) => value !== undefined)
@@ -355,5 +356,6 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
     `Reconfigured ${instance.name} (${changed.join(', ')}); the data volume is unchanged. ` +
       `\`foliwake docker status ${instance.name}\` shows the result.`,
   );
+  reportStorage(ctx, values, request);
   return 0;
 }

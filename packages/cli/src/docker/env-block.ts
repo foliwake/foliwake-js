@@ -61,6 +61,21 @@ function firstAssignedKey(
   return null;
 }
 
+const STORAGE_KEYS = 'FOLIWAKE_STORAGE_';
+
+/** How a setting typed into the file by hand becomes one of the block. */
+function wayIntoBlock(key: string): string {
+  if (!key.startsWith(STORAGE_KEYS)) {
+    return `Remove that line, and set ${key} with \`foliwake docker configure\` (or install).`;
+  }
+  return (
+    `Note the values of all ${STORAGE_KEYS}* lines there, remove those lines, then run \`foliwake docker configure ` +
+    '--storage-endpoint <address>\` (with --storage-region and --storage-bucket where you set them), with ' +
+    'FOLIWAKE_STORAGE_ACCESS_KEY_ID and FOLIWAKE_STORAGE_SECRET_ACCESS_KEY in the environment of that command. ' +
+    'The running server keeps its settings until then.'
+  );
+}
+
 const isMarker = (line: string, marker: string): boolean => line.trimEnd() === marker;
 const mentions = (line: string): boolean => line.includes('managed by foliwake docker');
 
@@ -117,7 +132,7 @@ export function parseEnv(text: string, where = '.env'): EnvFile {
   if (conflict) {
     throw new DockerUsageError(
       `${where}, line ${conflict.line}: ${conflict.key} is set outside the block managed by foliwake docker ` +
-        `as well. Remove that line, and set ${conflict.key} with \`foliwake docker configure\` (or install).`,
+        `as well. ${wayIntoBlock(conflict.key)}`,
     );
   }
   return { values, operator: outside.map((entry) => entry.line).join('\n') };
