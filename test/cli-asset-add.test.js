@@ -351,7 +351,7 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
       assert.deepEqual(api.state.requests, []);
     });
 
-    test('a project folder that is not linked never picks the server of the last sign-in', async () => {
+    test('a project folder that is not linked never picks the default server', async () => {
       const project = await home.folder({ [FILE]: bytesOf(10, 3), 'foliwake.config.json': '{}' }, { linked: false });
       const run = await project.asset(['add', FILE, '--site', 'docs'], { FOLIWAKE_SERVER: '' });
       assert.equal(run.code, 2);

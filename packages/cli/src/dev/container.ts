@@ -107,30 +107,38 @@ const AS_ANY_USER = ['-e', 'HOME=/tmp', '-e', 'SHELL=/bin/sh'];
 /** The same hardening as the instance's server: read-only root, a private /tmp, no new privileges. */
 const HARDENING = ['--read-only', '--tmpfs', '/tmp', '--security-opt', 'no-new-privileges:true'];
 
+/** The `docker run` options of every engine command on a project folder: the folder, its environment, its user. */
+export function engineContainer({ cwd, mount, user }: Pick<DevRun, 'cwd' | 'mount' | 'user'>): string[] {
+  const folder = ['--mount', `type=bind,source=${cwd},target=${mount}`, '--workdir', mount];
+  const env = ['-e', NO_SERVER_CONFIG, ...AS_ANY_USER];
+  return [...folder, ...env, ...(user ? ['--user', user] : []), ...HARDENING];
+}
+
 /** `docker run …` of the engine's `dev` in a throwaway container. */
 export function dockerRunArgs(run: DevRun, engineArgs: readonly string[]): string[] {
   const terminal = run.tty ? ['-i', '-t'] : ['-i'];
-  const folder = ['--mount', `type=bind,source=${run.cwd},target=${run.mount}`, '--workdir', run.mount];
-  const port = ['-p', `127.0.0.1:${run.port}:${run.port}`];
-  const env = ['-e', LISTEN_EVERYWHERE, '-e', NO_SERVER_CONFIG, ...AS_ANY_USER];
-  const user = run.user ? ['--user', run.user] : [];
-  const options = [...terminal, '--name', run.name, ...folder, ...port, ...env, ...user, ...HARDENING];
+  const port = ['-p', `127.0.0.1:${run.port}:${run.port}`, '-e', LISTEN_EVERYWHERE];
+  const options = [...terminal, '--name', run.name, ...port, ...engineContainer(run)];
   return ['run', '--rm', ...options, run.image, ...engineArgs];
 }
 
 /** `uid:gid` of this process, so files the engine writes in the folder are this user's. */
-function hostUser(): string | null {
+export function hostUser(): string | null {
   const uid = process.getuid?.();
   const gid = process.getgid?.();
   return uid === undefined || gid === undefined ? null : `${uid}:${gid}`;
 }
 
+/** Docker's --mount splits its value at commas. */
+export function refuseUnmountable(cwd: string, what: string): void {
+  if (!cwd.includes(',')) return;
+  throw new DockerUsageError(`${what} in Docker cannot mount a folder whose path holds a comma: ${cwd}`);
+}
+
 /** Refuses what the container cannot do before anything starts. */
 async function checkRun(ctx: DockerContext, cwd: string, port: number): Promise<void> {
   if (port === 0) throw new DockerUsageError('--port 0 does not apply when dev runs in Docker: name a port.');
-  if (cwd.includes(',')) {
-    throw new DockerUsageError(`dev in Docker cannot mount a folder whose path holds a comma: ${cwd}`);
-  }
+  refuseUnmountable(cwd, 'dev');
   await checkDaemon(ctx);
   if (!(await (ctx.portFree ?? canListen)('127.0.0.1', port))) {
     throw new DockerUsageError(`Port ${port} is already in use. Stop the other process or pass --port <n>.`);

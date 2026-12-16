@@ -6,13 +6,14 @@
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 
-import type { Target } from './remote/servers.js';
+import { readConnection } from './remote/connection.js';
+import { type Target, nameOrigin } from './remote/servers.js';
 import { COMMAND } from './settings.js';
 
 export const PROJECT_FILE = `${COMMAND}.config.json`;
 
 /** Whether `cwd` has a project file. Anything that is there counts: a file that cannot be read is no "no project". */
-function hasProjectFile(cwd: string): boolean {
+export function hasProjectFile(cwd: string = process.cwd()): boolean {
   return lstatSync(path.join(cwd, PROJECT_FILE), { throwIfNoEntry: false }) !== undefined;
 }
 
@@ -23,10 +24,11 @@ export function isLocalProject(target: Target | null, cwd: string = process.cwd(
 
 /** The refusal of a command that works on a site of a server only. */
 export function notLinked(command: string, target: Target | null): string {
-  const server = target ? ` ${target.origin}\` for the server of your last sign-in` : ' <address>`';
+  const server = target ? ` ${target.origin}\` for your default server` : ' <address>`';
   return (
     `This folder is a project (${PROJECT_FILE}) that is not linked to a site, and \`${COMMAND} ${command}\` works ` +
-    `on a site of a server. Link the folder with \`${COMMAND} connect\`, or name the server: \`--server${server}.`
+    `on a site of a server. Link the folder with \`${COMMAND} connect\`, or name the server: \`--server${server}. ` +
+    '--site alone is not enough: another server can have a site of the same name.'
   );
 }
 
@@ -34,7 +36,7 @@ const NAMED_BY: Readonly<Record<Target['from'], string>> = {
   flag: '--server',
   connection: "this folder's link",
   environment: 'FOLIWAKE_SERVER',
-  login: 'the server of your last sign-in',
+  login: 'your default server',
 };
 
 /** `Server https://… (--server)`: where a command for the whole server goes, and what named it. */
@@ -46,4 +48,16 @@ export type SiteFrom = '--site' | '--input' | 'the only one there' | null;
 /** `Site docs (--site) on https://… (FOLIWAKE_SERVER)`: the site, the server, and what named them. */
 export function siteLine(site: string, from: SiteFrom, target: Target): string {
   return `Site ${site}${from ? ` (${from})` : ''} on ${target.origin} (${NAMED_BY[target.from]})`;
+}
+
+/** On stderr, also with `--json` (where oclif's own logToStderr is silent): the answer on stdout stays as it is. */
+export function announce(line: string): void {
+  process.stderr.write(`${line}\n`);
+}
+
+/** The site of a project command (`preview`, `publish`, `project unpublish`); without a link the command refuses. */
+export function announceLinkedSite(cwd: string = process.cwd()): void {
+  const connection = readConnection(cwd);
+  const origin = connection && nameOrigin(connection.server);
+  if (connection && origin) announce(siteLine(connection.site, null, { origin, from: 'connection' }));
 }

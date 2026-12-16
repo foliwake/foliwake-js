@@ -1,6 +1,6 @@
 // `operations.wait` against a server, in slices: one HTTP request must not outlive the server's request
 // timeout (60 s), so the wait is asked again until it is reached or the time is up.
-import type { CoreOutput } from '@foliwake/core-contract';
+import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
 export type Operation = CoreOutput<'operations.get'>;
 
@@ -34,4 +34,15 @@ export async function waitInSlices(
     const operation = await wait(Math.min(remaining, sliceMs));
     if (waitReached(operation, until) || remaining <= sliceMs) return operation;
   }
+}
+
+const PROJECT_WAIT_MS = 10 * 60 * 1000;
+
+/** The operation followed to its commit (or end), at most ten minutes. */
+export function waitForCommit(core: CoreCaller, operation: Operation): Promise<Operation> {
+  const { site, id } = operation;
+  return waitInSlices((timeoutMs) => core.operations.wait({ site, id, until: 'commit', timeoutMs }), {
+    until: 'commit',
+    timeoutMs: PROJECT_WAIT_MS,
+  });
 }

@@ -72,15 +72,27 @@ export async function saveLastPreview(cwd: string, last: LastPreview): Promise<v
 
 /**
  * How to publish the preview just built. With new site code (its code is not live), publishing also releases
- * that code; `publish` asks for both, so no `--expect` command is offered that the server would refuse.
+ * that code; `publish` asks for both, so no `--expect` command is offered that the server would refuse. Code that a
+ * migration prepared waits in the preview, and its pages can also go live without it.
  */
 export function publishAdvice(status: SiteStatus, siteRelease: string, commit: string): string[] {
   const newCode = newCodeOf(status, siteRelease, commit);
   if (!newCode)
-    return [`Publish it with \`${C} publish --expect ${siteRelease} <page-id>…\` on the server, or in the admin.`];
+    return [
+      `Review it, then publish every change with \`${C} publish\`, or some pages with ` +
+        `\`${C} publish ${CONTENT}/<file>.md\` (files and folders of ${CONTENT}/). The admin can publish it too.`,
+    ];
+  const code = `${newCode.code}, commit ${commit.slice(0, 7)}`;
+  if (newCode.waiting)
+    return [
+      `New site code (${code}) waits in this preview for its release.`,
+      `\`${C} publish --with-code\` releases it together with the pages and changes every page of the site ` +
+        `(in scripts with --yes). \`${C} publish\` publishes the pages alone, on the live code, and the new code ` +
+        'goes on waiting.',
+    ];
   return [
-    `This preview uses new site code (${newCode.code}, commit ${commit.slice(0, 7)}). Publishing it also ` +
-      'releases that code, which changes every page of the site.',
+    `This preview uses new site code (${code}). Publishing it also releases that code, which changes every page of ` +
+      'the site.',
     `Publish both with \`${C} publish\` (it asks first), or in scripts \`${C} publish --yes --with-code\`.`,
   ];
 }
@@ -268,6 +280,8 @@ export async function previewProject(
       throw new ConnectRefused(
         `Site ${connection.site} on ${server} takes no pages from a project folder (no cli-push source).`,
       );
+    const before = await core.sites.status({ site: connection.site });
+    if (!before.live) throw new ConnectRefused(noFirstRelease(connection.site, server));
     const { tokenFor } = await import('./remote/session.js');
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
     const run = { core, site: connection.site, io, outcome };
@@ -286,6 +300,13 @@ export async function previewProject(
   }
   return outcome;
 }
+
+/** A site made without code (`--no-code`, or a Git history too large to send) has no release 1 to preview on. */
+const noFirstRelease = (site: string, server: string): string =>
+  `Site ${site} on ${server} has no release 1 yet: it was created without code, and a preview needs it. ` +
+  `\`${C} code prepare\` on the server makes it, where the server has the site's repository. Without one, create ` +
+  `another site with \`${C} connect --create <id> --force\` from a commit that can be sent (at most 512 KiB of Git ` +
+  'history). Nothing was sent.';
 
 /** The push, again while the server is busy; an older engine's refusal of data files said as such. */
 async function pushWhileBusy(

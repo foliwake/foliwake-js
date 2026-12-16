@@ -1,6 +1,6 @@
 // Base class of the `foliwake asset` commands (file-layer §6.3). They talk to the files API of a server, not to core,
 // so they are no core commands; flags, output and exit codes are those of the engine's own `asset` commands.
-// The server: --server, then the folder's link, then FOLIWAKE_SERVER, then the last `login`. The site: --site, else
+// The server: --server, then the folder's link, then FOLIWAKE_SERVER, then the default server. The site: --site, else
 // the folder's link. The key is this computer's sign-in to that server.
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -33,7 +33,9 @@ export abstract class AssetCommand extends Command {
   };
 
   static targetFlags = {
-    server: Flags.string({ description: "the server (default: the folder's link, $FOLIWAKE_SERVER, the last login)" }),
+    server: Flags.string({
+      description: "the server (default: the folder's link, $FOLIWAKE_SERVER, your default server)",
+    }),
     site: Flags.string({ description: "the site's id (default: the folder's link, .foliwake/connection.json)" }),
   };
 

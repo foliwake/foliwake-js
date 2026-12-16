@@ -30,6 +30,8 @@ export interface ConnectStep {
   /** A new site's organisation and repository (`--org`, `--repository`; see connect-choices.ts). */
   org?: string | undefined;
   repository?: string | undefined;
+  /** Create the site without the project settings it cannot take (`connect --skip-settings`). */
+  skipSettings?: boolean | undefined;
   prompts: PromptStreams;
   signIn: (origin: string) => Promise<boolean>;
   /** In a terminal: told the server once it is known (--server, FOLIWAKE_SERVER or the answer). */
@@ -55,10 +57,19 @@ function runner(step: ConnectStep, io: ConnectIO, folderSite: string): Run {
       return linked.exit;
     }
     const created = await createSite(
-      { ...base, site, server: on, code: true, org: step.org, repository: step.repository },
+      {
+        ...base,
+        site,
+        server: on,
+        code: true,
+        org: step.org,
+        repository: step.repository,
+        skipSettings: step.skipSettings,
+      },
       io,
     );
-    if (created.exit === 0) step.onLinked?.({ server: created.server, site, created: true });
+    // Also after a failure of its settings: the site exists and the folder is linked to it.
+    if (created.result) step.onLinked?.({ server: created.server, site, created: true });
     return created.exit;
   };
 }

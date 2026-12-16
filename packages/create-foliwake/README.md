@@ -21,6 +21,7 @@ Storybook's packages, Git). Without a terminal, or with `--no-interactive`, it u
 | --- | --- |
 | `[folder]` | the new project's folder (default `foliwake-site`; `.` for the current folder) |
 | `--template minimal\|examples` | `minimal`: one page, one block; `examples`: two pages, three blocks, one with JavaScript |
+| `--template <demo>` | a demo of the Foliwake showroom, such as `australia`; downloaded ([below](#start-from-a-demo)) |
 | `--site <id>` | the site id on your Foliwake server, if you know it (used in the README and local configuration); a site the server creates for you needs at most 12 lowercase letters, digits and single inner hyphens, starting with a letter |
 | `--react` / `--no-react` | React and ReactDOM vendored in `scripts/vendor/` (shipped with this package; nothing is downloaded) and a React example block |
 | `--storybook` / `--no-storybook` | Storybook for the blocks; `npm run stories` needs the Foliwake CLI |
@@ -29,8 +30,83 @@ Storybook's packages, Git). Without a terminal, or with `--no-interactive`, it u
 | `--overwrite` \| `--keep-existing` | the folder is not empty: remove its files (`.git` is kept), or add the project next to them |
 | `--interactive` / `--no-interactive` | ask for missing values (default: only in a terminal) |
 
-Exit status: `0` created; `1` a step failed (the project stays; what to do is printed); `2` refused input
-(nothing written); `130` cancelled (nothing written).
+Exit status:
+
+- `0`: created.
+- `1`: the project was written, but a step after that failed (Git, or removing replaced files), and what to do is
+  printed. Or the template failed its checks: then nothing was written, and the message says so.
+- `2`: refused input, or a demo that could not be read or used. Nothing was written.
+- `130`: cancelled. Nothing was written.
+
+## Start from a demo
+
+```sh
+npm create foliwake@latest my-australia -- --template australia
+npx foliwake create my-australia --template australia
+```
+
+A demo is a complete site: pages, blocks, data and a guide (`HOW-IT-IS-MADE.md`). The demos are folders of one
+repository on GitHub, `foliwake/foliwake-showroom`. The command downloads the latest state of its default branch and
+takes one folder out of it; Git is needed only for your first commit. The package name and the site id come from your
+folder's name. An unknown name is answered with the list of demos.
+
+- `--react`, `--storybook` and `--install` are refused: a demo comes as it is.
+- A demo must pass the checks of this version of the command, and its `foliwake.config.json` must be one that
+  `foliwake dev` can show without an account (the part of the format that is accepted is below). Otherwise nothing is
+  written.
+- Only plain files are taken: no links, no path outside the new folder, no path twice, at most 1,000 files and 50 MiB
+  for a demo. All of this is checked before a folder is touched. Nothing of the download is run.
+- The download may take 120 seconds and 50 MiB. Reading it afterwards is bounded by size, not by time.
+- `FOLIWAKE_SHOWROOM_ARCHIVE` names another address of the archive (a `.tar.gz`), for example a mirror. Behind a proxy,
+  set `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY`.
+
+A folder can be taken when it has a `template.json`, which is data for this command and is not copied:
+
+```json
+{
+  "leaveOut": ["content/audio"],
+  "note": "The recorded voice is not free to reuse. HOW-IT-IS-MADE.md, section 6, says how to record your own."
+}
+```
+
+Both keys are optional. `leaveOut` lists files and folders that a copy does not get, for example because of their
+licence. `note` is one line for the person who made the copy.
+
+Foliwake refuses a page that links a missing file, so one form of link is left out together with its file:
+
+```md
+Text above.
+
+[Listen to this chapter](./audio/before-1788.mp3)
+
+Text below.
+```
+
+It is a paragraph of its own that is only the link, with a plain relative path, and not part of a list, a quotation
+or a table. The rest of the file stays as it is, byte for byte. Navigation is never touched: `/page`, `https://…`,
+`#part`, a name from a link table, or a relative address that is no file of the demo, such as `audio/news`. The command reads Markdown with the parser that Foliwake uses for pages, so code
+and escaped text are no links. It refuses the demo, so that no copy has a broken page, when a Markdown file
+
+- links a left-out file in any other way: inside a text, as an image, with a reference;
+- has a relative address with a `%`, a backslash or a space, which does not say plainly which file it means;
+- has raw HTML other than comments;
+- names a left-out file in its front matter, or has a `%` or a backslash there;
+- would read differently without the paragraph, for example because two lists would become one;
+- is larger than 2 MiB.
+
+None of this applies to a demo that leaves nothing out.
+
+The `foliwake.config.json` of a demo may use one site with `code` `{ "root": "." }`, one `local-markdown` source that
+owns `/`, its `settings.root` written as `content` or `./content`, `mappings` with `match` and `path` (at most one `{name}` in each part of `match`), and `files.allow`. Any
+other key is refused.
+
+### Limitations
+
+- The command does not know whether your engine (the Docker image that `foliwake dev` runs) is new enough for a demo.
+  If `foliwake dev` refuses the demo's configuration, update the image: `docker pull ghcr.io/foliwake/foliwake:main`.
+  The guide of each demo names the versions it was written with.
+- A demo always comes from the latest state of the showroom. An older state cannot be chosen.
+- There is no `--json`: what the command prints is for people, and only the exit status is meant for scripts.
 
 ## What it guarantees
 
@@ -40,8 +116,8 @@ Exit status: `0` created; `1` a step failed (the project stays; what to do is pr
 - The files are written as one transaction: on a failure nothing of the run stays, and `--overwrite` puts the
   original files back. Nothing is written through a symbolic link, Git metadata is never a destination, and a
   folder holding other repositories is never cleared.
-- No network: the starters, React and the checker come with the package. The only download is installing
-  Storybook's packages, and only when you ask for it.
+- No network with the built-in templates: the starters, React and the checker come with the package. The only
+  downloads are a demo and Storybook's packages, each only when you ask for it.
 - The first commit stages only the project's files and uses your Git identity; inside an existing repository
   no repository is created.
 
@@ -61,6 +137,7 @@ on the platform shows pages and block examples instead.
 
 ## API
 
-`createProject(request, io)` is the same run without printing, for a wrapper that adds its own steps (the
-Foliwake CLI's `foliwake create`); `printResult` and `nextSteps` print its result. `create-foliwake/starters`
+`createProject(request, io)` is the same run without its report, for a wrapper that adds its own steps (the Foliwake
+CLI's `foliwake create`): only the line about a demo's download is written, to `io.stderr`. `printResult` prints the
+report, and `nextSteps` gives its last part. `create-foliwake/starters`
 gives the starter files (`starterFile(layer, path)`, `layerFiles`, `vendoredReact`).
