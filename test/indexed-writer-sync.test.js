@@ -39,6 +39,12 @@ test('the browser reader in @foliwake/client has the same version of every modul
   }
 });
 
+test('both builders of files treat the permissions of a replaced file with the same code', () => {
+  const [library, command] = ['packages/indexed-file/src', 'packages/cli/src/tabular'];
+  const textIn = (folder) => readFileSync(path.join(ROOT, folder, 'permissions.ts'), 'utf8');
+  assert.equal(textIn(library), textIn(command));
+});
+
 test('the check before a release names what the engine has changed, added and removed', () => {
   const name = 'crc32.ts';
   const text = readFileSync(path.join(ROOT, FORMAT, name), 'utf8');

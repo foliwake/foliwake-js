@@ -5,7 +5,7 @@ import { TabularError } from '../tabular-core/index.js';
 
 import { ConfigError } from '../index-command/config-file.js';
 
-const FILE_CODES = new Set(['ENOENT', 'EEXIST', 'EACCES', 'EISDIR', 'ENOTDIR']);
+const FILE_CODES = new Set(['ENOENT', 'EEXIST', 'EACCES', 'EISDIR', 'ENOTDIR', 'OUTPUT_NOT_REPLACED']);
 
 export function describeIndexError(error: unknown): string | null {
   if (error instanceof TabularError || error instanceof IndexedFileError) return `${error.code}: ${error.message}`;

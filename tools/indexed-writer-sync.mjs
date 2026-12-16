@@ -64,6 +64,7 @@ export const CHANGES = Object.freeze([
   { in: BUILD, from: /'@foliwake\/tabular-core'/g, to: "'../tabular-core/index.js'" },
   { in: BUILD, from: /'\.\/site-secrets\.js'/g, to: "'../index-command/site-secrets.js'" },
   { in: BUILD, from: /'\.\.\/sites\/config-types\.js'/g, to: "'../index-command/config-file.js'" },
+  { in: COMMANDS, from: /'@foliwake\/tabular-core'/g, to: "'../../tabular-core/index.js'" },
   { in: COMMANDS, from: /'\.\.\/\.\.\/config-file\.js'/g, to: "'../../index-command/config-file.js'" },
   // The same line, then the next step for the person who reads it.
   { in: COMMANDS, from: /'\.\.\/\.\.\/\.\.\/tabular\/describe\.js'/g, to: "'../../index-command/messages.js'" },

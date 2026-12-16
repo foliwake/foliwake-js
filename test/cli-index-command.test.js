@@ -13,6 +13,7 @@ import {
   BUILDS,
   FIXTURES,
   REFUSALS,
+  keyArgs,
   refusalArgs,
   refusalFolder,
   SORTED_ARGS,
@@ -144,6 +145,52 @@ describe('an input that is refused', T, () => {
       assert.doesNotMatch(text, /delimiter|compare the header line|record 1|one JSON object/);
     }
     assert.match(await adviceFor('JSONL: a key twice'), /one JSON object/);
+  });
+});
+
+describe('index build --key: one table, without a dataset document', T, () => {
+  let inputs;
+  before(() => (inputs = refusalFolder()));
+  after(() => rmSync(inputs, { recursive: true, force: true }));
+
+  for (const { name } of REFUSALS) {
+    test(`${name}: the words of the engine, and nothing more`, async () => {
+      const run = await runCli(['index', ...keyArgs(name), '--json'], { cwd: inputs });
+      const { code, message } = ANSWERS.byKey[name];
+      assert.equal(run.code, code, run.stderr);
+      assert.equal(run.json.error?.message, message);
+    });
+  }
+
+  test('what a person reads: the columns first, then the file', async () => {
+    const run = await index(['build', 'stops.csv', '--key', 'id', '--out', 'content/data/stops.fwix']);
+    assert.equal(run.code, 0, run.stderr);
+    const [columns, built, key] = run.stdout.split('\n');
+    assert.equal(columns, 'These 7 columns become public: id, line, name, lat, lng, opened, is_public');
+    assert.match(built, /^Built content\/data\/stops\.fwix: 400 rows, \d+ bytes, checked\. Tag: stops\/1$/);
+    assert.equal(key, 'Look rows up by id.');
+  });
+
+  test('a column that looks personal: nothing is built, and the commands to copy are whole lines', async () => {
+    write('shops.csv', 'id,city,phone\n1,Batumi,555\n');
+    const args = ['build', 'shops.csv', '--key', 'id', '--out', 'shops.fwix'];
+    const run = await index(args, { npm_command: 'exec' });
+    assert.equal(run.code, 1);
+    assert.equal(run.stdout, '');
+    const lines = run.stderr.split('\n');
+    assert.equal(lines[0], 'This column looks like personal data: phone');
+    assert.ok(lines.includes('  npx foliwake index build shops.csv --key id --columns id,city --out shops.fwix'));
+    assert.ok(lines.includes('  npx foliwake index build shops.csv --key id --columns id,city,phone --out shops.fwix'));
+    assert.ok(!readdirSync(folder).includes('shops.fwix'));
+  });
+
+  test('a project folder with a configuration: the rows are compared with its credentials', async () => {
+    write(CONFIG, { version: 1, sites: [{ id: 'demo', previewTokenEnv: 'DEMO_TOKEN' }] });
+    const args = ['build', 'stops.csv', '--key', 'id', '--out', 'k.fwix'];
+    const found = await index(args, { DEMO_TOKEN: 'Central' });
+    assert.match(found.stderr, /^stops\.csv, row 2: the column "name" holds a password or key of this site\./);
+    const clean = await index(args, { DEMO_TOKEN: 'not in the table' });
+    assert.match(clean.stdout, /\nsecret check: 1 credential value\(s\) of .*\.\n$/);
   });
 });
 

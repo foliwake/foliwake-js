@@ -77,6 +77,33 @@
         "mergePasses": 0
       },
       "scratchLeft": []
+    },
+    "by-key": {
+      "file": "by-key",
+      "dataset": "by-key",
+      "rows": 400,
+      "notPublic": 0,
+      "records": 400,
+      "blocks": 2,
+      "leaves": 0,
+      "levels": 1,
+      "bytes": 3784,
+      "schemaDigest": "sha256:a5bfe6a69d5188c59ebbffe0d34f7841f850b8150f00f0d58adfab6c77bf1906",
+      "columns": [
+        "id",
+        "line",
+        "name"
+      ],
+      "secretCheck": "no secret check: no site configuration here",
+      "sort": {
+        "runs": 0,
+        "mergePasses": 0
+      },
+      "scratchLeft": [],
+      "key": [
+        "id"
+      ],
+      "tag": "by-key/1"
     }
   },
   "refusals": {
@@ -135,6 +162,63 @@
     "not UTF-8": {
       "code": 1,
       "message": "INPUT_INVALID: not-UTF-8.csv: not UTF-8 text"
+    }
+  },
+  "byKey": {
+    "a key twice": {
+      "code": 1,
+      "message": "a-key-twice.csv: rows 2 and 4 have the same id. Each row needs its own.\nTake one of them out, or look rows up by one more column: --key id,<column>\nRows are numbered as in a spreadsheet: the header line is row 1."
+    },
+    "an empty key": {
+      "code": 1,
+      "message": "an-empty-key.csv, row 3: the column \"id\" is empty. Rows are looked up by it, so each row needs a value. Fill it in or delete the row.\nRows are numbered as in a spreadsheet: the header line is row 1."
+    },
+    "a wrong date": {
+      "code": 0
+    },
+    "a row cut short": {
+      "code": 1,
+      "message": "a-row-cut-short.csv, row 3: 2 cells, but the header line has 7. A cell that holds the separator needs quotes.\nRows are numbered as in a spreadsheet: the header line is row 1."
+    },
+    "an empty line at the end": {
+      "code": 1,
+      "message": "an-empty-line-at-the-end.csv, row 3: 1 cell, but the header line has 7. The row may be empty: delete it.\nRows are numbered as in a spreadsheet: the header line is row 1."
+    },
+    "a key column with another name": {
+      "code": 1,
+      "message": "a-key-column-with-another-name.csv has no column \"id\".\nIts columns are: stop_id, line, name, lat, lng, opened, is_public\nWrite the name after --key as it is in the first line of the table, capital letters included."
+    },
+    "a quote never closed": {
+      "code": 1,
+      "message": "a-quote-never-closed.csv, row 2: a quoted field is not closed.\nRows are numbered as in a spreadsheet: the header line is row 1."
+    },
+    "a quote inside a cell": {
+      "code": 1,
+      "message": "a-quote-inside-a-cell.csv, row 2: a quote inside an unquoted field.\nRows are numbered as in a spreadsheet: the header line is row 1."
+    },
+    "a header name twice": {
+      "code": 1,
+      "message": "a-header-name-twice.csv: Two columns have the name \"id\". Correct the first line of the table."
+    },
+    "an empty file": {
+      "code": 1,
+      "message": "an-empty-file.csv is empty. The first line must hold the names of the columns."
+    },
+    "JSONL: not JSON": {
+      "code": 1,
+      "message": "JSONL-not-JSON.jsonl: --key takes a CSV table. JSONL needs a dataset document: --dataset and --file."
+    },
+    "JSONL: no key in the first object": {
+      "code": 1,
+      "message": "JSONL-no-key-in-the-first-object.jsonl: --key takes a CSV table. JSONL needs a dataset document: --dataset and --file."
+    },
+    "JSONL: a key twice": {
+      "code": 1,
+      "message": "JSONL-a-key-twice.jsonl: --key takes a CSV table. JSONL needs a dataset document: --dataset and --file."
+    },
+    "not UTF-8": {
+      "code": 1,
+      "message": "not-UTF-8.csv: not UTF-8 text. Save it again as \"CSV UTF-8\"."
     }
   },
   "sorted": {

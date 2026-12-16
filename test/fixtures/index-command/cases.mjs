@@ -17,6 +17,8 @@ export const BUILDS = [
     args: ['build', 'stops.csv', ...DATASET, '--file', 'stops-near', '--out', 'stops-near.fwix', '--block-size', '4k'],
   },
   { name: 'by-line', args: ['build', 'stops.csv', ...DATASET, '--file', 'by-line', '--out', 'by-line.fwix'] },
+  // One table, without the dataset document.
+  { name: 'by-key', args: ['build', 'stops.csv', '--key', 'id', '--columns', 'name,line', '--out', 'by-key.fwix'] },
 ];
 
 const HEADER = 'id,line,name,lat,lng,opened,is_public\n';
@@ -48,6 +50,9 @@ function inputOf(name) {
 
 /** The command line of a refusal, for `refusalFolder()`. */
 export const refusalArgs = (name) => ['build', inputOf(name), ...DATASET, '--file', 'stops', '--out', 'out.fwix'];
+
+/** The same input as one table, without the dataset document; not every input is refused then. */
+export const keyArgs = (name) => ['build', inputOf(name), '--key', 'id', '--out', 'out.fwix'];
 
 /** A temporary folder with the dataset document and the inputs that are refused; the caller removes it. */
 export function refusalFolder() {

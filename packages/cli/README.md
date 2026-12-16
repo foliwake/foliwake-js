@@ -255,8 +255,47 @@ that fails as a whole prints its reason on stderr and no JSON.
 An indexed file (`.fwix`) answers lookups by key among millions of rows, from one static file. `foliwake index build`
 makes one from CSV or JSONL. It works in any folder, offline: no server, no sign-in, no Docker.
 
-First describe the data in a small JSON file, here `stores.dataset.json`. A published file can be read whole by anybody,
-so you list the columns that may go into it and say that the rows are public:
+```sh
+npx foliwake index build data/airports.csv --key code --out content/data/airports.fwix
+```
+
+```text
+These 5 columns become public: code, name, city, lat, lng
+Built content/data/airports.fwix: 3 rows, 574 bytes, checked. Tag: airports/1
+Look rows up by code.
+Not compared with passwords and keys (no secret check): there is no site configuration here.
+```
+
+- **`--key`** is the column to look rows up by, or several: `--key country,city`. Each row needs a key, and its own.
+- **Anybody can read all of a published file.** So the command names the columns before it begins; press Ctrl-C when one
+  should not be there. `--columns code,name,lat,lng` limits them; the key is always in.
+- The command stops when the name of a column looks personal (`phone`, `email`, `address` …), and prints the two commands
+  to go on: without it, or with it named in `--columns`. This is **a hint, not a check**: it knows English names only,
+  and it does not look at the values.
+- **Every value is text**, so `007` stays `007`. An empty cell is `null`. The page makes a number itself:
+  `Number(row.lat)`. Keys are sorted as text too: `"10"` comes before `"9"`.
+- The table is CSV in UTF-8 with the names of the columns in its first line, also packed (`.csv.gz`). Commas, semicolons
+  and tabs are recognised, and a table that Excel saved as "CSV UTF-8" works as it is. When a first line can be read in
+  two ways, the command shows both and asks for `--delimiter`.
+- Several tables become one file: `index build 2023.csv 2024.csv --key id …`. They must have the same columns, in any
+  order, unless `--columns` names the ones to take.
+- A page opens the file with
+  [`openIndexedFile`](https://sdk.foliwake.org/reference/packages/client#read-an-indexed-file). It can ask for the tag
+  that the command printed: `accept: ['airports/1']`. The tag comes from the name of the file, in lower case, with `-`
+  for everything but `a` to `z` and digits, and 32 characters at most. A name in other letters, Georgian for example,
+  gives `table/1`.
+- **The tag does not change when the columns do.** New columns harm no page. When you rename or remove a column, or it
+  means something else now, give the file a new name that gives another tag, for example `airports-2.fwix`, and change
+  the page with it. An old page, also one that a browser keeps, would otherwise read the new file and show empty or
+  wrong values without a message.
+
+`npx foliwake index verify content/data/airports.fwix` checks a file whole, for example after you copied it.
+
+### With a dataset document
+
+For private rows, types, groups of rows, JSONL, or several files from one table, describe the data in a small JSON file.
+It is also the better way for a table that changes: a new column stops the build until somebody has accepted it. Here it
+is `stores.dataset.json`:
 
 ```json
 {
@@ -276,7 +315,6 @@ so you list the columns that may go into it and say that the rows are public:
 
 ```sh
 npx foliwake index build stores.csv --dataset stores.dataset.json --file stores --out content/data/stores.fwix
-npx foliwake index verify content/data/stores.fwix
 ```
 
 The first build stops and prints what the file would hold, with a digest. Read it, add the digest to the dataset as
@@ -287,9 +325,9 @@ The first build stops and prints what the file would hold, with a digest. Read i
 - A refusal names the row and the column and says how rows are counted; it never prints a value. Nothing is written to
   `--out` until the whole file was built and checked: after a refusal or Ctrl-C the file that was there before is
   still there.
-- CSV is UTF-8 with a header line; `--delimiter` takes `;` or `tab`. Quotes, line breaks in quoted cells, Windows line
-  ends and a byte order mark are fine. A key must be there and unique. Rows need no order.
-- **A column of the dataset that the header line does not have counts as empty.** Only a key column or a
+- Quotes, line breaks in quoted cells, Windows line ends and a byte order mark are fine. Rows need no order. Under a
+  dataset document a table with semicolons or tabs needs `--delimiter`.
+- **Under a dataset document, a column that the header line does not have counts as empty.** Only a key column or a
   `"required": true` column stops the build then. Look at "rows read", "not public" and "records" in the answer: a wrong
   name in `"public": { "when": … }`, or a wrong `--delimiter`, gives a file without records.
 - Data larger than `--memory` (256 MB) is sorted in temporary files. `index verify` reads a file of gigabytes in
@@ -819,16 +857,16 @@ Pull the instance's image; when it changed, back up the data volume (`docker bac
 
 ### `foliwake index build [input]`
 
-Build one indexed file (.fwix) from CSV or JSONL rows, under the public-projection policy of a dataset document: only
-authorized columns, only public rows, an accepted schema, and no credential value that the site configuration names
-(when there is one; otherwise it says "no secret check"). Prints names and counts, never row values
+Build one indexed file (.fwix), in which a page looks up rows by a key.
 
 - `--block-size <value>`: uncompressed block size: 4k to 1m, a power of two
+- `--columns <value>`: with --key: only these columns, and the key (default: all): code,name
 - `--config <value>`: the site configuration whose credential values rows are checked against
 - `--dataset <value>`: the dataset document (tabular-dataset/1)
-- `--delimiter <value>`: CSV delimiter
+- `--delimiter <value>`: CSV delimiter (--key finds it by itself)
 - `--file <value>`: the file entry of the document to build
 - `--format <value>`: input format when the names do not tell
+- `--key <value>`: for one table: the column to look rows up by, or several: country,city
 - `--memory <value>`: the sort buffer capacity, at least 1m; growing, sorting and merging add short-lived copies and
   small buffers (see the limitations)
 - `--out <value>`: the .fwix to write (replaced only after the whole check passes)

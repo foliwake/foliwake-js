@@ -12,6 +12,7 @@ import {
   BUILDS,
   FIXTURES,
   REFUSALS,
+  keyArgs,
   refusalArgs,
   refusalFolder,
   SORTED_ARGS,
@@ -35,12 +36,13 @@ function builtBy(checkout, name, args) {
   return answer;
 }
 
-function refusalsOf(checkout) {
+/** The answers to the inputs that a dataset document refuses; `message` is missing where a file was built. */
+function refusalsOf(checkout, argsOf) {
   const folder = refusalFolder();
   try {
     return REFUSALS.map(({ name }) => {
-      const { code, answer } = engine(checkout, folder, refusalArgs(name));
-      return [name, { code, message: answer.error.message }];
+      const { code, answer } = engine(checkout, folder, argsOf(name));
+      return [name, { code, message: answer.error?.message }];
     });
   } finally {
     rmSync(folder, { recursive: true, force: true });
@@ -72,7 +74,8 @@ function main([checkout]) {
   const builds = BUILDS.map(({ name, args }) => [name, builtBy(checkout, name, args)]);
   const answers = {
     builds: Object.fromEntries(builds),
-    refusals: Object.fromEntries(refusalsOf(checkout)),
+    refusals: Object.fromEntries(refusalsOf(checkout, refusalArgs)),
+    byKey: Object.fromEntries(refusalsOf(checkout, keyArgs)),
     sorted: sortedOf(checkout),
   };
   writeFileSync(path.join(FIXTURES, 'answers.json'), `${JSON.stringify(answers, null, 2)}\n`);
