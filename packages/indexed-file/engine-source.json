@@ -1,6 +1,6 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/03c04c0fc71e9ec411e25fd3a983ff9fa5916204",
-  "commit": "03c04c0fc71e9ec411e25fd3a983ff9fa5916204",
+  "source": "https://github.com/foliwake/foliwake/tree/723400dfecb5a55e0cdf6e68d1b7910a289fe649",
+  "commit": "723400dfecb5a55e0cdf6e68d1b7910a289fe649",
   "license": "Apache-2.0",
   "changes": "CHANGES in tools/indexed-writer-sync.mjs: where imports lead, and no path or plan of the engine",
   "compressor": {
@@ -209,7 +209,7 @@
     },
     "packages/cli/src/commands/index/build.ts": {
       "engine": "6e451ee5f771885bd29d88c5657b4f63cfc11af5ec709b7925ab64b7cfa2d8d0",
-      "here": "1ffb507fe94d9b9c8fa87e45df40b0d4dae6960e0a4ba54f334b73ab898da248"
+      "here": "534e6867c602bef4e294a70fd774c482bd57b9b00fe3b3379eedf43fdd1242db"
     },
     "packages/cli/src/commands/index/verify.ts": {
       "engine": "b2a70c0527289a5602fab626985fc529ebc2900825919fcbc881c0a63d9987f7",

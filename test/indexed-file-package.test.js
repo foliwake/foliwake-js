@@ -97,18 +97,97 @@ describe('a build that fails leaves the file that was there, and nothing else', 
     await assertRefused(records(), /the database went away/);
   });
 
-  test('an abort by the caller, also while the file is checked', async () => {
-    const stop = new AbortController();
-    async function* records() {
-      yield record('a');
-      stop.abort(new Error('stopped by the caller'));
-      yield record('b');
-    }
+});
+
+describe('an abort by the caller leaves the file that was there, and nothing else', T, () => {
+  const REASON = new Error('stopped by the caller');
+  let stop;
+  beforeEach(() => {
+    stop = new AbortController();
     writeFileSync(out, 'before');
-    const building = api.buildIndexedFile(out, { meta: META, records: records(), signal: stop.signal });
-    await assert.rejects(building, /stopped by the caller/);
+  });
+
+  async function assertStopped(records) {
+    const building = api.buildIndexedFile(out, { meta: META, records, signal: stop.signal });
+    await assert.rejects(building, (error) => error === REASON);
     assert.deepEqual(readdirSync(folder), ['data.fwix']);
     assert.equal(readFileSync(out, 'utf8'), 'before');
+  }
+
+  test('before the build: the records are not touched', async () => {
+    stop.abort(REASON);
+    let isTouched = false;
+    const records = {
+      [Symbol.iterator]: () => {
+        isTouched = true;
+        return [].values();
+      },
+    };
+    await assertStopped(records);
+    assert.equal(isTouched, false);
+  });
+
+  test('between two records', async () => {
+    async function* records() {
+      yield record('a');
+      stop.abort(REASON);
+      yield record('b');
+    }
+    await assertStopped(records());
+  });
+
+  test('while the source waits for a record that never comes', async () => {
+    let isReturned = false;
+    const records = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          setImmediate(() => stop.abort(REASON));
+          return new Promise(() => {});
+        },
+        return: () => {
+          isReturned = true;
+          return new Promise(() => {});
+        },
+      }),
+    };
+    await assertStopped(records);
+    assert.equal(isReturned, true);
+  });
+
+  test('while the file is checked: its permissions are not even looked at', async (t) => {
+    const { open } = fs;
+    t.mock.method(fs, 'open', async (file, flags) => {
+      stop.abort(REASON);
+      return open(file, flags);
+    });
+    const lstat = t.mock.method(fs, 'lstat');
+    await assertStopped([record('a')]);
+    assert.equal(lstat.mock.callCount(), 0);
+  });
+
+  test('in the last step before the file gets its name', async (t) => {
+    const { lstat } = fs;
+    t.mock.method(fs, 'lstat', async (file) => {
+      stop.abort(REASON);
+      return lstat(file);
+    });
+    await assertStopped([record('a')]);
+  });
+
+  test('a refused record lets the source close before the build ends', async () => {
+    const steps = [];
+    async function* records() {
+      try {
+        yield record('b');
+        yield record('a');
+      } finally {
+        await new Promise((go) => setTimeout(go, 20));
+        steps.push('closed');
+      }
+    }
+    const building = api.buildIndexedFile(out, { meta: META, records: records(), signal: stop.signal });
+    await assert.rejects(building, /not in key order/);
+    assert.deepEqual(steps, ['closed']);
   });
 });
 
@@ -162,6 +241,20 @@ describe('a staging folder that cannot be removed', { ...T, skip: process.platfo
   });
 });
 
+test('a staging folder that stays never hides the first error, also one that cannot change', T, async (t) => {
+  t.mock.method(fs, 'rm', async () => {
+    throw new Error('busy');
+  });
+  for (const reason of [Object.freeze(new Error('the database went away')), 'a text, no error']) {
+    async function* records() {
+      yield record('a');
+      throw reason;
+    }
+    const building = api.buildIndexedFile(out, { meta: META, records: records() });
+    await assert.rejects(building, (error) => error === reason);
+  }
+});
+
 describe('who may read the file', { ...T, skip: process.platform === 'win32' }, () => {
   const modeOf = () => statSync(out).mode & 0o777;
   const build = () => api.buildIndexedFile(out, { meta: META, records: [record('a')] });
@@ -180,6 +273,18 @@ describe('who may read the file', { ...T, skip: process.platform === 'win32' }, 
       assert.equal(modeOf(), mode);
     });
   }
+
+  test('when the permissions of the file that is there cannot be read, the build fails and it stays', async (t) => {
+    writeFileSync(out, 'private');
+    chmodSync(out, 0o600);
+    const failure = Object.assign(new Error('a disk error'), { code: 'EIO' });
+    t.mock.method(fs, 'lstat', async () => {
+      throw failure;
+    });
+    await assert.rejects(build(), (error) => error === failure);
+    assert.equal(readFileSync(out, 'utf8'), 'private');
+    assert.equal(modeOf(), 0o600);
+  });
 
   test('a file that is replaced keeps its permissions', async () => {
     for (const mode of [0o600, 0o664]) {

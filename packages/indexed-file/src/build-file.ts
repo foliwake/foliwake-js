@@ -3,9 +3,10 @@
 // block and one index page, however large the file is; the disk holds the data twice for a moment.
 import { createHash, type Hash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, type FileHandle, lstat, open, rename } from 'node:fs/promises';
+import fs, { chmod, type FileHandle, open, rename } from 'node:fs/promises';
 import path from 'node:path';
 
+import { abortable } from './abortable.js';
 import { openFileSource } from './file-source.js';
 import { verifyIndexedFile } from './format/verify.js';
 import { IndexedFileWriter, type MetaInput, type RecordSource, type WriterResult } from './format/writer.js';
@@ -21,7 +22,11 @@ export interface BuildFileOptions {
   records: RecordSource;
   /** Uncompressed bytes of a data block: a power of two from 4 KiB to 1 MiB; 16 KiB when left out. */
   blockSize?: number;
-  /** Stops the build: it ends with the reason of the signal, and `out` is as it was. */
+  /**
+   * Stops the build at once, also while it waits for the next record: it ends with the reason of the signal, and `out`
+   * is as it was. `return()` of the records is called and not waited for. A build whose file has its name already has
+   * succeeded.
+   */
   signal?: AbortSignal;
 }
 
@@ -61,10 +66,8 @@ async function writeRecords(data: FileHandle, leaves: FileHandle, options: Build
     onData: (block) => data.writeFile(block),
     onLeaf: (page) => leaves.writeFile(page),
   });
-  for await (const { key, payload } of records) {
-    signal?.throwIfAborted();
-    await writer.add(key, payload);
-  }
+  const source = signal === undefined ? records : abortable(records, signal);
+  for await (const { key, payload } of source) await writer.add(key, payload);
   return writer.finish();
 }
 
@@ -105,8 +108,18 @@ async function verifyFile(file: string, signal: AbortSignal | undefined): Promis
 
 /** A file that is replaced keeps who may read it: the new one gets its permissions. */
 async function keepPermissions(file: string, replaced: string): Promise<void> {
-  const before = await lstat(replaced).catch(() => null);
+  const before = await statusOf(replaced);
   if (before?.isFile()) await chmod(file, before.mode & 0o777);
+}
+
+/** What is at `file`, or null when nothing is. Any other failure ends the build: it might hide a private file. */
+async function statusOf(file: string) {
+  try {
+    return await fs.lstat(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
 }
 
 type Built = Omit<BuiltFile, 'scratchLeft'>;
@@ -119,6 +132,7 @@ async function buildIn(folder: string, out: string, options: BuildFileOptions): 
   options.signal?.throwIfAborted();
   await verifyFile(file, options.signal);
   await keepPermissions(file, out);
+  options.signal?.throwIfAborted();
   await rename(file, out);
   const { fileSize, recordCount, blockCount, levels } = written.header;
   return { sha256, bytes: fileSize, records: recordCount, blocks: blockCount, levels };
@@ -130,6 +144,7 @@ async function buildIn(folder: string, out: string, options: BuildFileOptions): 
  * build, `out` is as it was before. The folder of `out` must exist.
  */
 export async function buildIndexedFile(out: string, options: BuildFileOptions): Promise<BuiltFile> {
+  options.signal?.throwIfAborted();
   const target = path.resolve(out);
   const { result, left } = await withStaging(target, (folder) => buildIn(folder, target, options));
   return { ...result, scratchLeft: left };

@@ -98,7 +98,18 @@ describe('an input that is refused', T, () => {
   before(() => (inputs = refusalFolder()));
   after(() => rmSync(inputs, { recursive: true, force: true }));
 
-  for (const { name } of REFUSALS) {
+  const CSV_WORDS = /CSV|header|delimiter/;
+  const HAS_ROW = /\b(rows?|record) \d/;
+
+  /** How rows are counted is said where the line has a number of one, in the words of the format. */
+  function assertCounting(line, advice, isCsv) {
+    if (!isCsv) assert.doesNotMatch(advice, CSV_WORDS);
+    if (!HAS_ROW.test(line)) return assert.doesNotMatch(advice, /counted from 1/);
+    const counted = isCsv ? /counted from 1 without the header line.*record 1 is the header line/ : /one JSON object/;
+    return assert.match(advice, counted);
+  }
+
+  for (const { name, jsonl } of REFUSALS) {
     test(`${name}: the engine's line first, then what to do; the file that was there stays`, async () => {
       writeFileSync(path.join(inputs, 'out.fwix'), 'before');
       const run = await runCli(['index', ...refusalArgs(name), '--json'], { cwd: inputs });
@@ -107,6 +118,7 @@ describe('an input that is refused', T, () => {
       const [line, ...next] = run.json.error.message.split('\n');
       assert.equal(line, message);
       assert.match(next.at(-1), /run the command again; nothing was written to --out\.$/);
+      assertCounting(line, next.join(' '), jsonl === undefined);
       assert.equal(readFileSync(path.join(inputs, 'out.fwix'), 'utf8'), 'before');
       assert.deepEqual(readdirSync(inputs).filter((file) => file.includes('staging')), []);
     });
@@ -115,17 +127,17 @@ describe('an input that is refused', T, () => {
   const adviceFor = async (name) => words((await runCli(['index', ...refusalArgs(name)], { cwd: inputs })).stderr);
 
   test('a key column under another name: the text says what to compare', async () => {
-    const text = /compare the names in the data with the column names .* in the dataset document\./;
-    assert.match(await adviceFor('a key column with another name'), text);
-    assert.match(await adviceFor('JSONL: no key in the first object'), text);
+    const csv = await adviceFor('a key column with another name');
+    assert.match(csv, /compare the header line with the column names .* separator needs --delimiter\./);
+    const jsonl = await adviceFor('JSONL: no key in the first object');
+    assert.match(jsonl, /compare the names in the object with the column names/);
   });
 
-  test('how records are counted is said for CSV only; JSONL has lines', async () => {
-    assert.match(await adviceFor('a row cut short'), /record 1 is the header line/);
-    const jsonl = await adviceFor('JSONL: not JSON');
-    assert.match(jsonl, /JSONL line 2: /);
-    assert.doesNotMatch(jsonl, /CSV|header/);
-    assert.doesNotMatch(await adviceFor('not UTF-8'), /record 1/);
+  test('a CSV and a JSONL file together: the words for CSV, whose header is not counted', async () => {
+    const [csv] = refusalArgs('an empty key').slice(1);
+    const [jsonl, ...rest] = refusalArgs('JSONL: a key twice').slice(1);
+    const run = await runCli(['index', 'build', jsonl, csv, ...rest], { cwd: inputs });
+    assert.match(words(run.stderr), /ROW_INVALID: .* without the header line/);
   });
 });
 

@@ -73,6 +73,12 @@ export const CHANGES = Object.freeze([
     from: /(verifyIndexFile \} = await import\()'[./]+\/tabular\/index-build\.js'/g,
     to: "$1'../../index-command/verify.js'",
   },
+  // The same build; when it fails it notes the format of the input, for the next step.
+  {
+    in: COMMANDS,
+    from: /(buildIndexFile \} = await import\()'[./]+\/tabular\/index-build\.js'/g,
+    to: "$1'../../index-command/build.js'",
+  },
   { in: COMMANDS, from: /'\.\.\/\.\.\/\.\.\/tabular\//g, to: "'../../tabular/" },
   { from: /\bdocs\/contracts\/indexed-file\.md/g, to: 'indexed-file.md of the engine' },
   { from: / \(design (slice )?[^)]*\)/g, to: '' },

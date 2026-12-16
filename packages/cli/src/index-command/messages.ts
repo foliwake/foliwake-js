@@ -1,35 +1,67 @@
 // What the `index` commands print for a refusal: the engine's line, then, where that line alone does not say it, how
 // rows are counted and what to do.
 import { describeIndexError as engineLine } from '../tabular/describe.js';
+import type { InputFormat } from '../tabular/input-rows.js';
 
 const RUN_AGAIN = 'Correct the data and run the command again; nothing was written to --out.';
-const ROWS =
-  'Rows are counted from 1 without the header line of a CSV file, through all input files in the order you named them.';
-const RECORDS = 'Records of a CSV file are counted from 1, and record 1 is the header line.';
-const NAMES =
-  'If the value is there, compare the names in the data with the column names ("name" or "from") in the dataset ' +
-  'document. A CSV file with another separator needs --delimiter.';
+
+/** How rows and records are counted, and what to compare when the first row lacks its key. */
+interface Words {
+  rows: string;
+  names: string;
+}
+
+const CSV: Words = {
+  rows:
+    'Rows are counted from 1 without the header line, through all input files in the order you named them. ' +
+    'Records of one file are counted from 1, and record 1 is the header line.',
+  names:
+    'If the value is there, compare the header line with the column names ("name" or "from") in the dataset ' +
+    'document. A file with another separator needs --delimiter.',
+};
+
+const JSONL: Words = {
+  rows: 'Rows are counted from 1, through all input files in the order you named them; a row is one JSON object.',
+  names:
+    'If the value is there, compare the names in the object with the column names ("name" or "from") in the dataset ' +
+    'document.',
+};
 
 const NEXT_STEPS: Readonly<Record<string, string>> = {
-  ROW_INVALID: `${ROWS} ${RUN_AGAIN}`,
-  SECRET_IN_ROW: `${ROWS} ${RUN_AGAIN}`,
-  INPUT_INVALID: RUN_AGAIN,
   DAMAGED: 'The file was changed or cut off after it was built. Build it again, or copy it again.',
   NOT_FWIX: 'This is no indexed file, or only a part of one. `foliwake index build` makes one from CSV or JSONL.',
 };
 
+/** The refusals that name a row, a record or a line of the input. */
+const INPUT_CODES = new Set(['ROW_INVALID', 'SECRET_IN_ROW', 'INPUT_INVALID']);
+
+/** The format of the input that an error is about, as the build knows it. */
+const formats = new WeakMap<object, InputFormat>();
+
+/** Notes the format of the inputs of a build that failed; the engine's errors do not hold it. */
+export function noteFormat(error: unknown, format: InputFormat): void {
+  if (error instanceof Error) formats.set(error, format);
+}
+
 /** A key column that is empty in the first row is mostly one that the data have under another name. */
 const isNameProblem = (line: string): boolean => /: row 1: column .* a required value is missing$/.test(line);
 
-/** Only a line about a record of a CSV file needs to say how those are counted; one about JSONL names the line. */
-const isAboutRecord = (line: string): boolean => /: (CSV )?record \d+/.test(line);
+/** A line with a number of a row or a record; one about JSONL text names the line of the file. */
+const hasRowNumber = (line: string): boolean => /\b(rows?|record) \d+/.test(line);
+
+function inputAdvice(line: string, format: InputFormat): string[] {
+  const words = format === 'csv' ? CSV : JSONL;
+  const names = isNameProblem(line) ? [words.names] : [];
+  const rows = hasRowNumber(line) ? [words.rows] : [];
+  return [...names, ...rows, RUN_AGAIN];
+}
 
 /** The lines for a refusal of the rows, the format or the configuration; null for any other error. */
 export function describeIndexError(error: unknown): string | null {
   const line = engineLine(error);
   if (line === null) return null;
-  const next = NEXT_STEPS[(error as { code?: string }).code ?? ''];
-  const names = isNameProblem(line) ? NAMES : undefined;
-  const records = isAboutRecord(line) ? RECORDS : undefined;
-  return [line, names, records, next].filter((each) => each !== undefined).join('\n');
+  const { code = '' } = error as { code?: string };
+  if (INPUT_CODES.has(code)) return [line, ...inputAdvice(line, formats.get(error as Error) ?? 'csv')].join('\n');
+  const next = NEXT_STEPS[code];
+  return next === undefined ? line : `${line}\n${next}`;
 }

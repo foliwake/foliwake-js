@@ -14,6 +14,16 @@ async function remove(folder: string): Promise<string[]> {
   }
 }
 
+/** Adds the folder to the message of an error. One that cannot be changed stays as it is: it says what went wrong. */
+function nameFolder(error: unknown, folder: string): void {
+  if (!(error instanceof Error)) return;
+  try {
+    error.message += ` (could not remove: ${folder})`;
+  } catch {
+    // Frozen, or with a message of its own making.
+  }
+}
+
 /**
  * Runs `work` with a staging folder for the file `out`, then removes the folder. `left` holds the folder when it could
  * not be removed: `work` has succeeded all the same. A failure of `work` stays what it is and names such a folder.
@@ -25,7 +35,7 @@ export async function withStaging<T>(out: string, work: (folder: string) => Prom
     result = await work(folder);
   } catch (error) {
     const left = await remove(folder);
-    if (left.length > 0 && error instanceof Error) error.message += ` (could not remove: ${folder})`;
+    if (left.length > 0) nameFolder(error, folder);
     throw error;
   }
   return { result, left: await remove(folder) };

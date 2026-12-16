@@ -96,7 +96,7 @@ await source.close();
 
 ### Stop a long build with Ctrl-C
 
-A `signal` stops the build and removes what it has written:
+A `signal` stops the build and removes what it has written, also while it waits for the next record:
 
 ```ts
 import { buildIndexedFile, type FileRecord, type MetaInput } from '@foliwake/indexed-file';
@@ -108,6 +108,10 @@ const stop = new AbortController();
 process.once('SIGINT', () => stop.abort(new Error('Stopped.')));
 await buildIndexedFile('content/data/words.fwix', { meta, records, signal: stop.signal });
 ```
+
+The build then rejects with your error. It calls `return()` of your generator and does not wait for it: a generator that
+waits for something that never comes is left alone, so close your own files and connections too. Once the file has its
+name the build has succeeded, and a later signal changes nothing.
 
 ### Send the parts somewhere else
 
@@ -142,8 +146,8 @@ console.log(file.length === header.fileSize);
   its name. Until then the file that was there before stays as it is, whatever happens. When the build ends or fails,
   the folder is removed; if that is impossible, `scratchLeft` or the error names it.
 - The package handles no signals: what Ctrl-C does is up to your program. Without more, it ends the program, the file
-  that was there before stays, and the hidden folder (`.<file>.staging-…`) is left for you to delete. The example
-  below removes it.
+  that was there before stays, and the hidden folder (`.<file>.staging-…`) is left for you to delete. A
+  [`signal`](#stop-a-long-build-with-ctrl-c) removes it.
 - A new file gets the permissions that your program gives every file (its umask). A file that is replaced keeps its own.
 - The same records, meta and block size give the same bytes on every computer, and the bytes `foliwake index build`
   would write.
@@ -334,7 +338,7 @@ interface BuildFileOptions
 | `meta` | `MetaInput` | What the keys and the payloads are, and the tag a reader can ask for. |
 | `records` | `RecordSource` | The records in strictly rising key order (`compareBytes`); an async generator streams any number of them. |
 | `blockSize?` | `number` | Uncompressed bytes of a data block: a power of two from 4 KiB to 1 MiB; 16 KiB when left out. |
-| `signal?` | `AbortSignal` | Stops the build: it ends with the reason of the signal, and `out` is as it was. |
+| `signal?` | `AbortSignal` | Stops the build at once, also while it waits for the next record: it ends with the reason of the signal, and `out` is as it was. `return()` of the records is called and not waited for. A build whose file has its name already has succeeded. |
 
 #### `BuiltFile`
 

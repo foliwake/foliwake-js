@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "target": "ES2023",
-    "lib": ["ES2023", "ES2024.String"],
+    "lib": ["ES2023", "ES2024.String", "ES2024.Promise"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "types": ["node"],

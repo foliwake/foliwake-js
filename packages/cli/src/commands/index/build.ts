@@ -82,7 +82,7 @@ export default class IndexBuild extends Command {
       this.error('--block-size is a power of two from 4k to 1m', { exit: 2 });
     }
     if (memoryBytes === null || memoryBytes < MIN_MEMORY) this.error('--memory is a size of at least 1m', { exit: 2 });
-    const { buildIndexFile } = await import('../../tabular/index-build.js');
+    const { buildIndexFile } = await import('../../index-command/build.js');
     const { describeIndexError } = await import('../../index-command/messages.js');
     try {
       const configFile = await chosenConfiguration(flags.config);
