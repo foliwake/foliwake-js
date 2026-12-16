@@ -390,6 +390,8 @@ export function fakeContext({
   const out = [];
   const err = [];
   const asked = [];
+  /** The questions whose answer is not shown. */
+  const askedHidden = [];
   const next = (message) => {
     asked.push(message);
     if (!answers.length) throw new Error(`unexpected question: ${message}`);
@@ -411,7 +413,10 @@ export function fakeContext({
         const value = next(message);
         return value === '' && initial !== undefined ? initial : value;
       },
-      secret: async (message) => next(message),
+      secret: async (message) => {
+        askedHidden.push(message);
+        return next(message);
+      },
       select: async (message) => next(message),
       confirm: async (message) => next(message),
     },
@@ -423,6 +428,7 @@ export function fakeContext({
     out,
     err,
     asked,
+    askedHidden,
     text: () => [...out, ...err].join('\n'),
     remove: () => rmSync(dir, { recursive: true, force: true }),
   };

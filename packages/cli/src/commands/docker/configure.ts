@@ -8,7 +8,8 @@ export default class DockerConfigure extends DockerCommand {
       'other lines of its .env are kept.',
     'The storage flags hold for sites created afterwards; existing sites stay where they are. The S3 key is never ' +
       'a flag: it is read from FOLIWAKE_STORAGE_ACCESS_KEY_ID and FOLIWAKE_STORAGE_SECRET_ACCESS_KEY in the ' +
-      'environment of this command, else the one the instance has is kept, else it is asked hidden.',
+      'environment of this command, else the one the instance has is kept, else it is asked hidden. ' +
+      'A new key is also that of the existing sites that use the key of the instance: it must open their buckets too.',
   ].join('\n');
 
   static examples = [
@@ -16,8 +17,7 @@ export default class DockerConfigure extends DockerCommand {
     '<%= config.bin %> docker configure --cache varnish --cache-port 8090',
     '<%= config.bin %> docker configure staging --port 8082',
     '<%= config.bin %> docker configure --traces external --otlp-endpoint https://otlp.example.com',
-    'FOLIWAKE_STORAGE_ACCESS_KEY_ID=… FOLIWAKE_STORAGE_SECRET_ACCESS_KEY=… <%= config.bin %> docker configure ' +
-      '--storage-endpoint https://s3.example.com',
+    '<%= config.bin %> docker configure --storage-endpoint https://s3.example.com',
   ];
 
   static args = {
@@ -50,7 +50,8 @@ export default class DockerConfigure extends DockerCommand {
     }),
     'storage-region': Flags.string({ description: 'its region (default: as it is, else us-east-1; `auto` on R2)' }),
     'storage-bucket': Flags.string({
-      description: 'the bucket name of each new site (default: as it is, else foliwake-{org}-{site})',
+      description:
+        'the bucket name of each new site; it must hold {site} (default: as it is, else foliwake-{org}-{site})',
     }),
     'storage-create-buckets': Flags.boolean({
       allowNo: true,

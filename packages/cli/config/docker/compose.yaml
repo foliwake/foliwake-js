@@ -109,7 +109,7 @@ services:
       FOLIWAKE_DOMAIN: ${FOLIWAKE_DOMAIN:-}
       FOLIWAKE_TRUST_PROXY: ${FOLIWAKE_TRUST_PROXY:-}
       FOLIWAKE_OWNER_EMAIL: ${FOLIWAKE_OWNER_EMAIL:-}
-      # Read at the first start only (provisioning.storage of /data/foliwake.config.json).
+      # Read at every start, for sites created from then on (provisioning.storage of /data/foliwake.config.json).
       FOLIWAKE_STORAGE_ENDPOINT: ${FOLIWAKE_STORAGE_ENDPOINT:-}
       FOLIWAKE_STORAGE_REGION: ${FOLIWAKE_STORAGE_REGION:-}
       FOLIWAKE_STORAGE_BUCKET: ${FOLIWAKE_STORAGE_BUCKET:-}

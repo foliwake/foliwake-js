@@ -70,8 +70,11 @@ function wayIntoBlock(key: string): string {
   }
   return (
     `Note the values of all ${STORAGE_KEYS}* lines there, remove those lines, then run \`foliwake docker configure ` +
-    '--storage-endpoint <address>\` (with --storage-region and --storage-bucket where you set them), with ' +
-    'FOLIWAKE_STORAGE_ACCESS_KEY_ID and FOLIWAKE_STORAGE_SECRET_ACCESS_KEY in the environment of that command. ' +
+    '--storage-endpoint <address>\`. Add what the lines set: --storage-region, --storage-bucket, and for ' +
+    'FOLIWAKE_STORAGE_CREATE_BUCKETS --no-storage-create-buckets when it is 0 (--storage-create-buckets when it ' +
+    'is 1). ' +
+    'In a terminal the command asks for the key, hidden; else it reads FOLIWAKE_STORAGE_ACCESS_KEY_ID and ' +
+    'FOLIWAKE_STORAGE_SECRET_ACCESS_KEY from its environment. ' +
     'The running server keeps its settings until then.'
   );
 }

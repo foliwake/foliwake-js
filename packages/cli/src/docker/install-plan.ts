@@ -21,6 +21,7 @@ import {
 } from './instance.js';
 import { DEFAULT_JAEGER_PORT, DEFAULT_PORT, firstFreePort, parsePort, portProblem, portsInUse } from './ports.js';
 import type { EnvValues } from './env-keys.js';
+import { bucketProblem, checkStorageAddress, endpointProblem, regionProblem } from './storage-rules.js';
 
 export interface InstallRequest {
   name?: string;
@@ -205,7 +206,7 @@ async function chooseStorage(ctx: DockerContext, request: InstallRequest): Promi
   );
   if (kind === 'volume') return { kind };
   if (kind !== 's3') refuse(`--storage must be volume or s3; got ${JSON.stringify(kind)}.`);
-  const askEndpoint = (asker: Asker) => asker.text('S3 endpoint (https://…)', { validate: httpAddressProblem });
+  const askEndpoint = (asker: Asker) => asker.text('S3 endpoint (https://…)', { validate: endpointProblem });
   const endpoint = await pick(
     ctx,
     request.storageEndpoint,
@@ -213,12 +214,13 @@ async function chooseStorage(ctx: DockerContext, request: InstallRequest): Promi
     null,
     '--storage s3 needs --storage-endpoint.',
   );
-  if (!HTTP_ADDRESS.test(endpoint))
-    refuse(`--storage-endpoint must be an http(s) address; got ${JSON.stringify(endpoint)}.`);
-  const askRegion = (asker: Asker) => asker.text('Region (`auto` on R2)', { initial: 'us-east-1' });
+  const askRegion = (asker: Asker) =>
+    asker.text('Region (`auto` on R2)', { initial: 'us-east-1', validate: regionProblem });
   const region = await pick(ctx, request.storageRegion, askRegion, 'us-east-1');
-  const askBucket = (asker: Asker) => asker.text('Bucket name of each site', { initial: 'foliwake-{org}-{site}' });
+  const askBucket = (asker: Asker) =>
+    asker.text('Bucket name of each site', { initial: 'foliwake-{org}-{site}', validate: bucketProblem });
   const bucket = await pick(ctx, request.storageBucket, askBucket, 'foliwake-{org}-{site}');
+  checkStorageAddress({ endpoint, region, bucket });
   const askCreate = (asker: Asker) => asker.confirm('May the key create buckets?', true);
   const createBuckets = await pick(ctx, request.storageCreateBuckets, askCreate, true);
   const fromEnv = (key: string) => (ctx.env[key] ? ctx.env[key] : undefined);
