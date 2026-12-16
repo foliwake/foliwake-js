@@ -32,9 +32,12 @@ export default class AssetFetch extends AssetCommand {
       const how = one.downloaded ? 'downloaded' : 'already cached';
       this.log(`${one.path}: ${how}${one.beside ? ', written beside its pointer' : ''}`);
     }
-    for (const problem of report.problems) this.say(problem);
-    if (report.problems.length > 0) process.exitCode = 1;
-    return report;
+    const problems = [...report.problems];
+    for (const problem of problems) this.say(problem);
+    for (const { path, error } of report.failed) problems.push(await this.sayFailure(error, path));
+    if (report.failed.length > 0) this.sayDebugHint();
+    if (problems.length > 0) process.exitCode = 1;
+    return { fetched: report.fetched, problems };
   }
 
   /** The file itself may not be there yet, so its place is that of its pointer. */

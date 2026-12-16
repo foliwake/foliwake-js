@@ -4,7 +4,8 @@
 // import. Keep them in step. The requests are files-http.ts, uploads are upload.ts.
 import { Readable } from 'node:stream';
 
-import { type FilesClient, call, filesUrl, request, unexpectedAnswer } from './files-http.js';
+import { isWithoutVerdict } from './file-end.js';
+import { type FilesClient, FilesApiError, call, filesUrl, request, unexpectedAnswer } from './files-http.js';
 import type { Wait } from './wait.js';
 
 /** A stored file as the API names it: its SHA-256, size and extension (without the dot). */
@@ -15,8 +16,8 @@ export interface BlobId {
 }
 
 /**
- * A large file that is stored and not accepted yet: the server checks it whole (`verifying`), or no check of it has
- * passed (`unverified`; the code says why, where the server knows).
+ * A file that is stored and not accepted yet: the server checks it whole (`verifying`), or no check of it has passed
+ * (`unverified`; the code says why, where the server knows).
  */
 export type Unaccepted =
   | { sha256: string; status: 'verifying'; retryAfter?: number; progress?: unknown }
@@ -52,12 +53,28 @@ async function checkGroup(client: FilesClient, blobs: readonly BlobId[], wait?: 
   return answers as CheckAnswer[];
 }
 
+/**
+ * The same, when the server may have no verdict on a file: it then answers the whole request so and does not say which
+ * file it was. The halves are asked until it is alone; the others keep their answers.
+ */
+async function checkAll(client: FilesClient, blobs: readonly BlobId[]): Promise<CheckAnswer[]> {
+  try {
+    return await checkGroup(client, blobs);
+  } catch (error) {
+    if (!(error instanceof FilesApiError) || !isWithoutVerdict(error.code)) throw error;
+    const { code, detail: message } = error;
+    if (blobs.length === 1) return [{ sha256: blobs[0]!.sha256, status: 'unverified', code, message }];
+    const middle = Math.ceil(blobs.length / 2);
+    return [...(await checkAll(client, blobs.slice(0, middle))), ...(await checkAll(client, blobs.slice(middle)))];
+  }
+}
+
 /** What the site's store has of each blob, in order (see CheckAnswer). Nothing is begun. */
 export async function checkBlobs(client: FilesClient, blobs: readonly BlobId[]): Promise<CheckAnswer[]> {
   // An empty list asks nothing (the API takes 1 to 1000 objects).
   const answers: CheckAnswer[] = [];
   for (let at = 0; at < blobs.length; at += MAX_BATCH_OBJECTS) {
-    answers.push(...(await checkGroup(client, blobs.slice(at, at + MAX_BATCH_OBJECTS))));
+    answers.push(...(await checkAll(client, blobs.slice(at, at + MAX_BATCH_OBJECTS))));
   }
   return answers;
 }

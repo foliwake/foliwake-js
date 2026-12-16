@@ -540,7 +540,7 @@ describe('preview of a folder with data files and pointers', () => {
   test('an upload session the server does not know (UPLOAD_UNKNOWN) is its error, not an older engine', async () => {
     const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': bytesOf(300 * KB, 51) }, fakeCore(), 'session-gone');
     assert.equal(run.outcome.exit, 1);
-    assert.match(run.err, /The files API refused \(UPLOAD_UNKNOWN\): There is no such upload/);
+    assert.match(run.err, /^ *a\.mp3: not stored \(UPLOAD_UNKNOWN\): There is no such upload/m);
     assert.ok(!run.err.includes(NEEDED_ENGINE), run.err);
   });
 

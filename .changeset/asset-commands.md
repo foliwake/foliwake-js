@@ -15,3 +15,5 @@
 - A large transfer shows its progress in one line: percent, speed and time left, then the check on the server.
   `foliwake preview` shows it too.
 - `foliwake preview` waits when the server still checks a large file or is busy checking others.
+- A file that the server refuses, or that cannot be read, does not stop the other files of `asset add`, `push` and
+  `fetch`: each is named, with the bytes that were sent of it, and the command exits 1.

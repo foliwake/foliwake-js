@@ -17,7 +17,7 @@ import { folderFiles } from './local/folder.js';
 import { hasLineBreak, ignoreInGit, writePointerFile } from './local/pointer-files.js';
 import { linkedPaths } from './page-links.js';
 import { type Pointer, readPointerFor } from './pointer.js';
-import { uploadFile } from './upload.js';
+import { type Tally, uploadFile } from './upload.js';
 
 /** What `asset add` did with one file. */
 export interface AddedAsset {
@@ -54,17 +54,20 @@ async function requireUnchanged(client: FilesClient, file: string, hashed: { sha
   throw new AssetError(`${file} changed while it was uploaded; no pointer written, run \`asset add\` again.`);
 }
 
-/** Adds one file: hash, upload unless stored, then the pointer. Nothing is written when the upload fails. */
-export async function addAsset(client: FilesClient, file: string): Promise<AddedAsset> {
+/**
+ * Adds one file: hash, upload unless stored, then the pointer. Nothing is written when the upload fails; `tally` has
+ * the bytes it sent all the same.
+ */
+export async function addAsset(client: FilesClient, file: string, tally: Tally): Promise<AddedAsset> {
   const format = addableFormat(file);
   await requireRegularFile(file);
   client.onTransfer?.({ state: 'reading', file });
   const { sha256, size } = await fileDigest(file);
-  const uploaded = await uploadFile(client, { path: file, sha256, bytes: size, ext: format.ext.slice(1) });
+  await uploadFile(client, { path: file, sha256, bytes: size, ext: format.ext.slice(1) }, { tally });
   await requireUnchanged(client, file, { sha256, size });
   const ignored = await ignoreInGit(file); // before the pointer: a refused .gitignore leaves no pointer
   const pointer = await writePointerFile(file, { sha256, bytes: size, type: format.contentType });
-  return { file, pointer, sha256, bytes: size, sent: uploaded.sent, ignored };
+  return { file, pointer, sha256, bytes: size, sent: tally.sent, ignored };
 }
 
 /** One pointer of a folder, as `status` and `fetch` read it. */

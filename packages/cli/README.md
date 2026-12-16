@@ -201,8 +201,8 @@ the same output on stdout.
 
 | Command | Exit 0 | Exit 1 | The answer of `--json` |
 | --- | --- | --- | --- |
-| `add` | every file is stored and has its pointer | a file was refused, or changed while it was sent | `{ added: [{ file, pointer, sha256, bytes, sent, ignored }] }` |
-| `push` | every large and pointed file is stored | a file is missing or refused, or a pointer cannot be used | `{ outcomes: [{ blob, state, code?, message? }], problems, written, sent, reread, hashed }` |
+| `add` | every file is stored and has its pointer | a file was refused, or changed while it was sent | `{ added: [{ file, pointer, sha256, bytes, sent, ignored }], failed?: [{ file, problem, sent }] }` |
+| `push` | every large and pointed file is stored | a file is missing or not stored, or a pointer cannot be used | `{ outcomes: [{ blob, state, code?, message?, sent? }], problems, written, sent, reread, hashed }` |
 | `status` | the report was made, also when files are missing or refused | a pointer cannot be read, or the server does not answer | `{ states: [{ path, sha256, bytes, store, code?, cached, unused }], problems }` |
 | `fetch` | every pointer's file is in the cache | a file is not stored, or another file is in its place | `{ fetched: [{ path, downloaded, beside }], problems }` |
 
@@ -214,6 +214,11 @@ that fails as a whole prints its reason on stderr and no JSON.
 - The server is `--server`, else the one of the folder's link, `FOLIWAKE_SERVER` or the default server; the site is
   `--site`, else the folder's link. Both are named on stderr. In a project folder that is not linked, the default server
   is not used: name one. The sign-in needs a role that may write files (admin, developer or author; no CI key).
+- A file that fails does not stop the others: the command goes on, names each such file on stderr and exits 1. In the
+  outcomes of `push` it is `refused` (the server said no to the file), `unverified` (the server has no verdict on it; run
+  the command again), `failed` (its upload came to nothing, or the file changed or cannot be read) or `missing` (only
+  its pointer is here); `sent` is what was uploaded of it all the same. The command stops when nothing else could be
+  stored either: no sign-in, no grant, a site without its store, a server that fails or cannot be reached.
 - Only files inside the folder that the command runs in are read and written, and the output names each by its real
   path from there. A content folder or a file that is a symbolic link is refused, and so is a link that leads out.
 - A pointer is written only after the server accepted the file, and only when the file is still the one that was sent.

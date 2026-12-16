@@ -11,6 +11,11 @@ export class Wait {
 
   constructor(private readonly limitMs: number) {}
 
+  /** Whether the phase has begun. */
+  get isRunning(): boolean {
+    return this.runningSince !== null;
+  }
+
   /** The phase begins now, unless it runs already. */
   begin(): void {
     this.runningSince ??= performance.now();

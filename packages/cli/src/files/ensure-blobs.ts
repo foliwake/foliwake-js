@@ -2,10 +2,11 @@
 // missing ones uploaded from a local copy. `foliwake preview` (folder-push.ts) and `foliwake asset push`
 // (asset-push.ts) share it. Ported from the engine's src/files/local/folder-assets.ts (`ensureBlobs`,
 // foliwake/foliwake), which this package cannot import. Keep them in step.
-import { type Pending, isNotAccepted } from './acceptance.js';
+import type { Pending } from './acceptance.js';
+import { endsCommand, isNotAccepted, isRefusal, isWithoutVerdict } from './file-end.js';
 import { type BlobId, type CheckAnswer, MAX_BATCH_OBJECTS, checkBlobs } from './files-api.js';
 import { type FilesClient, FilesApiError } from './files-http.js';
-import { awaitStored, uploadFile } from './upload.js';
+import { type Tally, awaitStored, uploadFile } from './upload.js';
 
 /** A blob a push relies on. */
 export interface AssetBlob extends BlobId {
@@ -19,14 +20,17 @@ export interface AssetBlob extends BlobId {
 }
 
 /**
- * Where a blob ended: stored before, uploaded now, missing with no local copy, stored and not accepted by the server
- * (`unverified`: its check did not end, or ended without a verdict), or refused by it.
+ * Where a blob ended: stored before, uploaded now, missing with no local copy, not accepted by the server
+ * (`unverified`: its check did not end, or ended without a verdict), refused by it, or not stored for another reason of
+ * its own (`failed`: its upload session came to nothing, or the local copy changed or cannot be read).
  */
 export interface AssetOutcome {
   blob: AssetBlob;
-  state: 'present' | 'uploaded' | 'missing' | 'unverified' | 'refused';
+  state: 'present' | 'uploaded' | 'missing' | 'unverified' | 'refused' | 'failed';
   code?: string;
   message?: string;
+  /** The bytes sent of a file that is not stored or not accepted, where there were any. */
+  sent?: number;
 }
 
 /** The initial `check` failed as a server without the files API (or without `check`) fails: an older engine. */
@@ -82,40 +86,46 @@ function groupBlobs(blobs: readonly AssetBlob[]): BlobGroup[] {
   return [...groups.values()];
 }
 
-/** A blob's outcome, and the bytes its upload sent. */
-type Outcome = Omit<AssetOutcome, 'blob'> & { sent: number };
+/** What became of one blob. */
+type Outcome = Omit<AssetOutcome, 'blob'>;
 
-/** What became of one blob where the server said no about it; another failure is the failure of the command. */
-function refusedOutcome(error: unknown): Outcome {
-  if (!(error instanceof FilesApiError)) throw error;
-  const said = { code: error.code, message: error.detail, sent: 0 };
-  if (isNotAccepted(error)) return { state: 'unverified', ...said };
-  if (error.status === 422) return { state: 'refused', ...said };
-  throw error;
+function stateOf(error: FilesApiError): AssetOutcome['state'] {
+  if (isRefusal(error)) return 'refused';
+  return isNotAccepted(error) ? 'unverified' : 'failed';
 }
 
-async function uploadGroup(client: FilesClient, id: AssetBlob & { local: string }): Promise<Outcome> {
+/** The outcome of a blob whose upload or check failed; a failure that is not its own is the command's. */
+function failedOutcome(error: unknown, { sent }: Tally): Outcome {
+  if (endsCommand(error)) throw error;
+  const told = sent > 0 ? { sent } : {};
+  if (!(error instanceof FilesApiError)) return { state: 'failed', message: (error as Error).message, ...told };
+  return { state: stateOf(error), code: error.code, message: error.detail, ...told };
+}
+
+/** A running check is waited for and nothing is begun; any other answer lets the upload ask for itself. */
+async function uploadGroup(client: FilesClient, id: AssetBlob & { local: string }, answer: CheckAnswer, tally: Tally) {
   const { local, sha256, bytes, ext } = id;
-  const { sent } = await uploadFile(client, { path: local, sha256, bytes, ext });
-  return { state: 'uploaded', sent };
+  const first = answer.status === 'verifying' ? answer : null;
+  await uploadFile(client, { path: local, sha256, bytes, ext }, { tally, first });
+  return { state: tally.sent > 0 ? ('uploaded' as const) : ('present' as const) };
 }
 
 /** A stored file that the server has not accepted needs no copy here: its check is waited for. */
 async function awaitGroup(client: FilesClient, id: AssetBlob, first: Pending): Promise<Outcome> {
   const { status } = await awaitStored(client, id, first);
-  return { state: status, sent: 0 };
+  return { state: status };
 }
 
-async function settle(client: FilesClient, { id }: BlobGroup, answer: CheckAnswer): Promise<Outcome> {
-  if (answer.status === 'refused') return { state: 'refused', code: answer.code, message: answer.message, sent: 0 };
-  if (answer.status === 'present') return { state: 'present', sent: 0 };
+async function settle(client: FilesClient, id: AssetBlob, answer: CheckAnswer, tally: Tally): Promise<Outcome> {
+  if (answer.status === 'refused') return { state: 'refused', code: answer.code, message: answer.message };
+  if (answer.status === 'present') return { state: 'present' };
+  if (answer.status === 'unverified' && isWithoutVerdict(answer.code)) {
+    return { state: 'unverified', code: answer.code!, message: answer.message ?? '' };
+  }
   const { local } = id;
-  if (local !== null) return uploadGroup(client, { ...id, local });
-  return answer.status === 'missing' ? { state: 'missing', sent: 0 } : awaitGroup(client, id, answer as Pending);
+  if (local !== null) return uploadGroup(client, { ...id, local }, answer, tally);
+  return answer.status === 'missing' ? { state: 'missing' } : awaitGroup(client, id, answer as Pending);
 }
-
-const outcomeOf = (client: FilesClient, group: BlobGroup, answer: CheckAnswer): Promise<Outcome> =>
-  settle(client, group, answer).catch(refusedOutcome);
 
 /**
  * Asks which blobs are stored (one `check` batch, one entry per distinct blob) and uploads the missing ones that have
@@ -130,8 +140,10 @@ export async function ensureBlobs(client: FilesClient, blobs: readonly AssetBlob
   const outcomes: AssetOutcome[] = [];
   let sent = 0;
   for (const [index, group] of groups.entries()) {
-    const { sent: uploaded, ...outcome } = await outcomeOf(client, group, answers[index]!);
-    sent += uploaded;
+    const tally: Tally = { sent: 0 };
+    const settled = settle(client, group.id, answers[index]!, tally);
+    const outcome = await settled.catch((error: unknown) => failedOutcome(error, tally));
+    sent += tally.sent;
     for (const blob of group.blobs) outcomes.push({ blob, ...outcome });
   }
   return { outcomes, sent };
@@ -139,13 +151,15 @@ export async function ensureBlobs(client: FilesClient, blobs: readonly AssetBlob
 
 export const isStored = (outcome: AssetOutcome): boolean => outcome.state === 'present' || outcome.state === 'uploaded';
 
+const WHY = { unverified: 'not accepted', refused: 'refused', failed: 'not stored' };
+
 /** Why a blob is not stored, as a line. */
-export function outcomeLine(outcome: AssetOutcome): string {
-  const { blob } = outcome;
-  if (outcome.state === 'missing') {
+export function outcomeLine({ blob, state, code, message, sent }: AssetOutcome): string {
+  if (state === 'missing' || state === 'present' || state === 'uploaded') {
     const why = "its pointer names a file the site's store does not hold, and there is no local copy to upload";
     return `${blob.path}: ${why}`;
   }
-  if (outcome.state === 'unverified') return `${blob.path}: not accepted (${outcome.code}): ${outcome.message}`;
-  return `${blob.path}: refused (${outcome.code}): ${outcome.message}`;
+  const said = code === undefined ? '' : ` (${code})`;
+  const bytes = sent === undefined ? '' : ` (${sent} bytes sent)`;
+  return `${blob.path}: ${WHY[state]}${said}: ${message}${bytes}`;
 }

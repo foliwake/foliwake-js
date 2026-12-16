@@ -5,6 +5,7 @@
 import { isPointerPath, pointedFormatOf, pointedPathOf, pointerPathOf } from './data-paths.js';
 import type { DataFormat } from './data-kinds.js';
 import type { AssetBlob } from './ensure-blobs.js';
+import { fileProblem } from './file-end.js';
 import { type FolderFile, fileDigest, pushablePath, unpushableLine } from './folder-scan.js';
 import { readPointerFor } from './pointer.js';
 
@@ -71,14 +72,14 @@ export async function planFolder(
 ): Promise<FolderPlan> {
   const byPath = new Map(files.map((file) => [file.path, file]));
   const plan: FolderPlan = { inline: [], blobs: [], problems: [] };
-  for (const file of files) {
+  const place = async (file: FolderFile): Promise<void> => {
     const data = pointedFormatOf(file.path);
     if (isPointerPath(file.path)) {
       const blob = await pointerBlob(file, byPath.get(pointedPathOf(file.path)), hash);
       if ('problem' in blob) plan.problems.push(blob.problem);
       else plan.blobs.push(blob); // carried as the canonical bytes checked here, never read again
     } else if (data !== null && byPath.has(pointerPathOf(file.path))) {
-      continue; // the real file beside a pointer: its pointer stands for it
+      return; // the real file beside a pointer: its pointer stands for it
     } else if (data !== null && file.size > thresholdBytes) {
       const problem = nameProblem(file.path);
       if (problem === null) plan.blobs.push(await dataBlob(file, data, hash));
@@ -86,6 +87,9 @@ export async function planFolder(
     } else {
       plan.inline.push(file);
     }
+  };
+  for (const file of files) {
+    await place(file).catch((error: unknown) => plan.problems.push(fileProblem(file.path, error)));
   }
   return plan;
 }

@@ -4,6 +4,7 @@
 import path from 'node:path';
 
 import { type AssetBlob, type AssetOutcome, ensureBlobs, isStored } from './ensure-blobs.js';
+import { fileProblem } from './file-end.js';
 import type { FilesClient } from './files-http.js';
 import { ASSET_THRESHOLD_BYTES, planFolder } from './folder-plan.js';
 import { fileDigest } from './folder-scan.js';
@@ -66,8 +67,9 @@ export async function pushAssets(client: FilesClient, root: string, options: Pus
   const push: AssetPush = { outcomes, problems: [...plan.problems], written: [], sent, reread: 0 };
   for (const { blob } of outcomes.filter(isStored)) {
     if (!hasLocalCopy(blob)) continue;
-    if (blob.pointed) await ignoreInGit(blob.local); // on every push: an interrupted one is repaired
-    else await installPointer(blob, push);
+    // On every push a pointed file is ignored again: an interrupted one is repaired.
+    const noted = blob.pointed ? ignoreInGit(blob.local) : installPointer(blob, push);
+    await noted.catch((error: unknown) => push.problems.push(fileProblem(blob.path, error)));
   }
   return push;
 }

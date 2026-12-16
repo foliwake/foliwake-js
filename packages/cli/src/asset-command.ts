@@ -111,14 +111,26 @@ export abstract class AssetCommand extends Command {
       this.say(error.message);
       return this.exit(2);
     }
-    const { failureLines } = await import('./asset-refusal.js');
-    const [first, ...hints] = await failureLines(this.client, error, this.currentFile);
-    for (const line of [`Error: ${first}`, ...hints]) this.say(line);
-    const isDebug = process.argv.includes('--debug');
-    this.say(isDebug ? String(error.stack ?? error) : 'Run again with --debug for details.');
+    await this.sayFailure(error, this.currentFile);
+    this.sayDebugHint();
     return this.exit(1);
   }
+
+  /** Says why the command, or the work on `file`, failed and the next step; answers the line of the reason. */
+  protected async sayFailure(error: unknown, file: string | undefined): Promise<string> {
+    const { failureLines } = await import('./asset-refusal.js');
+    const [first = '', ...hints] = await failureLines(this.client, error, file);
+    for (const line of [`Error: ${first}`, ...hints]) this.say(line);
+    if (isDebug()) this.say(String((error as Error).stack ?? error));
+    return first;
+  }
+
+  protected sayDebugHint(): void {
+    if (!isDebug()) this.say('Run again with --debug for details.');
+  }
 }
+
+const isDebug = (): boolean => process.argv.includes('--debug');
 
 async function linkedSite(): Promise<string | null> {
   const { readConnection } = await import('./remote/connection.js');

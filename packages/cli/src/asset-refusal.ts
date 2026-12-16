@@ -96,10 +96,10 @@ const isFetchFailure = (error: unknown): error is TypeError =>
 
 /** The lines for a failed `asset` command; `file`: the one it worked on, where it is known. */
 export async function failureLines(client: FilesClient | null, error: unknown, file?: string): Promise<string[]> {
-  if (client === null) return [messageOf(error)];
+  if (client === null) return [failureOf(error, file)];
   if (error instanceof FilesApiMissing || isOlderEngineAnswer(error)) return [olderServer(client.origin)];
   if (isFetchFailure(error)) return [unreachable(client, error)];
-  if (!(error instanceof FilesApiError)) return [messageOf(error)];
+  if (!(error instanceof FilesApiError)) return [failureOf(error, file)];
   const where = file === undefined ? '' : `${file}: `;
   const hint = await hintOf(client, error, file);
   if (hint === null) return [`${where}${error.message}`];
@@ -108,4 +108,8 @@ export async function failureLines(client: FilesClient | null, error: unknown, f
   return [`${where}${error.message}`, hint];
 }
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** What failed on this computer; the file is named once. */
+function failureOf(error: unknown, file: string | undefined): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return file === undefined || message.includes(file) ? message : `${file}: ${message}`;
+}

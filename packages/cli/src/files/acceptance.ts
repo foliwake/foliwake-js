@@ -2,6 +2,7 @@
 // `unverified`), or another caller is uploading it (`uploading`). One waiting phase (wait.ts) bounds it all. Ported
 // from the engine's src/files/upload/client-check.ts (foliwake/foliwake), which this package cannot import.
 import { DATA_KINDS, LARGE_FILE_BYTES } from './data-kinds.js';
+import { UNFINISHED, isRefusal } from './file-end.js';
 import { type BlobId, type CheckAnswer, type Unaccepted, checkBlob } from './files-api.js';
 import { type FilesClient, FilesApiError, TIMED_OUT, askAgainMs, maxWaitOf } from './files-http.js';
 import type { Amount } from './transfer-event.js';
@@ -30,21 +31,17 @@ export interface Awaited extends BlobId {
 /** The codes of a wait whose time is over: for another caller's upload, and for the server's check. */
 const OTHER_UPLOAD_OVER = 'UPLOAD_WAIT_TIMEOUT';
 const CHECK_OVER = 'FILE_CHECK_WAIT_TIMEOUT';
-/** The server's code of a check that ended without a verdict: out of time, a failed read, a thread that ended. */
-const UNFINISHED = 'CHECK_UNFINISHED';
 
-/** Whether an error says that a stored file is not accepted, and nothing about the file. */
-export const isNotAccepted = ({ code }: FilesApiError): boolean => code === UNFINISHED || code === CHECK_OVER;
+const CHECK_OVER_TEXT =
+  'The server has not accepted the file in time. Run the same command again: it goes on where the server is, and ' +
+  'nothing the server has is sent twice.';
+
+const checkOver = (): FilesApiError => new FilesApiError(409, CHECK_OVER, CHECK_OVER_TEXT);
 
 function waitOver({ status }: Pending): FilesApiError {
-  if (status === 'uploading') {
-    const text = 'Another upload of the file is still running. Run the command again later.';
-    return new FilesApiError(409, OTHER_UPLOAD_OVER, text);
-  }
-  const text =
-    'The server has not accepted the file in time. Run the same command again: it goes on where the server is, and ' +
-    'nothing the server has is sent twice.';
-  return new FilesApiError(409, CHECK_OVER, text);
+  if (status !== 'uploading') return checkOver();
+  const text = 'Another upload of the file is still running. Run the command again later.';
+  return new FilesApiError(409, OTHER_UPLOAD_OVER, text);
 }
 
 /** Throws when the server says that its check ended without a verdict: waiting longer would not bring one. */
@@ -83,6 +80,19 @@ export function isCheckedLater({ bytes, ext }: BlobId): boolean {
 export function waitForCheck(client: FilesClient, file: BlobId): Wait {
   const limitMs = isCheckedLater(file) ? checkLimitMs(file.bytes) : maxWaitOf(client);
   return new Wait(client.maxWaitMs ?? limitMs);
+}
+
+/**
+ * The reason a file that is checked later was not accepted. The time for its check covers the completion, its recovery
+ * and every question. Once it is over, or the server stops answering within it, that is the reason, whatever the last
+ * request failed with. What the server said of the file or of its check stays.
+ */
+export function reasonOf(file: BlobId, wait: Wait, error: unknown): unknown {
+  if (!isCheckedLater(file) || isRefusal(error)) return error;
+  if (!(error instanceof FilesApiError)) return error instanceof TypeError && wait.left() === 0 ? checkOver() : error;
+  if (error.code === UNFINISHED) return error;
+  const isStalled = wait.isRunning && error.code === TIMED_OUT;
+  return isStalled || wait.left() === 0 ? checkOver() : error;
 }
 
 /** The wait of one file: its phase, and the upload batch, which starts the check of a stored file. */

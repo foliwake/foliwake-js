@@ -4,6 +4,15 @@
 import { AssetCommand, UsageError } from '../../asset-command.js';
 import type { AddedAsset } from '../../files/assets.js';
 import type { FilesClient } from '../../files/files-http.js';
+import type { Tally } from '../../files/upload.js';
+
+/** A file that was not added; the others go on. */
+interface FailedAdd {
+  file: string;
+  problem: string;
+  /** The bytes sent before it failed. */
+  sent: number;
+}
 
 export default class AssetAdd extends AssetCommand {
   static summary = 'Upload files to the site and put a pointer (<file>.ptr) beside each';
@@ -27,17 +36,37 @@ export default class AssetAdd extends AssetCommand {
     for (const file of files) paths.push(await this.assetPath(file));
     const client = await this.filesClient(flags);
     const added: AddedAsset[] = [];
-    for (const file of paths) added.push(await this.add(client, file));
+    const failed: FailedAdd[] = [];
+    for (const file of paths) {
+      const tally = { sent: 0 };
+      try {
+        added.push(await this.add(client, file, tally));
+      } catch (error) {
+        failed.push(await this.failedAdd(error, file, tally));
+      }
+    }
     this.transfersDone();
-    return { added };
+    if (failed.length === 0) return { added };
+    this.sayDebugHint();
+    process.exitCode = 1;
+    return { added, failed };
   }
 
-  private async add(client: FilesClient, file: string): Promise<AddedAsset> {
+  /** One file failed and the others go on; throws what ends the command. */
+  private async failedAdd(error: unknown, file: string, { sent }: Tally): Promise<FailedAdd> {
+    const { endsCommand } = await import('../../files/file-end.js');
+    if (endsCommand(error)) throw error;
+    const problem = await this.sayFailure(error, file);
+    if (sent > 0) this.say(`${file}: ${sent} bytes sent.`);
+    return { file, problem, sent };
+  }
+
+  private async add(client: FilesClient, file: string, tally: Tally): Promise<AddedAsset> {
     const { addAsset, addableFormat } = await import('../../files/assets.js');
     this.currentFile = file;
     const isCheckedWhole = addableFormat(file).validate === 'stream';
     if (isCheckedWhole) this.say(`${file}: not checked on this computer; the server checks the whole file.`);
-    const one = await addAsset(client, file);
+    const one = await addAsset(client, file, tally);
     const sent = one.sent === 0 ? 'already stored' : `${one.sent} bytes sent`;
     this.log(`${one.pointer}: ${one.sha256.slice(0, 12)}… (${one.bytes} bytes; ${sent})`);
     return one;
