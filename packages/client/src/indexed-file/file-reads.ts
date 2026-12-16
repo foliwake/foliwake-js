@@ -1,4 +1,4 @@
-// The checked parts of one open file: its index pages and blocks, from memory or with one bounded range each. Every
+// The checked parts of one open file: its index pages and blocks, from memory or read once for all who want them. Every
 // parse and check is the format's own code (format/).
 import { BlockCache } from './block-cache.js';
 import { OPEN_WINDOW } from './format/constants.js';
@@ -7,7 +7,9 @@ import { type Interval, WHOLE } from './format/interval.js';
 import { compareBytes } from './format/keys.js';
 import { type OpenedFile, openFile, type Placed, readBlock, readLeaf } from './format/open.js';
 import type { FileRecord } from './format/records.js';
-import { type Counters, fetchHead, fetchRange, fetchWhole, type OpenedHead, type RequestContext } from './http.js';
+import { type Counters, fetchHead, fetchWhole, type OpenedHead, type RequestContext } from './http.js';
+import { PartReader } from './part-reader.js';
+import { type Budget, freePlan, type ReadPlan, unlimited } from './read-plan.js';
 import { SharedReads } from './shared-reads.js';
 
 /** A part of the file: where it is, its first key and the keys it may hold. */
@@ -30,6 +32,15 @@ export interface BlockList {
 export interface ReadLimits {
   cacheBlocks: number;
   cacheBytes: number;
+}
+
+export interface OpenRequest {
+  signal?: AbortSignal;
+  accept?: readonly string[];
+  /** The largest file to read whole; null: read it part by part. */
+  wholeBytes: number | null;
+  /** Whether slices may be used when the server offers them. */
+  useSlices: boolean;
 }
 
 /** What a parsed entry keeps besides its bytes: its objects and views (a generous estimate). */
@@ -66,8 +77,8 @@ export class FileReads {
   private readonly shared = new SharedReads();
 
   private constructor(
-    /** The first bytes of the file (all of it in whole mode), and which file it is. */
-    private readonly head: OpenedHead,
+    /** Reads the bytes, and knows how. */
+    readonly parts: PartReader,
     readonly opened: OpenedFile,
     readonly counters: Counters,
     limits: ReadLimits,
@@ -82,30 +93,31 @@ export class FileReads {
   }
 
   /** Opens a file with one request: its first 64 KiB, or all of it when `wholeBytes` is given. */
-  static async open(
-    url: string,
-    options: { signal?: AbortSignal; accept?: readonly string[]; wholeBytes: number | null },
-    limits: ReadLimits,
-  ): Promise<FileReads> {
+  static async open(url: string, options: OpenRequest, limits: ReadLimits): Promise<FileReads> {
     const counters: Counters = { requests: 0, bytes: 0, cacheHits: 0, aborted: 0 };
     const context = { url, counters, signal: options.signal };
-    const head = await readHead(context, options.wholeBytes);
+    const head = await readHead(context, options);
     const read = async (at: number, length: number) => head.bytes.subarray(at, at + length);
     const source = { size: head.file.size, read };
     const opened = await openFile(source, options.accept === undefined ? {} : { accept: options.accept });
-    return new FileReads(head, opened, counters, limits);
+    return new FileReads(new PartReader(head, counters), opened, counters, limits);
   }
 
   /** True when `span` can be had without a request. */
   isAtHand(span: Span): boolean {
-    return span.offset + span.size <= this.head.bytes.length || this.cache.has(span.offset);
+    return this.parts.holds(span) || this.cache.has(span.offset);
   }
 
-  /** The blocks of a list. */
-  async blocks(list: BlockList, signal: AbortSignal | undefined): Promise<readonly Span[]> {
+  /** How to read `span` within `budget`, which is charged; null when it does not fit. */
+  plan(span: Span, budget: Budget): ReadPlan | null {
+    return this.isAtHand(span) ? freePlan(budget) : this.parts.plan(span, budget);
+  }
+
+  /** The blocks of a list. Without a `plan` the read has no limits. */
+  async blocks(list: BlockList, signal: AbortSignal | undefined, plan?: ReadPlan): Promise<readonly Span[]> {
     if (list.page === null) return this.rootBlocks;
     const { span, index } = list.page;
-    return this.load(span, signal, async (opened) => {
+    return this.load(span, signal, plan, async (opened) => {
       const { blocks, inflatedBytes } = await readLeaf(opened, index, span.interval);
       const spans = spansOf(blocks, span.interval, `leaf page ${index}, block`);
       return { value: spans, bytes: inflatedBytes + spans.length * ENTRY_OVERHEAD };
@@ -113,8 +125,8 @@ export class FileReads {
   }
 
   /** The records of a block, in key order. They are views of the cached block: copy what leaves the reader. */
-  records(span: Span, signal: AbortSignal | undefined): Promise<readonly FileRecord[]> {
-    return this.load(span, signal, async (opened) => {
+  records(span: Span, signal: AbortSignal | undefined, plan?: ReadPlan): Promise<readonly FileRecord[]> {
+    return this.load(span, signal, plan, async (opened) => {
       const block = { entry: span, offset: span.offset };
       const records = await readBlock(opened, block, span.interval, span.where);
       const inflatedBytes = records[0]!.key.buffer.byteLength;
@@ -126,6 +138,7 @@ export class FileReads {
   private async load<T extends object>(
     span: Span,
     signal: AbortSignal | undefined,
+    given: ReadPlan | undefined,
     parse: (opened: OpenedFile) => Promise<{ value: T; bytes: number }>,
   ): Promise<T> {
     signal?.throwIfAborted();
@@ -135,28 +148,25 @@ export class FileReads {
       this.counters.cacheHits += 1;
       return hit;
     }
-    return this.shared.join(span.offset, signal, async (shared) => {
-      const { value, bytes } = await parse(this.openedFor(shared));
-      this.cache.put(span.offset, value, bytes);
-      return value;
-    });
-  }
-
-  /** The open file as the format code takes it, with reads that end with `signal`. */
-  private openedFor(signal: AbortSignal): OpenedFile {
-    const read = (offset: number, length: number) => this.read(offset, length, signal);
-    return { ...this.opened, source: { size: this.head.file.size, read } };
-  }
-
-  private async read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array> {
-    const end = offset + length;
-    if (end <= this.head.bytes.length) return this.head.bytes.subarray(offset, end);
-    return fetchRange(this.head.file, this.counters, signal, [offset, end - 1]);
+    const plan = given ?? this.plan(span, unlimited())!;
+    const { value, spent } = await this.shared.join(span.offset, signal, (shared) =>
+      this.parts.read(span, plan, shared, async (read) => {
+        const parsed = await parse({ ...this.opened, source: { size: this.opened.header.fileSize, read } });
+        this.cache.put(span.offset, parsed.value, parsed.bytes);
+        return parsed.value;
+      }),
+    );
+    plan.budget.settle(plan.reserved, spent);
+    return value;
   }
 }
 
-async function readHead(context: RequestContext, wholeBytes: number | null): Promise<OpenedHead> {
-  if (wholeBytes === null) return fetchHead(context, OPEN_WINDOW);
-  const bytes = await fetchWhole(context, wholeBytes);
-  return { bytes, file: { url: context.url, size: bytes.length, etag: null } };
+/** The first request. Slices the caller does not want are forgotten here. */
+async function readHead(context: RequestContext, { wholeBytes, useSlices }: OpenRequest): Promise<OpenedHead> {
+  if (wholeBytes !== null) {
+    const bytes = await fetchWhole(context, wholeBytes);
+    return { bytes, file: { url: context.url, size: bytes.length, etag: null }, slices: null };
+  }
+  const head = await fetchHead(context, OPEN_WINDOW);
+  return useSlices ? head : { ...head, slices: null };
 }

@@ -13,11 +13,12 @@ import { build } from 'vite';
 import { launchBrowser } from './helpers/browser.js';
 import { DEPARTURES, timetableFile } from './helpers/indexed-file-fixtures.js';
 import { MISBEHAVIOUR, startRangeServer, withServer } from './helpers/range-server.js';
+import { SLICE_LIES, withSliceServer } from './helpers/slice-server.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TIMEOUT = { timeout: 60_000 };
-/** What the minified reader may weigh with gzip (20.0 KB when it was written); raise it only for a reason. */
-const MAX_GZIP_BYTES = 20 * 1024;
+/** What the minified reader may weigh with gzip (20.8 KB since it reads slices); raise it only for a reason. */
+const MAX_GZIP_BYTES = 21 * 1024;
 const CSP = "default-src 'none'; script-src 'self'; connect-src 'self'";
 
 let dist;
@@ -52,13 +53,13 @@ after(async () => {
 }, TIMEOUT);
 
 /** Runs `use` with the harness page; any page error or console error fails the test. */
-async function withPage(use, { allowErrors = false, path: pagePath = '/' } = {}) {
+async function withPage(use, { allowErrors = false, path: pagePath = '/', origin = server.origin } = {}) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
   page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
   try {
-    await page.goto(`${server.origin}${pagePath}`);
+    await page.goto(`${origin}${pagePath}`);
     await page.waitForFunction(() => window.reader !== undefined);
     await use(page);
     if (!allowErrors) assert.deepEqual(errors.filter((text) => !/favicon/.test(text)), []);
@@ -170,6 +171,67 @@ describe('the indexed file reader in Chrome', () => {
         assert.equal(code, 'FILE_CHANGED');
         assert.ok(other.requests.every((range) => range !== null), 'no preflight, no plain GET');
       }, { allowErrors: true, path: '/other-origins' });
+    });
+  });
+});
+
+describe('slices in Chrome', () => {
+  const KEY = ['stop-2', 2, 600];
+  const PAYLOAD = [...DEPARTURES.find(({ parts }) => parts.join() === KEY.join()).payload];
+
+  /** Opens the file in the page and looks one record up; says what the server was asked meanwhile. */
+  async function lookup(page, slices) {
+    slices.requests.length = 0;
+    const result = await page.evaluate(async ([url, key]) => {
+      const file = await window.reader.openIndexedFile(url);
+      const record = Array.from(await file.get(key));
+      return { record, transport: file.stats.transport, fallback: file.stats.fallback };
+    }, [slices.url, KEY]);
+    assert.deepEqual(result.record, PAYLOAD);
+    const kinds = slices.requests.map(({ kind, isReload }) => (isReload ? 'reload' : kind));
+    return { kinds, transport: result.transport, fallback: result.fallback };
+  }
+
+  async function reload(page) {
+    await page.reload();
+    await page.waitForFunction(() => window.reader !== undefined);
+  }
+
+  /** Runs `use` with the harness page, served by a server with slices. */
+  async function withSlices(use) {
+    await withSliceServer(timetableFile(), async (slices) => {
+      await withPage((page) => use(page, slices), { origin: slices.origin });
+    }, await builtPages());
+  }
+
+  test('a lookup repeated after a reload of the page asks for no slice', TIMEOUT, async () => {
+    await withSlices(async (page, slices) => {
+      const first = await lookup(page, slices);
+      assert.deepEqual([...new Set(first.kinds)], ['range', 'slice']);
+      assert.deepEqual([first.transport, first.fallback], ['slices', null]);
+      await reload(page);
+      assert.deepEqual((await lookup(page, slices)).kinds, ['range'], 'the opening only');
+    });
+  });
+
+  test('a damaged copy in the browser is replaced once', TIMEOUT, async () => {
+    await withSlices(async (page, slices) => {
+      const [, damage] = SLICE_LIES.damaged;
+      slices.lie = (answer, n, { isReload }) => (isReload ? answer : damage(answer));
+      const first = await lookup(page, slices);
+      assert.deepEqual([first.transport, first.fallback], ['ranges', 'damaged']);
+      assert.equal(first.kinds.filter((kind) => kind === 'reload').length, first.kinds.indexOf('range', 1) - 1);
+      await reload(page);
+      assert.deepEqual(await lookup(page, slices), { kinds: ['range'], transport: 'slices', fallback: null });
+    });
+  });
+
+  test('a redirect on a slice is not followed', TIMEOUT, async () => {
+    await withSlices(async (page, slices) => {
+      [, slices.lie] = SLICE_LIES.redirected;
+      const { kinds, fallback } = await lookup(page, slices);
+      assert.equal(fallback, 'status');
+      assert.equal(kinds.filter((kind) => kind === 'range').length, 2, 'the opening and the block');
     });
   });
 });
