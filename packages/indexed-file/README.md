@@ -8,7 +8,8 @@ and checks** such files from a Node.js script. In the browser,
 [`@foliwake/client/indexed-file`](https://sdk.foliwake.org/reference/packages/client) reads them.
 
 **Your data is a CSV or JSONL file?** Then you need no script and not this package:
-[`npx foliwake index build`](https://sdk.foliwake.org/reference/packages/cli) makes the file.
+[`npx foliwake index build data.csv --key id --out data.fwix`](https://sdk.foliwake.org/reference/packages/cli) makes
+the file.
 Write a script when the records come from elsewhere, or when a page wants payloads of your own format.
 
 ## Install
