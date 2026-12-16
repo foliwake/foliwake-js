@@ -66,7 +66,9 @@ function assertNpmMetadata(name, m) {
   assert.equal(m.license, 'Apache-2.0', name);
   const url = 'git+https://github.com/foliwake/foliwake-js.git';
   assert.deepEqual(m.repository, { type: 'git', url, directory: `packages/${name}` });
-  assert.equal(m.homepage, `https://sdk.foliwake.org/reference/packages/${name}`);
+  // The main package leads to the product's own site; every other one to its reference page.
+  const homepage = name === 'foliwake' ? 'https://foliwake.org' : `https://sdk.foliwake.org/reference/packages/${name}`;
+  assert.equal(m.homepage, homepage, name);
   assert.equal(m.bugs?.url, 'https://github.com/foliwake/foliwake-js/issues', name);
   assert.ok(m.keywords?.includes('foliwake'), `${name}: keywords`);
   assert.equal(m.engines?.node, '>=22.22', name);

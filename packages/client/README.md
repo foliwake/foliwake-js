@@ -1,5 +1,8 @@
 # @foliwake/client
 
+Part of [Foliwake](https://foliwake.org), which publishes websites from Drupal, Google Docs, Google Drive or Git as
+fast, finished pages that keep running without the CMS.
+
 <!-- usage -->
 
 `@foliwake/client` shows a prepared Foliwake page inside any browser app and mounts the page's blocks (its
