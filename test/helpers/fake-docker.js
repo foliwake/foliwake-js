@@ -6,6 +6,7 @@
 // Ported from the engine's test/docker/fake-docker.js with the `docker` commands.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -200,6 +201,7 @@ export class FakeDocker {
     if (first === 'run' && args.includes('FOLIWAKE_SLICES=16k')) return this.refuseSettings(args.at(-2));
     if (first === 'run' && args.includes('--entrypoint')) return this.removeInVolume(args);
     if (first === 'pull') return this.pull(args.at(-1));
+    if (first === 'tag') return this.tag(args[1], args[2]);
     // `foliwake dev` in Docker: the throwaway container of the engine's dev; nothing to model, it ends at once.
     if (first === 'run') return ok();
     if (first === 'ps') {
@@ -264,6 +266,12 @@ export class FakeDocker {
     return ok();
   }
 
+  tag(id, ref) {
+    if (!this.seen.has(id)) return fail(`No such image: ${id}`);
+    this.images[ref] = id;
+    return ok();
+  }
+
   /** `docker pull`, and the same by Compose. */
   pull(ref) {
     if (this.pullFails) return fail(this.pullFails);
@@ -317,6 +325,7 @@ export class FakeDocker {
     if (verb === 'pull') {
       return this.pull(parseDotenv(readFileSync(envFile, 'utf8')).FOLIWAKE_IMAGE);
     }
+    if (verb === 'config' && args.includes('--hash')) return this.hashOf(args.at(-1), file, envFile);
     if (verb === 'config') return this.config(args, file, envFile, env);
     if (verb === 'exec' && args.includes('node'))
       return this.varnishAnswers ?? ok(JSON.stringify(this.varnish.answer(project)));
@@ -413,15 +422,29 @@ export class FakeDocker {
     if (Labels['dev.foliwake.role'] === 'cache') this.varnish.stopped(Labels['com.docker.compose.project']);
   }
 
-  /** As Compose: a container made from the same image and settings stays, any other is replaced. */
-  upService(project, service, spec, { values, folder }) {
-    const image = substitute(spec.image, values);
+  /** `compose config --hash <service>`: of the settings a container is made from. */
+  hashOf(service, file, envFile) {
+    const spec = YAML.parse(readFileSync(file, 'utf8'), { merge: true }).services[service];
+    const made = this.madeBy(spec, { values: parseDotenv(readFileSync(envFile, 'utf8')), folder: path.dirname(file) });
+    return ok(`${service} ${made.hash}\n`);
+  }
+
+  /** What Compose makes a container of `spec` from, and its hash. */
+  madeBy(spec, { values, folder }) {
     const env = this.serviceEnv(spec, values, folder);
     const ports = (spec.ports ?? []).map((text) => {
       const [host, port, inner] = substitute(text, values).split(':');
       return { host, port: Number(port), containerPort: Number(inner) };
     });
-    const text = JSON.stringify({ imageId: this.images[image] ?? image, env, ports, spec });
+    const hash = createHash('sha256').update(JSON.stringify({ env, ports, spec })).digest('hex');
+    return { env, ports, hash };
+  }
+
+  /** As Compose: a container made from the same image and settings stays, any other is replaced. */
+  upService(project, service, spec, { values, folder }) {
+    const image = substitute(spec.image, values);
+    const { env, ports, hash } = this.madeBy(spec, { values, folder });
+    const text = `${this.images[image] ?? image} ${hash}`;
     const isOf = ({ Config: { Labels } }) =>
       Labels['com.docker.compose.project'] === project && Labels['com.docker.compose.service'] === service;
     const existing = this.containers.find(isOf);
@@ -432,7 +455,8 @@ export class FakeDocker {
     if (existing) this.stop(existing);
     this.containers = this.containers.filter((container) => container !== existing);
     const role = spec.labels['dev.foliwake.role'];
-    const id = this.addContainer({ project, service, role, image, env, ports, labels: spec.labels });
+    const labels = { ...spec.labels, 'com.docker.compose.config-hash': hash };
+    const id = this.addContainer({ project, service, role, image, env, ports, labels });
     this.madeFrom.set(id, { text, spec });
     this.start(this.containers.at(-1));
   }

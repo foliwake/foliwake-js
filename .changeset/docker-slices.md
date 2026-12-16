@@ -14,7 +14,8 @@ every release writes there, and needs no more memory.
 - `--cache-slices none`, `--no-offer-slices` and `--cache none` switch off in one step. `foliwake docker update` to an
   older image does it by itself and says how to switch on again.
 - `foliwake docker status` shows the sizes of both storages and the state of the offer.
-- `foliwake docker update` writes the instance's files only after the pull and the backup have succeeded. Before, a
-  backup that failed left the new image in the settings.
+- `foliwake docker update` changes nothing of the instance until the pull and the backup have succeeded: not its files,
+  and not which image a name such as `:main` stands for on this computer. Before, a backup that failed left the new
+  image in the settings.
 - Once `--cache-slices` or `--offer-slices` is used, earlier versions of this package refuse the instance's settings.
   Switch slices off before going back to one.

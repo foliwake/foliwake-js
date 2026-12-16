@@ -6,6 +6,7 @@ import { type DockerContext, DockerFailure, DockerUsageError } from './context.j
 import type { EnvValues } from './env-keys.js';
 import { type Instance, containerOf } from './instance.js';
 import { imageKnowsSlices, removeOldSliceRules, sliceRulesProblem, waitForSliceRules } from './slice-rules.js';
+import { composeArgs, composeEnv, isComposeOnDisk } from './settings-files.js';
 import { offersSlices, setSliceOffer, setSliceStorage, sliceSizeOf, sliceStorageOf } from './slice-storage.js';
 
 /** How long a Varnish that was just started may take to run the rules of a server that was just started. */
@@ -71,6 +72,36 @@ export function applySlices(name: string, values: EnvValues, request: SliceReque
   }
 }
 
+/** The hash Compose gives the settings of Varnish on disk; null when it does not tell. */
+async function varnishHashOnDisk(ctx: DockerContext, name: string): Promise<string | null> {
+  const args = composeArgs(ctx.env, name, ['config', '--hash', 'varnish']);
+  const asked = await ctx.docker.run(args, { env: composeEnv(ctx.env) });
+  return asked.code === 0 ? (/^varnish ([0-9a-f]+)\s*$/.exec(asked.stdout)?.[1] ?? null) : null;
+}
+
+/**
+ * The offer rests on the Varnish that runs. After an interrupted command, a line changed in .env or an update of this
+ * CLI, the settings ask for another one, and Compose would start it together with the offer. `compose`: the file that
+ * would be written.
+ */
+export async function refuseOfferForAnotherVarnish(
+  ctx: DockerContext,
+  instance: Instance,
+  values: EnvValues,
+  compose: string,
+): Promise<void> {
+  const storage = sliceStorageOf(values);
+  const cache = containerOf(instance, 'cache');
+  if (storage === null || cacheOf(values) === 'none') return;
+  const { name } = instance;
+  const isSame = await isComposeOnDisk(ctx.env, name, compose);
+  if (isSame && cache && cache.configHash === (await varnishHashOnDisk(ctx, name))) return;
+  throw new DockerUsageError(
+    `--offer-slices is refused: the Varnish of ${name} was not started with the settings it has now. Nothing was ` +
+      `changed. Finish that change first: ${configure(name, `--cache-slices ${storage}`)}.`,
+  );
+}
+
 /** Before anything changes: what was asked for can work with this image, and an offer with the Varnish that runs. */
 async function checkRequest(ctx: DockerContext, name: string, values: EnvValues, request: SliceRequest) {
   if (!(await imageKnowsSlices(ctx, values.FOLIWAKE_IMAGE as string))) {
@@ -98,17 +129,19 @@ const whereToLook = (name: string): string =>
 /**
  * An engine that does not know slices would write rules without them for a Varnish that has their storage, and pages
  * would fill it. So the storage and the offer go together with the engine that knew them. Only the values change here;
- * the result is what to tell the operator once the instance runs with them, or null when nothing had to go.
+ * the result is what to tell the operator once the instance runs with them, or null when nothing had to go. `id`: the
+ * image itself, when its name may stand for another one.
  */
 export async function dropSlicesFor(
   ctx: DockerContext,
   name: string,
   values: EnvValues,
   image: string,
+  id = image,
 ): Promise<string | null> {
   const { storage, offered } = slicesOf(values);
   if (!isOn({ storage, offered })) return null;
-  if (await imageKnowsSlices(ctx, image)) return null;
+  if (await imageKnowsSlices(ctx, id)) return null;
   setSliceStorage(values, null);
   const again = [storage === null ? null : `--cache-slices ${storage}`, offered ? '--offer-slices' : null];
   const commands = again.filter((flags) => flags !== null).map((flags) => configure(name, flags));

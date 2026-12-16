@@ -37,6 +37,12 @@ export async function readEnvFile(env: NodeJS.ProcessEnv, name: string): Promise
   }
 }
 
+/** Whether the compose.yaml of an instance on disk is exactly `text`. */
+export async function isComposeOnDisk(env: NodeJS.ProcessEnv, name: string, text: string): Promise<boolean> {
+  const onDisk = await readFile(path.join(instanceDir(env, name), 'compose.yaml'), 'utf8').catch(() => null);
+  return onDisk === text;
+}
+
 /** Writes a file through a temporary one created with `mode`, then renamed into place. */
 async function writePrivate(file: string, text: string, mode: number): Promise<void> {
   const temporary = `${file}.${process.pid}.tmp`;

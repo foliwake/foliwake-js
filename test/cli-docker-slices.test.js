@@ -254,6 +254,10 @@ test('a Varnish that does not show the mark: the command says why and fails, and
     const status = JSON.stringify(await instanceStatus(made.ctx, await made.instance()));
     assert.match(status, pattern);
     assert.doesNotMatch(status, /SECRET/);
+    const shown = await made.status();
+    assert.match(shown, /^ {2}Slices\s+not offered to readers; not kept apart: /m);
+    assert.match(shown, pattern);
+    assert.doesNotMatch(shown, /SECRET/);
   }
 });
 
@@ -396,6 +400,46 @@ test('an update that fails at the pull, the question to the image or the backup 
   }
 });
 
+test('an update on the same image name that fails after the pull: the name stands for the image it had, and the ' +
+  'instance starts as it was', T, async () => {
+  const failures = [
+    (docker) => (docker.imageAnswers = { code: 137, stdout: '', stderr: '' }),
+    (docker) => (docker.helperFails = 'no space left'),
+  ];
+  for (const breakIt of failures) {
+    const made = await installed();
+    await made.configure({ cacheSlices: '256M' });
+    await made.configure({ offerSlices: true });
+    const before = both(made);
+    // The registry moved the name back to an engine that does not know slices.
+    made.docker.pullTo = 'sha256:0000dddd';
+    breakIt(made.docker);
+    await assert.rejects(runUpdate(made.ctx, await made.instance(), undefined), DockerFailure);
+    assert.deepEqual(both(made), before);
+    assert.equal(made.docker.images[IMAGE], 'sha256:aaaa1111');
+    const files = ['-f', made.file('compose.yaml'), '--env-file', made.file('.env')];
+    await runRemoveContainers(made);
+    await made.ctx.docker.run(['compose', '-p', 'foliwake', ...files, 'up', '-d']);
+    await assertServerStarts(made);
+    assert.equal(made.mark(), 'slices');
+  }
+});
+
+/** As `docker compose down` by hand: the next `up` makes every container anew. */
+const runRemoveContainers = (made) => made.ctx.docker.run(['compose', '-p', 'foliwake', 'down']);
+
+test('an update on the same image name switches it in the end, with the backup by the new image', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '256M' });
+  made.docker.pullTo = 'sha256:0000dddd';
+  assert.equal(await runUpdate(made.ctx, await made.instance(), undefined), 0);
+  assert.equal(made.docker.images[IMAGE], 'sha256:0000dddd');
+  assert.equal(containerOf(await made.instance(), 'server').imageId, 'sha256:0000dddd');
+  const [[, helper]] = [...made.docker.helpers];
+  assert.ok(helper.args.includes('sha256:0000dddd'));
+  await assertServerStarts(made);
+});
+
 /** Runs `asked` while Compose stops before any service, or after `service`; the settings are written by then. */
 async function interrupted(made, asked, service) {
   if (service === null) made.docker.upFails = 'interrupted';
@@ -423,6 +467,31 @@ test('switching off or on that was interrupted can be done again or taken back, 
       assert.equal(await on.configure(next), 0, `on, interrupted after ${service}, then ${next.cacheSlices}`);
       await assertServerStarts(on);
     }
+  }
+});
+
+test('the offer is refused while the settings ask for another Varnish than the one that runs', T, async () => {
+  const pending = {
+    'another size, interrupted': (made) => interrupted(made, { cacheSlices: '512M' }, null),
+    'another size, interrupted after the server': (made) => interrupted(made, { cacheSlices: '512M' }, 'foliwake'),
+    'another port, interrupted': (made) => interrupted(made, { cachePort: '8095' }, null),
+    'the memory of the pages, in .env': (made) =>
+      writeFileSync(made.file('.env'), `VARNISH_SIZE=64M\n${made.read('.env')}`),
+    'another version of the CLI': (made) => (made.ctx.cliVersion = '9.9.9'),
+  };
+  for (const [what, change] of Object.entries(pending)) {
+    const made = await installed();
+    await made.configure({ cacheSlices: '256M' });
+    const cache = await made.containerId('cache');
+    await change(made);
+    const refusal = /not started with the settings it has now.*Finish that change first: .*--cache-slices (256|512)M/;
+    await assertRefused(made, () => made.configure({ offerSlices: true }), refusal);
+    assert.equal(await made.containerId('cache'), cache, what);
+    assert.equal(await made.configure({ cacheSlices: made.env().VARNISH_SLICES_SIZE }), 0, 'the command it names');
+    const settled = await made.containerId('cache');
+    assert.equal(await made.configure({ offerSlices: true }), 0, what);
+    assert.equal(await made.containerId('cache'), settled, 'Varnish stays through the offer');
+    await assertServerStarts(made);
   }
 });
 

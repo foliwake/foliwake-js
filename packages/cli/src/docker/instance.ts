@@ -17,6 +17,7 @@ export const LABEL = {
 
 const COMPOSE_PROJECT = 'com.docker.compose.project';
 const COMPOSE_SERVICE = 'com.docker.compose.service';
+const COMPOSE_CONFIG_HASH = 'com.docker.compose.config-hash';
 
 /** How an instance records traces; `shared` is reserved for one Jaeger of several instances (later). */
 export type TracesMode = 'none' | 'jaeger' | 'external';
@@ -69,6 +70,8 @@ export interface ContainerInfo {
   ports: PublishedPort[];
   traces: string | null;
   cli: string | null;
+  /** What Compose made it from: it replaces the container when the hash of the settings is another one. */
+  configHash: string | null;
   env: ShownEnv;
 }
 
@@ -142,6 +145,7 @@ export function containerInfo(raw: InspectedContainer): ContainerInfo {
     ports: publishedPorts(raw.NetworkSettings),
     traces: labels[LABEL.traces] ?? null,
     cli: labels[LABEL.cli] ?? null,
+    configHash: labels[COMPOSE_CONFIG_HASH] ?? null,
     env: shownEnv(raw.Config.Env ?? []),
   };
 }

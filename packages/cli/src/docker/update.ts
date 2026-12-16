@@ -23,6 +23,7 @@ import {
   applySlices,
   dropSlicesFor,
   prepareVarnish,
+  refuseOfferForAnotherVarnish,
   refuseOfferWithChange,
   reportSlices,
   runningSlices,
@@ -55,9 +56,13 @@ function composeFileOf(ctx: DockerContext, instance: Instance, files: EnvFile): 
   return composeFile({ name: instance.name, traces, cliVersion: ctx.cliVersion, cache, sliceStorage });
 }
 
-async function writeAndUp(ctx: DockerContext, instance: Instance, files: EnvFile): Promise<void> {
+async function writeSettings(ctx: DockerContext, instance: Instance, files: EnvFile): Promise<void> {
   const compose = await composeFileOf(ctx, instance, files);
   await writeVerified(ctx, instance.name, { compose, env: files });
+}
+
+/** `compose up` with the files on disk. */
+async function bringUp(ctx: DockerContext, instance: Instance): Promise<void> {
   const upArgs = composeArgs(ctx.env, instance.name, [
     'up',
     '-d',
@@ -114,12 +119,35 @@ async function refreshCaches(ctx: DockerContext, instance: Instance): Promise<vo
 
 type ImageFacts = NonNullable<Awaited<ReturnType<typeof imageFacts>>>;
 
-/** The image `ref` on this engine, pulled as `pull` says. No file of the instance is read or changed for it. */
-async function candidateImage(ctx: DockerContext, name: string, ref: string, pull: PullPolicy): Promise<ImageFacts> {
+/** The image an update switches to. */
+interface Candidate {
+  ref: string;
+  facts: ImageFacts;
+  /** The pull gave the name `ref` another image than before: it is given back until the switch. */
+  isMoved: boolean;
+}
+
+/** Gives the name `ref` to an image that is on this engine. */
+async function nameImage(ctx: DockerContext, id: string, ref: string): Promise<void> {
+  const named = await ctx.docker.run(['tag', id, ref]);
+  if (named.code === 0) return;
+  throw new DockerFailure(`The image ${short(id)} could not be named ${ref}, code ${named.code}.`);
+}
+
+/**
+ * The image `ref`, pulled as `pull` says. Nothing the instance is made from changes: not its files, and not what the
+ * image name in them stands for. A pull gives the name to the new image, so the name goes back to the one it had at
+ * once; the new image is known by its id until the switch. An update that fails or is killed before that leaves an
+ * instance that starts as it was.
+ */
+async function candidateImage(ctx: DockerContext, name: string, ref: string, pull: PullPolicy): Promise<Candidate> {
+  const before = await imageFacts(ctx, ref);
   await pullImage(ctx, name, ref, pull, () => ctx.docker.run(['pull', '--quiet', ref]));
   const facts = await imageFacts(ctx, ref);
   if (!facts) throw new DockerFailure(`The image ${ref} is not on this engine after the pull.`);
-  return facts;
+  const isMoved = before !== null && before.id !== facts.id;
+  if (isMoved) await nameImage(ctx, before.id, ref);
+  return { ref, facts, isMoved };
 }
 
 /** How to get back to the image the server runs now: the reference, and the flags for it. Null without a server. */
@@ -133,10 +161,20 @@ async function wayBack(ctx: DockerContext, instance: Instance): Promise<{ image:
   return { image: server.imageId, flags: ' --pull missing' };
 }
 
-/** The containers change to these settings; the files are written once, as they will run. */
-async function applySettings(ctx: DockerContext, instance: Instance, files: EnvFile): Promise<void> {
+/**
+ * The containers change to these settings; the files are written once, as they will run. With a `candidate` its name
+ * stands for the new image after the files are written: they suit both images, the files before may not.
+ */
+async function applySettings(
+  ctx: DockerContext,
+  instance: Instance,
+  files: EnvFile,
+  candidate?: Candidate,
+): Promise<void> {
   await prepareVarnish(ctx, instance, files.values);
-  await writeAndUp(ctx, instance, files);
+  await writeSettings(ctx, instance, files);
+  if (candidate?.isMoved) await nameImage(ctx, candidate.facts.id, candidate.ref);
+  await bringUp(ctx, instance);
 }
 
 /** What became of slices: why they had to go, if they did; what runs now; what changed. */
@@ -156,7 +194,8 @@ async function reportChange(
  * (explicit) uses an image already on this engine, e.g. to roll back to a local build by its id. With an image that
  * does not know slices of large files, their settings go in the same step (slice-steps.ts).
  *
- * The files of the instance stay as they are until the pull, the questions to the image and the backup have succeeded.
+ * The files of the instance, and the image that the name in them stands for, stay as they are until the pull, the
+ * questions to the image and the backup have succeeded.
  */
 export async function runUpdate(
   ctx: DockerContext,
@@ -169,15 +208,16 @@ export async function runUpdate(
   const files = await filesOf(ctx, instance);
   if (image !== undefined) files.values.FOLIWAKE_IMAGE = image;
   const ref = files.values.FOLIWAKE_IMAGE as string;
-  const now = await candidateImage(ctx, name, ref, pull);
-  const gone = await dropSlicesFor(ctx, name, files.values, ref);
+  const candidate = await candidateImage(ctx, name, ref, pull);
+  const { id } = candidate.facts;
+  const gone = await dropSlicesFor(ctx, name, files.values, ref, id);
   const server = containerOf(instance, 'server');
-  if (server && server.imageId === now.id && server.image === ref) {
+  if (server && server.imageId === id && server.image === ref) {
     // Compose recreates the container only if its settings changed (a line added to .env).
-    await applySettings(ctx, instance, files);
-    ctx.out(`${name} is already up to date (${ref} @${short(now.id)}); its settings are applied.`);
+    await applySettings(ctx, instance, files, candidate);
+    ctx.out(`${name} is already up to date (${ref} @${short(id)}); its settings are applied.`);
   } else {
-    await switchImage(ctx, instance, files, { ref, now, backup });
+    await switchImage(ctx, instance, files, { candidate, backup });
   }
   await reportChange(ctx, instance, files, { gone, rulesTimeoutMs });
   return 0;
@@ -188,16 +228,17 @@ async function switchImage(
   ctx: DockerContext,
   instance: Instance,
   files: EnvFile,
-  { ref, now, backup }: { ref: string; now: ImageFacts; backup: boolean },
+  { candidate, backup }: { candidate: Candidate; backup: boolean },
 ): Promise<void> {
   const server = containerOf(instance, 'server');
   const back = await wayBack(ctx, instance);
   if (back) files.values.FOLIWAKE_PREVIOUS_IMAGE = back.image;
-  await backupBeforeSwitch(ctx, instance, now.id, backup);
-  await applySettings(ctx, instance, files);
+  await backupBeforeSwitch(ctx, instance, candidate.facts.id, backup);
+  await applySettings(ctx, instance, files, candidate);
   await refreshCaches(ctx, instance);
   const from = server ? `${server.image} @${short(server.imageId)}` : '(no container)';
-  ctx.out(`Updated ${instance.name}: ${from} → ${ref} @${short(now.id)}. The data volume is unchanged.`);
+  const to = `${candidate.ref} @${short(candidate.facts.id)}`;
+  ctx.out(`Updated ${instance.name}: ${from} → ${to}. The data volume is unchanged.`);
   if (back) ctx.out(`Roll back: foliwake docker update ${instance.name} --image ${back.image}${back.flags}`);
 }
 
@@ -448,6 +489,9 @@ export async function runConfigure(
   checkFlags(instance.name, request);
   const files = await filesOf(ctx, instance);
   await configureValues(ctx, instance, files.values, request);
+  if (request.offerSlices === true) {
+    await refuseOfferForAnotherVarnish(ctx, instance, files.values, await composeFileOf(ctx, instance, files));
+  }
   const gone = await settleSlices(ctx, instance.name, files.values, request);
   await applySettings(ctx, instance, files);
   const changed = Object.entries(request)

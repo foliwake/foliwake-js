@@ -158,8 +158,10 @@ foliwake docker configure --offer-slices        # readers are told that slices e
   default) and is shared by all sites of the server. Varnish is started again: the live sites do not answer for 10 to 20
   seconds, and its cache is empty afterwards. The command then asks Varnish and says whether its rules keep slices apart
   from pages.
-- **The second step** is refused until they do, and no other setting can be changed with it. It holds for every site.
-  The server is started again; Varnish keeps running with what it has cached.
+- **The second step** is refused until they do, and no other setting can be changed with it. It is also refused while
+  the settings ask for another Varnish than the one that runs, for example after an interrupted command, a changed
+  `VARNISH_SIZE` or a new version of this package; the message names the command to run first. The offer holds for every
+  site. The server is started again; Varnish keeps running with what it has cached.
 - **Off, in one step from any state:** `--cache-slices none` takes the storage and the offer away, `--no-offer-slices`
   the offer alone, `--cache none` the whole Varnish with both. Readers go back to ranges.
 - `foliwake docker update` to an image that does not know slices takes both away in the same step and prints the
