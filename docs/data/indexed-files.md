@@ -33,7 +33,7 @@ Open a file once and keep it: it remembers what it has read. It holds no connect
 - `accept` lists the tags your code understands. A file with another tag is refused with `INCOMPATIBLE_TAG`,
   before your code meets columns it does not know.
 - The type argument is your promise, like a type cast. The reader checks rows against the columns the file states,
-  not against your type. A column that is not `required` can be `null`.
+  not against your type. A column that is not `required` can be `null`, like `runways` here.
 
 `file.meta` says what the file holds: `tag`, `key`, `columns`, `records` and `bytes`.
 
@@ -97,8 +97,9 @@ export async function listCountry(file: IndexedFile<Airport>, country: string, a
 
 For `DE` the first page prints `BER Berlin Brandenburg` and `FRA Frankfurt`, the second `MUC Munich`.
 
-A page ends at `limit` (100 unless you set it) or when it has used its `budget`: 8 requests or 1 MiB unless you set it.
+A page ends at `limit` (100 unless you set it) or when its `budget` is used: 8 requests or 1 MiB unless you set it.
 So a page can be shorter than `limit`. Only `complete` says that there is nothing more.
+The budget is not a hard limit: a page always reads on until it has its first record.
 
 ### All records of a range
 
@@ -126,14 +127,45 @@ A key is a list with one value for each part, in the order of the dataset docume
 - Each part of `prefix` matches whole: `['D']` does not match `DE`. `startsWith` matches the beginning of the next part.
 - A text column takes text, a date column text such as `'2026-12-15'`, an `int` column a number.
   Numbers and dates are in their natural order.
-- Text is compared exactly as it is stored: `tbs` does not find `TBS`. To ignore case, put a column in lower case into
-  your table, use it in the key, and lower the visitor's input too. Call `.normalize('NFC')` on typed text with accents.
-- Two rows with one key stop the build. When a key should give several rows, add a column to the key, or build the
-  file with the payload `row-json-group/1`: then `get` gives a list of rows.
+- Upper and lower case differ: `tbs` does not find `TBS`. To ignore case, put a column in lower case into your table,
+  use it in the key, and lower the visitor's input too.
+- Two rows with one key stop the build. Add a column to the key, or build a file of groups.
+
+### Several rows under one key
+
+A file of groups keeps all rows with the same key in one record. Add it to `files` in the dataset document.
+`primaryKey` is required: it tells the rows of a group apart, and orders them.
+
+```json
+{
+  "name": "airports-of-country",
+  "key": ["country"],
+  "payload": "row-json-group/1",
+  "primaryKey": ["code"],
+  "tag": "airports-of-country/1"
+}
+```
+
+`get` then gives a list of rows:
+
+```ts
+import { openIndexedFile } from '@foliwake/client/indexed-file';
+
+interface Airport { code: string; name: string; country: string; runways: number | null }
+
+export async function airportsOf(url: string, country: string): Promise<Airport[]> {
+  const file = await openIndexedFile<Airport[]>(url, { accept: ['airports-of-country/1'] });
+  return (await file.get([country])) ?? [];
+}
+```
+
+Use groups when the page needs the whole group, and a key with more parts when it needs pages of it.
 
 ## Cancel a read
 
-Every call takes an `AbortSignal`. An aborted call rejects with an `AbortError`, not with an `IndexedFileError`.
+Every call takes an `AbortSignal`. An aborted read rejects with the reason of the signal: an `AbortError`, unless you
+gave `abort()` a reason of your own. So ask `signal.aborted`, as the example does, not for the name of the error.
+Only `prefetch` does not reject: it ends quietly when it is aborted or when a request fails.
 
 Abort the last lookup when the visitor asks for something else, and when the block goes away.
 Otherwise a slow old answer can replace a newer one.
@@ -148,10 +180,11 @@ Otherwise a slow old answer can replace a newer one.
 | | Requests | Bytes |
 | --- | --- | --- |
 | open | 1 | 64 KiB, or the whole file if it is smaller |
-| first `get` in a part of the file | 1, or 2 in a very large file | one compressed block, and in a very large file one page of its index |
-| another `get` in a part that was read | 0 | 0 |
+| first `get` in a part of the file | 1, or 2 in a very large file; 0 if the opening brought it | one compressed block, and in a very large file one page of its index |
+| another `get` in a part that is still in memory | 0 | 0 |
 
-Each block of the file holds 16 KiB of records before compression, unless you build it with another `--block-size`.
+A block holds up to 16 KiB of records before compression, unless you build the file with another `--block-size`.
+A larger record gets a block of its own.
 
 `file.stats` counts what the open file has cost so far. These are the numbers of the
 [chess file](https://showroom.foliwake.org/chess) with 2,320,725 records in 31.5 MB:
@@ -163,8 +196,8 @@ Each block of the file holds 16 KiB of records before compression, unless you bu
 | the same `get` again | 2 | 77,567 | 1 |
 | a `get` elsewhere in the file | 3 | 89,609 | 1 |
 
-The open file keeps up to 256 parts or 32 MiB in memory, whichever comes first.
-The memory goes with the page. The browser's own cache does not keep the parts, so the next visit reads them again.
+The open file keeps up to 256 parts or 32 MiB in memory, and drops the ones that were not used for the longest time.
+The browser's own cache does not keep the parts, so the next visit reads them again.
 
 ## When a read fails {#errors}
 
@@ -228,18 +261,21 @@ So answer it with a route of your own. This one works on any server with the Web
 ```ts
 const ORIGIN = 'https://site.example.org'; // the live site
 const KEY = /^[0-9a-f]{64}\.(fwix|geojson)$/;
-const HEADERS = ['content-type', 'content-range', 'etag', 'cache-control'];
+const HEADERS = ['content-type', 'content-range', 'etag'];
 
-/** GET /media/<key>: a data file of the site, from the app's own address. */
-export async function dataFile(request: Request, key: string): Promise<Response> {
-  if (!KEY.test(key)) return new Response(null, { status: 404 });
+type MayRead = (request: Request) => boolean | Promise<boolean>;
+
+/** GET /media/<key>: a data file of the site for a visitor who may read it. */
+export async function dataFile(request: Request, key: string, mayRead: MayRead): Promise<Response> {
+  const headers = new Headers({ 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
+  if (!KEY.test(key)) return new Response(null, { status: 404, headers });
+  if ((await mayRead(request)) !== true) return new Response(null, { status: 403, headers });
   const range = request.headers.get('range');
   const answer = await fetch(`${ORIGIN}/media/${key}`, {
     headers: range ? { range } : {},
     redirect: 'error',
     signal: request.signal,
   });
-  const headers = new Headers({ 'x-content-type-options': 'nosniff' });
   for (const name of HEADERS) {
     const value = answer.headers.get(name);
     if (value) headers.set(name, value);
@@ -248,10 +284,15 @@ export async function dataFile(request: Request, key: string): Promise<Response>
 }
 ```
 
-- It must pass `Range` on, and give back the status `206` and `Content-Range` unchanged. Nothing on the way may
+- **`mayRead` is your app's own check, and it comes first.** If the site is behind a password, or the app shows the page
+  only to some visitors, the same people may read the file, and nobody else. Otherwise the route opens the file to
+  everyone. Pass `() => true` only for data that is public on the site itself.
+- Keep `private, no-store`, so that no shared cache gives the file to somebody who may not read it. For a public file
+  you can pass on the site's own `cache-control`.
+- If the live site needs a credential, add it to the request here, on the server, never in the browser.
+- The route must pass `Range` on, and give back the status `206` and `Content-Range` unchanged. Nothing on the way may
   compress the answer.
-- If the live site asks for a password, add the credential here, on the server.
-- It serves live files. Files of a preview need the preview's credential and a check of who is asking.
+- It serves live files. Files of a preview need the preview's credential and a check that the visitor is an author.
 - With `rewriteLink`, or the `mount` option of `@foliwake/next`, the address gets your prefix too:
   `/lessons/media/<hash>.fwix`. Put the route there, or leave links that begin with `/media/` as they are.
 
@@ -277,7 +318,7 @@ Options of `openIndexedFile`, all optional:
 | `maxWholeBytes` | 8 MiB | the largest file that `whole` accepts |
 
 Use `whole` for a small file of which the page needs most records.
-A Foliwake site refuses to send a file over 8 MiB whole (403), so a higher `maxWholeBytes` does not help there.
+A Foliwake site refuses to send an indexed file over 8 MiB whole (403), so a higher `maxWholeBytes` does not help there.
 
 The full API with its types is in the [reference of `@foliwake/client`](/reference/packages/client#foliwake-client-indexed-file).
 

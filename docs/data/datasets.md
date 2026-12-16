@@ -14,7 +14,7 @@ This guide goes from a small table to a page that shows its records.
 | Formats | `.geojson`; `.csv`, `.json`, `.txt` | `.fwix`, built from CSV or JSONL |
 | The browser reads | the whole file with `fetch` | the first 64 KiB, then one small part per lookup |
 | Finds records by | anything: your code has all the data | the key only |
-| Size limit of a site | 5 MB; can be raised to 50 MB | 100 MB; can be raised to 2 GB |
+| Size limit of a site | 5 MiB; can be raised to 50 MiB | 100 MiB; can be raised to 2 GiB |
 
 The higher limits are the defaults of a Foliwake server; its operator can set others.
 
@@ -31,15 +31,16 @@ If the whole file is small enough to load, load it whole. It is less work, and y
 
 - **Version 0.16.0 or newer** of `foliwake` and of the `@foliwake/*` packages. Version 0.15.0 cannot read `.fwix` files
   from code and does not send them to a server.
-- **The server image of 16 December 2026 or newer.** The example was run with that one. Update a server you already have with `foliwake docker update`,
-  and the copy on your computer with `docker pull ghcr.io/foliwake/foliwake:main`.
+- **The server image of 16 December 2026 or newer.** The example was run with that one.
+  Update a server you already have with `foliwake docker update`, and the copy on your computer with
+  `docker pull ghcr.io/foliwake/foliwake:main`.
 
 Two things need more:
 
 | To do this | You need |
 | --- | --- |
 | Build and check a `.fwix` file (`index build`, `index verify`) | the engine's own command. The npm command does not have it; the server image does, and the example runs it there |
-| A `.fwix` file over 64 MiB | a server that keeps its sites in an S3-compatible store. A server with a local folder, the default, refuses the file |
+| A `.fwix` file over 64 MiB | a server with a [suitable S3-compatible store](#large). The default, a local folder, refuses the file |
 
 The format of `.fwix` files is a draft. A later version may ask you to build your files again.
 
@@ -51,6 +52,7 @@ Start with a new site:
 ```sh
 npm create foliwake@latest airports
 cd airports
+echo '/data/*.csv' >> .gitignore
 mkdir -p data content/data components/airport scripts/vendor
 ```
 
@@ -66,7 +68,10 @@ MEL,Melbourne,AU,2
 SYD,Sydney,AU,3
 ```
 
-Save it as `data/airports.csv`. It stays outside `content/`, because only the built file belongs to the page.
+Save it as `data/airports.csv`, outside `content/`: only the built file belongs to the page.
+
+Keep source tables out of Git, as the `.gitignore` line above does. The Foliwake command sends your last commit to the
+server **with its whole history**. A table with private columns or rows would go with it.
 
 ### 2. What may be published
 
@@ -80,7 +85,7 @@ Save this as `data/airports.dataset.json`:
       "name": "airports",
       "columns": [
         { "name": "code", "type": "string", "required": true },
-        { "name": "name", "type": "string" },
+        { "name": "name", "type": "string", "required": true },
         { "name": "country", "type": "string", "required": true },
         { "name": "runways", "type": "int" }
       ],
@@ -94,7 +99,7 @@ Save this as `data/airports.dataset.json`:
 }
 ```
 
-- A column that is not listed is not exported.
+- Only the columns listed here are exported. A column that is not `required` may be empty, and is then `null`.
 - `key` names the columns that find a record. No two rows may have the same key.
 - `tag` is your name for the content and its version. Code checks it, so change it when you change the columns.
 - Each file answers one kind of question. This document describes two: by code, and by country.
@@ -144,7 +149,12 @@ Built /site/content/data/airports.fwix: dataset airports, file airports
   secret check: 0 credential value(s) of /site/foliwake.config.json
 ```
 
-A change of the columns, the keys or the tags gives another digest, and you are asked again. New rows do not.
+You are asked again when the exported columns, their types, a key or the payload of a file change.
+
+::: warning Not asked again
+A change of `public`, `required` or a `tag` does not change the digest. If you edit the rule that says which rows are
+public, check it yourself: the build does not stop.
+:::
 
 On Linux the container writes as user id 1000. If yours is another one, make `content/data` writable for it:
 the command does not run with `--user`.
@@ -234,7 +244,8 @@ export default defineBlock('airport', (fields, ctx) => {
   const link = dataLinks(ctx.root).find(({ name }) => name === 'airports.fwix');
   if (!link) return; // the page shows what the author wrote
 
-  const answer = ctx.state('Type a code, for example TBS.');
+  const prompt = 'Type a code, for example TBS.';
+  const answer = ctx.state(prompt);
   let opening = null;
   let lookup = new AbortController();
 
@@ -251,12 +262,17 @@ export default defineBlock('airport', (fields, ctx) => {
   async function show(code) {
     lookup.abort(); // the visitor typed on: the last answer is not needed any more
     lookup = new AbortController();
-    if (code.length < 3) return;
     const { signal } = lookup;
+    if (code.length < 3) {
+      answer.value = prompt;
+      return;
+    }
     try {
       const file = await openFile();
       const airport = await file.get([code], { signal });
-      answer.value = airport ? `${airport.name}, ${airport.country}. Runways: ${airport.runways}` : `No airport ${code}.`;
+      answer.value = airport
+        ? `${airport.name}, ${airport.country}. Runways: ${airport.runways ?? 'unknown'}`
+        : `No airport ${code}.`;
     } catch (error) {
       if (signal.aborted) return;
       answer.value = 'The airports cannot be read now.';
@@ -297,7 +313,7 @@ import { defineBlock, html } from '@foliwake/block-kit';
 async function loadPlaces(root, signal) {
   const links = [...root.querySelectorAll('a[data-file]')];
   const link = links.find(({ dataset }) => dataset.fileName === 'places.geojson');
-  if (!link) return [];
+  if (!link) throw new Error('The block needs a link to places.geojson');
   const response = await fetch(link.href, { signal });
   if (!response.ok) throw new Error(`places.geojson: status ${response.status}`);
   return (await response.json()).features;
@@ -310,7 +326,8 @@ export default defineBlock('places', async (fields, ctx) => {
 ```
 
 [The Australia demo](https://github.com/foliwake/foliwake-showroom/blob/main/demos/australia/components/australia-map/files.js)
-loads its four map files like this. Your code decides what the visitor sees when the request fails.
+loads its four map files like this. When the setup of a block throws, the visitor sees what the author wrote, and the
+console names the error. Catch the error if you want to show a message.
 
 ## Find the file from code
 
@@ -346,30 +363,35 @@ On a published page the address is the SHA-256 of the file's bytes. That has thr
 
 `name` has no folder. Give two files on one page different names.
 
-## Update the data {#update}
+## Publish and update {#update}
 
-1. Change the table and build the file again, with the same command and the same `--out`.
-2. Commit the table. A server takes everything outside `content/` from your last commit, and `foliwake preview`
-   refuses uncommitted changes there.
-3. Preview, look at the page, publish:
+The folder must be linked to a site on a server: see
+[the quickstart](https://docs.foliwake.org/guide/quickstart#_3-create-a-site).
+
+**Before the first preview, commit the new block, the reader and the settings.** The server takes the code from your last
+commit. `preview` refuses changes of files that Git knows, but it says nothing about new files that you did not add.
 
 ```sh
+git add .gitignore components scripts foliwake.config.json package.json package-lock.json data
+git status --short    # look for files that are still missing, and for files that should not be there
+git commit -m "Add the airport block"
 foliwake preview
 foliwake publish
 ```
 
-`preview` sends the new file with the page. The server checks the whole file before it accepts it.
+`preview` sends what is in `content/`, committed or not. Commit it too, except for large data files ([below](#pointer)).
+The server checks the whole `.fwix` file before it accepts it.
 In a folder that is linked to a site, `foliwake page check` checks the pages you sent last, not the files on your disk.
 
-The folder must be linked to a site on a server: see
-[the quickstart](https://docs.foliwake.org/guide/quickstart#_3-create-a-site). A site that you create from this folder
-takes `files` from the last commit of `foliwake.config.json`. On a site that exists already, set it on the server:
+A site that you create from this folder takes `files` from the committed `foliwake.config.json`.
+On a site that exists already, set it on the server. The value replaces the whole list:
 
 ```sh
 foliwake site set files.allow '["indexed"]'
 ```
 
-The value replaces the whole list. Name `text` too if the site uses it.
+**For new data**, build the file again with the same command, then `foliwake preview` and `foliwake publish`.
+There is nothing to commit, unless you keep the built file in Git.
 
 To take the last change back, page and data together:
 
@@ -377,44 +399,55 @@ To take the last change back, page and data together:
 foliwake release rollback
 ```
 
-### A large file: keep a pointer in Git
+### A large file: a pointer in Git {#pointer}
 
-A large file does not belong in Git. Upload it to the site, and commit a small pointer file in its place:
+`preview` and `site create` send at most 512 KiB of Git history; above that, `preview` sends nothing.
+So do not commit a large data file. Upload it to the site, and commit a small pointer in its place:
 
 ```sh
 foliwake asset add content/data/airports.fwix
 git add content/data/airports.fwix.ptr content/data/.gitignore
 ```
 
-`asset add` writes `airports.fwix.ptr` beside the file, and adds the file itself to `.gitignore`.
-The page goes on linking `./data/airports.fwix`. After each new build, run the command again and commit the new pointer.
+`asset add` writes the pointer and adds the file itself to `.gitignore`. The page goes on linking
+`./data/airports.fwix`. After each new build, run the command again and commit the new pointer.
 If you forget, `preview` stops with `CONTENT_POINTER_MISMATCH`.
 
-- If the file is in Git already, take it out once: `git rm --cached content/data/airports.fwix`.
-- In another clone, `foliwake asset fetch --beside` brings the files back next to their pointers.
+A file that was committed once stays in the history, also after you delete it or run `git rm --cached`.
+To take it out, you have to rewrite the history or start a new repository.
 
-### A file over 64 MiB
+In a new clone, sign in and link the folder first. Then get the files:
 
-- The server needs an S3-compatible store. Without one, `preview` and `asset add` stop with `FILE_STORE_NO_MULTIPART`.
-- `preview` and `asset add` upload the file and wait while the server checks all of it. That takes seconds for
-  70 MB and minutes for gigabytes.
-- `foliwake dev` shows the page, but answers `404` for the file. Develop with a smaller file, and look at the large one
-  in the preview.
-- Above 100 MB, raise the limit of the site first:
-  `foliwake site set files.limits.indexed.maxBytes 2000000000`.
+```sh
+foliwake login https://foliwake.example.org
+foliwake site link airports
+foliwake asset fetch --beside
+```
+
+### A file over 64 MiB {#large}
+
+- The store of the server must take multipart uploads and never replace an existing file with one. Not every
+  S3-compatible store can, and a local folder cannot. `preview` and `asset add` then stop with
+  `FILE_STORE_NO_MULTIPART`.
+- The upload waits while the server checks all of the file: seconds for 70 MB, minutes for gigabytes.
+- `foliwake dev` shows the page, but answers `404` for the file. Develop with a smaller one.
+- Above 100 MiB, raise the limit of the site first, here to 2 GiB:
+  `foliwake site set files.limits.indexed.maxBytes 2147483648`.
 
 The details are in the engine's guide to [data files](https://docs.foliwake.org/guide/writing-content#data-files).
 
 ## Limits
 
-- **Public data only.** Everyone who can open the page can read every record of its files.
-  A file over 8 MiB is sent in parts of at most 2 MiB, never in one download. That is no protection:
-  anyone can copy the parts and put them together.
+- **Public data only.** Publish nothing in a data file that must stay private. The rules of `access.yaml` close pages,
+  not files: whoever has the address can read every record.
+- **Parts are no protection.** An indexed file over 8 MiB is sent only in parts of at most 2 MiB, but anyone can copy
+  the parts and put them together. GeoJSON, CSV, JSON and text files are always sent whole.
 - **A rollback does not hide data.** An earlier file stays available while the site's history names it.
 - **Lookups by key only.** An indexed file has no text search, no filter or order by another column, and no joins.
   For another kind of question, build another file from the same table.
 - **Read only.** Code on a page cannot change a data file.
-- **Sizes.** A record has at most 1 MiB, a key at most 8 parts and 1,024 bytes.
+- **Sizes.** `index build` takes rows and fields of at most 64 KiB each. A record of the file, for example a group of
+  rows, has at most 1 MiB, and a key at most 8 parts and 1,024 bytes.
 - **Input.** `index build` reads CSV and JSONL, also as `.gz`.
 - **Columns that look personal** stop the build until you confirm them. This check reads names of columns, not values.
 
