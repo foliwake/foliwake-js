@@ -187,8 +187,8 @@ Otherwise a slow old answer can replace a newer one.
 A block holds up to 16 KiB of records before compression, unless you build the file with another `--block-size`.
 A larger record gets a block of its own.
 
-`file.stats` counts what the open file has cost so far. These are the numbers of the
-[chess file](https://showroom.foliwake.org/chess) with 2,320,725 records in 31.5 MB:
+`file.stats` counts what the open file has cost so far. These are the numbers of a chess file with 2,320,725 records in
+31.5 MB, which the [guide of the chess demo](https://showroom.foliwake.org/chess/how-this-is-made) builds:
 
 | After | `requests` | `bytes` | `cacheHits` |
 | --- | --- | --- | --- |

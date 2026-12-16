@@ -12,7 +12,7 @@ This guide goes from a small table to a page that shows its records.
 | --- | --- | --- |
 | Use it when | the page needs all of it | the page needs a few records out of many |
 | Formats | `.geojson`; `.csv`, `.json`, `.txt` | `.fwix`, built from CSV or JSONL |
-| The browser reads | the whole file with `fetch` | the first 64 KiB, then one small part per lookup |
+| The browser reads | the whole file with `fetch` | the first 64 KiB, then at most two small parts for each record it looks up |
 | Finds records by | anything: your code has all the data | the key only |
 | Size limit of a site | 5 MiB; can be raised to 50 MiB | 100 MiB; can be raised to 2 GiB |
 
@@ -23,7 +23,10 @@ Two real files from the [Foliwake showroom](https://showroom.foliwake.org) ([sou
 | File | Size | What a visitor's browser reads |
 | --- | --- | --- |
 | Borders of a [map of Australia](https://showroom.foliwake.org/australia), GeoJSON | 282 KB | all of it, once |
-| 2,320,725 [chess positions](https://showroom.foliwake.org/chess), `.fwix` | 31.5 MB | 64 KiB to open it, then about 12 KB for each position |
+| 159,494,129 [chess positions](https://showroom.foliwake.org/chess), `.fwix` | 2.1 GB | 64 KiB to open it, then about 27 KB for each position |
+
+The first 64 KiB always hold the top of the file's index, whatever the size of the file. In a small file the browser
+then needs one more part for a record, in a very large one two: a page of the index and the block with the record.
 
 If the whole file is small enough to load, load it whole. It is less work, and your code can filter and sort as it likes.
 
