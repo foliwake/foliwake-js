@@ -20,6 +20,7 @@ import { applyProjectSettings, checkProjectSettings, readProjectSettings } from 
 import { setting } from './settings.js';
 
 import type { CoreCaller, Grant, Operation, SiteCreateResult } from './core-types.js';
+import { announce } from './project-folder.js';
 import { COMMAND } from './settings.js';
 import {
   CLOUD,
@@ -134,7 +135,7 @@ export interface KnownServer {
   signedIn: boolean;
   /** The signed-in account's e-mail address, when the server said it. */
   account: string | null;
-  /** The server of the last `login` (the default of other commands). */
+  /** The default server: the first `login`, or the one `servers use` chose. */
   lastUsed: boolean;
   /** How it is named in a list instead of its origin ("Foliwake Cloud (cloud)"). */
   title?: string;
@@ -205,7 +206,7 @@ export type ServerPicker = (servers: KnownServer[]) => Promise<string | null>;
 /**
  * Where a connect goes: --server, then FOLIWAKE_SERVER, then the only server this computer is
  * signed in to. Signed in to several: asked with `pick` (a terminal), else refused with the list:
- * never silently the last login.
+ * never silently the default server.
  */
 export async function chooseServer(
   request: Pick<ConnectRequest, 'server' | 'env'>,
@@ -472,6 +473,7 @@ export async function linkSite(
     // The server and the folder's link are settled before anything is sent there.
     server = await chooseServer(request, request.pick);
     await checkRelink(request.cwd, { server, site: request.site }, request, io);
+    announce(`Site ${request.site} on ${server}`);
     const signed = await signedInTo({ ...request, server }, io);
     const grant = await signed.core.whoami();
     const site = (await signed.core.sites.list()).sites.find((candidate) => candidate.id === request.site);
@@ -519,6 +521,7 @@ export async function createSite(request: ConnectRequest, io: ConnectIO): Promis
     checkProjectSettings(settings, { skip: request.skipSettings === true, say: (line) => io.err(line) });
     const signed = await signedInTo(request, io);
     server = signed.server;
+    announce(`Server ${server}`);
     await checkRelink(request.cwd, { server, site }, request, io);
     const org = await chooseOrg(signed.core, request, (text) => io.out(text));
     const repository = await chooseRepository(request, (text) => io.out(text));

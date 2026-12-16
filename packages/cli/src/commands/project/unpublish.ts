@@ -29,6 +29,7 @@ export default class ProjectUnpublish extends Command {
     const { unpublishProject, terminalConfirm } = await import('../../project-publish.js');
     const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
+    (await import('../../project-folder.js')).announceLinkedSite();
     const outcome = await unpublishProject(
       {
         cwd: process.cwd(),

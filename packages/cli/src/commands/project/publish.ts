@@ -46,6 +46,7 @@ export default class ProjectPublish extends Command {
     const { publishProject, terminalConfirm } = await import('../../project-publish.js');
     const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
+    (await import('../../project-folder.js')).announceLinkedSite();
     const outcome = await publishProject(
       {
         cwd: process.cwd(),

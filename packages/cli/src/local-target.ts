@@ -1,7 +1,7 @@
 // Where a core command's calls go: a server, or with the engine's runtime registered, this computer.
 //   --server, then --config (local), then $FOLIWAKE_CONFIG (local) unless $FOLIWAKE_SERVER is set, then
 //   --content with ./foliwake.config.json in this folder (local), then the folder's .foliwake/connection.json,
-//   then $FOLIWAKE_SERVER, then ./foliwake.config.json in this folder (local), then the last `login`, else local.
+//   then $FOLIWAKE_SERVER, then ./foliwake.config.json in this folder (local), then the default server, else local.
 // An explicit $FOLIWAKE_SERVER wins over $FOLIWAKE_CONFIG: the engine's Docker image sets FOLIWAKE_CONFIG for
 // its own commands, and a CI job or an operator naming a server must reach it (flags still win over both).
 // Without the engine nothing is local: null when nothing names a server.

@@ -100,6 +100,38 @@ that they need the engine (`dev` excepted: it passes them to the engine in Docke
 Create a CI key on the server (`foliwake account keys create`), then set `FOLIWAKE_SERVER` and
 `FOLIWAKE_TOKEN` in the job. The key is sent only to `FOLIWAKE_SERVER`, never to a server another flag names.
 
+## In a project folder
+
+A folder with a `foliwake.config.json` that is not linked to a site is a local project. The default server (4 above) is
+not used there for a command that works on one site, so that it never acts on a site the project has nothing to do with.
+
+- `page check` checks the files of the project. Without the engine on this computer it runs the engine in Docker, with
+  the same image as `dev`, this folder mounted and no network.
+- Every other command for one site stops and says what to add: link the folder with `foliwake connect`, or pass
+  `--server` (or set `FOLIWAKE_SERVER`). `--site` alone is not enough, because another server can have a site of the
+  same name: `foliwake page unpublish home --site docs --latest-live` would act on the default server's `docs`.
+- Commands for the whole server, such as `site list` and `whoami`, use the default server as everywhere.
+
+Commands that go to a server name it on stderr, also with `--json`. For one site they name the site too, and what chose
+them: `Site docs (--site) on https://foliwake.example (FOLIWAKE_SERVER)`.
+
+**What a pass of `page check` means.** With `--server`, `FOLIWAKE_SERVER` or in a linked folder it checks the server's
+copy of the pages: what was last sent or synced, not the files of this checkout. A CI job that must know whether its
+checkout is right needs the local check, which needs Docker and a folder without a link. The local check refuses a
+folder it cannot read completely: a source or `code.root` that is missing, cannot be read, is outside the project, or
+is reached through a symbolic link (name the real folder instead). Below these folders the engine reports what it
+cannot read, but it skips symbolic links without a word.
+
+`page check --json` prints one JSON object on stdout:
+
+| Case | stdout | Exit |
+| --- | --- | --- |
+| Checked, no errors | `{ "pages", "errors", "warnings", "provisional", "diagnostics" }` | 0 |
+| Checked, errors found | the same, `errors` above 0 | 1 |
+| The engine or the server refused | `{ "error": { "code", "message", … } }` | 1 |
+| Not checked: the folder was refused, or Docker does not answer | `{ "error": { "code": "PROJECT_NOT_CHECKED", … } }` | 2 |
+| Not checked: no `docker` command, Docker could not run the engine, or its answer is no finished check | the same | 1 |
+
 ## Docker
 
 `foliwake docker install` installs a Foliwake server in Docker: it asks what the flags leave open (the image is
@@ -246,7 +278,8 @@ engine and contract.
 
 - No command renders or stores content locally: `blocks render`, `serve`, `server`, `api serve`, `admin`,
   `config trust`, `account bootstrap|invite|link` need the engine (a server in Docker runs them:
-  `foliwake docker exec -- <command>`). `dev` without `--remote` runs the engine in Docker.
+  `foliwake docker exec -- <command>`). `dev` without `--remote`, and `page check` of a project that is not linked to a
+  site, run the engine in Docker.
 - `--config`, `--content`, `preview|publish --site`, and `operation recover --break-lock` (they act on a local
   configuration or state) answer that they need the engine.
 - `--timings` prints only the total time; the phase timings are measured by the engine.
