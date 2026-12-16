@@ -28,10 +28,13 @@ describe('--json of the project commands', () => {
   let home;
   let env;
   let failing = null;
-  /** The sync's own answer for a test; the write after which status requests fail; the writes asked for so far. */
+  /** The sync's own answer for a test; the write after which status requests fail, or the number of one that does. */
   let synced = null;
   let statusFailsAfter = null;
+  let failingStatus = 0;
+  /** What was asked for so far, in order: `status`, `push`, `preview`. */
   let asked = [];
+  let pushRefused = false;
   /** Procedures that are unavailable in a test. */
   let unavailable = [];
   before(async () => {
@@ -45,11 +48,14 @@ describe('--json of the project commands', () => {
       'sources.list': () => ({ site: 'my-site', sources: [source] }),
       'sources.push': () => {
         asked.push('push');
+        if (pushRefused) throw { coreError: REFUSED };
         return answer('sync');
       },
       'sites.status': () => {
-        if (asked.includes(statusFailsAfter)) throw { coreError: UNAVAILABLE };
-        return answers.siteStatus;
+        asked.push('status');
+        const number = asked.filter((each) => each === 'status').length;
+        if (asked.includes(statusFailsAfter) || number === failingStatus) throw { coreError: UNAVAILABLE };
+        return { ...answers.siteStatus, files: { limits: { text: {}, video: {} } } };
       },
       'sites.list': () => answers.sitesList,
       'channels.preview': () => {
@@ -75,7 +81,9 @@ describe('--json of the project commands', () => {
     failing = null;
     synced = null;
     statusFailsAfter = null;
+    failingStatus = 0;
     asked = [];
+    pushRefused = false;
     unavailable = [];
   });
   after(async () => {
@@ -156,13 +164,28 @@ describe('--json of the project commands', () => {
 
   test('the kinds of the server cannot be read: a warning beside the reason, never instead of it', async () => {
     const REFUSAL = /CONTENT_REFUSED/;
-    statusFailsAfter = 'push';
+    // The request for the kinds is the last one before the push: a healthy run tells its number.
+    await runCli(['preview', '--json'], { env, cwd: await project('kinds-healthy') });
+    failingStatus = asked.slice(0, asked.indexOf('push')).filter((each) => each === 'status').length;
+    asked = [];
     failing = 'sync';
     const run = await runCli(['preview', '--json'], { env, cwd: await project('kinds') });
     assert.equal(run.code, 1);
     assert.deepEqual(run.json.problems.map(({ severity }) => severity), ['error', 'warning']);
     assert.equal(run.json.problems[0].code, DIAGNOSTIC.code);
     assert.match(run.stderr, REFUSAL);
+    assert.ok(asked.includes('push'), 'the push does not depend on it');
+  });
+
+  test('a push that is refused at once: the kinds only the server knows are named all the same', async () => {
+    pushRefused = true;
+    const run = await runCli(['preview', '--json'], { env, cwd: await project('push-refused') });
+    assert.equal(run.code, 1);
+    assert.equal(asked.at(-1), 'push', 'nothing is asked after the refusal');
+    assert.deepEqual(run.json.problems.map(({ code }) => code), [REFUSED.code]);
+    assert.deepEqual(run.json.notSent, [{ path: 'plan.docx', reason: 'type' }]);
+    assert.deepEqual(run.json.unknownKinds, ['video']);
+    assert.match(run.stderr, /does not know: video/);
   });
 
   test('a refused sync without diagnostics: the reason of the source, not the general one', async () => {

@@ -172,12 +172,12 @@ async function sendContent(
   { scan, target, source }: { scan: FolderScan; target: FilesTarget; source: { id: string; snapshot: string | null } },
 ): Promise<void> {
   const { core, site, io } = run;
+  // Before anything is stored or pushed, so that a refusal of either does not hide it.
+  await reportUnknownKinds(run, scan);
   const { files } = await contentPush(scan, target, io);
   io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${site} on ${target.origin}…`);
   const push = () => core.sources.push({ site, source: source.id, files, expect: { selected: source.snapshot } });
-  const accepted = await pushWhileBusy(push, files, target.origin, io);
-  await reportUnknownKinds(run, scan);
-  const synced = await waitFor(core, accepted);
+  const synced = await waitFor(core, await pushWhileBusy(push, files, target.origin, io));
   if (synced.state !== 'succeeded') throw failure('Reading the pages', synced);
 }
 
