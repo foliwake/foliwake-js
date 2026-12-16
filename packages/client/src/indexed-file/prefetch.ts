@@ -2,7 +2,7 @@
 // failed read is not reported here; the call that needs the block reads it again and reports it.
 import { type BlockList, type FileReads, lastAtOrBelow, type Span } from './file-reads.js';
 import { isPast, type KeyRange } from './key-range.js';
-import { Limiter } from './limiter.js';
+import type { Limiter } from './limiter.js';
 import { Budget, type ReadPlan } from './read-plan.js';
 
 /** A read that failed or was aborted: nobody asked for its result yet. */
@@ -72,15 +72,11 @@ async function work(job: Job, count: number, step: () => Promise<boolean>): Prom
 }
 
 export class Prefetcher {
-  private readonly limiter: Limiter;
-
   constructor(
     private readonly reads: FileReads,
     private readonly parallel: number,
     private readonly budgetBytes: number,
-  ) {
-    this.limiter = new Limiter(parallel);
-  }
+  ) {}
 
   /** The blocks of these keys, in the order given. */
   async keys(keys: readonly Uint8Array[], signal: AbortSignal | undefined): Promise<void> {
@@ -109,7 +105,7 @@ export class Prefetcher {
   }
 
   private job(signal: AbortSignal | undefined): Job {
-    return new Job(this.reads, this.limiter, this.budgetBytes, signal);
+    return new Job(this.reads, this.reads.background, this.budgetBytes, signal);
   }
 
   private async key(job: Job, key: Uint8Array): Promise<void> {

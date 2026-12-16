@@ -232,7 +232,9 @@ the way may keep for a year. The reader uses them by itself where the server off
   answer has the strong `ETag` `"<the same sha256>"` and the header `X-Foliwake-Slices: 16k`; and you did not pass
   `slices: false`. In every other case the reader uses ranges, as with a server that knows no slices.
 - **What is read**: a block or an index page of at most 16,384 bytes as the one or two slices that hold it, anything
-  longer as one range. The opening is always a range.
+  longer as one range. The opening is always a range. `get`, `prefetch` and the iterations use slices from their first
+  read. A page (`scan`, `prefix`) has a budget that its first record may pass, so it reads exact ranges up to that
+  record and slices behind it.
 - **What it costs**: a first visit loads more bytes, because whole slices travel. A slice that a cache holds costs
   the server nothing, and one in the browser's own cache no request, also after a reload of the page.
 - **Budgets and `parallel` hold as before**: a `prefetch` never asks for more than its budget, a page only as far as
@@ -241,8 +243,9 @@ the way may keep for a year. The reader uses them by itself where the server off
   fewer rows than by ranges; pass `next` as `after` as always. `parallel` counts reads, each of one or two requests.
 - **Fallback**: when a slice answers with another status (a redirect too), a `Content-Encoding` or another length, or
   when its bytes are damaged, the reader reads the range instead and stays on ranges until the file is opened again.
-  After damage it also loads those slices once past the browser's cache, so a bad copy there is replaced. A lost
-  connection is an error, as before. `file.stats` has `transport` (`slices`, `ranges`, or `memory` when all of the file
+  After damage it also tries once, if the budget allows, to load those slices past the browser's cache, which replaces
+  a bad copy there when it succeeds. This goes on behind the answer for at most 10 seconds, as one of the `parallel`
+  background reads, and ends with the signal of the call. A lost connection is an error, as before. `file.stats` has `transport` (`slices`, `ranges`, or `memory` when all of the file
   is there) and `fallback` (`status`, `encoding`, `length`, `damaged`, or null).
 - **Not found out**: a wrong copy of a slice whose blocks are well formed. The checks of the format find damage only.
 
@@ -833,7 +836,7 @@ interface OpenIndexedFileOptions
 | `cacheBytes?` | `number` | The most memory they may take, in bytes (estimated). Default 32 MiB. |
 | `parallel?` | `number` | Background reads `prefetch` runs at once, 1 to 16. Default 4. |
 | `prefetchBudgetBytes?` | `number` | The most bytes one `prefetch` call may request; the first read that does not fit ends it. Default 256 KiB. |
-| `slices?` | `boolean` | Reads the file's public slices where the server offers them: fixed parts that the browser and every cache on the way may keep. `false` always reads byte ranges, which no cache keeps. Default true. |
+| `slices?` | `boolean` | Reads the file's public slices where the server offers them: fixed parts that the browser and every cache on the way may keep. A page (`scan`, `prefix`) reads up to its first record by ranges all the same. `false` always reads byte ranges, which no cache keeps. Default true. |
 | `whole?` | `boolean` | Reads the whole file with one plain GET and answers every call from memory. Default false. |
 | `maxWholeBytes?` | `number` | The largest file `whole` accepts. Default 8 MiB. A Foliwake site refuses a plain GET of a larger indexed file (`HTTP`, status 403), so raise it only for files served by something else. |
 

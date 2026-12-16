@@ -1,6 +1,7 @@
 // Requests of the reader: one bounded byte range, one slice, or one whole file of a bounded size. The answer is checked
 // before its body is read, and the body is read as a stream that stops at the first byte too many.
 import { IndexedFileError } from './errors.js';
+import { withLinkedAbort } from './linked-abort.js';
 import { type Slice, sliceAddress } from './slices.js';
 
 /** The running totals behind `file.stats`. */
@@ -255,24 +256,15 @@ function fetchSlice(slice: Slice, counters: Counters, signal: AbortSignal, cache
 }
 
 /** The bodies of these slices, asked together. The first failure ends them all. */
-export async function fetchSlices(
+export function fetchSlices(
   slices: readonly Slice[],
   counters: Counters,
   signal: AbortSignal,
   cache: RequestCache = 'default',
 ): Promise<Uint8Array[]> {
-  signal.throwIfAborted();
-  const together = new AbortController();
-  const abort = () => together.abort(signal.reason);
-  signal.addEventListener('abort', abort, { once: true });
-  try {
-    return await Promise.all(slices.map((slice) => fetchSlice(slice, counters, together.signal, cache)));
-  } catch (error) {
-    together.abort();
-    throw error;
-  } finally {
-    signal.removeEventListener('abort', abort);
-  }
+  return withLinkedAbort(signal, (together) =>
+    Promise.all(slices.map((slice) => fetchSlice(slice, counters, together, cache))),
+  );
 }
 
 function checkWhole(response: Response, max: number): void {

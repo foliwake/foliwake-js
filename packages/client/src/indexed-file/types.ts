@@ -28,7 +28,8 @@ export interface OpenIndexedFileOptions {
   prefetchBudgetBytes?: number;
   /**
    * Reads the file's public slices where the server offers them: fixed parts that the browser and every cache on the
-   * way may keep. `false` always reads byte ranges, which no cache keeps. Default true.
+   * way may keep. A page (`scan`, `prefix`) reads up to its first record by ranges all the same. `false` always reads
+   * byte ranges, which no cache keeps. Default true.
    */
   slices?: boolean;
   /** Reads the whole file with one plain GET and answers every call from memory. Default false. */

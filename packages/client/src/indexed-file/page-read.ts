@@ -4,14 +4,17 @@ import { type FileReads, lastAtOrBelow, type Span } from './file-reads.js';
 import { compareBytes } from './format/keys.js';
 import type { FileRecord } from './format/records.js';
 import { isPast, type KeyRange } from './key-range.js';
-import { Budget, forcedPlan, type ReadPlan } from './read-plan.js';
+import { Budget, type ReadPlan, unlimited } from './read-plan.js';
 import type { ReadBudget } from './types.js';
 
 export interface PageRequest {
   range: KeyRange;
   limit: number;
   budget: Required<ReadBudget>;
-  /** Ends the page with the block that gave its first record, also when the next one is in memory. */
+  /**
+   * A step of an iteration: ends with the block that gave its first record, also when the next one is in memory. It
+   * reads only what that record needs, so `budget` does not count.
+   */
   isOneBlock: boolean;
   signal: AbortSignal | undefined;
 }
@@ -30,19 +33,23 @@ class PageState {
     private readonly reads: FileReads,
     private readonly request: PageRequest,
   ) {
-    this.budget = new Budget(request.budget);
+    this.budget = request.isOneBlock ? unlimited() : new Budget(request.budget);
   }
 
   get isFull(): boolean {
     return this.records.length >= this.request.limit;
   }
 
-  /** How the page may read `span`; null ends it. Until it has its first record, a page always goes on. */
+  /**
+   * How the page may read `span`; null ends it. Until it has its first record, a page always goes on, whatever its
+   * budget. So that it passes the budget by no more than that record needs, it reads exact ranges until then: slices
+   * that had to be replaced would be paid for twice. Lookups and iterations have no budget, and no such rule.
+   */
   plan(span: Span): ReadPlan | null {
     const hasRecords = this.records.length > 0;
     if (this.isFull || (this.request.isOneBlock && hasRecords)) return null;
-    const plan = this.reads.plan(span, this.budget);
-    return plan ?? (hasRecords ? null : forcedPlan(span, this.budget));
+    if (!hasRecords && !this.request.isOneBlock) return this.reads.rangePlan(span, this.budget);
+    return this.reads.plan(span, this.budget);
   }
 
   end(complete: boolean): RecordPage {

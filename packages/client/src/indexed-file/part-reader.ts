@@ -2,6 +2,8 @@
 // range each. Slices that turn out not to be good enough are replaced by the range, and the file stays on ranges.
 import { IndexedFileError as FormatError } from './format/errors.js';
 import { type Counters, fetchRange, fetchSlices, type OpenedHead, SliceRefusal } from './http.js';
+import type { Limiter } from './limiter.js';
+import { withLinkedAbort } from './linked-abort.js';
 import { type Budget, type Cost, planRead, rangeCost, type ReadPlan, slicesCost, sumOf } from './read-plan.js';
 import { cutPart } from './slices.js';
 import type { IndexedFileFallback, IndexedFileTransport } from './types.js';
@@ -21,6 +23,17 @@ export interface PartResult<T> {
   spent: Cost;
 }
 
+/** The signals of a read. */
+export interface ReadSignals {
+  /** Ends the read: aborted when the last of its callers has gone. */
+  shared: AbortSignal;
+  /** The signal of the call that began the read, which ends what goes on behind its answer. */
+  caller: AbortSignal | undefined;
+}
+
+/** The longest a reload of damaged slices may take, in milliseconds. Nobody waits for it. */
+const RELOAD_LIMIT_MS = 10_000;
+
 /** Why slices were not good enough; null when the failure is no reason to read the part another way. */
 function fallbackReason(error: unknown): IndexedFileFallback | null {
   if (error instanceof SliceRefusal) return error.reason;
@@ -34,6 +47,8 @@ export class PartReader {
     /** The first bytes of the file (all of it in whole mode), and which file it is. */
     private readonly head: OpenedHead,
     private readonly counters: Counters,
+    /** The turns of everything that runs in the background. */
+    private readonly background: Limiter,
   ) {}
 
   /** How parts are read now. */
@@ -61,14 +76,14 @@ export class PartReader {
   async read<T>(
     part: Part,
     plan: ReadPlan,
-    signal: AbortSignal,
+    { shared, caller }: ReadSignals,
     use: (read: ReadBytes) => Promise<T>,
   ): Promise<PartResult<T>> {
-    const byRange = () => use(() => this.readRange(part, signal));
+    const byRange = () => use(() => this.readRange(part, shared));
     if (plan.slices.length === 0) return { value: await byRange(), spent: rangeCost(part) };
     const spent = slicesCost(plan.slices);
     try {
-      return { value: await use(() => this.readSlices(part, plan, signal)), spent };
+      return { value: await use(() => this.readSlices(part, plan, shared)), spent };
     } catch (error) {
       const reason = fallbackReason(error);
       if (reason === null) throw error;
@@ -76,7 +91,7 @@ export class PartReader {
       try {
         return { value: await byRange(), spent: sumOf(spent, rangeCost(part)) };
       } finally {
-        if (reason === 'damaged') await this.renewSlices(plan, signal);
+        if (reason === 'damaged') this.reloadSlices(plan, caller);
       }
     }
   }
@@ -93,11 +108,14 @@ export class PartReader {
 
   /**
    * Asks once more for slices whose bytes were damaged, past the browser's cache, when the budget allows it: a wrong
-   * copy there is replaced by what the network gives now. The range decides the answer, so a failure here is silent.
+   * copy there is replaced by what the network gives now. It is an attempt beside the answer, which the range decides:
+   * nobody waits for it, a failure is silent, and it takes its turn among the background reads.
    */
-  private async renewSlices({ slices, budget }: ReadPlan, signal: AbortSignal): Promise<void> {
+  private reloadSlices({ slices, budget }: ReadPlan, caller: AbortSignal | undefined): void {
     if (!budget.take(slicesCost(slices))) return;
-    await fetchSlices(slices, this.counters, signal, 'reload').catch(() => undefined);
+    const reload = (signal: AbortSignal) => fetchSlices(slices, this.counters, signal, 'reload');
+    const run = () => withLinkedAbort(caller, reload, RELOAD_LIMIT_MS);
+    this.background.run(caller, run).catch(() => undefined);
   }
 
   /** Where the file's slices are; null when it is read by ranges. */

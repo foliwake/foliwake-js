@@ -17,7 +17,10 @@ import { SLICE_LIES, withSliceServer } from './helpers/slice-server.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TIMEOUT = { timeout: 60_000 };
-/** What the minified reader may weigh with gzip (20.8 KB since it reads slices); raise it only for a reason. */
+/**
+ * What the minified reader may weigh with gzip; raise it only for a reason. Raised from 20 to 21 KiB on 2026-12-16,
+ * when the reader learned public slices: from 20,092 to 21,467 bytes.
+ */
 const MAX_GZIP_BYTES = 21 * 1024;
 const CSP = "default-src 'none'; script-src 'self'; connect-src 'self'";
 
@@ -220,7 +223,9 @@ describe('slices in Chrome', () => {
       slices.lie = (answer, n, { isReload }) => (isReload ? answer : damage(answer));
       const first = await lookup(page, slices);
       assert.deepEqual([first.transport, first.fallback], ['ranges', 'damaged']);
-      assert.equal(first.kinds.filter((kind) => kind === 'reload').length, first.kinds.indexOf('range', 1) - 1);
+      const asked = first.kinds.filter((kind) => kind === 'slice').length;
+      await slices.idle(1 + 2 * asked + 1);
+      assert.equal(slices.requests.filter(({ isReload }) => isReload).length, asked);
       await reload(page);
       assert.deepEqual(await lookup(page, slices), { kinds: ['range'], transport: 'slices', fallback: null });
     });

@@ -199,6 +199,7 @@ describe('a fallback to ranges', () => {
           const { offset, size } = FLAT_BLOCKS[block];
           assert.deepEqual(ranges.map((range) => [range.first, range.last]), [[offset, offset + size - 1]]);
           assert.deepEqual([file.stats.transport, file.stats.fallback], ['ranges', reason]);
+          await server.idle(reason === 'damaged' ? 5 : 3);
           const fresh = ofKind(server, 'slice').filter(({ isReload }) => isReload);
           assert.deepEqual(fresh.length, reason === 'damaged' ? 2 : 0);
           server.requests.length = 0;
@@ -231,10 +232,75 @@ describe('a fallback to ranges', () => {
       server.lie = (answer, n) => (numbers.includes(n) ? SLICE_LIES.damaged[1](answer) : answer);
       const hash = HASHES.at(-1);
       assert.deepEqual(Buffer.from(await file.get([hash])), hash.subarray(0, 8));
+      await server.idle(2 * numbers.length + 2);
       const reloads = ofKind(server, 'slice').filter(({ isReload }) => isReload);
       assert.deepEqual(reloads.map(({ n }) => n).sort(), numbers);
       assert.equal(ofKind(server, 'range').length, 2, 'the index page, then its block');
       assert.equal(file.stats.fallback, 'damaged');
+    });
+  });
+
+  /** A server whose damaged slices are asked again in vain: those bodies never end. Says when a reload was asked. */
+  function stallReloads(server) {
+    const never = new Promise(() => undefined);
+    server.lie = (answer, n, { isReload }) => (isReload ? { ...answer, after: never } : SLICE_LIES.damaged[1](answer));
+    return () => ofKind(server, 'slice').filter(({ isReload }) => isReload).length;
+  }
+
+  test('a reload that stalls delays neither the record nor the error, and is ended after a time', TIMEOUT, async () => {
+    for (const isRangeWell of [true, false]) {
+      await withOpen(FLAT, async (file, server) => {
+        const reloads = stallReloads(server);
+        if (!isRangeWell) server.rangeLie = () => ({ status: 503, headers: {}, body: '' });
+        const { parts, payload } = departureIn(blockWith(2));
+        const start = performance.now();
+        if (isRangeWell) assert.deepEqual(Buffer.from(await file.get(parts)), payload);
+        else await assert.rejects(file.get(parts), { code: 'HTTP', status: 503 });
+        assert.ok(performance.now() - start < 2000);
+        await until(() => reloads() === 2);
+        assert.equal(server.closed, 0, 'the reload goes on');
+        if (!isRangeWell) return;
+        await until(() => server.closed === 2);
+        assert.ok(performance.now() - start < 15_000);
+      });
+    }
+  });
+
+  test('the signal of the call ends its reload, also after the answer', TIMEOUT, async () => {
+    await withOpen(FLAT, async (file, server) => {
+      const reloads = stallReloads(server);
+      const controller = new AbortController();
+      assert.ok(await file.get(departureIn(blockWith(2)).parts, { signal: controller.signal }));
+      await until(() => reloads() === 2);
+      controller.abort();
+      const start = performance.now();
+      await until(() => server.closed === 2);
+      assert.ok(performance.now() - start < 2000);
+    });
+  });
+
+  test('reloads run beside the answers, at most `parallel` at once', TIMEOUT, async () => {
+    await withOpen(FLAT, async (file, server) => {
+      const reloads = stallReloads(server);
+      let release;
+      server.gate = new Promise((resolve) => (release = resolve));
+      const blocks = [40, 46, 52, 58, 64];
+      const calls = blocks.map((block) => file.get(departureIn(block).parts));
+      await until(() => server.requests.length >= blocks.length);
+      await tick(30);
+      release();
+      await Promise.all(calls);
+      await tick(100);
+      assert.ok(reloads() >= 2 && reloads() <= 4, `${reloads()} reloads`);
+    }, { parallel: 2 });
+  });
+
+  test('every block of an iteration comes from slices', TIMEOUT, async () => {
+    await withOpen(FLAT, async (file, server) => {
+      let count = 0;
+      for await (const { value } of file.scanEach({ from: ['stop-2'] })) count += value.length === 800 ? 1 : 0;
+      assert.ok(count > 100);
+      assert.equal(ofKind(server, 'range').length, 0);
     });
   });
 
@@ -243,6 +309,8 @@ describe('a fallback to ranges', () => {
       server.lie = (answer, n, { isReload }) => (isReload ? { drop: true } : SLICE_LIES.damaged[1](answer));
       const block = blockWith(1);
       assert.ok(await file.get(departureIn(block).parts));
+      await server.idle(3);
+      await tick(30);
       assert.equal(ofKind(server, 'slice').length, 2);
       assert.equal(server.requests.length, 3);
     });
@@ -413,18 +481,18 @@ describe('budgets with slices', () => {
   async function secondRead(block, budget) {
     return withOpen(FLAT, async (file, server) => {
       const page = await file.scan({ from: departureIn(block).parts, limit: 2 * PER_BLOCK, budget });
-      const { requests: firstRequests } = slicesOf(FLAT, FLAT_BLOCKS[block]);
       assert.ok(server.requests.length <= budget.requests);
       assert.ok(bytesAsked(server, server.requests) <= budget.bytes);
-      const second = server.requests.slice(firstRequests);
+      assert.equal(server.requests[0].kind, 'range', 'the first record');
+      const second = server.requests.slice(1);
       assert.equal(page.rows.length, second.length === 0 ? PER_BLOCK : 2 * PER_BLOCK);
       return second[0]?.kind;
     });
   }
 
-  test('a page: the allowance of an accepted read is free again for the next, to the last byte', TIMEOUT, async () => {
+  test('a page: its first record by range, then slices and their allowance, to the last byte', TIMEOUT, async () => {
     const block = blockWith(1);
-    const spent = slicesOf(FLAT, FLAT_BLOCKS[block]).bytes;
+    const spent = FLAT_BLOCKS[block].size;
     const { size } = FLAT_BLOCKS[block + 1];
     const next = slicesOf(FLAT, FLAT_BLOCKS[block + 1]);
     const kindAt = (bytes) => secondRead(block, { requests: 100, bytes });
@@ -436,6 +504,47 @@ describe('budgets with slices', () => {
     assert.equal(await kindIn(1 + next.requests + 1), 'slice');
     assert.equal(await kindIn(1 + next.requests), 'range');
     assert.equal(await kindIn(2), 'range');
+  });
+
+  test('a page: the allowance of an accepted read is free again for the next', TIMEOUT, async () => {
+    const block = blockWith(1);
+    const [first, second, third] = FLAT_BLOCKS.slice(block, block + 3);
+    const bytes = first.size + slicesOf(FLAT, second).bytes + slicesOf(FLAT, third).bytes + third.size;
+    const kindsAt = (limit) =>
+      withOpen(FLAT, async (file, server) => {
+        await file.scan({ from: departureIn(block).parts, limit: 3 * PER_BLOCK, budget: { bytes: limit } });
+        return server.requests.map(({ kind }) => kind);
+      });
+    const slices = slicesOf(FLAT, second).requests;
+    assert.deepEqual(await kindsAt(bytes), ['range', ...Array(slices + slicesOf(FLAT, third).requests).fill('slice')]);
+    assert.deepEqual(await kindsAt(bytes - 1), ['range', ...Array(slices).fill('slice'), 'range']);
+  });
+
+  test('a page that starts between two index pages passes its budget no further than by ranges', TIMEOUT, async () => {
+    const bytes = hashesFile();
+    const pages = await partsOf(bytes);
+    const isBehindOpening = ({ offset, size }) => offset + size > 4 * SLICE;
+    const before = pages.findIndex((page) => isBehindOpening(page) && slicesOf(bytes, page).requests === 2);
+    const from = Uint8Array.from(HASHES[(before + 1) * 100 - 1]);
+    from[31] += 1;
+    const asked = (slices, budget) =>
+      withOpen(bytes, async (file, server) => {
+        server.lie = SLICE_LIES.damaged[1];
+        const page = await file.scan({ from: [from], budget });
+        assert.deepEqual(Buffer.from(page.rows[0]), HASHES[(before + 1) * 100].subarray(0, 8));
+        await tick(50);
+        return [server.requests.length, bytesAsked(server, server.requests)];
+      }, { slices });
+    const firstRecord = (await asked(false, { requests: 0 }))[1];
+    assert.equal((await asked(false, { requests: 0 }))[0], 4);
+    for (const requests of [0, 3, 4, 5, 8]) {
+      const [used] = await asked(true, { requests });
+      assert.ok(used <= Math.max(4, requests), `${used} requests against ${requests}`);
+    }
+    for (const limit of [0, firstRecord - 1, firstRecord, firstRecord + 20_000, 90_000]) {
+      const [, used] = await asked(true, { bytes: limit });
+      assert.ok(used <= Math.max(firstRecord, limit), `${used} bytes against ${limit}`);
+    }
   });
 
   test('a page without a budget reads its first record with ranges, as before', TIMEOUT, async () => {
@@ -457,6 +566,7 @@ describe('budgets with slices', () => {
             const budget = { requests: 8, bytes: 2 ** 20, ...given };
             const page = await file.prefix(['stop-2'], { budget });
             assert.ok(page.rows.length > 0);
+            if (lie === SLICE_LIES.damaged[1]) await tick(30);
             assert.ok(server.requests.length <= budget.requests, `${server.requests.length} requests`);
             assert.ok(bytesAsked(server, server.requests) <= budget.bytes);
             assert.ok(file.stats.bytes - 65_536 <= budget.bytes);
@@ -472,6 +582,7 @@ describe('budgets with slices', () => {
         await withOpen(FLAT, async (file, server) => {
           server.lie = lie;
           await file.prefetch({ from: ['stop-2'] });
+          if (lie === SLICE_LIES.damaged[1]) await tick(50);
           const asked = bytesAsked(server, server.requests);
           assert.ok(asked > 0 && asked <= prefetchBudgetBytes, `${asked} of ${prefetchBudgetBytes}`);
         }, { prefetchBudgetBytes, parallel: 16 });
@@ -486,6 +597,7 @@ describe('budgets with slices', () => {
       await withOpen(FLAT, async (file, server) => {
         server.lie = SLICE_LIES.damaged[1];
         await file.prefetch([departureIn(block).parts]);
+        await tick(50);
         assert.equal(ofKind(server, 'range').length, 1);
         assert.equal(ofKind(server, 'slice').filter(({ isReload }) => isReload).length, reloads);
       }, { prefetchBudgetBytes: SLICE + size + extra });

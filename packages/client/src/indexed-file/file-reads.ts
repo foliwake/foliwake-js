@@ -8,8 +8,9 @@ import { compareBytes } from './format/keys.js';
 import { type OpenedFile, openFile, type Placed, readBlock, readLeaf } from './format/open.js';
 import type { FileRecord } from './format/records.js';
 import { type Counters, fetchHead, fetchWhole, type OpenedHead, type RequestContext } from './http.js';
+import { Limiter } from './limiter.js';
 import { PartReader } from './part-reader.js';
-import { type Budget, freePlan, type ReadPlan, unlimited } from './read-plan.js';
+import { type Budget, forcedPlan, freePlan, type ReadPlan, unlimited } from './read-plan.js';
 import { SharedReads } from './shared-reads.js';
 
 /** A part of the file: where it is, its first key and the keys it may hold. */
@@ -32,6 +33,8 @@ export interface BlockList {
 export interface ReadLimits {
   cacheBlocks: number;
   cacheBytes: number;
+  /** Background reads at once. */
+  parallel: number;
 }
 
 export interface OpenRequest {
@@ -81,6 +84,8 @@ export class FileReads {
     readonly parts: PartReader,
     readonly opened: OpenedFile,
     readonly counters: Counters,
+    /** The turns of the background reads: those of `prefetch`, and reloads of damaged slices. */
+    readonly background: Limiter,
     limits: ReadLimits,
   ) {
     this.cache = new BlockCache(limits.cacheBlocks, limits.cacheBytes);
@@ -100,7 +105,8 @@ export class FileReads {
     const read = async (at: number, length: number) => head.bytes.subarray(at, at + length);
     const source = { size: head.file.size, read };
     const opened = await openFile(source, options.accept === undefined ? {} : { accept: options.accept });
-    return new FileReads(new PartReader(head, counters), opened, counters, limits);
+    const background = new Limiter(limits.parallel);
+    return new FileReads(new PartReader(head, counters, background), opened, counters, background, limits);
   }
 
   /** True when `span` can be had without a request. */
@@ -111,6 +117,11 @@ export class FileReads {
   /** How to read `span` within `budget`, which is charged; null when it does not fit. */
   plan(span: Span, budget: Budget): ReadPlan | null {
     return this.isAtHand(span) ? freePlan(budget) : this.parts.plan(span, budget);
+  }
+
+  /** How to read `span` by its exact range, which `budget` is charged for and cannot refuse. */
+  rangePlan(span: Span, budget: Budget): ReadPlan {
+    return this.isAtHand(span) ? freePlan(budget) : forcedPlan(span, budget);
   }
 
   /** The blocks of a list. Without a `plan` the read has no limits. */
@@ -150,7 +161,7 @@ export class FileReads {
     }
     const plan = given ?? this.plan(span, unlimited())!;
     const { value, spent } = await this.shared.join(span.offset, signal, (shared) =>
-      this.parts.read(span, plan, shared, async (read) => {
+      this.parts.read(span, plan, { shared, caller: signal }, async (read) => {
         const parsed = await parse({ ...this.opened, source: { size: this.opened.header.fileSize, read } });
         this.cache.put(span.offset, parsed.value, parsed.bytes);
         return parsed.value;
