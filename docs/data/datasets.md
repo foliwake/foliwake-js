@@ -52,7 +52,7 @@ Start with a new site:
 ```sh
 npm create foliwake@latest airports
 cd airports
-echo '/data/*.csv' >> .gitignore
+printf '%s\n' '/data/*' '!/data/*.dataset.json' >> .gitignore
 mkdir -p data content/data components/airport scripts/vendor
 ```
 
@@ -70,7 +70,8 @@ SYD,Sydney,AU,3
 
 Save it as `data/airports.csv`, outside `content/`: only the built file belongs to the page.
 
-Keep source tables out of Git, as the `.gitignore` line above does. The Foliwake command sends your last commit to the
+Keep source tables out of Git. The `.gitignore` lines above do it for everything in `data/`, in any format and any
+folder below it, except the dataset documents. The Foliwake command sends your last commit to the
 server **with its whole history**. A table with private columns or rows would go with it.
 
 ### 2. What may be published
@@ -365,16 +366,33 @@ On a published page the address is the SHA-256 of the file's bytes. That has thr
 
 ## Publish and update {#update}
 
-The folder must be linked to a site on a server: see
-[the quickstart](https://docs.foliwake.org/guide/quickstart#_3-create-a-site).
-
-**Before the first preview, commit the new block, the reader and the settings.** The server takes the code from your last
-commit. `preview` refuses changes of files that Git knows, but it says nothing about new files that you did not add.
+**1. Commit the block, the reader and the settings.** The server takes the code from your last commit.
+`preview` refuses changes of files that Git knows, but it says nothing about new files that you did not add.
 
 ```sh
-git add .gitignore components scripts foliwake.config.json package.json package-lock.json data
+git add .gitignore components scripts foliwake.config.json package.json package-lock.json data/airports.dataset.json
 git status --short    # look for files that are still missing, and for files that should not be there
 git commit -m "Add the airport block"
+```
+
+**2. Link the folder to a site that allows the kind.** Sign in with `foliwake login` first
+([quickstart](https://docs.foliwake.org/guide/quickstart#_3-create-a-site)).
+A new site takes `files` from the committed `foliwake.config.json`:
+
+```sh
+foliwake site create airports
+```
+
+A site that exists already keeps its own settings. Set the kind there; the value replaces the whole list:
+
+```sh
+foliwake site link airports
+foliwake site set files.allow '["indexed"]'
+```
+
+**3. Preview, look at the page, publish.**
+
+```sh
 foliwake preview
 foliwake publish
 ```
@@ -383,15 +401,9 @@ foliwake publish
 The server checks the whole `.fwix` file before it accepts it.
 In a folder that is linked to a site, `foliwake page check` checks the pages you sent last, not the files on your disk.
 
-A site that you create from this folder takes `files` from the committed `foliwake.config.json`.
-On a site that exists already, set it on the server. The value replaces the whole list:
-
-```sh
-foliwake site set files.allow '["indexed"]'
-```
-
-**For new data**, build the file again with the same command, then `foliwake preview` and `foliwake publish`.
-There is nothing to commit, unless you keep the built file in Git.
+**For new data**, build the file again with the same command. If the file has a [pointer](#pointer), run
+`foliwake asset add` again. Then `foliwake preview` and `foliwake publish`.
+Commit the new pointer, or the built file if you keep it in Git.
 
 To take the last change back, page and data together:
 
@@ -406,12 +418,14 @@ So do not commit a large data file. Upload it to the site, and commit a small po
 
 ```sh
 foliwake asset add content/data/airports.fwix
-git add content/data/airports.fwix.ptr content/data/.gitignore
+git add content/data/airports.fwix.ptr
+git status --short    # add content/data/.gitignore too, if it is listed
 ```
 
-`asset add` writes the pointer and adds the file itself to `.gitignore`. The page goes on linking
-`./data/airports.fwix`. After each new build, run the command again and commit the new pointer.
-If you forget, `preview` stops with `CONTENT_POINTER_MISMATCH`.
+`asset add` writes the pointer. It also adds the file itself to `content/data/.gitignore`, unless Git ignores it
+already. The page goes on linking `./data/airports.fwix`.
+After each new build, run the command again: `preview` stops with `CONTENT_POINTER_MISMATCH` while the pointer names
+the earlier file.
 
 A file that was committed once stays in the history, also after you delete it or run `git rm --cached`.
 To take it out, you have to rewrite the history or start a new repository.
@@ -446,8 +460,9 @@ The details are in the engine's guide to [data files](https://docs.foliwake.org/
 - **Lookups by key only.** An indexed file has no text search, no filter or order by another column, and no joins.
   For another kind of question, build another file from the same table.
 - **Read only.** Code on a page cannot change a data file.
-- **Sizes.** `index build` takes rows and fields of at most 64 KiB each. A record of the file, for example a group of
-  rows, has at most 1 MiB, and a key at most 8 parts and 1,024 bytes.
+- **Sizes.** `index build` takes at most 64 KiB for each field it reads and for each row it writes, and 16 MiB for a raw
+  CSV record or JSONL line. A record of the file, for example a group of rows, has at most 1 MiB, and a key at most
+  8 parts and 1,024 bytes.
 - **Input.** `index build` reads CSV and JSONL, also as `.gz`.
 - **Columns that look personal** stop the build until you confirm them. This check reads names of columns, not values.
 

@@ -165,7 +165,8 @@ Use groups when the page needs the whole group, and a key with more parts when i
 
 Every call takes an `AbortSignal`. An aborted read rejects with the reason of the signal: an `AbortError`, unless you
 gave `abort()` a reason of your own. So ask `signal.aborted`, as the example does, not for the name of the error.
-Only `prefetch` does not reject: it ends quietly when it is aborted or when a request fails.
+`prefetch` is the exception: it ends quietly when it is aborted or when a request fails. Like every call, it rejects
+a wrong argument, such as more than 1,000 keys.
 
 Abort the last lookup when the visitor asks for something else, and when the block goes away.
 Otherwise a slow old answer can replace a newer one.
