@@ -1,5 +1,8 @@
 # @foliwake/blocks-contract
 
+Part of [Foliwake](https://foliwake.org), which publishes websites from Drupal, Google Docs, Google Drive or Git as
+fast, finished pages that keep running without the CMS.
+
 <!-- usage -->
 
 `@foliwake/blocks-contract` holds the TypeScript types of the Foliwake blocks contract `foliwake-blocks/2`:

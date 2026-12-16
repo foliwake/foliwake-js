@@ -1,5 +1,8 @@
 # @foliwake/cli
 
+Part of [Foliwake](https://foliwake.org), which publishes websites from Drupal, Google Docs, Google Drive or Git as
+fast, finished pages that keep running without the CMS.
+
 The `foliwake` command without the Foliwake engine: install a Foliwake server in Docker on your computer, sign in
 to a Foliwake server and run your site's commands there. This package renders and stores no content itself: the
 server does the work, as it does for the dashboard, and `dev` runs the engine's own development server in Docker.

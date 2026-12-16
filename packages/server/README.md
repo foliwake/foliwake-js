@@ -1,5 +1,8 @@
 # @foliwake/server
 
+Part of [Foliwake](https://foliwake.org), which publishes websites from Drupal, Google Docs, Google Drive or Git as
+fast, finished pages that keep running without the CMS.
+
 <!-- usage -->
 
 `@foliwake/server` is the server toolkit for any app that shows Foliwake pages, with no framework

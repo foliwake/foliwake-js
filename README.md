@@ -1,6 +1,6 @@
 # foliwake-js
 
-The open-source JavaScript and TypeScript SDK of Foliwake.
+The open-source JavaScript and TypeScript SDK of [Foliwake](https://foliwake.org).
 Documentation: [sdk.foliwake.org](https://sdk.foliwake.org).
 
 Foliwake publishes a site's pages as plain, checked HTML.

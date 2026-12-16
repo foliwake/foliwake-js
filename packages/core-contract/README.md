@@ -1,5 +1,8 @@
 # @foliwake/core-contract
 
+Part of [Foliwake](https://foliwake.org), which publishes websites from Drupal, Google Docs, Google Drive or Git as
+fast, finished pages that keep running without the CMS.
+
 The contract of Foliwake core over HTTP, for clients that call a Foliwake server without the engine: the
 open `foliwake` CLI (`@foliwake/cli`) and your own tools.
 

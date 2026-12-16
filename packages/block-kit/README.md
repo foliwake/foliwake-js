@@ -1,5 +1,8 @@
 # @foliwake/block-kit
 
+Part of [Foliwake](https://foliwake.org), which publishes websites from Drupal, Google Docs, Google Drive or Git as
+fast, finished pages that keep running without the CMS.
+
 <!-- usage -->
 
 The block kit of Foliwake site blocks: the module `@foliwake/block-kit` a block imports.

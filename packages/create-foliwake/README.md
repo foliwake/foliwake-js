@@ -1,5 +1,8 @@
 # create-foliwake
 
+Part of [Foliwake](https://foliwake.org), which publishes websites from Drupal, Google Docs, Google Drive or Git as
+fast, finished pages that keep running without the CMS.
+
 <!-- usage -->
 
 Creates the code repository of a Foliwake site: blocks, styles, a few local sample pages, quick tests and the
