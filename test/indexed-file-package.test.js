@@ -2,6 +2,7 @@
 // checked file on disk or leaves the disk as it was.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, chownSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -21,6 +22,7 @@ const VECTOR_FILES = fileURLToPath(new URL('./fixtures/indexed-file/vectors/', i
 const T = { timeout: 120_000 };
 const MANY_RECORDS = 400_000;
 const SMALL_HEAP_MB = 32;
+const MIB = 1 << 20;
 const META = { key: [{ name: 'id', type: 'string' }], payload: 'bytes', tag: 'test/1' };
 const keyOf = (id) => api.encodeKey(META.key, [id]);
 const record = (id, size = 10) => ({ key: keyOf(id), payload: new Uint8Array(size).fill(id.length) });
@@ -166,7 +168,7 @@ describe('an abort by the caller leaves the file that was there, and nothing els
     await assertStopped(records);
   });
 
-  test('while the parts are put together: no further piece is copied', async (t) => {
+  test('while the data are copied: the piece in hand is the last one', async (t) => {
     const { open } = fs;
     const written = [];
     t.mock.method(fs, 'open', async (file, ...rest) => {
@@ -175,13 +177,16 @@ describe('an abort by the caller leaves the file that was there, and nothing els
       const { writeFile } = handle;
       t.mock.method(handle, 'writeFile', async (bytes) => {
         written.push(bytes.length);
-        stop.abort(REASON);
+        if (written.length === 2) stop.abort(REASON); // the head of the file, then the first piece of the data
         return writeFile.call(handle, bytes);
       });
       return handle;
     });
-    await assertStopped([record('a')]);
-    assert.equal(written.length, 1);
+    // Random bytes do not get smaller: five pieces of 1 MiB.
+    const records = Array.from({ length: 10 }, (_, i) => ({ key: keyOf(`k${i}`), payload: randomBytes(MIB / 2) }));
+    await assertStopped(records);
+    assert.equal(written.length, 2);
+    assert.equal(written[1], MIB);
   });
 
   test('a signal costs no memory per record: many records in a small heap', async () => {
@@ -335,22 +340,26 @@ describe('who may read the file', { ...T, skip: process.platform === 'win32' }, 
     assert.equal(modeOf(), 0o600);
   });
 
-  test('a group that cannot be kept: the other one gets no more than everybody', async (t) => {
-    const { lstat } = fs;
-    t.mock.method(fs, 'lstat', async (file) => Object.assign(await lstat(file), { gid: 54_321 }));
-    t.mock.method(fs, 'chown', async () => {
-      throw Object.assign(new Error('not permitted'), { code: 'EPERM' });
-    });
-    for (const [before, after] of [
-      [0o640, 0o600],
-      [0o664, 0o644],
-    ]) {
-      writeFileSync(out, 'before');
-      chmodSync(out, before);
-      await build();
-      assert.equal(modeOf(), after);
+  for (const [who, change] of [
+    ['the owner', { uid: 54_321 }],
+    ['the group', { gid: 54_321 }],
+  ]) {
+    for (const code of ['EPERM', 'EIO']) {
+      test(`${who} of a replaced file cannot be given (${code}): the build fails and the file stays`, async (t) => {
+        const { lstat } = fs;
+        t.mock.method(fs, 'lstat', async (file) => Object.assign(await lstat(file), change));
+        t.mock.method(fs, 'chown', async () => {
+          throw Object.assign(new Error('refused'), { code });
+        });
+        writeFileSync(out, 'before');
+        chmodSync(out, 0o604);
+        await assert.rejects(build(), /write to another name, or remove the old file first\.$/);
+        assert.equal(readFileSync(out, 'utf8'), 'before');
+        assert.equal(modeOf(), 0o604);
+        assert.deepEqual(readdirSync(folder), ['data.fwix']);
+      });
     }
-  });
+  }
 
   test('the group of a file that is replaced', async (t) => {
     writeFileSync(out, 'before');
