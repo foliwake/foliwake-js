@@ -145,13 +145,13 @@ console.log(file.length === header.fileSize);
 - `buildIndexedFile` writes into a hidden folder next to the file, reads the result back whole, and only then gives it
   its name. Until then the file that was there before stays as it is, whatever happens. When the build ends or fails,
   the folder is removed. If that is impossible, `scratchLeft` names it after a build that succeeded, and after one that
-  failed the message of the error does, unless your own error cannot be changed.
+  failed the message of the error does, when that is an `Error` whose message can be changed.
 - The package handles no signals: what Ctrl-C does is up to your program. Without more, it ends the program, the file
   that was there before stays, and the hidden folder (`.<file>.staging-…`) is left for you to delete. A
   [`signal`](#stop-a-long-build-with-ctrl-c) removes it.
 - A new file gets the permissions that your program gives every file (its umask). A file that is replaced passes on its
-  permission bits, and its owner and group where the system lets your program set them. Where the group cannot be
-  kept, the new one may do no more than everybody. Access lists are not copied.
+  owner, its group and its permission bits. When your program may not give the new file the same owner and group, the
+  build fails and nothing is replaced: write to another name, or remove the old file first. Access lists are not copied.
 - The same records, meta and block size give the same bytes on every computer, and the bytes `foliwake index build`
   would write.
 - Small blocks (4 KiB) make one lookup cheap; large ones (up to 1 MiB) make the file smaller and its index shorter. A
