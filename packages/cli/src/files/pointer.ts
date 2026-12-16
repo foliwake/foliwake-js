@@ -7,6 +7,8 @@ import { open } from 'node:fs/promises';
 import type { DataFormat } from './data-kinds.js';
 import { pointedFormatOf } from './data-paths.js';
 
+export { pointerPathOf } from './data-paths.js';
+
 /** The schema a pointer names. */
 export const POINTER_SCHEMA = 'foliwake-pointer/1';
 /** The largest pointer file. */
@@ -31,9 +33,7 @@ export type ParsedPointer = { ok: true; pointer: Pointer } | ({ ok: false } & Po
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const FIELDS = ['bytes', 'schema', 'sha256', 'type'];
 const NOT_CANONICAL = 'is not written as `foliwake asset add` writes it (canonical JSON, one trailing newline)';
-/** The engine's own CLI, which writes pointers (`asset add`); @foliwake/cli has no such command. */
-export const ENGINE_CLI = 'the Foliwake engine CLI (`foliwake asset add <file>`, not part of @foliwake/cli)';
-const REWRITE_FIX = `Write the pointer again with ${ENGINE_CLI}; do not edit it by hand.`;
+const REWRITE_FIX = 'Write the pointer again with `foliwake asset add <file>`; do not edit it by hand.';
 
 /** The bytes of a pointer file: canonical JSON (keys sorted) and one trailing newline. */
 export function pointerBytes(pointer: Pointer): Buffer {

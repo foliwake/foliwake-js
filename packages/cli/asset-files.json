@@ -1,0 +1,21 @@
+{
+  "source": "https://github.com/foliwake/foliwake/tree/5cd8574e10441e6fee66aca7e0f9d39454b0fdc2/src/files/local",
+  "commit": "5cd8574e10441e6fee66aca7e0f9d39454b0fdc2",
+  "license": "Apache-2.0",
+  "changes": [
+    {
+      "file": "blob-cache.ts",
+      "from": "import { fileDigest } from '../../shared/file-digest.js';",
+      "to": "import { fileDigest } from '../folder-scan.js';"
+    }
+  ],
+  "modules": {
+    "blob-cache.ts": "afa7149b8c51aa28988fd2da3817f464ed6cd8ccf8e9cf99ee0f49f1721ac7d4",
+    "cache-dir.ts": "6b27f41525353ad227aaeded1389d61dc562f8f8e2d60aa7955ba7aaec6804b8",
+    "folder.ts": "da5b1e62e43159f1c37a46f05b3242db5d48693717f7dce6f2e69269be72cba0",
+    "hash-cache.ts": "e7d761a944b87a929088e2e7998cd1b5f80724713021ce6eb94584556ee5aafe",
+    "hash-index.ts": "59fe17c4211ab5b1f3b15ae0da825105843705d178344400b8d98ef9f2ecf4c0",
+    "hash-trust.ts": "4c402c59d8527f0aa99f0cc728e258b3efac9fc696ad3b0465c420ed55c65f55",
+    "pointer-files.ts": "54b4d31f5aff090eb3ff2d4c377e5bbe259b1942b5e8d03c43859455a59c7993"
+  }
+}

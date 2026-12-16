@@ -8,8 +8,9 @@ import path from 'node:path';
 
 import { ConnectRefused, type ConnectIO } from './connect.js';
 import { dataExtensions, isPageOrImage } from './files/data-paths.js';
-import { type FilesClient, FilesApiError } from './files/files-api.js';
-import { type AssetOutcome, FilesApiMissing, FolderPushError, pushFolder } from './files/folder-push.js';
+import { type AssetOutcome, FilesApiMissing } from './files/ensure-blobs.js';
+import { type FilesClient, FilesApiError } from './files/files-http.js';
+import { FolderPushError, pushFolder } from './files/folder-push.js';
 import { type FolderScan, FolderRootError, type SkippedPath, scanFolder } from './files/folder-scan.js';
 import { COMMAND } from './settings.js';
 import { cliVersion } from './version.js';
@@ -55,11 +56,12 @@ export function requirePage(scan: FolderScan): void {
   throw new ConnectRefused(`${CONTENT}/ holds no page (.md).`);
 }
 
-function filesClientOf(target: FilesTarget): () => FilesClient {
+function filesClientOf(target: FilesTarget, { transfers }: ConnectIO): () => FilesClient {
   return () => {
     if (target.token === null)
       throw new ConnectRefused(`Not signed in to ${target.origin}. Sign in first: \`${C} login ${target.origin}\`.`);
-    return { origin: target.origin, site: target.site, token: target.token, fetch: target.fetch };
+    const { origin, site, token, fetch } = target;
+    return { origin, site, token, fetch, ...(transfers ? { onTransfer: transfers.show } : {}) };
   };
 }
 
@@ -71,7 +73,7 @@ export function olderEngine(server: string, what: string, happened: string): Con
   );
 }
 
-const FILES_GRANT =
+export const FILES_GRANT =
   'Data files and pointers are stored with a sign-in whose role on the site may write files (admin, developer or ' +
   'author; not a CI key).';
 
@@ -87,7 +89,8 @@ function filesApiRefusal(error: FilesApiError): ConnectRefused {
 /** Stores the large and pointed files of content/, and returns what the push carries. */
 export async function contentPush(scan: FolderScan, target: FilesTarget, io: ConnectIO): Promise<ContentPush> {
   try {
-    const pushed = await pushFolder(scan, filesClientOf(target));
+    const pushed = await pushFolder(scan, filesClientOf(target, io)).finally(() => io.transfers?.clear());
+    io.transfers?.finish();
     reportBlobs(pushed.outcomes, pushed.sent, io);
     const data = pushed.files.map((file) => ({ path: file.path, data: file.bytes.toString('base64') }));
     return { files: data, outcomes: pushed.outcomes, sent: pushed.sent };
