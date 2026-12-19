@@ -34,5 +34,5 @@
   "devDependencies": {
     "@types/mdast": "4.0.4"
   },
-  "files": ["dist/", "!dist/**/*.map", "starters/", "vendor/", "LICENSE", "README.md", "CHANGELOG.md"]
+  "files": ["dist/", "!dist/**/*.map", "starters/", "skills/", "vendor/", "LICENSE", "README.md", "CHANGELOG.md"]
 }

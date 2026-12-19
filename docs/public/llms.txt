@@ -1,0 +1,55 @@
+# Foliwake SDK
+
+> The npm packages around Foliwake, an open-source CMS engine that turns Markdown pages into plain HTML: write a
+> site's blocks with `@foliwake/block-kit`, check its code with `@foliwake/site-check`, read data files and indexed
+> files in the browser, and embed Foliwake pages in Next.js, React or any other app. The engine and its authoring
+> guides are at https://docs.foliwake.org.
+
+Coding agents that write Foliwake pages or blocks should load the agent skill `foliwake-authoring` first. Every
+project made by `create-foliwake` or `foliwake create` has a copy in `.agents/skills/foliwake-authoring/` and an
+`AGENTS.md` that points to it.
+
+## Start
+
+- [Overview](https://sdk.foliwake.org/): what Foliwake and its packages are, and where to start
+- [Concepts](https://sdk.foliwake.org/concepts): code releases, hosts, blocks and pages, and how the parts fit together
+
+## Write blocks
+
+- [Start a site's code](https://sdk.foliwake.org/blocks/start): `create-foliwake`, the templates and the files of a new project
+- [Tutorial: your first blocks](https://sdk.foliwake.org/blocks/tutorial): a block with block-kit, one with React, checked and run
+- [Write a block](https://sdk.foliwake.org/blocks/write-a-block): the folder of a block, its definition, CSS, JavaScript with block-kit and examples
+- [Check a site's code](https://sdk.foliwake.org/blocks/site-check): `@foliwake/site-check`, the checks the platform runs on the code
+
+## Data files
+
+- [Data files on a page](https://sdk.foliwake.org/data/datasets): link a data file from a page and read it in a block
+- [Read an indexed file](https://sdk.foliwake.org/data/indexed-files): find records in a `.fwix` file with HTTP range requests
+
+## Embed pages
+
+- [Embed pages in a Next.js app](https://sdk.foliwake.org/embed/next): `@foliwake/next`, your layout around Foliwake pages
+- [Next.js: manual setup](https://sdk.foliwake.org/embed/next-manual): the same by hand, with `foliwake.remote.json`
+- [Embed pages in another React app](https://sdk.foliwake.org/embed/react): `<FoliwakePage>` from `@foliwake/react`
+- [Any framework: one handler](https://sdk.foliwake.org/embed/any-framework): `@foliwake/server/handler` on the Web Fetch API
+- [Other frameworks, or none](https://sdk.foliwake.org/embed/other-frameworks): `@foliwake/client` without a framework
+- [Troubleshooting](https://sdk.foliwake.org/embed/troubleshooting): symptoms of an embedded page and what to check
+
+## Package reference
+
+- [All packages](https://sdk.foliwake.org/reference/): one page per package, with its API
+- [@foliwake/block-kit](https://sdk.foliwake.org/reference/packages/block-kit): `defineBlock`, `html` and the context of a block
+- [create-foliwake](https://sdk.foliwake.org/reference/packages/create-foliwake): create a site's code, flags and guarantees
+- [@foliwake/site-check](https://sdk.foliwake.org/reference/packages/site-check): the code checks as a CLI and a library
+- [@foliwake/next](https://sdk.foliwake.org/reference/packages/next), [@foliwake/react](https://sdk.foliwake.org/reference/packages/react), [@foliwake/server](https://sdk.foliwake.org/reference/packages/server), [@foliwake/client](https://sdk.foliwake.org/reference/packages/client): embedding
+- [The discovery document](https://sdk.foliwake.org/reference/discovery): `/.well-known/foliwake.json` of a site
+
+## Agents
+
+- [Foliwake authoring skill](https://github.com/foliwake/foliwake/tree/main/skills/foliwake-authoring): how to write pages and blocks that pass `foliwake page check`
+- [Writing content](https://docs.foliwake.org/guide/writing-content.html): the engine's guide to pages, on docs.foliwake.org
+
+## Optional
+
+- [Source code](https://github.com/foliwake/foliwake-js): the packages, this site and their tests
+- [Foliwake engine](https://github.com/foliwake/foliwake): the engine, its CLI and its documentation
