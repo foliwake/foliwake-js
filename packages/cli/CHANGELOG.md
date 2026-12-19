@@ -1,5 +1,18 @@
 # @foliwake/cli
 
+## 0.17.0
+
+### Patch Changes
+
+- Updated dependencies [cb732df]
+- Updated dependencies [eb4827e]
+  - create-foliwake@0.17.0
+  - @foliwake/block-kit@0.17.0
+  - @foliwake/blocks-contract@0.17.0
+  - @foliwake/core-contract@0.17.0
+  - @foliwake/server@0.17.0
+  - @foliwake/site-check@0.17.0
+
 ## 0.16.0
 
 ### Minor Changes

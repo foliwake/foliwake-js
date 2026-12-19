@@ -7,6 +7,12 @@ minor release may break; breaking changes are marked **BREAKING**.
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.17.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.17.0
+
 ## 0.16.0
 
 ### Patch Changes
