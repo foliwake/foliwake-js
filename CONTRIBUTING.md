@@ -45,3 +45,9 @@
   `packages/cli/asset-files.json` records the engine commit, the licence, the change and the checksums;
   `test/cli-asset-files.test.js` checks them. Whether the engine has changed since is checked before a release
   (`--check`, RELEASING.md), since both commands use one cache folder.
+- `packages/create-foliwake/skills/foliwake-authoring/` is the engine's agent skill for pages and blocks, which
+  create-foliwake copies into every new project (`.agents/skills/`, with an `AGENTS.md`); never edit it here. A change
+  is made in the engine (`skills/foliwake-authoring/`), then copied: `pnpm skill:sync <engine checkout> [ref]`, or
+  `pnpm skill:sync --github <commit>` without a checkout. `packages/create-foliwake/agent-skill.json` records the
+  engine commit and the checksums; `test/create-agent-skill.test.js` checks them. Before a release, `--check` against
+  the engine's `main` (RELEASING.md).

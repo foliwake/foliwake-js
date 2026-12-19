@@ -6,6 +6,7 @@
 // Both keys are optional, the file is not: it says that the demo may be taken, so a demo whose recordings must stay
 // behind cannot be copied with them by forgetting the file. An unknown key or a path that names nothing is refused
 // for the same reason.
+import { withAgentSkill } from './agent-files.js';
 import { demoConfigProblem, withoutIgnoreRules } from './demo-config.js';
 import {
   type JsonObject,
@@ -141,7 +142,11 @@ export function demoProject(archive: TarArchive, input: DemoInput): DemoProject 
   return { files, source: { name, commit: archive.commit, leftOut: leaveOut, note } };
 }
 
-/** Downloads the showroom and takes one demo out of it. Throws CreateUsageError; nothing is written. */
+/**
+ * Downloads the showroom and takes one demo out of it, with this package's agent skill (agent-files.ts). Throws
+ * CreateUsageError; nothing is written.
+ */
 export async function downloadDemo(input: DemoInput, env: NodeJS.ProcessEnv): Promise<DemoProject> {
-  return demoProject(await fetchShowroom(input.name, archiveAddress(env)), input);
+  const { files, source } = demoProject(await fetchShowroom(input.name, archiveAddress(env)), input);
+  return { files: await withAgentSkill(files), source };
 }

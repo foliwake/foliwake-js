@@ -124,8 +124,8 @@ file. At least one rule with `path` remains.
 - The files are written as one transaction: on a failure nothing of the run stays, and `--overwrite` puts the
   original files back. Nothing is written through a symbolic link, Git metadata is never a destination, and a
   folder holding other repositories is never cleared.
-- No network with the built-in templates: the starters, React and the checker come with the package. The only
-  downloads are a demo and Storybook's packages, each only when you ask for it.
+- No network with the built-in templates: the starters, React, the agent skill and the checker come with the
+  package. The only downloads are a demo and Storybook's packages, each only when you ask for it.
 - The first commit stages only the project's files and uses your Git identity; inside an existing repository
   no repository is created.
 
@@ -136,6 +136,11 @@ pinned to the version this package was released with), and `node --test "tests/*
 tests. Push the repository to GitHub and connect it to your site in the Foliwake admin: every branch gets a
 preview. For editors, create writes the types of `@foliwake/block-kit` and the JSON Schema of block definitions
 into `.foliwake/` (git-ignored). The project's `README.md` has the details.
+
+For coding agents, every project (a demo too) gets the engine's skill for pages and blocks in
+`.agents/skills/foliwake-authoring/` and an `AGENTS.md` that tells agents to read it before they write a page or a
+block; a demo's own `AGENTS.md` keeps its text and gets one section. The skill comes with this package: a newer
+create-foliwake brings a newer copy.
 
 Some features need [the Foliwake CLI](https://docs.foliwake.org/guide/quickstart#install-the-cli):
 `npm i -g foliwake` (its `foliwake dev` runs the engine in Docker). Without it you do not get a local preview (`foliwake dev`), the local block
@@ -148,4 +153,4 @@ on the platform shows pages and block examples instead.
 `createProject(request, io)` is the same run without its report, for a wrapper that adds its own steps (the Foliwake
 CLI's `foliwake create`): only the line about a demo's download is written, to `io.stderr`. `printResult` prints the
 report, and `nextSteps` gives its last part. `create-foliwake/starters`
-gives the starter files (`starterFile(layer, path)`, `layerFiles`, `vendoredReact`).
+gives the starter files (`starterFile(layer, path)`, `layerFiles`, `vendoredReact`, `agentSkillFiles`).

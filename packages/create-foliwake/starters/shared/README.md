@@ -11,6 +11,8 @@ content/               local Markdown pages to develop against (not published by
 tests/                 quick checks of the vendored scripts and workflows (node --test "tests/*.test.mjs")
 foliwake.config.json   the project for `foliwake dev` and `page check`: the code and content/, nothing else
 .github/               checks, branch previews and production (inert until connected)
+AGENTS.md              for coding agents: read the skill below before writing pages or blocks
+.agents/skills/        the Foliwake skill for pages and blocks (a copy of the engine's; do not edit)
 ```
 
 There is no build step: the files in `components/`, `scripts/` and `styles/` are what the browser loads.{{reactNote}}

@@ -14,6 +14,8 @@ const WHITELIST = [
   /^dist\/lit-html\.LICENSE$/,
   // create-foliwake: the starters it copies into a new project, and the vendored React they may get.
   /^starters\/[\w.-]+(\/[\w.-]+)+$/,
+  // create-foliwake: the engine's agent skill it copies into every new project.
+  /^skills\/[\w.-]+(\/[\w.-]+)+$/,
   /^vendor\/react(\.js|\.LICENSE\.txt)$/,
   // foliwake (the short name of @foliwake/cli): its one launcher.
   /^bin\/foliwake\.js$/,
@@ -78,6 +80,17 @@ const INTERNAL_REFERENCES = [
   { name: 'a plan number', pattern: /\b(?:plan|brief) \d+\b/i },
 ];
 
+/**
+ * create-foliwake's skills/ is the engine's public agent skill, byte for byte (`pnpm skill:sync`; its test checks
+ * the recorded SHA-256 of every file). It cites the engine's public contracts by path, `docs/contracts/…`; only that
+ * citation is allowed there, every other rule applies.
+ */
+const ENGINE_SKILL_FILE = /^skills\//;
+const ENGINE_CONTRACT = /\bdocs\/contracts\//gi;
+
+/** The text a rule of INTERNAL_REFERENCES reads: an engine skill file without its citations of the contracts. */
+const referenceText = (path, text) => (ENGINE_SKILL_FILE.test(path) ? text.replace(ENGINE_CONTRACT, '') : text);
+
 /** Source maps: none are shipped, so no module may point at one (bundlers and devtools warn about it). */
 const SOURCE_MAP_URL = /^\/\/# sourceMappingURL=/m;
 
@@ -101,8 +114,9 @@ export function fileProblems({ path, text }, names = privateNames()) {
   if (local) problems.push(`${path} holds the local path ${local[0]}`);
   for (const host of internalHosts(text)) problems.push(`${path} names the internal host ${host}`);
   if (path.endsWith('.js') && SOURCE_MAP_URL.test(text)) problems.push(`${path} has a sourceMappingURL`);
+  const cited = referenceText(path, text);
   for (const { name, pattern } of INTERNAL_REFERENCES) {
-    const found = text.match(pattern);
+    const found = cited.match(pattern);
     if (found) problems.push(`${path} cites ${name} (${found[0]})`);
   }
   const lowered = text.toLowerCase();
