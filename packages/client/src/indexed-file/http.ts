@@ -1,6 +1,8 @@
-// Requests of the reader: one bounded byte range, or one whole file of a bounded size. The answer is checked
+// Requests of the reader: one bounded byte range, one slice, or one whole file of a bounded size. The answer is checked
 // before its body is read, and the body is read as a stream that stops at the first byte too many.
 import { IndexedFileError } from './errors.js';
+import { withLinkedAbort } from './linked-abort.js';
+import { type Slice, sliceAddress } from './slices.js';
 
 /** The running totals behind `file.stats`. */
 export interface Counters {
@@ -29,6 +31,15 @@ export interface FileIdentity {
 export interface OpenedHead {
   bytes: Uint8Array;
   file: FileIdentity;
+  /** The address the file's slices begin with; null when the server offers none this reader can use. */
+  slices: string | null;
+}
+
+/** Why a slice was not accepted. It is caught inside the reader, which reads the range instead. */
+export class SliceRefusal extends IndexedFileError {
+  constructor(readonly reason: 'status' | 'encoding' | 'length') {
+    super('RANGE_NOT_SUPPORTED', `a slice was refused for its ${reason}`);
+  }
 }
 
 const CONTENT_RANGE = /^bytes ([0-9]{1,16})-([0-9]{1,16})\/([0-9]{1,16})$/;
@@ -99,16 +110,21 @@ async function readChunks(response: Response, counters: Counters, take: (chunk: 
   }
 }
 
-/** The body, which must hold exactly `length` bytes. */
-async function readExactly(response: Response, length: number, counters: Counters): Promise<Uint8Array> {
+/** The body, which must hold exactly `length` bytes; `refused` makes the error of another number. */
+async function readExactly(
+  response: Response,
+  length: number,
+  counters: Counters,
+  refused = rangeRefused,
+): Promise<Uint8Array> {
   const out = new Uint8Array(length);
   let at = 0;
   await readChunks(response, counters, (chunk) => {
-    if (at + chunk.length > length) throw rangeRefused('a range answer has more bytes than its range');
+    if (at + chunk.length > length) throw refused('a range answer has more bytes than its range');
     out.set(chunk, at);
     at += chunk.length;
   });
-  if (at < length) throw rangeRefused('a range answer has fewer bytes than its range');
+  if (at < length) throw refused('a range answer has fewer bytes than its range');
   return out;
 }
 
@@ -191,7 +207,8 @@ export function fetchHead(context: RequestContext, length: number): Promise<Open
       return { size: stated.total, expected: checkedLength(response, stated, 0, length - 1) };
     });
     const file = { url: answeredBy(response, context.url), size, etag: strongEtag(response) };
-    return { bytes: await readExactly(response, expected, context.counters), file };
+    const slices = sliceAddress(file, response.headers.get('X-Foliwake-Slices'));
+    return { bytes: await readExactly(response, expected, context.counters), file, slices };
   });
 }
 
@@ -220,6 +237,34 @@ export function fetchRange(
     });
     return readExactly(response, length, counters);
   });
+}
+
+/** Refuses an answer that is not a slice of `length` bytes. A redirect that was not followed has another status. */
+function checkSlice(response: Response, length: number): void {
+  if (response.status !== 200) throw new SliceRefusal('status');
+  if (response.headers.has('Content-Encoding')) throw new SliceRefusal('encoding');
+  const stated = response.headers.get('Content-Length');
+  if (stated !== null && Number(stated) !== length) throw new SliceRefusal('length');
+}
+
+/** One slice with a plain GET: from the browser's cache when it has it, past it with `reload`. */
+function fetchSlice(slice: Slice, counters: Counters, signal: AbortSignal, cache: RequestCache): Promise<Uint8Array> {
+  return request({ url: slice.url, counters, signal }, { cache, redirect: 'manual' }, (response) => {
+    checked(response, () => checkSlice(response, slice.length));
+    return readExactly(response, slice.length, counters, () => new SliceRefusal('length'));
+  });
+}
+
+/** The bodies of these slices, asked together. The first failure ends them all. */
+export function fetchSlices(
+  slices: readonly Slice[],
+  counters: Counters,
+  signal: AbortSignal,
+  cache: RequestCache = 'default',
+): Promise<Uint8Array[]> {
+  return withLinkedAbort(signal, (together) =>
+    Promise.all(slices.map((slice) => fetchSlice(slice, counters, together, cache))),
+  );
 }
 
 function checkWhole(response: Response, max: number): void {
