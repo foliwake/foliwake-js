@@ -7,7 +7,7 @@
 // behind cannot be copied with them by forgetting the file. An unknown key or a path that names nothing is refused
 // for the same reason.
 import { withAgentSkill } from './agent-files.js';
-import { demoConfigProblem } from './demo-config.js';
+import { demoConfigProblem, withoutIgnoreRules } from './demo-config.js';
 import {
   type JsonObject,
   TEMPLATE_FILE,
@@ -72,14 +72,19 @@ function templateDataOf(name: string, files: readonly ProjectFile[]): TemplateDa
 
 const isWithin = (file: string, place: string): boolean => file === place || file.startsWith(`${place}/`);
 
+/** The paths of the files that a copy does not get. */
+function leftOutPaths(files: readonly ProjectFile[], leaveOut: readonly string[]): string[] {
+  const isLeftOut = (file: string): boolean => leaveOut.some((place) => isWithin(file, place));
+  return files.map((file) => file.path).filter(isLeftOut);
+}
+
 /** The demo without the paths it leaves out, without the lines that offer them, and without template.json itself. */
 function withoutLeftOut(name: string, files: readonly ProjectFile[], leaveOut: readonly string[]): ProjectFile[] {
   const missing = leaveOut.find((place) => !files.some((file) => isWithin(file.path, place)));
   if (missing !== undefined) throw broken(name, `it wants to leave out ${missing}, which it does not have`);
-  const isLeftOut = (file: string): boolean => leaveOut.some((place) => isWithin(file, place));
-  const kept = files.filter((file) => file.path !== TEMPLATE_FILE && !isLeftOut(file.path));
+  const leftOut = new Set(leftOutPaths(files, leaveOut));
+  const kept = files.filter((file) => file.path !== TEMPLATE_FILE && !leftOut.has(file.path));
   if (leaveOut.length === 0) return kept; // no link can lead to a left-out file: no text is read
-  const leftOut = new Set(files.map((file) => file.path).filter(isLeftOut));
   return kept.map((file) => {
     const { bytes, problem } = withoutLinksTo(file, leftOut);
     if (problem) throw broken(name, `${file.path} ${problem}`);
@@ -99,13 +104,14 @@ function renamedLockfile(lockfile: JsonObject, name: string): JsonObject {
   return { ...lockfile, name, packages: { ...packages, '': { ...packages[''], name } } };
 }
 
-/** The files that name the project, named after the new folder. */
-function namedFiles(files: readonly ProjectFile[], { name, target, siteId }: DemoInput): ProjectFile[] {
+/** The files that name the project, named after the new folder. Its configuration names no left-out file. */
+function namedFiles(files: readonly ProjectFile[], leftOut: readonly string[], input: DemoInput): ProjectFile[] {
+  const { name, target, siteId } = input;
   const paths = files.map((file) => file.path);
   const config = jsonOf(name, files, CONFIG_FILE_NAME);
-  const problem = demoConfigProblem(config, paths);
+  const problem = demoConfigProblem(config, paths, leftOut);
   if (problem) throw broken(name, `its ${CONFIG_FILE_NAME} cannot show it: ${problem}`);
-  const [site] = config.sites as [JsonObject];
+  const site = withoutIgnoreRules((config.sites as [JsonObject])[0]);
   const project = packageName(target);
   const named = [
     jsonFile('package.json', { ...jsonOf(name, files, 'package.json'), name: project }),
@@ -130,7 +136,7 @@ export function demoProject(archive: TarArchive, input: DemoInput): DemoProject 
   const all = demoFiles(archive, name);
   const { leaveOut, note } = templateDataOf(name, all);
   const kept = withoutLeftOut(name, all, leaveOut);
-  const named = namedFiles(kept, input);
+  const named = namedFiles(kept, leftOutPaths(all, leaveOut), input);
   const files = kept.map((file) => named.find((each) => each.path === file.path) ?? file);
   files.sort((a, b) => (a.path < b.path ? -1 : 1));
   return { files, source: { name, commit: archive.commit, leftOut: leaveOut, note } };

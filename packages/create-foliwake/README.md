@@ -100,8 +100,13 @@ and escaped text are no links. It refuses the demo, so that no copy has a broken
 None of this applies to a demo that leaves nothing out.
 
 The `foliwake.config.json` of a demo may use one site with `code` `{ "root": "." }`, one `local-markdown` source that
-owns `/`, its `settings.root` written as `content` or `./content`, `mappings` with `match` and `path` (at most one `{name}` in each part of `match`), and `files.allow`. Any
-other key is refused.
+owns `/`, its `settings.root` written as `content` or `./content`, `mappings` with `match` and `path` (at most one
+`{name}` in each part of `match`), and `files.allow`. Any other key is refused.
+
+A rule may also keep one file of the pages' folder from being a page, as the engine writes it:
+`{ "match": "showroom.md", "ignore": true }`. Its `match` names one Markdown file, without `{name}`, and `leaveOut`
+must leave that file out (`content/showroom.md` here). The copy does not get the rule, because it does not get the
+file. At least one rule with `path` remains.
 
 ### Limitations
 
