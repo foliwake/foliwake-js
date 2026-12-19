@@ -354,6 +354,55 @@ test('a configuration with every part that a demo may use', TIMEOUT, async () =>
   }
 });
 
+/** A rule that keeps the showroom's own page out of the site, as the engine writes it. */
+const IGNORED = { match: 'showroom.md', ignore: true };
+
+/** A demo with content/showroom.md, these rules, this list of what it leaves out, and more files. */
+function demoIgnoring(rules, leaveOut = ['content/showroom.md'], more = {}) {
+  const config = JSON.parse(starter.find((file) => file.path === 'foliwake.config.json').bytes);
+  config.sites[0].sources[0].mappings = rules;
+  return demoWith({
+    'foliwake.config.json': JSON.stringify(config),
+    'template.json': JSON.stringify({ leaveOut }),
+    'content/showroom.md': '# Only in the showroom\n',
+    ...more,
+  });
+}
+
+test('an ignore rule for a left-out file is taken, and the copy does not get it', TIMEOUT, async () => {
+  const w = await ws();
+  const server = await serve(demoArchive(demoIgnoring([IGNORED, RULE])));
+  try {
+    const run = plainIO(w.cwd, { ...w.env, FOLIWAKE_SHOWROOM_ARCHIVE: server.address });
+    assert.equal(await runCreate({ folder: 'site', template: 'evil' }, run.io), 0, run.err());
+    const written = json(path.join(w.cwd, 'site', 'foliwake.config.json'));
+    assert.deepEqual(written.sites[0].sources[0].mappings, [RULE]);
+    await assert.rejects(stat(path.join(w.cwd, 'site', 'content', 'showroom.md')), { code: 'ENOENT' });
+  } finally {
+    await server.close();
+  }
+});
+
+test('an ignore rule for a file that is not left out, or more than such a rule', TIMEOUT, async () => {
+  const DRAFT = { 'content/draft.md': '# Draft\n' };
+  const mustLeaveOut = (file) => new RegExp(`"${file}" is ignored, so the demo must leave out content/${file}`);
+  const faults = [
+    [demoIgnoring([IGNORED, RULE], []), mustLeaveOut('showroom\\.md')],
+    [demoIgnoring([IGNORED, RULE], ['content/draft.md'], DRAFT), mustLeaveOut('showroom\\.md')],
+    [demoIgnoring([{ match: 'other.md', ignore: true }, RULE]), mustLeaveOut('other\\.md')],
+    [demoIgnoring([{ ...IGNORED, ignore: false }, RULE]), /mappings\[0\]: "ignore" can only be true/],
+    [demoIgnoring([{ ...IGNORED, ignore: 'true' }, RULE]), /mappings\[0\]: "ignore" can only be true/],
+    [demoIgnoring([{ match: '{page}.md', ignore: true }, RULE]), /mappings\[0\]: an "ignore" rule must name one/],
+    [demoIgnoring([{ match: '../showroom.md', ignore: true }, RULE]), /mappings\[0\]: an "ignore" rule must name/],
+    [demoIgnoring([{ ignore: true }, RULE]), /mappings\[0\]: an "ignore" rule must name one Markdown file/],
+    [demoIgnoring([{ ...IGNORED, path: '/showroom' }, RULE]), /unknown key "sources\[0\]\.mappings\[0\]\.path"/],
+    [demoIgnoring([{ ...IGNORED, note: 'mine' }, RULE]), /unknown key "sources\[0\]\.mappings\[0\]\.note"/],
+    [demoIgnoring([IGNORED, IGNORED, RULE]), /mappings\[1\]: "match" is the same as in an earlier rule/],
+    [demoIgnoring([IGNORED]), /sources\[0\]: "mappings" must have a rule with "path"/],
+  ];
+  for (const [files, reason] of faults) assert.match(await refusalOf(demoArchive(files)), reason);
+});
+
 test('a lockfile that is no JSON object', TIMEOUT, async () => {
   const said = await refusalOf(demoArchive(demoWith({ 'package-lock.json': '[]' })));
   assert.match(said, /its package-lock\.json is no JSON object/);
