@@ -6,11 +6,14 @@
 // Ported from the engine's test/docker/fake-docker.js with the `docker` commands.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import YAML from 'yaml';
+
+import { FakeVarnish } from './fake-varnish.js';
 
 export const LINK = 'http://localhost:8080/auth/api/magic-link/verify?token=fake-one-time-token';
 
@@ -96,6 +99,18 @@ export class FakeDocker {
     this.configFails = null;
     /** Values Compose is made to read differently from the file (a test of the CLI's check after a write). */
     this.configOverrides = null;
+    /** The images (by id) whose engine knows slices of large files. */
+    this.knowSlices = new Set();
+    /** `{code, stdout, stderr}` of the question to an image, instead of what its engine would say. */
+    this.imageAnswers = null;
+    this.varnish = new FakeVarnish();
+    /** `{code, stdout, stderr}` of the question to Varnish, instead of what its running rules say. */
+    this.varnishAnswers = null;
+    /** The service after which `up` is interrupted: the ones after it stay as they are. */
+    this.upStopsAfter = null;
+    /** What each container was made from, by its id: the same again leaves it alone. */
+    this.madeFrom = new Map();
+    this.made = 0;
   }
 
   noteDigest(ref, id) {
@@ -118,7 +133,8 @@ export class FakeDocker {
     } = options;
     const service = options.service ?? (role === 'jaeger' ? 'jaeger' : 'foliwake');
     const image = options.image ?? 'ghcr.io/foliwake/foliwake:main';
-    const id = `c${this.containers.length + 1}`.padEnd(12, '0');
+    this.made++;
+    const id = `c${this.made}x`.padEnd(12, '0');
     const instanceLabels = {
       'dev.foliwake.instance': project,
       'dev.foliwake.role': role,
@@ -182,6 +198,10 @@ export class FakeDocker {
       if (!this.server) return fail('Cannot connect to the Docker daemon');
       return ok(JSON.stringify({ Client: {}, Server: { Version: '29.0.0' } }));
     }
+    if (first === 'run' && args.includes('FOLIWAKE_SLICES=16k')) return this.refuseSettings(args.at(-2));
+    if (first === 'run' && args.includes('--entrypoint')) return this.removeInVolume(args);
+    if (first === 'pull') return this.pull(args.at(-1));
+    if (first === 'tag') return this.tag(args[1], args[2]);
     // `foliwake dev` in Docker: the throwaway container of the engine's dev; nothing to model, it ends at once.
     if (first === 'run') return ok();
     if (first === 'ps') {
@@ -226,6 +246,42 @@ export class FakeDocker {
     return fail(`fake docker: unexpected ${args.join(' ')}`);
   }
 
+  knows(image) {
+    return this.knowSlices.has(this.images[image] ?? image);
+  }
+
+  /** An engine asked with settings it refuses (src/docker/slice-rules.ts): one that knows slices names theirs. */
+  refuseSettings(image) {
+    if (this.imageAnswers) return this.imageAnswers;
+    if (!this.seen.has(this.images[image] ?? image)) return fail(`No such image: ${image}`, 125);
+    if (this.knows(image)) return fail('FOLIWAKE_SLICES needs FOLIWAKE_CACHE_SLICE_STORAGE', 2);
+    return fail('FOLIWAKE_STORAGE_ENDPOINT must be an http(s) S3 endpoint', 2);
+  }
+
+  /** `run -v <volume>:<folder> --entrypoint rm <image> -f <file>` on the volume of the rules. */
+  removeInVolume(args) {
+    if (this.removalFails) return fail(this.removalFails);
+    const [volume] = args[args.indexOf('-v') + 1].split(':');
+    this.varnish.removeFile(volume.replace(/_vcl$/, ''), path.basename(args.at(-1)));
+    return ok();
+  }
+
+  tag(id, ref) {
+    if (!this.seen.has(id)) return fail(`No such image: ${id}`);
+    this.images[ref] = id;
+    return ok();
+  }
+
+  /** `docker pull`, and the same by Compose. */
+  pull(ref) {
+    if (this.pullFails) return fail(this.pullFails);
+    if (!this.pullTo) return ok();
+    this.images[ref] = this.pullTo;
+    this.seen.add(this.pullTo);
+    this.noteDigest(ref, this.pullTo);
+    return ok();
+  }
+
   /**
    * The helper containers of `docker backup|restore` (src/docker/backup.ts): `create` records one with its
    * command, `start -a` runs it (`helperFails`: its stderr), `cp` out writes `archive` to the host file.
@@ -267,16 +323,12 @@ export class FakeDocker {
     const takesValue = ['-p', '-f', '--env-file', '--project-directory'];
     const verb = args.find((word, i) => verbs.includes(word) && !takesValue.includes(args[i - 1]));
     if (verb === 'pull') {
-      if (this.pullFails) return fail(this.pullFails);
-      const values = parseDotenv(readFileSync(envFile, 'utf8'));
-      if (this.pullTo) {
-        this.images[values.FOLIWAKE_IMAGE] = this.pullTo;
-        this.seen.add(this.pullTo);
-        this.noteDigest(values.FOLIWAKE_IMAGE, this.pullTo);
-      }
-      return ok();
+      return this.pull(parseDotenv(readFileSync(envFile, 'utf8')).FOLIWAKE_IMAGE);
     }
+    if (verb === 'config' && args.includes('--hash')) return this.hashOf(args.at(-1), file, envFile);
     if (verb === 'config') return this.config(args, file, envFile, env);
+    if (verb === 'exec' && args.includes('node'))
+      return this.varnishAnswers ?? ok(JSON.stringify(this.varnish.answer(project)));
     if (verb === 'exec') {
       this.execs = [...(this.execs ?? []), args.slice(args.indexOf('exec') + 1)];
       return this.execFails ? fail(this.execFails) : ok('mytest: refreshed\n');
@@ -295,9 +347,10 @@ export class FakeDocker {
       ];
       return ok(`${lines.join('\n')}\n`);
     }
-    if (verb === 'stop') for (const c of mine) c.State.Status = 'exited';
-    if (verb === 'start' || verb === 'restart') for (const c of mine) c.State.Status = 'running';
+    if (verb === 'stop') for (const c of mine) this.stop(c);
+    if (verb === 'start' || verb === 'restart') for (const c of mine) this.start(c);
     if (verb === 'down') {
+      for (const c of mine) this.stop(c);
       this.containers = this.containers.filter((c) => !mine.includes(c));
       this.networks = this.networks.filter((n) => n.Labels['com.docker.compose.project'] !== project);
     }
@@ -352,19 +405,72 @@ export class FakeDocker {
     return Object.entries(env).map(([key, value]) => `${key}=${value}`);
   }
 
+  start(container) {
+    const { Labels } = container.Config;
+    const project = Labels['com.docker.compose.project'];
+    container.State.Status = 'running';
+    if (Labels['dev.foliwake.role'] === 'server')
+      this.varnish.serverStarted(project, container, this.knowSlices.has(container.Image));
+    const made = this.madeFrom.get(container.Id);
+    if (Labels['dev.foliwake.role'] === 'cache' && made)
+      this.varnish.varnishStarted(project, container, made.spec.command);
+  }
+
+  stop(container) {
+    container.State.Status = 'exited';
+    const { Labels } = container.Config;
+    if (Labels['dev.foliwake.role'] === 'cache') this.varnish.stopped(Labels['com.docker.compose.project']);
+  }
+
+  /** `compose config --hash <service>`: of the settings a container is made from. */
+  hashOf(service, file, envFile) {
+    const spec = YAML.parse(readFileSync(file, 'utf8'), { merge: true }).services[service];
+    const made = this.madeBy(spec, { values: parseDotenv(readFileSync(envFile, 'utf8')), folder: path.dirname(file) });
+    return ok(`${service} ${made.hash}\n`);
+  }
+
+  /** What Compose makes a container of `spec` from, and its hash. */
+  madeBy(spec, { values, folder }) {
+    const env = this.serviceEnv(spec, values, folder);
+    const ports = (spec.ports ?? []).map((text) => {
+      const [host, port, inner] = substitute(text, values).split(':');
+      return { host, port: Number(port), containerPort: Number(inner) };
+    });
+    const hash = createHash('sha256').update(JSON.stringify({ env, ports, spec })).digest('hex');
+    return { env, ports, hash };
+  }
+
+  /** As Compose: a container made from the same image and settings stays, any other is replaced. */
+  upService(project, service, spec, { values, folder }) {
+    const image = substitute(spec.image, values);
+    const { env, ports, hash } = this.madeBy(spec, { values, folder });
+    const text = `${this.images[image] ?? image} ${hash}`;
+    const isOf = ({ Config: { Labels } }) =>
+      Labels['com.docker.compose.project'] === project && Labels['com.docker.compose.service'] === service;
+    const existing = this.containers.find(isOf);
+    if (existing && this.madeFrom.get(existing.Id)?.text === text) {
+      if (existing.State.Status !== 'running') this.start(existing);
+      return;
+    }
+    if (existing) this.stop(existing);
+    this.containers = this.containers.filter((container) => container !== existing);
+    const role = spec.labels['dev.foliwake.role'];
+    const labels = { ...spec.labels, 'com.docker.compose.config-hash': hash };
+    const id = this.addContainer({ project, service, role, image, env, ports, labels });
+    this.madeFrom.set(id, { text, spec });
+    this.start(this.containers.at(-1));
+  }
+
   up(project, file, values) {
     const compose = YAML.parse(readFileSync(file, 'utf8'), { merge: true });
-    this.containers = this.containers.filter((c) => c.Config.Labels['com.docker.compose.project'] !== project);
     for (const [service, spec] of Object.entries(compose.services)) {
-      const image = substitute(spec.image, values);
-      const env = this.serviceEnv(spec, values, path.dirname(file));
-      const ports = (spec.ports ?? []).map((text) => {
-        const [host, port, inner] = substitute(text, values).split(':');
-        return { host, port: Number(port), containerPort: Number(inner) };
-      });
-      const role = spec.labels['dev.foliwake.role'];
-      this.addContainer({ project, service, role, image, env, ports, labels: spec.labels });
+      this.upService(project, service, spec, { values, folder: path.dirname(file) });
+      if (this.upStopsAfter === service) return fail('interrupted', 130);
     }
+    const isOrphan = ({ Config: { Labels } }) =>
+      Labels['com.docker.compose.project'] === project && !(Labels['com.docker.compose.service'] in compose.services);
+    for (const orphan of this.containers.filter(isOrphan)) this.stop(orphan);
+    this.containers = this.containers.filter((container) => !isOrphan(container));
     for (const [name, spec] of Object.entries(compose.volumes ?? {})) {
       const volume = `${project}_${name}`;
       if (this.volumes.some((v) => v.Name === volume)) continue;

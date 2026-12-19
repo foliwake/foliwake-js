@@ -17,6 +17,7 @@ export const LABEL = {
 
 const COMPOSE_PROJECT = 'com.docker.compose.project';
 const COMPOSE_SERVICE = 'com.docker.compose.service';
+const COMPOSE_CONFIG_HASH = 'com.docker.compose.config-hash';
 
 /** How an instance records traces; `shared` is reserved for one Jaeger of several instances (later). */
 export type TracesMode = 'none' | 'jaeger' | 'external';
@@ -43,6 +44,11 @@ export interface ShownEnv {
   otlpEndpoint: string | null;
   storageKeySet: boolean;
   otlpHeadersSet: boolean;
+  /** Of the Varnish container: the size of its storage for pages, and of the one for slices (null: none). */
+  pageStorage: string | null;
+  sliceStorage: string | null;
+  /** FOLIWAKE_SLICES of the server: the offer of slices to readers; null: off. */
+  slices: string | null;
 }
 
 export interface PublishedPort {
@@ -64,6 +70,8 @@ export interface ContainerInfo {
   ports: PublishedPort[];
   traces: string | null;
   cli: string | null;
+  /** What Compose made it from: it replaces the container when the hash of the settings is another one. */
+  configHash: string | null;
   env: ShownEnv;
 }
 
@@ -97,6 +105,9 @@ export function shownEnv(entries: readonly string[]): ShownEnv {
     otlpEndpoint: value('OTEL_EXPORTER_OTLP_ENDPOINT'),
     storageKeySet: value('FOLIWAKE_STORAGE_SECRET_ACCESS_KEY') !== null,
     otlpHeadersSet: value('OTEL_EXPORTER_OTLP_HEADERS') !== null,
+    pageStorage: value('VARNISH_SIZE'),
+    sliceStorage: value('VARNISH_SLICES_SIZE'),
+    slices: value('FOLIWAKE_SLICES'),
   };
 }
 
@@ -134,6 +145,7 @@ export function containerInfo(raw: InspectedContainer): ContainerInfo {
     ports: publishedPorts(raw.NetworkSettings),
     traces: labels[LABEL.traces] ?? null,
     cli: labels[LABEL.cli] ?? null,
+    configHash: labels[COMPOSE_CONFIG_HASH] ?? null,
     env: shownEnv(raw.Config.Env ?? []),
   };
 }
