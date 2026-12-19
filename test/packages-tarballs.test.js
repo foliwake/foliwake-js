@@ -99,3 +99,12 @@ test('hygiene: references to the private history of moved code are refused', () 
   refused('dist/a.js', '// plan 17 §4.0', /cites a plan number/);
   assert.deepEqual(problemsWith({ path: 'dist/a.css.js', text: 'color: #18181b; /* the owner of a block */' }), []);
 });
+
+test("hygiene: create-foliwake's copy of the engine skill may cite the engine's contracts, nothing else", () => {
+  const skill = 'skills/foliwake-authoring/references/pages.md';
+  const contract = 'See `docs/contracts/content-components.md` §2.';
+  assert.deepEqual(problemsWith({ path: skill, text: contract }), []);
+  refused('dist/a.js', `// ${contract}`, /cites a private planning document/);
+  refused(skill, 'See docs/plan/17-site-blocks.md.', /cites a private planning document/);
+  refused(skill, `${contract} Fixed after review of #117.`, /cites a pull request number/);
+});

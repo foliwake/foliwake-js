@@ -16,6 +16,7 @@ import {
   plainIO,
   projectFiles,
   runCreate,
+  starters,
   terminalIO,
   tree,
   workspaces,
@@ -61,6 +62,9 @@ async function makeShowroom(w) {
     'content/audio/one.mp3.source.json': '{}',
     'content/audio-notes.txt': 'beside the folder that is left out',
     'HOW-IT-IS-MADE.md': '# How\n',
+    'AGENTS.md': '# Story\n\nKeep the recordings out.\n',
+    '.agents/skills/foliwake-authoring/SKILL.md': 'an old copy',
+    '.agents/skills/foliwake-authoring/references/old.md': 'gone in the engine',
     'package-lock.json': JSON.stringify(LOCKFILE),
     [LONG_NAME]: 'long',
   });
@@ -129,6 +133,25 @@ describe('create --template <demo>', () => {
     assert.deepEqual(files.filter((file) => /audio|template\.json/.test(file)), ['content/audio-notes.txt']);
     const index = await readFile(path.join(target, 'content', 'index.md'), 'utf8');
     assert.equal(index, page(['# One', ...NAVIGATION, 'Text with [a link](./notes.md).']));
+  });
+
+  test("the agent skill of this package replaces the demo's copy; its AGENTS.md gets one section", TIMEOUT, async () => {
+    const w = await reader();
+    const run = plainIO(w.cwd, w.env);
+    assert.equal(await runCreate({ folder: 'copy', template: 'story', git: false }, run.io), 0, run.err());
+    const target = path.join(w.cwd, 'copy');
+    const skill = (await starters.agentSkillFiles()).map(([file]) => file);
+    assert.deepEqual((await tree(target)).filter((file) => file.startsWith('.agents/')), skill);
+    for (const [file, bytes] of await starters.agentSkillFiles()) {
+      assert.deepEqual(await readFile(path.join(target, file)), bytes, file);
+    }
+    const agents = await readFile(path.join(target, 'AGENTS.md'), 'utf8');
+    assert.ok(agents.startsWith('# Story\n\nKeep the recordings out.\n\n## Foliwake pages and blocks\n'), agents);
+    assert.equal(agents.split('## Foliwake pages and blocks').length, 2);
+    const plain = path.join(w.cwd, 'plain');
+    assert.equal(await runCreate({ folder: 'plain', template: 'plain', git: false }, plainIO(w.cwd, w.env).io), 0);
+    const plainAgents = await readFile(path.join(plain, 'AGENTS.md'), 'utf8');
+    assert.equal(plainAgents.split('## Foliwake pages and blocks').length, 2, 'a demo that already sends agents there');
   });
 
   test('--site and --no-git hold for a demo; one that leaves nothing out says nothing about it', TIMEOUT, async () => {
