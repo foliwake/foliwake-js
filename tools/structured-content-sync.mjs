@@ -13,11 +13,13 @@
 // version of a dependency: run it before a release. No test here can notice that, because the engine is another
 // repository. The files are copied as they are, except for the REWRITES below. The ref (default `origin/main`) is
 // read from the checkout's Git objects, so its working tree does not matter.
-// test/site-check-structured-content.test.js fails when a copied file was edited by hand.
+// test/site-check-collections.test.js fails when a copied file was edited by hand.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
 
 import { rewritten, sha256 } from './indexed-file-sync.mjs';
 
@@ -72,26 +74,61 @@ function enginePath(file) {
   return `${SOURCES[folder]}/${rest.join('/')}`;
 }
 
-const SPECIFIER = /\bfrom '([^']+)'/g;
+/** The path here of the module a relative specifier of `file` names (`./x.js` is `x.ts`). */
+function resolveImport(file, specifier) {
+  if (!specifier.endsWith('.js')) throw new Error(`${file} imports ${specifier}: a relative import ends in ".js"`);
+  return path.posix.join(path.posix.dirname(file), specifier).replace(/\.js$/, '.ts');
+}
 
-/** The path here of the module a relative specifier of `file` names. */
-const resolveImport = (file, specifier) =>
-  path.posix.join(path.posix.dirname(file), specifier).replace(/\.js$/, '.ts');
+/** The specifier of a static import, re-export or `import x = require()`; null for any other statement. */
+function staticSpecifier(statement) {
+  if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) {
+    return statement.moduleSpecifier ? statement.moduleSpecifier.text : null;
+  }
+  if (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference)) {
+    return statement.moduleReference.expression.text;
+  }
+  return null;
+}
+
+/** Whether a node loads a module at run time or names one in a type: `import()`, `require()`, `import('x').T`. */
+function isDynamicImport(node) {
+  if (ts.isImportTypeNode(node)) return true;
+  if (!ts.isCallExpression(node)) return false;
+  const callee = node.expression;
+  return callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require');
+}
+
+/** Refuses a module that loads another one other than by a static import or re-export. */
+function refuseDynamicImports(file, source) {
+  const visit = (node) => {
+    if (isDynamicImport(node)) throw new Error(`${file} loads a module dynamically: ${node.getText(source)}`);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+}
+
+/** The module specifiers of a module: its static imports and re-exports, type-only and side-effect ones included. */
+export function specifiersOf(file, text) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  refuseDynamicImports(file, source);
+  return source.statements.map(staticSpecifier).filter((specifier) => specifier !== null);
+}
 
 /** The copied modules a module imports, by their paths here; refuses a package that is not in DEPENDENCIES. */
-function importsOf(file, text) {
+export function importsOf(file, text) {
   const found = [];
-  for (const [, specifier] of text.matchAll(SPECIFIER)) {
+  for (const specifier of specifiersOf(file, text)) {
     if (specifier.startsWith('.')) found.push(resolveImport(file, specifier));
     else if (!Object.hasOwn(DEPENDENCIES, specifier)) throw new Error(`${file} imports ${specifier}: not a dependency`);
   }
   return found;
 }
 
-/** ENTRIES and every module they reach, as the engine has them, sorted by path. */
-function collectModules(read) {
+/** `entries` and every module they reach, as the engine has them (`read` takes an engine path), sorted by path. */
+export function collectModules(read, entries = ENTRIES) {
   const modules = new Map();
-  const queue = [...ENTRIES];
+  const queue = [...entries];
   while (queue.length > 0) {
     const file = queue.pop();
     if (modules.has(file)) continue;

@@ -43,7 +43,8 @@ export function isCollectionFile(relative: string): boolean {
   return COLLECTION_FILE.test(relative);
 }
 
-const UTF8 = new TextDecoder();
+/** The engine reads these files as `Buffer.toString('utf8')`, which keeps a byte order mark (and refuses the file). */
+const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
 
 function collectionFilesOf(files: ReadonlyMap<string, Uint8Array>): CollectionFile[] {
   const found: CollectionFile[] = [];
@@ -54,11 +55,65 @@ function collectionFilesOf(files: ReadonlyMap<string, Uint8Array>): CollectionFi
   return found.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 }
 
-/** The JSON pointer of an engine JSON path: `$.fields[2].pattern` is `/fields/2/pattern`. */
-export function pointerOfPath(jsonPath: string): string {
-  const escape = (segment: string) => segment.replace(/~/g, '~0').replace(/\//g, '~1');
-  const segments = [...jsonPath.slice(1).matchAll(/\.([^.[]+)|\[(\d+)\]/g)];
-  return segments.map(([, name, index]) => `/${escape(name ?? index)}`).join('');
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+const escapeSegment = (segment: string) => segment.replace(/~/g, '~0').replace(/\//g, '~1');
+
+/** The segments of a JSON path read without its file: `.name` and `[index]`, a name never holding `.` or `[`. */
+function plainSegments(rest: string): string[] {
+  return [...rest.matchAll(/\.([^.[]*)|\[(\d+)\]/g)].map(([, name, index]) => name ?? index);
+}
+
+/** Whether `rest` goes on with the member `key`: `.key`, then the end, `.` or `[`. */
+function startsWithMember(rest: string, key: string): boolean {
+  const next = rest.charAt(key.length + 1);
+  return rest.startsWith(`.${key}`) && (next === '' || next === '.' || next === '[');
+}
+
+/** The items of an array a path goes on with (`[2]…`), resolved further. */
+function itemSegments(value: JsonValue[], rest: string): string[] | null {
+  const match = /^\[(\d+)\]/.exec(rest);
+  if (match === null || Number(match[1]) >= value.length) return null;
+  const tail = segmentsIn(value[Number(match[1])], rest.slice(match[0].length));
+  return tail === null ? null : [match[1], ...tail];
+}
+
+/** The members of an object a path goes on with: its own keys first (longest first), else one missing last member. */
+function memberSegments(value: { [key: string]: JsonValue }, rest: string): string[] | null {
+  const keys = Object.keys(value).filter((key) => startsWithMember(rest, key));
+  for (const key of keys.sort((a, b) => b.length - a.length)) {
+    const tail = segmentsIn(value[key], rest.slice(key.length + 1));
+    if (tail !== null) return [key, ...tail];
+  }
+  const missing = rest.slice(1);
+  return rest.startsWith('.') && !/[.[]/.test(missing) ? [missing] : null;
+}
+
+/** The segments of the rest of a JSON path, as the members and items of `value` it names; null if it names none. */
+function segmentsIn(value: JsonValue, rest: string): string[] | null {
+  if (rest === '') return [];
+  if (Array.isArray(value)) return itemSegments(value, rest);
+  if (value !== null && typeof value === 'object') return memberSegments(value, rest);
+  return null;
+}
+
+function parsedJson(text: string): { value: JsonValue } | null {
+  try {
+    return { value: JSON.parse(text) as JsonValue };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The JSON pointer of an engine JSON path: `$.fields[2].pattern` is `/fields/2/pattern`. The engine joins member
+ * names with `.` as they are, so a key such as `a.b` or `x[0]` is found in the file's JSON `text` when it is given.
+ */
+export function pointerOfPath(jsonPath: string, text?: string): string {
+  const rest = jsonPath.slice(1);
+  const json = text === undefined ? null : parsedJson(text);
+  const segments = (json === null ? null : segmentsIn(json.value, rest)) ?? plainSegments(rest);
+  return segments.map((segment) => `/${escapeSegment(segment)}`).join('');
 }
 
 /** The file a refusal of checkCollectionSite names at the start of its message (the engine's `inFile`). */
@@ -68,11 +123,12 @@ function fileOfMessage(message: string): string | null {
 
 /** An engine refusal as a diagnostic: the file, the line and column of its JSON path, the engine's own text. */
 function refusalDiagnostic(error: TabularError, file: string, texts: ReadonlyMap<string, string>): Diagnostic {
-  const pointer = error.path === null ? null : pointerOfPath(error.path);
   const text = texts.get(file);
-  const position = text === undefined || pointer === null ? {} : jsonPointerPosition(text, pointer);
+  const field = error.path === null || error.path === '$' ? null : pointerOfPath(error.path, text);
+  // A refusal of the whole file is at its start (a byte order mark or a space before the JSON included).
+  const position = text === undefined || field === null ? {} : jsonPointerPosition(text, field);
   const message = error.message.startsWith(`${file} `) ? error.message.slice(file.length + 1) : error.message;
-  return makeDiagnostic({ code: error.code, file, ...position, field: pointer || null, message });
+  return makeDiagnostic({ code: error.code, file, ...position, field, message });
 }
 
 type Attempt<T> = { value: T; refusal?: undefined } | { value?: undefined; refusal: TabularError };
@@ -141,5 +197,5 @@ export function checkCollections(files: ReadonlyMap<string, Uint8Array>): Collec
   const parsed = parseFiles(found, texts, diagnostics);
   if (parsed === null) return { site: null, diagnostics: [...diagnostics, ...shared] };
   const checked = checkSite(parsed, texts);
-  return { site: checked.site, diagnostics: [...checked.diagnostics, ...shared] };
+  return { site: shared.length > 0 ? null : checked.site, diagnostics: [...checked.diagnostics, ...shared] };
 }

@@ -17,8 +17,11 @@ import {
   REWRITES,
   changedDependencies,
   changedModules,
+  collectModules,
   copiedFiles,
+  importsOf,
   readRecord,
+  specifiersOf,
 } from '../tools/structured-content-sync.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -96,6 +99,58 @@ describe('the copy of the engine', () => {
   });
 });
 
+describe('the modules a sync copies', () => {
+  test('every static import and re-export, whatever its quotes, type-only and side-effect ones too', () => {
+    const text = [
+      'import { a } from "./a.js";',
+      "import type { B } from './b.js';",
+      "import './c.js';",
+      "export * from './d.js';",
+      'export { e } from "./e.js";',
+      "export type { F } from './f.js';",
+      "import g = require('./g.js');",
+      "import {\n  h,\n} from\n  './h.js';",
+      "export const local = 1;",
+    ].join('\n');
+    const expected = ['./a.js', './b.js', './c.js', './d.js', './e.js', './f.js', './g.js', './h.js'];
+    assert.deepEqual(specifiersOf('x/m.ts', text), expected);
+    assert.deepEqual(importsOf('x/m.ts', "import { n } from '../n.js';"), ['n.ts']);
+  });
+
+  test('a module loaded at run time or named in a type is refused', () => {
+    for (const text of [
+      "const m = await import('./a.js');",
+      'const m = import("./a.js");',
+      "const m = require('./a.js');",
+      "type T = import('./a.js').T;",
+    ]) {
+      assert.throws(() => specifiersOf('x/m.ts', text), /x\/m\.ts loads a module dynamically/, text);
+    }
+  });
+
+  test('a package that is not a dependency, and a relative import without ".js", are refused', () => {
+    assert.throws(() => importsOf('x/m.ts', 'import "node:fs";'), /imports node:fs: not a dependency/);
+    assert.throws(() => importsOf('x/m.ts', "export * from '@foliwake/other';"), /not a dependency/);
+    assert.doesNotThrow(() => importsOf('x/m.ts', "import { RE2JS } from 're2js';"));
+    assert.throws(() => importsOf('x/m.ts', "import './a';"), /a relative import ends in "\.js"/);
+  });
+
+  test('the modules reached from the entries, through every form, outside the copied folders refused', () => {
+    const engine = {
+      'packages/tabular-core/src/entry.ts': 'import "./a.js";\nexport * from "./structured/b.js";',
+      'packages/tabular-core/src/a.ts': "import type { C } from './c.js';",
+      'packages/tabular-core/src/structured/b.ts': "export { c } from '../c.js';",
+      'packages/tabular-core/src/c.ts': 'export const c = 1;',
+    };
+    const read = (file) => engine[file];
+    const found = collectModules(read, ['tabular-core/entry.ts']).map(([file]) => file);
+    const expected = ['a.ts', 'c.ts', 'entry.ts', 'structured/b.ts'].map((file) => `tabular-core/${file}`);
+    assert.deepEqual(found, expected);
+    const outside = { 'packages/tabular-core/src/entry.ts': "import '../../other/x.js';" };
+    assert.throws(() => collectModules((file) => outside[file], ['tabular-core/entry.ts']), /outside the copied/);
+  });
+});
+
 describe('models and collections', () => {
   test('are captured from models/ and collections/', () => {
     assert.ok(isCapturedInput('models/event.json'));
@@ -121,6 +176,14 @@ describe('models and collections', () => {
     assert.deepEqual(result.diagnostics, []);
     assert.ok(result.captured.includes('models/border.json'));
     assert.deepEqual([...result.collections.collections.keys()].sort(), ['australia', 'borders', 'events']);
+  });
+
+  test('a file with a byte order mark is refused, as the engine reads it', () => {
+    const files = australia();
+    files.set('models/event.json', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), files.get('models/event.json')]));
+    const result = checkCollections(files);
+    assert.deepEqual(shown(result), ['models/event.json 1:1 COLLECTION_CONFIG_INVALID -: $: is not JSON']);
+    assert.equal(result.site, null);
   });
 
   test('no files: nothing to check', () => {
@@ -211,7 +274,8 @@ describe('one name is a reference kind or a collection, never both', () => {
 
   test('the Australia demo with its old reference table is refused', () => {
     const files = new Map([...australia(), ['references/australia.json', Buffer.from(JSON.stringify(kind))]]);
-    const { diagnostics } = checkCollections(files);
+    const { site: checked, diagnostics } = checkCollections(files);
+    assert.equal(checked, null);
     assert.deepEqual(
       diagnostics.map(({ code, file, message, fix }) => ({ code, file, message, fix })),
       [
@@ -223,6 +287,19 @@ describe('one name is a reference kind or a collection, never both', () => {
         },
       ],
     );
+  });
+
+  test('a code release with the clash has no checked collections', async () => {
+    const release = new Map([
+      ...australia(),
+      ['references/australia.json', Buffer.from(JSON.stringify(kind))],
+      ['scripts/components.js', Buffer.from('export const load = () => null;\n')],
+      ['styles/styles.css', Buffer.from('body { margin: 0; }\n')],
+    ]);
+    const result = await checkCodeRelease(release);
+    const clash = result.diagnostics.filter((d) => d.code === 'COLLECTION_CONFIG_INVALID');
+    assert.deepEqual(clash.map((d) => d.file), ['collections/australia.json']);
+    assert.equal(result.collections, null);
   });
 
   test('also when the collection is refused for itself; other names and models are no clash', () => {
@@ -242,4 +319,36 @@ test('a JSON path of the engine as a JSON pointer', () => {
   assert.equal(pointerOfPath('$.fields[2].pattern'), '/fields/2/pattern');
   assert.equal(pointerOfPath('$.outputs[0].fields[1]'), '/outputs/0/fields/1');
   assert.equal(pointerOfPath('$.a/b'), '/a~1b');
+  assert.equal(pointerOfPath('$.a~b'), '/a~0b');
+});
+
+describe('a JSON path read against the file', () => {
+  const json = { 'a.b': 1, 'x[0]': { y: 2 }, '': 3, a: { b: [{ 'c.d': 4 }] }, list: [5, 6] };
+  const text = JSON.stringify(json);
+
+  test('a member name with ".", "[" or nothing in it is one segment', () => {
+    assert.equal(pointerOfPath('$.a.b', text), '/a.b');
+    assert.equal(pointerOfPath('$.x[0].y', text), '/x[0]/y');
+    assert.equal(pointerOfPath('$.', text), '/');
+    assert.equal(pointerOfPath('$.a.b[0].c.d', JSON.stringify({ a: json.a })), '/a/b/0/c.d');
+    assert.equal(pointerOfPath('$.list[1]', text), '/list/1');
+  });
+
+  test('a missing last member (a required one), and text that is not JSON, read the path as it is', () => {
+    assert.equal(pointerOfPath('$.a.missing', text), '/a/missing');
+    assert.equal(pointerOfPath('$.fields[2].name', '{ "fields": '), '/fields/2/name');
+  });
+
+  test('the diagnostic of an unknown member with such a name points at its key', () => {
+    const lines = (model) => shown(checkCollections(filesOf({ 'models/thing.json': model })));
+    assert.deepEqual(lines({ ...THING, 'a.b': 1 }), [
+      'models/thing.json 18:3 COLLECTION_CONFIG_INVALID /a.b: $.a.b: is not a known member',
+    ]);
+    assert.deepEqual(lines({ ...THING, 'f[0]': 1 }), [
+      'models/thing.json 18:3 COLLECTION_CONFIG_INVALID /f[0]: $.f[0]: is not a known member',
+    ]);
+    assert.deepEqual(lines({ ...THING, '': 1 }), [
+      'models/thing.json 18:3 COLLECTION_CONFIG_INVALID /: $.: is not a known member',
+    ]);
+  });
 });

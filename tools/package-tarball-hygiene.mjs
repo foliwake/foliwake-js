@@ -82,15 +82,24 @@ const INTERNAL_REFERENCES = [
 
 /**
  * Files that are the engine's own, byte for byte, with the recorded SHA-256 of every file checked by a test:
- * create-foliwake's skills/, the engine's public agent skill (`pnpm skill:sync`), and site-check's dist/engine/,
- * the engine's checks of models and collections (`pnpm structured-content:sync`). They cite the engine's public
- * contracts by path, `docs/contracts/…`; only that citation is allowed there, every other rule applies.
+ * create-foliwake's skills/, the engine's public agent skill (`pnpm skill:sync`), and, in @foliwake/site-check
+ * only, dist/engine/, the engine's checks of models and collections (`pnpm structured-content:sync`). They cite the
+ * engine's public contracts by path, `docs/contracts/…`; only that citation is allowed there, every other rule
+ * applies.
  */
-const ENGINE_FILE = /^(skills|dist\/engine)\//;
+const ENGINE_SKILL_FILE = /^skills\//;
+const ENGINE_PACKAGE_FILES = Object.freeze({ '@foliwake/site-check': /^dist\/engine\// });
 const ENGINE_CONTRACT = /\bdocs\/contracts\//gi;
 
+/** Whether a file of the package `packageName` (from its packed package.json) is a copy of the engine's. */
+function isEngineFile(path, packageName) {
+  const packageFiles = Object.hasOwn(ENGINE_PACKAGE_FILES, packageName) ? ENGINE_PACKAGE_FILES[packageName] : null;
+  return ENGINE_SKILL_FILE.test(path) || (packageFiles?.test(path) ?? false);
+}
+
 /** The text a rule of INTERNAL_REFERENCES reads: an engine file without its citations of the contracts. */
-const referenceText = (path, text) => (ENGINE_FILE.test(path) ? text.replace(ENGINE_CONTRACT, '') : text);
+const referenceText = (path, text, packageName) =>
+  isEngineFile(path, packageName) ? text.replace(ENGINE_CONTRACT, '') : text;
 
 /** Source maps: none are shipped, so no module may point at one (bundlers and devtools warn about it). */
 const SOURCE_MAP_URL = /^\/\/# sourceMappingURL=/m;
@@ -105,8 +114,8 @@ export function fileListProblems(paths) {
   ];
 }
 
-/** Problems in one file: its name and its contents. */
-export function fileProblems({ path, text }, names = privateNames()) {
+/** Problems in one file of the package `packageName`: its name and its contents. */
+export function fileProblems({ path, text }, names = privateNames(), packageName = null) {
   const problems = [];
   if (SECRET_FILES.test(path)) problems.push(`${path} looks like a credentials file`);
   if (path.endsWith('.map')) problems.push(`${path} is a source map`);
@@ -115,7 +124,7 @@ export function fileProblems({ path, text }, names = privateNames()) {
   if (local) problems.push(`${path} holds the local path ${local[0]}`);
   for (const host of internalHosts(text)) problems.push(`${path} names the internal host ${host}`);
   if (path.endsWith('.js') && SOURCE_MAP_URL.test(text)) problems.push(`${path} has a sourceMappingURL`);
-  const cited = referenceText(path, text);
+  const cited = referenceText(path, text, packageName);
   for (const { name, pattern } of INTERNAL_REFERENCES) {
     const found = cited.match(pattern);
     if (found) problems.push(`${path} cites ${name} (${found[0]})`);
@@ -132,7 +141,19 @@ function internalHosts(text) {
   return [...new Set([...hosts, ...addresses])];
 }
 
+/** The `name` of a tarball's packed package.json; null without one, or when it is not valid JSON. */
+function packedName(files) {
+  const manifest = files.find((file) => file.path === 'package.json');
+  try {
+    return manifest ? (JSON.parse(manifest.text).name ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Every problem of a tarball, given its files as `{ path, text }` with paths relative to `package/`. */
 export function tarballProblems(files) {
-  return [...fileListProblems(files.map((f) => f.path)), ...files.flatMap((file) => fileProblems(file))];
+  const name = packedName(files);
+  const problems = files.flatMap((file) => fileProblems(file, privateNames(), name));
+  return [...fileListProblems(files.map((f) => f.path)), ...problems];
 }

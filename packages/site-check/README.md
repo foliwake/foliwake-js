@@ -64,10 +64,10 @@ process.exitCode = hasErrors(result.diagnostics) ? 1 : 0;
 ```
 
 - `checkSiteCode(dir, options?)` reads a folder the way the platform captures a commit of it: the regular files
-  under `components/`, `scripts/`, `styles/`, `templates/`, `references/`, `models/` and `collections/` with a code
-  file type, the block
-  example files, and `site.yaml`, `query.yaml` and `access.yaml` at the root. Other files under those folders
-  are listed in `ignored` with a `CODE_PATH_IGNORED` note. Nothing else is read (`content/` never is).
+  under `components/`, `scripts/`, `styles/`, `templates/`, `references/`, `editor/`, `models/` and `collections/`
+  with a code file type, the block example files, and `site.yaml`, `query.yaml` and `access.yaml` at the root.
+  Other files under those folders are listed in `ignored` with a `CODE_PATH_IGNORED` note. Nothing else is read
+  (`content/` never is).
 - `checkCodeRelease(files, options?)` checks the captured files themselves (a `Map` of posix path → bytes).
 - Both resolve to `{ diagnostics, siteCode, query, access, collections, captured, ignored }`; the diagnostics are
   sorted. `collections` is the checked models and collections, or null when there are none or they are refused.
