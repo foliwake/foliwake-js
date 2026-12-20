@@ -108,3 +108,17 @@ test("hygiene: create-foliwake's copy of the engine skill may cite the engine's 
   refused(skill, 'See docs/plan/17-site-blocks.md.', /cites a private planning document/);
   refused(skill, `${contract} Fixed after review of #117.`, /cites a pull request number/);
 });
+
+test("hygiene: only @foliwake/site-check's dist/engine/ may cite the engine's contracts there", () => {
+  const contract = '// The rule: docs/contracts/structured-content.md §2.';
+  const file = { path: 'dist/engine/tabular-core/structured/model.js', text: contract };
+  const packed = (name) => [{ path: 'package.json', text: JSON.stringify({ name }) }, ...clean().slice(1), file];
+  assert.deepEqual(tarballProblems(packed('@foliwake/site-check')), []);
+  for (const name of ['@foliwake/server', 'create-foliwake', undefined]) {
+    assert.match(tarballProblems(packed(name)).join('\n'), /cites a private planning document/, String(name));
+  }
+  assert.match(problemsWith(file).join('\n'), /cites a private planning document/, 'a package.json without a name');
+  const plan = { ...file, text: '// See docs/plan/17-site-blocks.md.' };
+  const withPlan = [{ path: 'package.json', text: '{"name":"@foliwake/site-check"}' }, ...clean().slice(1), plan];
+  assert.match(tarballProblems(withPlan).join('\n'), /cites a private planning document/);
+});

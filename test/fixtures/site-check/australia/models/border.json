@@ -1,0 +1,17 @@
+{
+  "schema": "foliwake-model/1",
+  "label": { "en": "Border decision" },
+  "key": "id",
+  "fields": [
+    { "name": "id", "type": "string", "public": true, "pattern": "^[a-z][a-z0-9-]*-[0-9]{4}$" },
+    { "name": "colony", "type": "ref", "collection": "australia", "required": true, "public": true },
+    { "name": "from", "type": "int", "required": true, "public": true, "min": 1788 },
+    { "name": "to", "type": "int", "public": true, "min": 1788 },
+    { "name": "land", "type": "string", "required": true },
+    { "name": "source", "type": "string", "required": true, "public": true },
+    { "name": "change", "type": "string", "public": true },
+    { "name": "source_link_text", "type": "string", "public": true },
+    { "name": "source_link", "type": "url", "public": true }
+  ],
+  "display": { "label": "source", "href": "source_link" }
+}

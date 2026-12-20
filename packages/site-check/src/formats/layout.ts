@@ -12,6 +12,9 @@ export const CODE_ROOTS: readonly string[] = Object.freeze([
   'references',
   // Data authoring tools read (a palette, block metadata); opaque to the platform, never loaded by pages.
   'editor',
+  // Structured content: the models and collections (collections.ts).
+  'models',
+  'collections',
 ]);
 
 /** Release-root files captured by exact name; nothing else at the root is an input. */

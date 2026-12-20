@@ -1,0 +1,51 @@
+{
+  "source": "https://github.com/foliwake/foliwake/tree/866021e785bfcbe108e7478925be55b1c0f1312e",
+  "commit": "866021e785bfcbe108e7478925be55b1c0f1312e",
+  "license": "Apache-2.0",
+  "changes": [
+    {
+      "file": "tabular-core/dataset.ts",
+      "from": "import { nameProblem } from '@foliwake/indexed-file';",
+      "to": "import { nameProblem } from '../indexed-file/meta.js';"
+    },
+    {
+      "file": "tabular-core/normalize.ts",
+      "from": "import { canonicalJson, isDate, isDatetime, isDecimal, type JsonValue } from '@foliwake/indexed-file';",
+      "to": "import { canonicalJson, type JsonValue } from '../indexed-file/canonical-json.js';\nimport { isDate, isDatetime, isDecimal } from '../indexed-file/rows.js';"
+    },
+    {
+      "file": "tabular-core/structured/json-reader.ts",
+      "from": "import { canonicalJson } from '@foliwake/indexed-file';",
+      "to": "import { canonicalJson } from '../../indexed-file/canonical-json.js';"
+    }
+  ],
+  "dependencies": {
+    "re2js": "2.11.0"
+  },
+  "modules": {
+    "indexed-file/canonical-json.ts": "a9c23cf0b5e8be7a4115c375f315449c9604e38ff6ae5ee26ed0bd1f73e00753",
+    "indexed-file/constants.ts": "92b7c4b7820f4dbf4f96afe5ef6bea2bc035ba75e101b7c8424664ffdea78924",
+    "indexed-file/errors.ts": "2dad20c9129d1fdf258c6bd18bd3cf893e07ce66130938b89ef762d7c40e9369",
+    "indexed-file/geo.ts": "da340b1312221d8fa4213112db5ed0a97c82ff4ce3d16a0e4217ced482dda139",
+    "indexed-file/keys.ts": "8b3847dac9bd11f2e22b2e6f1fb5422b0dcf1c27a4e2b7ab099377ba7012d9e6",
+    "indexed-file/meta.ts": "f6d7e1c20b35967601770a1cb862b21e9b09269097894c1c65e125e71b1cddbc",
+    "indexed-file/rows.ts": "522c063cc8afff5a48ac05492fc9dc951f6d8ba410bc5082cdf59c9aba2bd667",
+    "indexed-file/unicode-assigned.ts": "4f80c1e5b5a01c514e493c8ee1bab91c8bf0619e83811ccef3c816912a1c9bdb",
+    "indexed-file/unicode.ts": "03d1e2152600040d2b1f4da4cf461e5490522a0cb2a8600be2d50879ab6f1fd7",
+    "tabular-core/dataset.ts": "b611ef00f0ac62943ec61f7903d3fe0282764845c29d99730a7d04c17f04e720",
+    "tabular-core/errors.ts": "e9b66c1d17b54538120255fbe3a984de782573383cdca05b577c11e42cda0313",
+    "tabular-core/json-text.ts": "cc19f17fecf7a710bc3b677f96a2c469340bff40481dd9078a0a069d7c5072b9",
+    "tabular-core/limits.ts": "d29c0904d2b824ca7b1712d7486495f35c87e3ddf23538816e4ba1df84b9bfd1",
+    "tabular-core/normalize.ts": "64a592577f61a4277db15d6df5da98ef29d417296ed765868e25022b6ce73fa4",
+    "tabular-core/personal.ts": "01b36096b4580109bfa412cf18ebd4cd07fcb4ad7cd5651920dc378c88cb0946",
+    "tabular-core/structured/collection.ts": "3007662d08eb280ed9aa3e74aae030ad94e7cd5e38386bd3da80139d2cddb293",
+    "tabular-core/structured/display.ts": "920fc0eca7b56f44f368a01795d89a65a62319367b42c7288e66ab3b01efe5bd",
+    "tabular-core/structured/json-reader.ts": "ff0866b82e33f4b244fb17217ffb2c7e2eedf6a2c7ffabae8929c870ee7d8cc6",
+    "tabular-core/structured/model-field.ts": "44b1a0f00137979070a6ad31f23b3d8d0eafcb6dc17c5bc280f88b27e3481f47",
+    "tabular-core/structured/model.ts": "d5c5cd5d37d03b4a298e10888a89903ed6512c25d5e6204b82cae877828481e5",
+    "tabular-core/structured/names.ts": "4702c9c284fe7970bdb4cb88ae331f5e6000694a9016b98f420345a36746ef0c",
+    "tabular-core/structured/outputs.ts": "01298c73715f476fd927cc33399872657d005ddc574c84cf88bc73d75dcb9fa4",
+    "tabular-core/structured/pattern.ts": "ca48166b4496f296f26a93e1ca1965948adc81b26c88d78ac2e539613cad26eb",
+    "tabular-core/structured/site.ts": "131204b1d33ddbfd4be548d793da57fb54e024c2622f57e2fde3460f97bb57de"
+  }
+}

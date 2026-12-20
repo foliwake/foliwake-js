@@ -44,6 +44,10 @@ The owner releases; agents never tag or publish.
 - In the same checkout, check the agent skill that create-foliwake copies into new projects:
   `node tools/agent-skill-sync.mjs <engine checkout> --check`. Exit 1 names the files the engine has changed: run
   `pnpm skill:sync <engine checkout>` and release that change too.
+- In the same checkout, check site-check's copy of the engine's checks of models and collections:
+  `node tools/structured-content-sync.mjs <engine checkout> --check`. Exit 1 names the modules the engine has changed
+  (or a dependency whose version differs): run `pnpm structured-content:sync <engine checkout>` and release that change
+  first, so the site check refuses what the engine refuses.
 - To release: review and merge the "Version packages" pull request (update the compatibility table of `README.md` in it
   when it changes, and run `pnpm packages:reference`), then approve the `publish` job. A pull request opened
   with the workflow token starts no CI run by itself: close and reopen it (or push a commit to it) so the
