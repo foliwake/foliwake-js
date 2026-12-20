@@ -6,13 +6,13 @@ fast, finished pages that keep running without the CMS.
 <!-- usage -->
 
 `@foliwake/site-check` holds the checks the Foliwake platform runs on a site's code repository: block
-definitions, page templates, `site.yaml`, `query.yaml`, `access.yaml`, reference tables, the component
-descriptor, the layout of the code folders and the references of scripts and stylesheets. The platform runs
-exactly this code before its own steps, so a problem found here has the same code, text and fix locally and on
-the server.
+definitions, page templates, `site.yaml`, `query.yaml`, `access.yaml`, reference tables, models and collections,
+the component descriptor, the layout of the code folders and the references of scripts and stylesheets. The
+platform runs exactly this code before its own steps, so a problem found here has the same code, text and fix
+locally and on the server.
 
-What it does not do: render block examples or pages. That needs the engine (`foliwake page check` locally, or
-the branch preview on the platform).
+What it does not do: render block examples or pages, or derive a collection from its table. That needs the engine
+(`foliwake page check` and `foliwake collection check` locally, or the branch preview on the platform).
 
 ## CLI
 
@@ -64,17 +64,43 @@ process.exitCode = hasErrors(result.diagnostics) ? 1 : 0;
 ```
 
 - `checkSiteCode(dir, options?)` reads a folder the way the platform captures a commit of it: the regular files
-  under `components/`, `scripts/`, `styles/`, `templates/` and `references/` with a code file type, the block
+  under `components/`, `scripts/`, `styles/`, `templates/`, `references/`, `models/` and `collections/` with a code
+  file type, the block
   example files, and `site.yaml`, `query.yaml` and `access.yaml` at the root. Other files under those folders
   are listed in `ignored` with a `CODE_PATH_IGNORED` note. Nothing else is read (`content/` never is).
 - `checkCodeRelease(files, options?)` checks the captured files themselves (a `Map` of posix path → bytes).
-- Both resolve to `{ diagnostics, siteCode, query, access, captured, ignored }`; the diagnostics are sorted.
+- Both resolve to `{ diagnostics, siteCode, query, access, collections, captured, ignored }`; the diagnostics are
+  sorted. `collections` is the checked models and collections, or null when there are none or they are refused.
 - Options: `htmlContract` (default `HTML_CONTRACT`), `engineFiles` (the engine's files a release holds under
   `_foliwake/`), `catalogueComponents` (the names a hand-written `components/components.json` must declare).
 
 Finer entries: `site-code` (the reader: block pack, descriptor, templates, `site.yaml` default, reference
 tables), `blocks/pack`, `blocks/schema` (the JSON Schema of a block definition), `blocks/examples`,
-`blocks/editor-config`, `references/tables`, `code-references`, `descriptor-check`, `urls`.
+`blocks/editor-config`, `references/tables`, `collections` (models and collections: `checkCollections`),
+`code-references`, `descriptor-check`, `urls`.
+
+## Models and collections
+
+Structured content: `models/<name>.json` (`foliwake-model/1`, the fields of one kind of entity) and
+`collections/<name>.json` (`foliwake-collection/1`, where its rows come from and what is public). They are checked by
+the engine's own code, copied from it, so a file refused here is refused by the engine with the same code, message
+and JSON path:
+
+```text
+collections/events.json:3:3 error COLLECTION_CONFIG_INVALID /model: $.model: there is no models/event.json
+```
+
+- Each file is checked on its own first, and every refused file reports its first problem (the engine stops at the
+  first one). When every file passes, they are checked together: a collection's model exists, its mapping, row rule
+  and scope name fields of that model, a `ref` field points at a collection whose model has a key and a display, and
+  every output reads public fields only (`COLLECTION_NOT_PUBLIC`).
+- One name is a reference kind or a collection, never both: `references/<name>.json` next to
+  `collections/<name>.json` is refused (`COLLECTION_CONFIG_INVALID`), as by the engine, until reference kinds move to
+  collections.
+- `field` is the JSON pointer of the refused part (`/fields/2/pattern`); the message starts with the engine's JSON
+  path of it (`$.fields[2].pattern`).
+- The table of a collection is a source of the site, not site code: whether it exists and its rows fit the model is
+  checked by the engine (`foliwake collection check`).
 
 ## Formats
 

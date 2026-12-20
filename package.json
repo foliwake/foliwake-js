@@ -20,6 +20,7 @@
     "indexed-file:sync": "node tools/indexed-file-sync.mjs",
     "asset-files:sync": "node tools/asset-files-sync.mjs",
     "skill:sync": "node tools/agent-skill-sync.mjs",
+    "structured-content:sync": "node tools/structured-content-sync.mjs",
     "cli:reference": "node tools/build.mjs && node tools/cli-reference.mjs",
     "changeset": "changeset",
     "version-packages": "changeset version"

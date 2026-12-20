@@ -5,8 +5,9 @@ The platform runs exactly this code before its own steps.
 So a problem found locally has the same code, message and fix as on the server.
 
 It checks block definitions, page templates, `site.yaml`, `query.yaml`, `access.yaml`, reference tables,
-the component descriptor, the layout of the code folders and the imports of scripts and stylesheets.
-It does not render pages or block examples.
+models and collections, the component descriptor, the layout of the code folders and the imports of scripts and
+stylesheets.
+It does not render pages or block examples, and it does not read the table a collection is derived from.
 
 ## Run it
 
@@ -86,9 +87,27 @@ process.exitCode = hasErrors(result.diagnostics) ? 1 : 0;
 `checkCodeRelease(files)` checks files you already hold in memory (a `Map` of path → bytes).
 The [reference](/reference/packages/site-check) lists the finer entry points and the format modules.
 
+## Models and collections
+
+`models/<name>.json` and `collections/<name>.json` are checked by the engine's own code,
+so a refused file has the engine's code, message and JSON path:
+
+```text
+collections/events.json:3:3 error COLLECTION_CONFIG_INVALID /model: $.model: there is no models/event.json
+```
+
+Each file is checked on its own, then all of them together:
+a collection's model exists, `ref` fields point at a collection with a key and a display,
+and outputs read public fields only (`COLLECTION_NOT_PUBLIC`).
+A name cannot be both a reference kind (`references/<name>.json`) and a collection (`collections/<name>.json`).
+
 ## What passes here and still fails on the platform
 
 The platform also renders.
 It can refuse a commit for what only rendering shows:
 a page or a block example whose content does not fit the block's fields.
 Push a branch and open its preview to see those.
+
+It also reads each collection's table.
+A table that is missing, or whose rows do not fit the model, fails there:
+run `foliwake collection check` with the engine to see it locally.

@@ -81,15 +81,16 @@ const INTERNAL_REFERENCES = [
 ];
 
 /**
- * create-foliwake's skills/ is the engine's public agent skill, byte for byte (`pnpm skill:sync`; its test checks
- * the recorded SHA-256 of every file). It cites the engine's public contracts by path, `docs/contracts/…`; only that
- * citation is allowed there, every other rule applies.
+ * Files that are the engine's own, byte for byte, with the recorded SHA-256 of every file checked by a test:
+ * create-foliwake's skills/, the engine's public agent skill (`pnpm skill:sync`), and site-check's dist/engine/,
+ * the engine's checks of models and collections (`pnpm structured-content:sync`). They cite the engine's public
+ * contracts by path, `docs/contracts/…`; only that citation is allowed there, every other rule applies.
  */
-const ENGINE_SKILL_FILE = /^skills\//;
+const ENGINE_FILE = /^(skills|dist\/engine)\//;
 const ENGINE_CONTRACT = /\bdocs\/contracts\//gi;
 
-/** The text a rule of INTERNAL_REFERENCES reads: an engine skill file without its citations of the contracts. */
-const referenceText = (path, text) => (ENGINE_SKILL_FILE.test(path) ? text.replace(ENGINE_CONTRACT, '') : text);
+/** The text a rule of INTERNAL_REFERENCES reads: an engine file without its citations of the contracts. */
+const referenceText = (path, text) => (ENGINE_FILE.test(path) ? text.replace(ENGINE_CONTRACT, '') : text);
 
 /** Source maps: none are shipped, so no module may point at one (bundlers and devtools warn about it). */
 const SOURCE_MAP_URL = /^\/\/# sourceMappingURL=/m;
