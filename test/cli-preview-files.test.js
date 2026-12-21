@@ -635,6 +635,24 @@ describe('preview of a folder with data files and pointers', () => {
     assert.deepEqual(run.pushes, []);
   });
 
+  test('only the collections of the sent commit count: no untracked draft, no hidden definition', async () => {
+    const big = bytesOf(600 * KB, 100);
+    const other = bytesOf(300 * KB, 101);
+    const files = { 'index.md': '# Hi\n', 'data/big.csv': big, 'data/other.csv': other };
+    const hidden = collectionsReading({ '.draft': { path: 'data/other.csv' } });
+    const fake = fakeCore();
+    api.state.mode = 'ok';
+    const cwd = await project(root, api.origin, files, hidden);
+    // Untracked: the preview sends the committed code, so this draft is not part of it.
+    await writeFiles(cwd, collectionsReading({ draft: { path: 'data/big.csv' } }));
+    const io = { out: () => {}, err: () => {}, callerFor: () => fake.core };
+    const env = { ...GIT_ENV, FOLIWAKE_SERVER: api.origin, FOLIWAKE_TOKEN: TOKEN, FOLIWAKE_CONFIG_DIR: root };
+    const outcome = await previewProject({ cwd, env }, io);
+    assert.equal(outcome.exit, 0, JSON.stringify(outcome.problems));
+    assert.deepEqual(pushedPaths(fake.pushes[0]), ['data/big.csv.ptr', 'data/other.csv.ptr', 'index.md']);
+    assert.ok(api.state.stored.has(`${sha256Of(big)}.csv`), 'the CSV went by upload, not inline');
+  });
+
   test('a pointer that stands for a table is refused here, as the engine refuses it', async () => {
     const table = bytesOf(300 * KB, 99);
     const files = { 'index.md': '# Hi\n', 'data/events.csv.ptr': pointerOf(table, 'text/csv; charset=utf-8') };

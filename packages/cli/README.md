@@ -325,9 +325,10 @@ problems on stderr, also with `--json`.
   go by pointer too, largest first. Pages, images, companion records, sidecars and prepared companion files never
   go by pointer: when they alone are too large, the preview stops before anything is uploaded.
 - The tables of collections never go by pointer either, whatever their size: the engine reads a table whole and never
-  serves it. They are the `.csv`, `.json` and `.jsonl` files that `collections/<name>.json` of the code names in its
-  `from` for the site's source of `content/` (`from.source` is that source's id, `content` when it is left out). A
-  pointer file in place of a table stops the preview, as the engine refuses it.
+  serves it. They are the `.csv`, `.json` and `.jsonl` files that `collections/<name>.json` of the commit that is
+  sent names in its `from` for the site's source of `content/` (`from.source` is that source's id, `content` when it
+  is left out). Uncommitted collection files and hidden ones (`collections/.draft.json`) do not count. A pointer file
+  in place of a table stops the preview, as the engine refuses it.
 - Before the push, one batch check asks the server which of these files it holds (one entry per distinct file,
   however many paths name it); the missing ones with a local copy are uploaded, and a pointer whose file is neither
   stored nor here stops the preview. Files uploaded before a later file was refused stay stored on the server; the

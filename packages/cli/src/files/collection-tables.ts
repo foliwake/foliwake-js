@@ -48,8 +48,8 @@ export function collectionInputOf(file: string, text: string): CollectionInput |
   return { file, source, path: isFile ? inSource : null };
 }
 
-/** `collections/<name>.json`: one level, a JSON file. */
-const COLLECTION_FILE = /^collections\/[^/]+\.json$/;
+/** `collections/<name>.json`: one level, a JSON file, not hidden (the engine never reads a name starting with "."). */
+const COLLECTION_FILE = /^collections\/[^/.][^/]*\.json$/;
 
 /** Whether a code path is a collection file. */
 export const isCollectionFile = (file: string): boolean => COLLECTION_FILE.test(file);

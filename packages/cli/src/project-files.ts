@@ -8,12 +8,13 @@
 import path from 'node:path';
 
 import { ConnectRefused, type ConnectIO } from './connect.js';
-import { collectionInputs, folderCollectionTexts, tablePathsOf } from './files/collection-tables.js';
+import { collectionInputs, tablePathsOf } from './files/collection-tables.js';
 import { dataExtensions, isPageOrImage } from './files/data-paths.js';
 import { type AssetOutcome, FilesApiMissing } from './files/ensure-blobs.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FolderPushError, pushFolder } from './files/folder-push.js';
 import { type FolderScan, FolderRootError, type SkippedPath, scanFolder } from './files/folder-scan.js';
+import { readCollectionTexts } from './project-file.js';
 import { COMMAND } from './settings.js';
 import { cliVersion } from './version.js';
 
@@ -89,11 +90,11 @@ function filesApiRefusal(error: FilesApiError): ConnectRefused {
 }
 
 /**
- * The tables the project's collections (`collections/` of the code) read from the source `sourceId` of content/: a
- * push carries them inline, whatever their size.
+ * The tables the collections of `commit` (`collections/` of the code that is sent) read from the source `sourceId` of
+ * content/: a push carries them inline, whatever their size. The folder's own changes to collections/ do not count.
  */
-export async function contentTables(cwd: string, sourceId: string): Promise<string[]> {
-  return tablePathsOf(collectionInputs(await folderCollectionTexts(cwd)), sourceId);
+export async function contentTables(cwd: string, sourceId: string, commit: string): Promise<string[]> {
+  return tablePathsOf(collectionInputs(await readCollectionTexts(cwd, commit)), sourceId);
 }
 
 /**

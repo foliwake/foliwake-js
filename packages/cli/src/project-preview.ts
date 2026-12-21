@@ -140,7 +140,7 @@ export interface PreviewOutcome {
 /** One preview of a linked folder: the site, the caller and what was found so far. */
 interface PreviewRun {
   core: CoreCaller;
-  /** The project folder: its collections/ say which files of content/ are tables. */
+  /** The project folder: the collections/ of its sent commit say which files of content/ are tables. */
   cwd: string;
   site: string;
   io: ConnectIO;
@@ -181,15 +181,23 @@ async function reportUnknownKinds(run: PreviewRun, { skipped }: FolderScan): Pro
   if (run.outcome.unknownKinds.length > 0) run.io.err(kindsNotKnownLine(run.outcome.unknownKinds));
 }
 
+/** What a preview sends: content/, to the site's source; `commit` is the code sent with it, whose collections count. */
+interface ContentToSend {
+  scan: FolderScan;
+  target: FilesTarget;
+  source: { id: string; snapshot: string | null };
+  commit: string;
+}
+
 /** Sends content/ to the source of the site and waits until the server has read it. */
 async function sendContent(
   run: PreviewRun,
-  { scan, target, source }: { scan: FolderScan; target: FilesTarget; source: { id: string; snapshot: string | null } },
+  { scan, target, source, commit }: ContentToSend,
 ): Promise<void> {
   const { core, site, io } = run;
   // Before anything is stored or pushed, so that a refusal of either does not hide it.
   await reportUnknownKinds(run, scan);
-  const tables = await contentTables(run.cwd, source.id);
+  const tables = await contentTables(run.cwd, source.id, commit);
   const { files } = await contentPush(scan, target, io, tables);
   io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${site} on ${target.origin}…`);
   const push = () => core.sources.push({ site, source: source.id, files, expect: { selected: source.snapshot } });
@@ -289,7 +297,8 @@ export async function previewProject(
     const { tokenFor } = await import('./remote/session.js');
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
     const run = { core, cwd, site: connection.site, io, outcome };
-    await sendContent(run, { scan, target, source: { id: source.id, snapshot: source.selected?.snapshot ?? null } });
+    const selected = { id: source.id, snapshot: source.selected?.snapshot ?? null };
+    await sendContent(run, { scan, target, source: selected, commit: commit.commit });
     const siteRelease = await buildPreview(run, commit);
     await saveLastPreview(cwd, {
       server: connection.server,
