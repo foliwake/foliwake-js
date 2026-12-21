@@ -1114,3 +1114,403 @@ test('the starter loader refuses a block that declares another contract major; '
   assert.equal(await page.getAttribute('[data-component="old"]', 'data-ran'), null, 'a refused block never runs');
   assert.equal(await page.getAttribute('[data-component="plain"]', 'data-ran'), 'yes');
 });
+
+// Field kinds of container blocks: fields marked with `data-field-kind` (items, content, link). No engine renders
+// them yet, so the HTML is written by hand in the shape the kit reads: an `items` field whose items hold a heading,
+// a `list` field (its own `li data-item`, one level deeper), a `content` field and a repeated `link` field (an
+// unmarked wrapper, each occurrence marked); then a single `link` field.
+const KINDS = `<div data-component="tabs" class="tabs">
+<div data-field="tabs" data-field-kind="items">
+<div data-item>
+<h2 data-field="title">Coffee</h2>
+<ul data-field="drinks">
+<li data-item>Espresso</li>
+<li data-item>Macchiato</li>
+</ul>
+<div data-field="body" data-field-kind="content">
+<p>Baked <strong>next   door</strong>. Ask for <a href="/allergens">the allergen list</a>.</p>
+<p><img src="data:," alt="A picture"></p>
+<ol start="3">
+<li>Three<ul><li>Nested</li></ul></li>
+</ol>
+<h3>More</h3>
+<blockquote>
+<p>A quote.</p>
+</blockquote>
+</div>
+<div data-field="more">
+<p data-field-kind="link"><a href="https://example.com/a">First</a></p>
+<p data-field-kind="link"><a href="https://example.com/b" title="B">Second</a></p>
+</div>
+</div>
+<p>Not an item: no data-item.</p>
+<div data-item>
+<h2 data-field="title">Tea</h2>
+</div>
+</div>
+<p data-field="source" data-field-kind="link"><a href="https://example.com/map">Open the map</a></p>
+</div>`;
+
+const KINDS_FIELDS = {
+  tabs: [
+    {
+      title: 'Coffee',
+      drinks: ['Espresso', 'Macchiato'],
+      body: 'Baked next door. Ask for the allergen list.\nThree\nNested\nMore\nA quote.',
+      more: [
+        { href: 'https://example.com/a', text: 'First' },
+        { href: 'https://example.com/b', text: 'Second' },
+      ],
+    },
+    { title: 'Tea' },
+  ],
+  source: { href: 'https://example.com/map', text: 'Open the map' },
+};
+
+/** A page of the kit whose `<main>` holds `html` instead of the generated body. */
+async function openWith(html) {
+  const page = await open();
+  await page.evaluate((markup) => {
+    document.querySelector('main').innerHTML = markup;
+  }, html);
+  return page;
+}
+
+test('field kinds: fieldKinds names what the kit reads; items, content, link and repeated links decode by kind; '
+  + 'only direct [data-item] children are items', async () => {
+  const page = await openWith(KINDS);
+  const out = await page.evaluate(() => {
+    const { fieldKinds, readFields } = window.kit;
+    const root = document.querySelector('[data-component="tabs"]');
+    return { kinds: [...fieldKinds], frozen: Object.isFrozen(fieldKinds), fields: readFields(root) };
+  });
+  assert.deepEqual(out.kinds, ['items', 'content', 'link']);
+  assert.equal(out.frozen, true);
+  assert.deepEqual(out.fields, KINDS_FIELDS);
+  assert.deepEqual(page.errors, []);
+});
+
+test('field kinds: ctx.field(name, item) looks among the item\'s direct children; ctx.list over an items field '
+  + 'passes each item element and its object', async () => {
+  const page = await openWith(KINDS);
+  const out = await page.evaluate(() => {
+    const root = document.querySelector('[data-component="tabs"]');
+    let seen;
+    window.kit.defineBlock('tabs', (fields, c) => {
+      const listed = [];
+      const items = c.list('tabs', (item, value, index) => {
+        const title = c.field('title', item);
+        listed.push({ index, value, title: title?.textContent, isChild: title?.parentElement === item });
+      });
+      let outside = null;
+      try {
+        c.field('title', document.body);
+      } catch (error) {
+        outside = `${error.name}: ${error.message}`;
+      }
+      seen = {
+        listed,
+        count: items.length,
+        allItems: items.every((item) => item.hasAttribute('data-item') && item.parentElement === c.field('tabs')),
+        atRoot: c.field('title'),
+        nested: c.field('drinks', items[0])?.localName,
+        missing: c.field('body', items[1]),
+        outside,
+      };
+    })(root);
+    return { seen, events: window.events.map(([type]) => type) };
+  });
+  assert.equal(out.seen.count, 2);
+  assert.equal(out.seen.allItems, true);
+  assert.deepEqual(out.seen.listed, [
+    { index: 0, value: KINDS_FIELDS.tabs[0], title: 'Coffee', isChild: true },
+    { index: 1, value: KINDS_FIELDS.tabs[1], title: 'Tea', isChild: true },
+  ]);
+  assert.equal(out.seen.atRoot, null, 'without an item, only the root\'s direct children');
+  assert.equal(out.seen.nested, 'ul');
+  assert.equal(out.seen.missing, null);
+  assert.equal(out.seen.outside, 'TypeError: field: the item must be an element inside the block');
+  assert.deepEqual(out.events, ['ready']);
+});
+
+/**
+ * In the page: a host whose signal records the options of the listeners added to it (`window.hostListeners`), and
+ * its controller as `window.hostAbort`.
+ */
+function installSpyHost() {
+  const controller = new AbortController();
+  window.hostListeners = [];
+  const add = controller.signal.addEventListener.bind(controller.signal);
+  controller.signal.addEventListener = (type, listener, options) => {
+    window.hostListeners.push(options);
+    add(type, listener, options);
+  };
+  window.hostAbort = controller;
+  return { signal: controller.signal, keyOf: () => '' };
+}
+
+/** In the page: `init(root, host)` of a block whose setup only counts its runs (`window.setups`). */
+function initCounted(root, host) {
+  window.setups = 0;
+  const init = window.kit.defineBlock('tabs', () => {
+    window.setups += 1;
+  });
+  return { init, handle: init(root, host) };
+}
+
+/** A page of `html` (as `openWith`) with `installSpyHost` and `initCounted` on its `window`. */
+async function openWithHelpers(html) {
+  const page = await openWith(html);
+  await page.evaluate(`window.installSpyHost = ${installSpyHost}; window.initCounted = ${initCounted};`);
+  return page;
+}
+
+/** The HTML of KINDS with `from` replaced by `to` (which must be in it). */
+function kindsWith(from, to) {
+  const html = KINDS.replace(from, to);
+  assert.notEqual(html, KINDS, `KINDS has ${from}`);
+  return html;
+}
+
+const unknownKindMessage = (field, kind) => `Field "${field}" has the kind "${kind}", which this block kit cannot `
+  + 'read (it reads: items, content, link).';
+
+test('field kinds: a kind the kit does not know is the block\'s error (BLOCK_FIELD_KIND_UNKNOWN), never a guess; '
+  + 'setup does not run and the block is disposed; readFields throws it, also inside an item and on an occurrence '
+  + 'of a repeated field (named by its wrapper)', async () => {
+  const cases = [
+    [kindsWith('data-field="source" data-field-kind="link"', 'data-field="source" data-field-kind="y"'), 'source', 'y'],
+    [kindsWith('data-field="body" data-field-kind="content"', 'data-field="body" data-field-kind="x"'), 'body', 'x'],
+    [kindsWith('<p data-field-kind="link"><a href="https://example.com/b"', '<p data-field-kind="z"><a href="#"'),
+      'more', 'z'],
+  ];
+  for (const [html, field, kind] of cases) {
+    const page = await openWithHelpers(html);
+    const out = await page.evaluate(() => {
+      const root = document.querySelector('[data-component="tabs"]');
+      let thrown;
+      try {
+        window.kit.readFields(root);
+      } catch (error) {
+        thrown = { name: error.name, code: error.code, message: error.message };
+      }
+      const { init, handle } = window.initCounted(root, window.installSpyHost());
+      const same = handle === init(root);
+      const hostListenerRemoved = window.hostListeners.map((options) => options.signal.aborted);
+      handle.dispose();
+      handle.dispose();
+      window.hostAbort.abort();
+      return { thrown, setups: window.setups, events: window.events, same, hostListenerRemoved };
+    });
+    const message = unknownKindMessage(field, kind);
+    assert.deepEqual(out.thrown, { name: 'TypeError', code: 'BLOCK_FIELD_KIND_UNKNOWN', message });
+    assert.equal(out.setups, 0);
+    assert.equal(out.same, true, 'init stays idempotent');
+    assert.deepEqual(out.hostListenerRemoved, [true], 'disposed: its listener on host.signal is gone');
+    assert.deepEqual(out.events, [
+      ['error', { key: '', block: 'tabs', code: 'BLOCK_FIELD_KIND_UNKNOWN', message, recoverable: false }],
+    ], 'nothing after it: not a repeated dispose, not a later host abort');
+    assert.deepEqual(page.errors, []);
+  }
+});
+
+test('field kinds: init(root) from the listener of the unknown-kind error returns the same handle and starts '
+  + 'nothing: one error, no setup, no ready', async () => {
+  const page = await openWith(kindsWith('data-field-kind="content"', 'data-field-kind="x"'));
+  const out = await page.evaluate(() => {
+    const root = document.querySelector('[data-component="tabs"]');
+    let setups = 0;
+    const init = window.kit.defineBlock('tabs', () => {
+      setups += 1;
+    });
+    const again = [];
+    root.addEventListener('block:error', () => again.push(init(root)));
+    const handle = init(root);
+    return {
+      setups,
+      events: window.events.map(([type]) => type),
+      again: again.map((h) => h === handle),
+      cached: init(root) === handle,
+    };
+  });
+  assert.deepEqual(out, { setups: 0, events: ['error'], again: [true], cached: true });
+  assert.deepEqual(page.errors, []);
+});
+
+test('field kinds: a field that throws while it is read (not an unknown kind) disposes the block like a failed '
+  + 'setup; a later init runs it cleanly', async () => {
+  const page = await openWithHelpers(KINDS);
+  const out = await page.evaluate(() => {
+    const root = document.querySelector('[data-component="tabs"]');
+    const source = root.querySelector(':scope > [data-field="source"]');
+    source.getAttribute = () => {
+      throw new Error('unreadable');
+    };
+    let setups = 0;
+    const init = window.kit.defineBlock('tabs', () => {
+      setups += 1;
+    });
+    let thrown;
+    try {
+      init(root, window.installSpyHost());
+    } catch (error) {
+      thrown = error.message;
+    }
+    const hostListenerRemoved = window.hostListeners.map((options) => options.signal.aborted);
+    const eventsAfterFailure = window.events.length;
+    delete source.getAttribute;
+    const handle = init(root);
+    window.hostAbort.abort();
+    return {
+      thrown,
+      hostListenerRemoved,
+      eventsAfterFailure,
+      setups,
+      same: init(root) === handle,
+      events: window.events.map(([type]) => type),
+    };
+  });
+  assert.deepEqual(out, {
+    thrown: 'unreadable',
+    hostListenerRemoved: [true],
+    eventsAfterFailure: 0,
+    setups: 1,
+    same: true,
+    events: ['ready'],
+  });
+  assert.deepEqual(page.errors, []);
+});
+
+test('ctx.field: a second argument that is not a DOM element is ignored, so names.map(ctx.field) still reads the '
+  + 'root\'s fields; an object that only looks like an element is ignored too; an element of another frame is '
+  + 'an item', async () => {
+  const page = await openWith(KINDS);
+  const out = await page.evaluate(() => {
+    const root = document.querySelector('[data-component="tabs"]');
+    const nameOf = (el) => el?.getAttribute('data-field') ?? null;
+    // An element made in another frame, moved into the block: a real element, read as an item.
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const otherFrameItem = frame.contentDocument.createElement('div');
+    otherFrameItem.innerHTML = '<h2 data-field="title">Framed</h2>';
+    root.append(otherFrameItem);
+    const throwingNodeType = {
+      get nodeType() {
+        throw new Error('nodeType');
+      },
+    };
+    let found;
+    window.kit.defineBlock('tabs', (fields, c) => {
+      found = {
+        mapped: ['tabs', 'source', 'title'].map(c.field).map(nameOf),
+        lookalike: nameOf(c.field('source', { nodeType: 1 })),
+        lookalikeTitle: nameOf(c.field('title', { nodeType: 1, contains: () => true })),
+        fromPrototype: nameOf(c.field('source', Object.create(Element.prototype))),
+        throwingNodeType: nameOf(c.field('source', throwingNodeType)),
+        otherFrame: nameOf(c.field('title', otherFrameItem)),
+      };
+    })(root);
+    return found;
+  });
+  assert.deepEqual(out, {
+    mapped: ['tabs', 'source', null],
+    lookalike: 'source',
+    lookalikeTitle: null,
+    fromPrototype: 'source',
+    throwingNodeType: 'source',
+    otherFrame: 'title',
+  });
+  assert.deepEqual(page.errors, []);
+});
+
+// An `items` field inside an item, with `title` at three depths, and a repeated link field at the root.
+const NESTED = `<div data-component="tour">
+<h2 data-field="title">Tour</h2>
+<div data-field="days" data-field-kind="items">
+<div data-item>
+<h2 data-field="title">Day one</h2>
+<div data-field="stops" data-field-kind="items">
+<div data-item><h2 data-field="title">Harbour</h2></div>
+<div data-item><h2 data-field="title">Market</h2></div>
+</div>
+</div>
+<div data-item><h2 data-field="title">Day two</h2></div>
+</div>
+<div data-field="links">
+<p data-field-kind="link"><a href="https://example.com/a">A</a></p>
+<p data-field-kind="link"><a href="https://example.com/b">B</a></p>
+</div>
+</div>`;
+
+const NESTED_FIELDS = {
+  title: 'Tour',
+  days: [{ title: 'Day one', stops: [{ title: 'Harbour' }, { title: 'Market' }] }, { title: 'Day two' }],
+  links: [{ href: 'https://example.com/a', text: 'A' }, { href: 'https://example.com/b', text: 'B' }],
+};
+
+test('field kinds: an items field inside an item decodes recursively; ctx.field finds each depth\'s own title; '
+  + 'ctx.list over a repeated link field aligns each occurrence with its value', async () => {
+  const page = await openWith(NESTED);
+  const out = await page.evaluate(() => {
+    const root = document.querySelector('[data-component="tour"]');
+    let seen;
+    window.kit.defineBlock('tour', (fields, c) => {
+      const titleIn = (item) => c.field('title', item)?.textContent ?? null;
+      const listed = [];
+      const days = c.list('days', (day, value, index) => {
+        listed.push({ index, title: titleIn(day), value: value.title });
+      });
+      const stops = c.field('stops', days[0]);
+      const stopItems = [...stops.querySelectorAll(':scope > [data-item]')];
+      const links = [];
+      c.list('links', (item, value, index) => {
+        links.push({ index, value, href: item.querySelector('a').getAttribute('href') });
+      });
+      seen = {
+        fields,
+        root: c.field('title').textContent,
+        listed,
+        days: days.map(titleIn),
+        stops: stopItems.map(titleIn),
+        noStopsInDayTwo: c.field('stops', days[1]),
+        links,
+      };
+    })(root);
+    return seen;
+  });
+  assert.deepEqual(out.fields, NESTED_FIELDS);
+  assert.equal(out.root, 'Tour');
+  assert.deepEqual(out.listed, [
+    { index: 0, title: 'Day one', value: 'Day one' },
+    { index: 1, title: 'Day two', value: 'Day two' },
+  ]);
+  assert.deepEqual(litHtmlRequests(page), [], 'the callbacks return nothing: no view, lit-html.js not loaded');
+  assert.deepEqual(out.days, ['Day one', 'Day two']);
+  assert.deepEqual(out.stops, ['Harbour', 'Market']);
+  assert.equal(out.noStopsInDayTwo, null);
+  assert.deepEqual(out.links, [
+    { index: 0, value: NESTED_FIELDS.links[0], href: 'https://example.com/a' },
+    { index: 1, value: NESTED_FIELDS.links[1], href: 'https://example.com/b' },
+  ]);
+  assert.deepEqual(page.errors, []);
+});
+
+test('field kinds: a view ctx.list returns for an item of an items field renders into the item and goes on '
+  + 'dispose; the authored item stays', async () => {
+  const page = await openWith(NESTED);
+  await warmLitHtml(page);
+  const out = await page.evaluate(() => {
+    const { defineBlock, html } = window.kit;
+    const root = document.querySelector('[data-component="tour"]');
+    const handle = defineBlock('tour', (fields, c) => {
+      c.list('days', (day, value) => html`<b class="badge">${value.title}</b>`);
+    })(root);
+    const badges = () => [...root.querySelectorAll('.badge')].map((b) => [b.parentElement.localName, b.textContent]);
+    const rendered = badges();
+    handle.dispose();
+    return { rendered, after: badges(), titles: [...root.querySelectorAll('[data-item] > h2')].length };
+  });
+  assert.deepEqual(out.rendered, [['div', 'Day one'], ['div', 'Day two']]);
+  assert.deepEqual(out.after, []);
+  assert.equal(out.titles, 4, 'the authored titles stay');
+  assert.deepEqual(page.errors, []);
+});

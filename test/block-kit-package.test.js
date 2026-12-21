@@ -103,6 +103,147 @@ test('a block module compiles against @foliwake/block-kit alone; its types agree
   assert.deepEqual(compile(dir, { 'block.ts': AUTHOR }), []);
 });
 
+// A typed block (an entry in `FoliwakeBlocks`, as a generated `.foliwake/types/blocks/<name>.d.ts` adds it) with
+// an `items` field whose items hold another `items` field. Each `@ts-expect-error` must be needed.
+const TYPED_ITEMS = `
+import { defineBlock } from '@foliwake/block-kit';
+
+interface Row {
+  label: string;
+  children?: Row[];
+}
+
+// Two item types that hold each other, and are assignable to each other: each still gives its own names.
+interface A {
+  label: string;
+  bs?: B[];
+}
+
+interface B {
+  label: string;
+  as?: A[];
+  leaves?: { caption: string }[];
+}
+
+declare module '@foliwake/block-kit' {
+  interface FoliwakeBlocks {
+    // An item assignable to the block's fields (its \`days\` is optional) still has its own nested items.
+    trip: {
+      fields: {
+        title: string;
+        days?: { title: string; stops: { address: string }[] }[];
+      };
+      events: {};
+      ui: never;
+    };
+    mutual: {
+      fields: { rows: A[] };
+      events: {};
+      ui: never;
+    };
+    tree: {
+      fields: { heading?: string; rows: Row[] };
+      events: {};
+      ui: never;
+    };
+    tabs: {
+      fields: {
+        heading?: string;
+        tabs: { title: string; stops?: { label: string; note?: string }[] }[];
+        source?: { href: string; text: string };
+      };
+      events: {};
+      ui: never;
+    };
+  }
+}
+
+export default defineBlock('tabs', (fields, ctx) => {
+  const top: HTMLElement | null = ctx.field('tabs');
+  void top;
+  // @ts-expect-error without an item, only the block's own field names
+  ctx.field('title');
+  ctx.list('tabs', (item, value) => {
+    const title: string = value.title;
+    void title;
+    ctx.field('title', item);
+    ctx.field('stops', item);
+    ctx.field('label', item);
+    ctx.field('note', item);
+    // @ts-expect-error a name no item has
+    ctx.field('nope', item);
+  });
+  // The old callback form: map passes the index as the second argument.
+  const elements: (HTMLElement | null)[] = (['heading', 'tabs'] as const).map(ctx.field);
+  void elements;
+  // call, apply and Parameters read the last overload: the root form.
+  const called: HTMLElement | null = ctx.field.call(ctx, 'heading');
+  const applied: HTMLElement | null = ctx.field.apply(ctx, ['heading']);
+  const name: Parameters<typeof ctx.field>[0] = 'heading';
+  // @ts-expect-error the root form takes the block's own names
+  const wrong: Parameters<typeof ctx.field>[0] = 'label';
+  void [called, applied, name, wrong];
+  void fields;
+});
+
+// An item type that holds itself: its names are read once; root and item forms both compile.
+export const tree = defineBlock('tree', (fields, ctx) => {
+  const elements: (HTMLElement | null)[] = (['rows'] as const).map(ctx.field);
+  ctx.list('rows', (item, row) => {
+    const label: string = row.label;
+    void label;
+    ctx.field('label', item);
+    ctx.field('children', item);
+    // @ts-expect-error a name no row has
+    ctx.field('nope', item);
+  });
+  const name: Parameters<typeof ctx.field>[0] = 'rows';
+  void [elements, name];
+  void fields;
+});
+
+export const trip = defineBlock('trip', (fields, ctx) => {
+  ctx.list('days', (item) => {
+    ctx.field('title', item);
+    ctx.field('stops', item);
+    ctx.field('address', item);
+    // @ts-expect-error a name no item has
+    ctx.field('nope', item);
+  });
+  void fields;
+});
+
+export const mutual = defineBlock('mutual', (fields, ctx) => {
+  ctx.list('rows', (item) => {
+    ctx.field('label', item);
+    ctx.field('bs', item);
+    ctx.field('as', item);
+    ctx.field('leaves', item);
+    ctx.field('caption', item);
+    // @ts-expect-error a name no item has
+    ctx.field('nope', item);
+  });
+  const elements: (HTMLElement | null)[] = (['rows'] as const).map(ctx.field);
+  void [elements, fields];
+});
+
+// A block without types: any name, with or without an item.
+export const plain = defineBlock('plain', (fields, ctx) => {
+  ctx.field('anything');
+  ctx.field('anything', ctx.root);
+  const elements: (HTMLElement | null)[] = ['a', 'b'].map(ctx.field);
+  void elements;
+  void fields;
+});
+`;
+
+test('ctx.field types: the block\'s field names at the root, the names inside its items (any depth: item types '
+  + 'that hold themselves or each other, or are assignable to an ancestor) with an item; map(ctx.field), call, '
+  + 'apply and Parameters still compile', () => {
+  const dir = path.join(ROOT, 'test', `.block-kit-types-items-${process.pid}`);
+  assert.deepEqual(compile(dir, { 'tabs.ts': TYPED_ITEMS }), []);
+});
+
 test('the standalone declaration (for `.foliwake/types/foliwake.d.ts`) imports nothing', () => {
   const declaration = read('dist/foliwake.d.ts');
   assert.doesNotMatch(declaration, /^\s*import\b|\bfrom\s+['"]/m);
@@ -205,7 +346,9 @@ test('dist/block-kit.js and dist/block-kit.debug.js export the same names and va
   const [minified, readable] = result;
   assert.deepEqual(added, [], 'no top-level side effect');
   assert.deepEqual(kitShape(minified), kitShape(readable));
-  assert.deepEqual(Object.keys(minified), ['CONTRACT', 'defineBlock', 'html', 'nothing', 'readFields', 'version']);
+  const names = ['CONTRACT', 'defineBlock', 'fieldKinds', 'html', 'nothing', 'readFields', 'version'];
+  assert.deepEqual(Object.keys(minified), names);
+  assert.deepEqual(minified.fieldKinds, readable.fieldKinds);
 });
 
 /**

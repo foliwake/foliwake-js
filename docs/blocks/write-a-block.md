@@ -274,7 +274,7 @@ Install it as a dev dependency only for its types, or to serve the files yoursel
 | --- | --- |
 | `root`, `host`, `key`, `signal` | the block's element, the page's host, its key, a signal aborted on dispose |
 | `fields` | the fields by name, read from the HTML before anything changed it |
-| `field(name)` | the element of a field, or `null` |
+| `field(name, item?)` | the element of a field, or `null`; with `item`, the field inside that item of an `items` field |
 | `id(suffix?)` | an id unique to this block instance, for `id`, `for` and `aria-*` |
 | `attrs(el, values)` | sets attributes: `true` → `""`, `false`/`null`/`undefined` → removed |
 | `on([target,] type, [selector,] handler)` | a listener that ends with the block; returns `off()` |
@@ -283,8 +283,11 @@ Install it as a dev dependency only for its types, or to serve the files yoursel
 | `state(initial)` | `{ value }`; replacing it re-renders the views and effects once per microtask |
 | `effect(fn)` | runs now and after every state change; may return a cleanup |
 | `render(view, { into? })` | renders an `html` view after the root's children, into a field or an element |
-| `list(name, fn)` | for each item of a `list` or `choices` field: `fn(item, value, index)`; a returned view goes into it |
+| `list(name, fn)` | for each item of a `list`, `choices` or `items` field: `fn(item, value, index)`; a returned view goes into it |
 | `mount(view, props, options?)` | mounts a view of another framework: `{ render, unmount }`; returns `{ update, dispose, … }` |
+
+The kit already reads the field kinds `items`, `content` and `link` (`data-field-kind` in the HTML).
+No definition can use them yet: see [Field kinds](/reference/packages/block-kit#field-kinds).
 
 [`ctx.state`](/reference/packages/block-kit#ctx-state) and
 [`ctx.mount`](/reference/packages/block-kit#ctx-mount-a-view-of-another-framework) have their full rules
