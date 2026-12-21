@@ -1,6 +1,6 @@
 {
   "name": "foliwake",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Publish websites from Drupal, Google Docs, Google Drive or Git as fast, finished pages. The foliwake command: the same as @foliwake/cli, under the short name for `npx foliwake`.",
   "license": "Apache-2.0",
   "type": "module",
