@@ -32,7 +32,7 @@ import type { AssessmentHost } from '@foliwake/block-kit/assessment';
 
 | Entry | What |
 | --- | --- |
-| `@foliwake/block-kit` | `defineBlock`, `html`, `nothing`, `readFields`, `version`, `CONTRACT`; the kit's types (`BlockContext`, `ViewAdapter`/`ViewHandle` of `ctx.mount`, …) and the blocks contract's (`BlockHost`, `BlockEvents`, `MountHandle`, …; the contract's `BlockInit` as `ContractBlockInit`) |
+| `@foliwake/block-kit` | `defineBlock`, `html`, `nothing`, `readFields`, `fieldKinds`, `version`, `CONTRACT`; the kit's types (`BlockContext`, `ViewAdapter`/`ViewHandle` of `ctx.mount`, …) and the blocks contract's (`BlockHost`, `BlockEvents`, `MountHandle`, …; the contract's `BlockInit` as `ContractBlockInit`) |
 | `@foliwake/block-kit/assessment` | the types of the assessment extension of the blocks contract |
 | `@foliwake/block-kit/block-kit.js`, `/lit-html.js`, `/lit-html.LICENSE` | the browser files of a code release's `_foliwake/` (lit-html 3.3.3, BSD-3-Clause); `block-kit.js` is minified |
 | `@foliwake/block-kit/block-kit.debug.js` | the same kit as one readable module, for reading and debugging; not part of a code release |
@@ -76,6 +76,23 @@ Once lit-html has loaded, every render paints at once.
 If `lit-html.js` cannot be loaded, or a first paint throws, the block sends `error` with
 `{ code: 'BLOCK_MOUNT_FAILED', message, recoverable: true }`: its authored HTML stays, and `ready` is still sent.
 The next render on the page tries the load again.
+
+## Field kinds
+
+A field whose kind its tag does not tell carries `data-field-kind`. `fieldKinds` lists the kinds this kit reads.
+
+| Kind | HTML | Value in `fields` |
+| --- | --- | --- |
+| `items` | `<div data-field="stops" data-field-kind="items">` with `<div data-item>` children | an object per item, its fields read like the block's |
+| `content` | `<div data-field="body" data-field-kind="content">` | its text: a line per child, and per list item |
+| `link` | `<p data-field="more" data-field-kind="link"><a href>` | `{ href, text }`; a repeated link field gives a list |
+
+- `ctx.field(name, item)` finds a field inside one item; `ctx.list` over an `items` field passes each item element
+  and its object.
+- An unknown kind stops the block: it sends `error` with `{ code: 'BLOCK_FIELD_KIND_UNKNOWN', recoverable: false }`
+  and setup does not run.
+- No block definition can declare these kinds yet, so no page renders them. Fields without `data-field-kind` read as
+  before.
 
 ## `ctx.state`
 

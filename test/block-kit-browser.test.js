@@ -1114,3 +1114,154 @@ test('the starter loader refuses a block that declares another contract major; '
   assert.equal(await page.getAttribute('[data-component="old"]', 'data-ran'), null, 'a refused block never runs');
   assert.equal(await page.getAttribute('[data-component="plain"]', 'data-ran'), 'yes');
 });
+
+// Field kinds (container blocks §5.4): fields marked with `data-field-kind`. No engine renders them yet, so the
+// HTML is written by hand as §5.4 gives it: an `items` field whose items hold a heading, a `list` field (its own
+// `li data-item`, one level deeper), a `content` field and a repeated `link` field; then a single `link` field.
+const KINDS = `<div data-component="tabs" class="tabs">
+<div data-field="tabs" data-field-kind="items">
+<div data-item>
+<h2 data-field="title">Coffee</h2>
+<ul data-field="drinks">
+<li data-item>Espresso</li>
+<li data-item>Macchiato</li>
+</ul>
+<div data-field="body" data-field-kind="content">
+<p>Baked <strong>next   door</strong>. Ask for <a href="/allergens">the allergen list</a>.</p>
+<p><img src="data:," alt="A picture"></p>
+<ol start="3">
+<li>Three<ul><li>Nested</li></ul></li>
+</ol>
+<h3>More</h3>
+<blockquote>
+<p>A quote.</p>
+</blockquote>
+</div>
+<div data-field="more">
+<p data-field-kind="link"><a href="https://example.com/a">First</a></p>
+<p data-field-kind="link"><a href="https://example.com/b" title="B">Second</a></p>
+</div>
+</div>
+<p>Not an item: no data-item.</p>
+<div data-item>
+<h2 data-field="title">Tea</h2>
+</div>
+</div>
+<p data-field="source" data-field-kind="link"><a href="https://example.com/map">Open the map</a></p>
+</div>`;
+
+const KINDS_FIELDS = {
+  tabs: [
+    {
+      title: 'Coffee',
+      drinks: ['Espresso', 'Macchiato'],
+      body: 'Baked next door. Ask for the allergen list.\nThree\nNested\nMore\nA quote.',
+      more: [
+        { href: 'https://example.com/a', text: 'First' },
+        { href: 'https://example.com/b', text: 'Second' },
+      ],
+    },
+    { title: 'Tea' },
+  ],
+  source: { href: 'https://example.com/map', text: 'Open the map' },
+};
+
+/** A page of the kit whose `<main>` holds `html` instead of the generated body. */
+async function openWith(html) {
+  const page = await open();
+  await page.evaluate((markup) => {
+    document.querySelector('main').innerHTML = markup;
+  }, html);
+  return page;
+}
+
+test('field kinds: fieldKinds names what the kit reads; items, content, link and repeated links decode by kind; '
+  + 'only direct [data-item] children are items', async () => {
+  const page = await openWith(KINDS);
+  const out = await page.evaluate(() => {
+    const { fieldKinds, readFields } = window.kit;
+    const root = document.querySelector('[data-component="tabs"]');
+    return { kinds: [...fieldKinds], frozen: Object.isFrozen(fieldKinds), fields: readFields(root) };
+  });
+  assert.deepEqual(out.kinds, ['items', 'content', 'link']);
+  assert.equal(out.frozen, true);
+  assert.deepEqual(out.fields, KINDS_FIELDS);
+  assert.deepEqual(page.errors, []);
+});
+
+test('field kinds: ctx.field(name, item) looks among the item\'s direct children; ctx.list over an items field '
+  + 'passes each item element and its object', async () => {
+  const page = await openWith(KINDS);
+  const out = await page.evaluate(() => {
+    const root = document.querySelector('[data-component="tabs"]');
+    let seen;
+    window.kit.defineBlock('tabs', (fields, c) => {
+      const listed = [];
+      const items = c.list('tabs', (item, value, index) => {
+        const title = c.field('title', item);
+        listed.push({ index, value, title: title?.textContent, isChild: title?.parentElement === item });
+      });
+      let outside = null;
+      try {
+        c.field('title', document.body);
+      } catch (error) {
+        outside = `${error.name}: ${error.message}`;
+      }
+      seen = {
+        listed,
+        count: items.length,
+        allItems: items.every((item) => item.hasAttribute('data-item') && item.parentElement === c.field('tabs')),
+        atRoot: c.field('title'),
+        nested: c.field('drinks', items[0])?.localName,
+        missing: c.field('body', items[1]),
+        outside,
+      };
+    })(root);
+    return { seen, events: window.events.map(([type]) => type) };
+  });
+  assert.equal(out.seen.count, 2);
+  assert.equal(out.seen.allItems, true);
+  assert.deepEqual(out.seen.listed, [
+    { index: 0, value: KINDS_FIELDS.tabs[0], title: 'Coffee', isChild: true },
+    { index: 1, value: KINDS_FIELDS.tabs[1], title: 'Tea', isChild: true },
+  ]);
+  assert.equal(out.seen.atRoot, null, 'without an item, only the root\'s direct children');
+  assert.equal(out.seen.nested, 'ul');
+  assert.equal(out.seen.missing, null);
+  assert.equal(out.seen.outside, 'TypeError: field: the item must be an element inside the block');
+  assert.deepEqual(out.events, ['ready']);
+});
+
+test('field kinds: a kind the kit does not know is the block\'s error (BLOCK_FIELD_KIND_UNKNOWN), never a guess; '
+  + 'setup does not run; readFields throws it, also inside an item', async () => {
+  const top = KINDS.replace('data-field="source" data-field-kind="link"', 'data-field="source" data-field-kind="y"');
+  const inner = KINDS.replace('data-field="body" data-field-kind="content"', 'data-field="body" data-field-kind="x"');
+  assert.notEqual(top, KINDS);
+  assert.notEqual(inner, KINDS);
+  for (const [html, field, kind] of [[top, 'source', 'y'], [inner, 'body', 'x']]) {
+    const page = await openWith(html);
+    const out = await page.evaluate(() => {
+      const root = document.querySelector('[data-component="tabs"]');
+      let thrown;
+      try {
+        window.kit.readFields(root);
+      } catch (error) {
+        thrown = { name: error.name, code: error.code, message: error.message };
+      }
+      let ran = false;
+      const handle = window.kit.defineBlock('tabs', () => {
+        ran = true;
+      })(root);
+      return { thrown, ran, events: window.events, same: handle === window.kit.defineBlock('tabs', () => {})(root) };
+    });
+    const message = `Field "${field}" has the kind "${kind}", which this block kit cannot read `
+      + '(it reads: items, content, link).';
+    assert.deepEqual(out.thrown, { name: 'TypeError', code: 'BLOCK_FIELD_KIND_UNKNOWN', message });
+    assert.equal(out.ran, false);
+    assert.equal(out.same, true, 'init stays idempotent');
+    assert.deepEqual(out.events, [
+      ['error', { key: '', block: 'tabs', code: 'BLOCK_FIELD_KIND_UNKNOWN', message, recoverable: false }],
+    ]);
+    assert.deepEqual(page.errors, []);
+  }
+});

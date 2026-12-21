@@ -205,7 +205,9 @@ test('dist/block-kit.js and dist/block-kit.debug.js export the same names and va
   const [minified, readable] = result;
   assert.deepEqual(added, [], 'no top-level side effect');
   assert.deepEqual(kitShape(minified), kitShape(readable));
-  assert.deepEqual(Object.keys(minified), ['CONTRACT', 'defineBlock', 'html', 'nothing', 'readFields', 'version']);
+  const names = ['CONTRACT', 'defineBlock', 'fieldKinds', 'html', 'nothing', 'readFields', 'version'];
+  assert.deepEqual(Object.keys(minified), names);
+  assert.deepEqual(minified.fieldKinds, readable.fieldKinds);
 });
 
 /**
