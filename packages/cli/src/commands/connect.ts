@@ -40,7 +40,7 @@ export default class Connect extends Command {
     `(as \`${COMMAND} site create\`, the folder name as its id) or link one you may develop (as ` +
     `\`${COMMAND} site link\`). Without a terminal, or with --no-interactive: --create <id> or --link <id>. ` +
     `A new site takes the settings of foliwake.config.json that say how content/ is read (address rules, owned ` +
-    `paths, images, data files); other sources and settings it cannot take stop the command. ` +
+    `paths, images, data files, collections); other sources and settings it cannot take stop the command. ` +
     `A folder linked already is refused; --force replaces its link, \`${COMMAND} site unlink\` removes it.`;
 
   static examples = [

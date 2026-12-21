@@ -101,7 +101,9 @@ None of this applies to a demo that leaves nothing out.
 
 The `foliwake.config.json` of a demo may use one site with `code` `{ "root": "." }`, one `local-markdown` source that
 owns `/`, its `settings.root` written as `content` or `./content`, `mappings` with `match` and `path` (at most one
-`{name}` in each part of `match`), and `files.allow`. Any other key is refused.
+`{name}` in each part of `match`), `files.allow`, and `collections` as the engine takes it: `{}`, which reads the
+tables of the demo's collections. Any other key or value is refused. The models and collections themselves
+(`models/`, `collections/`) are code: they are copied and checked like the blocks.
 
 A rule may also keep one file of the pages' folder from being a page, as the engine writes it:
 `{ "match": "showroom.md", "ignore": true }`. Its `match` names one Markdown file, without `{name}`, and `leaveOut`

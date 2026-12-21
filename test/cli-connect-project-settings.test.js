@@ -37,6 +37,16 @@ describe('a new site and the settings of foliwake.config.json', () => {
     assert.match(run.stdout, /Settings from \S+ of commit [0-9a-f]{7}: owns, mappings \(2 rules\), media, files\./);
   });
 
+  test('`collections: {}` is on the new site: it reads the tables of the collections', async () => {
+    const cwd = await project('tables', [site('tables', { sources: [contentSource()], collections: {} })]);
+    const run = await connect(cwd, 'tables');
+    assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
+    const [update] = updates('tables');
+    assert.deepEqual(update.input.entry, { ...createdEntry('tables'), collections: {} });
+    assert.deepEqual(newSite.entry.collections, {});
+    assert.match(run.stdout, /Settings from \S+ of commit [0-9a-f]{7}: collections\./);
+  });
+
   test('`site create` takes them too', async () => {
     const cwd = await project('direct', [site('direct', { sources: [contentSource({ mappings: RULES })] })]);
     const run = await runCli(['site', 'create', 'direct'], { env: newSite.env, cwd });

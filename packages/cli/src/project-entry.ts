@@ -68,8 +68,19 @@ function valid(name: string, left: Json): Pick<Known, 'value' | 'lost'> {
   return name !== 'data' && isEmpty(media.value) ? { ...media, value: undefined } : media;
 }
 
+/**
+ * `collections`: absent, or `{}` to read the tables of the site's collections (the engine's
+ * src/sites/collections-setting.ts). An unknown key in it is cut out, as in `data`; any other value is lost.
+ */
+function knownCollections(setting: unknown): Known {
+  if (setting === undefined || isObject(setting)) return only(setting, [], 'collections');
+  const why = 'collections: must be {} (it turns the reading of collection tables on)';
+  return { value: undefined, unknown: [], lost: [why] };
+}
+
 /** A site setting (`media`, `files`, …) without its unknown keys, and without what is not valid without them. */
 export function knownSetting(name: string, setting: unknown): Known {
+  if (name === 'collections') return knownCollections(setting);
   const keys = NESTED[name];
   if (!keys) return { value: setting, unknown: [] };
   const own = only(setting, keys, name);

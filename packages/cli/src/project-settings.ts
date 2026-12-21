@@ -1,7 +1,8 @@
 // The project's own settings on a new site (`site create`, `connect --create`). A server makes a new site with one
 // source for the pages of content/ and its defaults; `foliwake.config.json` may say more: address rules, the owned
-// paths, how images and data files are handled. This reads the file before anything is sent, sorts each setting into
-// taken, the server's own, or impossible, and puts the taken ones on the site once it exists (`sites.update`).
+// paths, how images and data files are handled, whether collection tables are read. This reads the file before
+// anything is sent, sorts each setting into taken, the server's own, or impossible, and puts the taken ones on the
+// site once it exists (`sites.update`).
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -18,7 +19,7 @@ const LOCAL_MARKDOWN = 'local-markdown';
 const PUSHED = 'cli-push';
 
 /** Settings of the site that say how its pages are made: taken as they are. */
-const SITE_TAKEN = ['media', 'sitemap', 'codeRelease', 'files', 'data'];
+const SITE_TAKEN = ['media', 'sitemap', 'codeRelease', 'files', 'data', 'collections'];
 /** This computer's own settings, or ones the new site gets with its id: nothing to say. */
 const SITE_LOCAL = ['id', 'org', 'code', 'sources', 'stateDir', 'storage', 'previewTokenEnv'];
 /** Addresses and caches: the server has its own. */

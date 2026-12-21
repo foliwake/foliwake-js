@@ -86,6 +86,25 @@ describe('unknown settings of foliwake.config.json', () => {
     assert.deepEqual(newSite.entry.files, {}, 'it turns data files on');
   });
 
+  test('`collections` is `{}` or nothing: another value is named before creation, and left out', async () => {
+    const values = {
+      'tables-on': [true, /collections: must be \{\} \(it turns the reading of collection tables on\)/, undefined],
+      'tables-null': [null, /collections: must be \{\}/, undefined],
+      'tables-typo': [{ tabels: true }, /unknown setting "collections\.tabels"/, {}],
+    };
+    for (const [name, [collections, said, taken]] of Object.entries(values)) {
+      const cwd = await project(name, [site(name, { sources: [contentSource({ mappings: RULES })], collections })]);
+      const run = await connect(cwd, name);
+      assert.equal(run.code, 1, name);
+      assert.equal(creations(name).length, 0, name);
+      assert.match(run.stderr, said, name);
+      const skipped = await connect(cwd, name, '--skip-settings');
+      assert.equal(skipped.code, 0, skipped.stderr);
+      assert.deepEqual(newSite.entry.collections, taken, name);
+      assert.deepEqual(newSite.entry.sources[0].mappings, RULES, 'the others are still taken');
+    }
+  });
+
   test('`data`, the older name of `files`: its own keys, extensions in allow', async () => {
     const data = { allow: ['.csv'], maxReleaseBytes: 1000, limits: { audio: { maxBytes: 5 } } };
     const cwd = await project('alias', [site('alias', { sources: [contentSource()], data })]);

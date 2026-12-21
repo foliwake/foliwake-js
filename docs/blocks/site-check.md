@@ -101,6 +101,10 @@ a collection's model exists, `ref` fields point at a collection with a key and a
 and outputs read public fields only (`COLLECTION_NOT_PUBLIC`).
 A name cannot be both a reference kind (`references/<name>.json`) and a collection (`collections/<name>.json`).
 
+The site reads the tables of its collections only with the site setting `"collections": {}` in
+`foliwake.config.json`. The site check reads code, not that file: the engine checks the setting.
+`create-foliwake` keeps it in a copy of a demo, and `foliwake connect --create` puts it on a new site.
+
 ## What passes here and still fails on the platform
 
 The platform also renders.
