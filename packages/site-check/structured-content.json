@@ -1,6 +1,6 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/866021e785bfcbe108e7478925be55b1c0f1312e",
-  "commit": "866021e785bfcbe108e7478925be55b1c0f1312e",
+  "source": "https://github.com/foliwake/foliwake/tree/a2a141cabef059ad1b57ed4779e3e0a062d10727",
+  "commit": "a2a141cabef059ad1b57ed4779e3e0a062d10727",
   "license": "Apache-2.0",
   "changes": [
     {
@@ -39,13 +39,13 @@
     "tabular-core/normalize.ts": "64a592577f61a4277db15d6df5da98ef29d417296ed765868e25022b6ce73fa4",
     "tabular-core/personal.ts": "01b36096b4580109bfa412cf18ebd4cd07fcb4ad7cd5651920dc378c88cb0946",
     "tabular-core/structured/collection.ts": "3007662d08eb280ed9aa3e74aae030ad94e7cd5e38386bd3da80139d2cddb293",
-    "tabular-core/structured/display.ts": "920fc0eca7b56f44f368a01795d89a65a62319367b42c7288e66ab3b01efe5bd",
+    "tabular-core/structured/display.ts": "7f564647043c45493f1a7a0322f6362afe9f4aa8e27b21ad70c5e4eba8927a40",
     "tabular-core/structured/json-reader.ts": "ff0866b82e33f4b244fb17217ffb2c7e2eedf6a2c7ffabae8929c870ee7d8cc6",
-    "tabular-core/structured/model-field.ts": "44b1a0f00137979070a6ad31f23b3d8d0eafcb6dc17c5bc280f88b27e3481f47",
+    "tabular-core/structured/model-field.ts": "1cf701b673dff9356783dcfdb2e3f7ae2f2d0cc33c2c551737ff38f6cb4fc819",
     "tabular-core/structured/model.ts": "d5c5cd5d37d03b4a298e10888a89903ed6512c25d5e6204b82cae877828481e5",
     "tabular-core/structured/names.ts": "4702c9c284fe7970bdb4cb88ae331f5e6000694a9016b98f420345a36746ef0c",
     "tabular-core/structured/outputs.ts": "01298c73715f476fd927cc33399872657d005ddc574c84cf88bc73d75dcb9fa4",
     "tabular-core/structured/pattern.ts": "ca48166b4496f296f26a93e1ca1965948adc81b26c88d78ac2e539613cad26eb",
-    "tabular-core/structured/site.ts": "131204b1d33ddbfd4be548d793da57fb54e024c2622f57e2fde3460f97bb57de"
+    "tabular-core/structured/site.ts": "35dc811b444396330ddbbecee49ae8d352885812b5125162f4b04cf09174ee79"
   }
 }
