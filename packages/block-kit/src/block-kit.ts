@@ -80,18 +80,21 @@ export type Labels<Name extends string> = Of<Name> extends { ui: infer U extends
 export type ItemOf<T> = T extends ReadonlyArray<infer U> ? U : unknown;
 /**
  * The names of the fields inside the items of `F`'s list fields (an `items` field's objects), at any depth: what
- * `ctx.field(name, item)` accepts. Any name for fields without types.
+ * `ctx.field(name, item)` accepts. Any name for fields without types. `Seen` holds the item types already
+ * visited, so an item type that holds itself (`interface Row { children?: Row[] }`) is read once.
  */
-export type ItemFieldName<F> = string extends keyof F
+export type ItemFieldName<F, Seen = never> = string extends keyof F
   ? string
-  : {
-      // An item object gives its own field names and those inside its items; a list of plain values gives none.
-      [K in keyof F]-?: ItemOf<NonNullable<F[K]>> extends infer Item
-        ? Item extends object
-          ? (keyof Item & string) | ItemFieldName<Item>
-          : never
-        : never;
-    }[keyof F];
+  : [F] extends [Seen]
+    ? never
+    : {
+        // An item object gives its own field names and those inside its items; a list of plain values gives none.
+        [K in keyof F]-?: ItemOf<NonNullable<F[K]>> extends infer Item
+          ? Item extends object
+            ? (keyof Item & string) | ItemFieldName<Item, Seen | F>
+            : never
+          : never;
+      }[keyof F];
 
 /** A view: what `html` returns, or `nothing`. */
 export type View = TemplateResult | typeof nothing | string | number | null | undefined;
@@ -180,14 +183,15 @@ export interface BlockContext<Name extends string> {
   /** Aborted when the block is disposed. */
   signal: AbortSignal;
   fields: Fields<Name>;
-  /** The element of field `name`, a direct child of the root, or `null`. */
-  field(name: keyof Fields<Name> & string): HTMLElement | null;
   /**
    * The element of field `name` among the direct children of `item` (an item of an `items` field, as `list`
-   * passes it), or `null`. A second argument that is not an element is ignored: `names.map(ctx.field)` still
+   * passes it), or `null`. A second argument that is not a DOM element is ignored: `names.map(ctx.field)` still
    * looks at the root.
    */
   field(name: ItemFieldName<Fields<Name>>, item: Element): HTMLElement | null;
+  // The root form stays last: `Parameters`, `call` and `apply` read the last overload.
+  /** The element of field `name`, a direct child of the root, or `null`. */
+  field(name: keyof Fields<Name> & string): HTMLElement | null;
   /** A unique id of this block instance, for `id`/`for`/`aria-*` (`suffix` tells several apart). */
   id(suffix?: string): string;
   /** Sets attributes of a server node: true → "" ("true" for aria-*), false/null/undefined → removed. */
@@ -471,14 +475,26 @@ function itemsOf(el: Element | null): HTMLElement[] {
   return [...el.children] as HTMLElement[];
 }
 
-const isElement = (value: unknown): value is Element => (value as Partial<Node> | null)?.nodeType === 1;
+/**
+ * Whether `value` is a DOM element, of this window or of another frame. The browser's `contains` accepts real
+ * nodes only, so an object that only looks like an element (`{ nodeType: 1 }`) is not one.
+ */
+function isElementFor(root: Element, value: unknown): value is Element {
+  if ((value as Partial<Node> | null)?.nodeType !== 1) return false;
+  try {
+    root.contains(value as Node);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * `ctx.field(name, item)`: among the direct children of `item`, an element inside the block, or of the root. A
  * second argument that is not an element (the index `map` passes) is ignored, as before items existed.
  */
 function scopedField(root: HTMLElement, name: string, item: unknown): HTMLElement | null {
-  if (!isElement(item)) return fieldOf(root, name);
+  if (!isElementFor(root, item)) return fieldOf(root, name);
   if (root.contains(item)) return fieldOf(item, name);
   throw new TypeError('field: the item must be an element inside the block');
 }

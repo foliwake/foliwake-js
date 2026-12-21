@@ -113,8 +113,9 @@ The marker belongs on each occurrence, not on the wrapper: a wrapper marked `lin
 first `<a>`'s `href` with the text of all of them.
 
 - `ctx.field(name)` looks among the root's direct children. `ctx.field(name, item)` looks among the direct
-  children of `item`, an element of the block (an item `ctx.list` passes). A second argument that is not an
-  element is ignored, so `names.map(ctx.field)` still reads the root's fields.
+  children of `item`, an element of the block (an item `ctx.list` passes). A second argument that is not a DOM
+  element (an index, or a plain object with `nodeType: 1`) is ignored, so `names.map(ctx.field)` still reads the
+  root's fields. An item made in another frame and moved into the block counts as an element.
 - `ctx.list` over an `items` field passes each item element and its object; over a repeated link field, each
   occurrence and its `{ href, text }`.
 - An unknown kind stops the block: it sends `error` with `{ code: 'BLOCK_FIELD_KIND_UNKNOWN', recoverable: false }`

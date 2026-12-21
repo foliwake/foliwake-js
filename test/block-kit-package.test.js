@@ -108,8 +108,18 @@ test('a block module compiles against @foliwake/block-kit alone; its types agree
 const TYPED_ITEMS = `
 import { defineBlock } from '@foliwake/block-kit';
 
+interface Row {
+  label: string;
+  children?: Row[];
+}
+
 declare module '@foliwake/block-kit' {
   interface FoliwakeBlocks {
+    tree: {
+      fields: { heading?: string; rows: Row[] };
+      events: {};
+      ui: never;
+    };
     tabs: {
       fields: {
         heading?: string;
@@ -140,6 +150,29 @@ export default defineBlock('tabs', (fields, ctx) => {
   // The old callback form: map passes the index as the second argument.
   const elements: (HTMLElement | null)[] = (['heading', 'tabs'] as const).map(ctx.field);
   void elements;
+  // call, apply and Parameters read the last overload: the root form.
+  const called: HTMLElement | null = ctx.field.call(ctx, 'heading');
+  const applied: HTMLElement | null = ctx.field.apply(ctx, ['heading']);
+  const name: Parameters<typeof ctx.field>[0] = 'heading';
+  // @ts-expect-error the root form takes the block's own names
+  const wrong: Parameters<typeof ctx.field>[0] = 'label';
+  void [called, applied, name, wrong];
+  void fields;
+});
+
+// An item type that holds itself: its names are read once; root and item forms both compile.
+export const tree = defineBlock('tree', (fields, ctx) => {
+  const elements: (HTMLElement | null)[] = (['rows'] as const).map(ctx.field);
+  ctx.list('rows', (item, row) => {
+    const label: string = row.label;
+    void label;
+    ctx.field('label', item);
+    ctx.field('children', item);
+    // @ts-expect-error a name no row has
+    ctx.field('nope', item);
+  });
+  const name: Parameters<typeof ctx.field>[0] = 'rows';
+  void [elements, name];
   void fields;
 });
 
@@ -153,8 +186,8 @@ export const plain = defineBlock('plain', (fields, ctx) => {
 });
 `;
 
-test('ctx.field types: the block\'s field names at the root, the names inside its items (any depth) with an item; '
-  + 'map(ctx.field) still compiles', () => {
+test('ctx.field types: the block\'s field names at the root, the names inside its items (any depth, an item type '
+  + 'that holds itself included) with an item; map(ctx.field), call, apply and Parameters still compile', () => {
   const dir = path.join(ROOT, 'test', `.block-kit-types-items-${process.pid}`);
   assert.deepEqual(compile(dir, { 'tabs.ts': TYPED_ITEMS }), []);
 });

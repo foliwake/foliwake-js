@@ -1381,18 +1381,35 @@ test('field kinds: a field that throws while it is read (not an unknown kind) di
   assert.deepEqual(page.errors, []);
 });
 
-test('ctx.field: a second argument that is not an element is ignored, so names.map(ctx.field) still reads the '
-  + 'root\'s fields', async () => {
+test('ctx.field: a second argument that is not a DOM element is ignored, so names.map(ctx.field) still reads the '
+  + 'root\'s fields; an object that only looks like an element is ignored too; an element of another frame is '
+  + 'an item', async () => {
   const page = await openWith(KINDS);
   const out = await page.evaluate(() => {
     const root = document.querySelector('[data-component="tabs"]');
+    const nameOf = (el) => el?.getAttribute('data-field') ?? null;
+    // An element made in another frame, moved into the block: a real element, read as an item.
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const otherFrameItem = frame.contentDocument.createElement('div');
+    otherFrameItem.innerHTML = '<h2 data-field="title">Framed</h2>';
+    root.append(otherFrameItem);
     let found;
     window.kit.defineBlock('tabs', (fields, c) => {
-      found = ['tabs', 'source', 'title'].map(c.field).map((el) => el?.getAttribute('data-field') ?? null);
+      found = {
+        mapped: ['tabs', 'source', 'title'].map(c.field).map(nameOf),
+        lookalike: nameOf(c.field('source', { nodeType: 1 })),
+        lookalikeTitle: nameOf(c.field('title', { nodeType: 1, contains: () => true })),
+        otherFrame: nameOf(c.field('title', otherFrameItem)),
+      };
     })(root);
     return found;
   });
-  assert.deepEqual(out, ['tabs', 'source', null]);
+  assert.deepEqual(out, {
+    mapped: ['tabs', 'source', null],
+    lookalike: 'source',
+    lookalikeTitle: null,
+    otherFrame: 'title',
+  });
   assert.deepEqual(page.errors, []);
 });
 
@@ -1429,7 +1446,10 @@ test('field kinds: an items field inside an item decodes recursively; ctx.field 
     let seen;
     window.kit.defineBlock('tour', (fields, c) => {
       const titleIn = (item) => c.field('title', item)?.textContent ?? null;
-      const days = c.list('days', (day, value) => ({ title: titleIn(day), value: value.title }));
+      const listed = [];
+      const days = c.list('days', (day, value, index) => {
+        listed.push({ index, title: titleIn(day), value: value.title });
+      });
       const stops = c.field('stops', days[0]);
       const stopItems = [...stops.querySelectorAll(':scope > [data-item]')];
       const links = [];
@@ -1439,6 +1459,7 @@ test('field kinds: an items field inside an item decodes recursively; ctx.field 
       seen = {
         fields,
         root: c.field('title').textContent,
+        listed,
         days: days.map(titleIn),
         stops: stopItems.map(titleIn),
         noStopsInDayTwo: c.field('stops', days[1]),
@@ -1449,6 +1470,11 @@ test('field kinds: an items field inside an item decodes recursively; ctx.field 
   });
   assert.deepEqual(out.fields, NESTED_FIELDS);
   assert.equal(out.root, 'Tour');
+  assert.deepEqual(out.listed, [
+    { index: 0, title: 'Day one', value: 'Day one' },
+    { index: 1, title: 'Day two', value: 'Day two' },
+  ]);
+  assert.deepEqual(litHtmlRequests(page), [], 'the callbacks return nothing: no view, lit-html.js not loaded');
   assert.deepEqual(out.days, ['Day one', 'Day two']);
   assert.deepEqual(out.stops, ['Harbour', 'Market']);
   assert.equal(out.noStopsInDayTwo, null);
