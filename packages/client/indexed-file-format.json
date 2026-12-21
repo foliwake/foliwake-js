@@ -1,6 +1,6 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/cf965e75e1062eb26b9ed0fd5be1cb05fc5fbbe7/packages/indexed-file",
-  "commit": "cf965e75e1062eb26b9ed0fd5be1cb05fc5fbbe7",
+  "source": "https://github.com/foliwake/foliwake/tree/a2a141cabef059ad1b57ed4779e3e0a062d10727/packages/indexed-file",
+  "commit": "a2a141cabef059ad1b57ed4779e3e0a062d10727",
   "modules": {
     "canonical-json.ts": "a9c23cf0b5e8be7a4115c375f315449c9604e38ff6ae5ee26ed0bd1f73e00753",
     "constants.ts": "92b7c4b7820f4dbf4f96afe5ef6bea2bc035ba75e101b7c8424664ffdea78924",
