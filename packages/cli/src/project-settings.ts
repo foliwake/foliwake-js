@@ -9,7 +9,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { CoreCaller } from './core-types.js';
 import { ConnectRefused } from './connect-choices.js';
 import { knownSetting, objectsOf, unknownInRules } from './project-entry.js';
-import { type Json, isObject, readProjectFile } from './project-file.js';
+import { type CollectionInput, collectionInputs } from './files/collection-tables.js';
+import { type Json, PROJECT_FILE, isObject, readCollectionTexts, readProjectFile } from './project-file.js';
 import { COMMAND } from './settings.js';
 
 const C = COMMAND;
@@ -17,6 +18,8 @@ const CONTENT = 'content';
 const LOCAL_MARKDOWN = 'local-markdown';
 /** The plugin of the source a server makes for the pages of content/. */
 const PUSHED = 'cli-push';
+/** The id of that source (the engine's SITE_SOURCE_ID, src/sites/provisioning.ts). */
+const NEW_SOURCE = 'content';
 
 /** Settings of the site that say how its pages are made: taken as they are. */
 const SITE_TAKEN = ['media', 'sitemap', 'codeRelease', 'files', 'data', 'collections'];
@@ -56,6 +59,8 @@ export interface ProjectSettings {
   ofServer: string[];
   /** What a new site cannot take, each as one line. */
   impossible: string[];
+  /** Collections of the code that read a source the new site will not have under that id, each as one line. */
+  unreadSources: string[];
   /** The folder's file differs from the committed one that was read. */
   changed: boolean;
 }
@@ -169,15 +174,19 @@ export async function readProjectSettings(
   commit: string | null,
 ): Promise<ProjectSettings> {
   const { file, from, notCommitted, changed } = await readProjectFile(cwd, commit);
+  const inputs = collectionInputs(await readCollectionTexts(cwd, commit));
   const empty = { from, source: {}, site: {}, ofServer: [], changed };
-  if (notCommitted)
-    return { ...empty, impossible: [`the whole file: it is not in commit ${commit?.slice(0, 7)}; commit it first`] };
-  if (!file) return { ...empty, impossible: [] };
+  if (notCommitted) {
+    const impossible = [`the whole file: it is not in commit ${commit?.slice(0, 7)}; commit it first`];
+    return { ...empty, impossible, unreadSources: unreadSources(inputs, undefined, []) };
+  }
+  if (!file) return { ...empty, impossible: [], unreadSources: unreadSources(inputs, undefined, []) };
   const entry = entryFor(file, from, site);
   const reads = (source: Json): boolean => readsContent(cwd, source);
   const sources = objectsOf(entry, 'sources', `${from}, site ${String(entry.id)},`, others(entry, ...SITE_KEYS));
   const content = sources.find((source) => source.enabled !== false && reads(source));
   return {
+    unreadSources: unreadSources(inputs, content, sources),
     from,
     source: content ? takenOfContent(content) : {},
     site: takenOfSite(entry),
@@ -191,27 +200,70 @@ export async function readProjectSettings(
   };
 }
 
-/** Stops on settings a new site cannot take, or with `skip` says which ones it goes without. */
+/** How a collection that reads content/ under another source id is aligned with the new site. */
+const ALIGN =
+  `the new site reads ${CONTENT}/ as the source "${NEW_SOURCE}". Use that id in both places: no "source" in the ` +
+  `collection's "from" (or "source": "${NEW_SOURCE}"), and "id": "${NEW_SOURCE}" for the source of ${CONTENT}/ in ` +
+  `${PROJECT_FILE}, so that \`${C} dev\` and the site read the same table`;
+
+/**
+ * Collections whose source the new site will not have under that id (the engine finds a collection's source by its
+ * exact id: COLLECTION_SOURCE_UNKNOWN). A new site has one source, "content", for the pages of content/. A collection
+ * that reads another source of the file, which an admin adds afterwards with its id, is not named here: that source
+ * is named among the settings a new site cannot take.
+ */
+function unreadSources(
+  inputs: readonly CollectionInput[],
+  content: Json | undefined,
+  sources: readonly Json[],
+): string[] {
+  const others = new Set(sources.filter((source) => source !== content).map((source) => source.id));
+  const lines: string[] = [];
+  for (const { file, source } of inputs) {
+    if (source === NEW_SOURCE || others.has(source)) continue;
+    const reads = content?.id === source ? `, the source of ${CONTENT}/ in ${PROJECT_FILE}` : ', which no source has';
+    lines.push(`${file} reads the source "${source}"${reads}; ${ALIGN}`);
+  }
+  return lines;
+}
+
+const COLLECTIONS_HEAD = 'Collections of the code read a source the new site does not have under that id:';
+
+/** The refusal: the settings a new site cannot take, then the collections that would not find their source. */
+function refusalLines(from: string, impossible: readonly string[], unread: readonly string[]): string[] {
+  const settings = impossible.length === 0 ? [] : [`A new site cannot take these settings of ${from}:`];
+  const collections = unread.length === 0 ? [] : [COLLECTIONS_HEAD];
+  return [
+    ...settings,
+    ...impossible.map((line) => `  ${line}`),
+    ...(impossible.length > 0 ? [WITHOUT_SETTINGS] : []),
+    ...collections,
+    ...unread.map((line) => `  ${line}`),
+    ...(unread.length > 0 ? [WITHOUT_SOURCES] : []),
+    'Nothing was created. Pass --skip-settings to create it anyway; it still takes the settings it can.',
+  ];
+}
+
+const WITHOUT_SETTINGS = 'Without them the site can show other pages or addresses than this project.';
+const WITHOUT_SOURCES = 'Their tables would not be found (COLLECTION_SOURCE_UNKNOWN) until the ids are aligned.';
+
+/**
+ * Stops on settings a new site cannot take and on collections that would not find their source, or with `skip` says
+ * which settings it goes without and which collections read another source.
+ */
 export function checkProjectSettings(
   settings: ProjectSettings,
   { skip, say }: { skip: boolean; say: (line: string) => void },
 ): void {
-  const { from, impossible, ofServer, changed } = settings;
+  const { from, impossible, unreadSources: unread, ofServer, changed } = settings;
   if (changed) say(`The settings come from ${from}, not from the changed file in this folder.`);
   if (ofServer.length > 0)
     say(`Not taken from ${from}, because the server's owner sets them: ${ofServer.join(', ')}.`);
-  if (impossible.length === 0) return;
+  if (impossible.length + unread.length === 0) return;
+  if (!skip) throw new ConnectRefused(refusalLines(from, impossible, unread).join('\n'));
   const lines = impossible.map((line) => `  ${line}`);
-  if (!skip)
-    throw new ConnectRefused(
-      [
-        `A new site cannot take these settings of ${from}:`,
-        ...lines,
-        'Without them the site can show other pages or addresses than this project. Nothing was created. ' +
-          'Pass --skip-settings to create it without them; it still takes the settings it can.',
-      ].join('\n'),
-    );
-  for (const line of [`Not on the new site (${from}):`, ...lines]) say(line);
+  if (lines.length > 0) for (const line of [`Not on the new site (${from}):`, ...lines]) say(line);
+  if (unread.length > 0) for (const line of [COLLECTIONS_HEAD, ...unread.map((each) => `  ${each}`)]) say(line);
 }
 
 interface StoredSource extends Json {

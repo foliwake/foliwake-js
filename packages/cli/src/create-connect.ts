@@ -8,7 +8,15 @@ import path from 'node:path';
 import { createdSiteIdProblem } from '@foliwake/core-contract';
 import { localSiteId, suggestSiteId } from 'create-foliwake';
 
-import { connectChoices, createSite, knownServers, linkSite, type ConnectIO } from './connect.js';
+import {
+  ConnectRefused,
+  connectChoices,
+  createSite,
+  knownServers,
+  linkSite,
+  preflightSettings,
+  type ConnectIO,
+} from './connect.js';
 import { terminalQuestions } from './connect-prompts.js';
 import { type PromptStreams, askConnect, askNewSiteId, askServer } from './lib/prompts.js';
 import { cloudConfigured, serverOrigin } from './remote/servers.js';
@@ -111,6 +119,8 @@ export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<num
   const run = runner(step, io, site);
   const asked = step.createSite || step.linkSite !== undefined;
   if (!step.interactive) return asked ? run(step.server ?? null) : null;
+  // A new site that was asked for: its settings are checked before a server is asked or signed in to.
+  if (step.createSite && !step.linkSite && !(await settingsAllow(step, site, io))) return 1;
   const known = await knownServers(process.env, { withCloud: cloudConfigured() });
   const server =
     step.server ?? presetServer() ?? (await askServer(step.prompts, known, (typed) => serverOrigin(typed)));
@@ -130,6 +140,18 @@ export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<num
   if (chosen === null) return null;
   io.out('');
   return 'create' in answer ? run(server, chosen) : linkWith(step, io, chosen, server);
+}
+
+/** Whether the project's settings let a new site be created; a refusal is printed. Nothing is written. */
+async function settingsAllow(step: ConnectStep, site: string, io: ConnectIO): Promise<boolean> {
+  try {
+    await preflightSettings({ cwd: step.target, site, skipSettings: step.skipSettings });
+    return true;
+  } catch (error) {
+    if (!(error instanceof ConnectRefused)) throw error;
+    io.err(error.message);
+    return false;
+  }
 }
 
 /** The id of the new site: the folder's when a server accepts it, else the one asked for (null: cancelled). */

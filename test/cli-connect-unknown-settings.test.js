@@ -86,11 +86,12 @@ describe('unknown settings of foliwake.config.json', () => {
     assert.deepEqual(newSite.entry.files, {}, 'it turns data files on');
   });
 
-  test('`collections` is `{}` or nothing: another value is named before creation, and left out', async () => {
+  test('`collections` is `{}` or nothing: another value is named before creation, and left out whole', async () => {
     const values = {
       'tables-on': [true, /collections: must be \{\} \(it turns the reading of collection tables on\)/, undefined],
       'tables-null': [null, /collections: must be \{\}/, undefined],
-      'tables-typo': [{ tabels: true }, /unknown setting "collections\.tabels"/, {}],
+      'tables-typo': [{ tabels: true }, /unknown setting "collections\.tabels"/, undefined],
+      'tables-off': [{ enabled: false }, /unknown setting "collections\.enabled"/, undefined],
     };
     for (const [name, [collections, said, taken]] of Object.entries(values)) {
       const cwd = await project(name, [site(name, { sources: [contentSource({ mappings: RULES })], collections })]);

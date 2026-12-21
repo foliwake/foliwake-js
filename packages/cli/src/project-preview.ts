@@ -16,6 +16,7 @@ import {
   type FilesTarget,
   type PushFile,
   contentPush,
+  contentTables,
   contentScan,
   kindsNotKnownLine,
   olderEngineRefusal,
@@ -139,6 +140,8 @@ export interface PreviewOutcome {
 /** One preview of a linked folder: the site, the caller and what was found so far. */
 interface PreviewRun {
   core: CoreCaller;
+  /** The project folder: its collections/ say which files of content/ are tables. */
+  cwd: string;
   site: string;
   io: ConnectIO;
   outcome: PreviewOutcome;
@@ -186,7 +189,8 @@ async function sendContent(
   const { core, site, io } = run;
   // Before anything is stored or pushed, so that a refusal of either does not hide it.
   await reportUnknownKinds(run, scan);
-  const { files } = await contentPush(scan, target, io);
+  const tables = await contentTables(run.cwd, source.id);
+  const { files } = await contentPush(scan, target, io, tables);
   io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${site} on ${target.origin}…`);
   const push = () => core.sources.push({ site, source: source.id, files, expect: { selected: source.snapshot } });
   const synced = await waitFor(core, await pushWhileBusy(push, files, target.origin, io));
@@ -284,7 +288,7 @@ export async function previewProject(
     if (!before.live) throw new ConnectRefused(noFirstRelease(connection.site, server));
     const { tokenFor } = await import('./remote/session.js');
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
-    const run = { core, site: connection.site, io, outcome };
+    const run = { core, cwd, site: connection.site, io, outcome };
     await sendContent(run, { scan, target, source: { id: source.id, snapshot: source.selected?.snapshot ?? null } });
     const siteRelease = await buildPreview(run, commit);
     await saveLastPreview(cwd, {

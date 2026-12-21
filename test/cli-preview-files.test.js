@@ -54,7 +54,8 @@ describe('path rules mirrored from the engine', () => {
   });
 
   test('what a push takes: the engine push schema rule', () => {
-    for (const file of ['a.md', 'img/a.png', 'x.geojson', 't.mp3', 't.mp3.ptr', 'x.csv', 'x.shp.zip', 'r.json']) {
+    const tables = ['x.csv', 'r.json', 'rows.jsonl', 'ROWS.JSONL'];
+    for (const file of ['a.md', 'img/a.png', 'x.geojson', 't.mp3', 't.mp3.ptr', 'x.shp.zip', ...tables]) {
       assert.equal(isPushedFile(file), true, file);
     }
     for (const file of ['a.html', 'a.js', 'a.svg', 'a.exe']) assert.equal(isPushedFile(file), false, file);
@@ -336,11 +337,12 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: 'test@example.invalid',
 };
 
-async function project(root, origin, content) {
+/** A project with its code committed (`code`: more code files, such as collections/) and content/ beside it. */
+async function project(root, origin, content, code = {}) {
   const cwd = await mkdtemp(path.join(root, 'site-'));
-  await writeFile(path.join(cwd, 'styles.css'), 'body{}\n');
+  await writeFiles(cwd, { 'styles.css': 'body{}\n', ...code });
   await run('git', ['init', '--quiet'], { cwd, env: GIT_ENV });
-  await run('git', ['add', 'styles.css'], { cwd, env: GIT_ENV });
+  await run('git', ['add', '-A'], { cwd, env: GIT_ENV });
   await run('git', ['commit', '--quiet', '-m', 'code'], { cwd, env: GIT_ENV });
   await writeFiles(path.join(cwd, 'content'), content);
   await mkdir(path.join(cwd, '.foliwake'));
@@ -364,9 +366,9 @@ describe('preview of a folder with data files and pointers', () => {
     }
   });
 
-  async function preview(content, fake = fakeCore(), mode = 'ok') {
+  async function preview(content, fake = fakeCore(), mode = 'ok', code = {}) {
     api.state.mode = mode;
-    const cwd = await project(root, api.origin, content);
+    const cwd = await project(root, api.origin, content, code);
     const out = [];
     const err = [];
     const io = { out: (text = '') => out.push(text), err: (text = '') => err.push(text), callerFor: () => fake.core };
@@ -578,6 +580,68 @@ describe('preview of a folder with data files and pointers', () => {
       const bytes = files[file.slice(0, -4)];
       assert.equal(api.state.stored.get(`${sha256Of(bytes)}.csv`).length, bytes.length);
     }
+  });
+
+  /** Collection files reading these paths of content/ (`source` the id, or none: the primary source). */
+  const collectionsReading = (tables) =>
+    Object.fromEntries(
+      Object.entries(tables).map(([name, from]) => [
+        `collections/${name}.json`,
+        JSON.stringify({ schema: 'foliwake-collection/1', model: 'row', from }),
+      ]),
+    );
+
+  test('tables of collections go inline at any size, .jsonl too; other data files by pointer', async () => {
+    const files = {
+      'index.md': '# Hi\n',
+      'data/events.csv': bytesOf(300 * KB, 91),
+      'data/terms.jsonl': bytesOf(100 * KB, 92),
+      'data/other.csv': bytesOf(300 * KB, 93),
+    };
+    const code = collectionsReading({
+      events: { path: 'data/events.csv' },
+      terms: { source: 'content', path: 'data/terms.jsonl' },
+      elsewhere: { source: 'drive', path: 'data/other.csv' },
+    });
+    const run = await preview(files, fakeCore(), 'ok', code);
+    assert.equal(run.outcome.exit, 0, run.err);
+    const [push] = run.pushes;
+    assert.deepEqual(pushedPaths(push), ['data/events.csv', 'data/other.csv.ptr', 'data/terms.jsonl', 'index.md']);
+    for (const table of ['data/events.csv', 'data/terms.jsonl']) {
+      const sent = push.files.find((file) => file.path === table).data;
+      assert.equal(sent, files[table].toString('base64'), table);
+    }
+    assert.ok(!api.state.stored.has(`${sha256Of(files['data/events.csv'])}.csv`), 'a table is never uploaded');
+    assert.deepEqual(run.outcome.notSent, []);
+  });
+
+  test('when the push is too large, other data files go by pointer and tables never do', async () => {
+    const files = { 'index.md': '# Hi\n' };
+    for (const seed of [94, 95, 96]) files[`d${seed}.csv`] = bytesOf(200 * KB, seed);
+    const code = collectionsReading({ one: { path: 'd94.csv' }, two: { path: 'd95.csv' } });
+    const run = await preview(files, fakeCore(), 'ok', code);
+    assert.equal(run.outcome.exit, 0, run.err);
+    assert.deepEqual(pushedPaths(run.pushes[0]), ['d94.csv', 'd95.csv', 'd96.csv.ptr', 'index.md']);
+  });
+
+  test('tables that alone are too large for one push are refused before any upload', async () => {
+    const files = { 'index.md': '# Hi\n', 'a.csv': bytesOf(300 * KB, 97), 'b.csv': bytesOf(300 * KB, 98) };
+    const before = api.state.requests.length;
+    const code = collectionsReading({ a: { path: 'a.csv' }, b: { path: 'b.csv' } });
+    const run = await preview(files, fakeCore(), 'ok', code);
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /the tables of collections cannot/);
+    assert.equal(api.state.requests.length, before);
+    assert.deepEqual(run.pushes, []);
+  });
+
+  test('a pointer that stands for a table is refused here, as the engine refuses it', async () => {
+    const table = bytesOf(300 * KB, 99);
+    const files = { 'index.md': '# Hi\n', 'data/events.csv.ptr': pointerOf(table, 'text/csv; charset=utf-8') };
+    const run = await preview(files, fakeCore(), 'ok', collectionsReading({ events: { path: 'data/events.csv' } }));
+    assert.equal(run.outcome.exit, 1);
+    assert.match(run.err, /data\/events\.csv\.ptr: a table a collection reads cannot be a pointer/);
+    assert.deepEqual(run.pushes, []);
   });
 
   test('two paths of one blob: the local copy of one stores it for both', async () => {

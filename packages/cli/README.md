@@ -83,6 +83,13 @@ in that commit, and the output says so; with `--no-code` they come from the file
   depends on the version of the server. A wrong one is refused after the site was created (see below). One value is
   known here: `collections` is `{}` or absent, so any other value is named before anything is created, like an
   unknown key.
+- A collection of the code (`collections/<name>.json`, of the same commit) that reads `content/` under another source
+  id than `content`, or a source no entry has, stops the command too: a new site reads `content/` as the source
+  `content`, and the engine finds a collection's source by its exact id (`COLLECTION_SOURCE_UNKNOWN`). The message says
+  how to align them: no `source` in the collection's `from` (or `"source": "content"`), and the id `content` for the
+  source of `content/` in `foliwake.config.json`. `--skip-settings` creates the site anyway and names them.
+- All of this is checked before anything is written: before the code's Git bundle is made, and, for `foliwake create`
+  and `connect --create <id>` in a terminal, before a server is asked or signed in to.
 - A file that is no JSON, or has no list of `sites` or `sources`, always stops the command.
 - Addresses, caches and the branch settings of `code` are the server owner's: they are named and not taken.
 - The settings are put on the site right after its creation. When the server refuses them, the command ends with exit 1,
@@ -279,15 +286,15 @@ other change of live in that moment makes the server refuse the release.
 ## Data files and pointers in preview
 
 `foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages (`.md`),
-images, data files (`.geojson`, `.mp3`, `.csv`, `.json`, `.txt`, `.fwix`), companion records
-(`<file>.companions.json`), narration sidecars (`<file>.mp3.source.json`), prepared companion files (`.shp.zip`) and
-pointer files (`<file>.ptr`). Whether the site takes a kind is the server's decision (its `files` setting); a large or
-pointed file of a kind the site does not take is refused with its code. `content/` must be a real folder, not a
-symbolic link. A file of these types whose path the push cannot carry (a folder or file name with a space, more than
-16 names, more than 400 characters, also once `.ptr` is added) stops the preview with its path; it is never left out.
-Files of other types and symbolic links are not sent, and the preview names every one of them. Names that start with a
-dot are never sent and not listed. When a file was left out for its type and the server has kinds of data files that
-this version does not know, the preview names those kinds; it cannot tell whether the file is one of them.
+images, data files (`.geojson`, `.mp3`, `.csv`, `.json`, `.txt`, `.fwix`), the tables of collections (also `.jsonl`),
+companion records (`<file>.companions.json`), narration sidecars (`<file>.mp3.source.json`), prepared companion files
+(`.shp.zip`) and pointer files (`<file>.ptr`). Whether the site takes a kind is the server's decision (its `files`
+setting); a large or pointed file of a kind the site does not take is refused with its code. `content/` must be a real
+folder, not a symbolic link. A file of these types whose path the push cannot carry (a folder or file name with a space,
+more than 16 names, more than 400 characters, also once `.ptr` is added) stops the preview with its path; it is never
+left out. Files of other types and symbolic links are not sent, and the preview names every one of them. Names that
+start with a dot are never sent and not listed. When a file was left out for its type and the server has kinds of data
+files that this version does not know, the preview names those kinds; it cannot tell whether the file is one of them.
 
 **Known gap:** a page that links a small data file of a kind the site does not take gets no error and no warning from
 the server. The preview is built, the page can be published, and its link leads nowhere. Until the engine reports it,
@@ -317,6 +324,10 @@ problems on stderr, also with `--json`.
   push larger than 500 KB, or its request (paths and base64 data) larger than the server's 1 MB, smaller data files
   go by pointer too, largest first. Pages, images, companion records, sidecars and prepared companion files never
   go by pointer: when they alone are too large, the preview stops before anything is uploaded.
+- The tables of collections never go by pointer either, whatever their size: the engine reads a table whole and never
+  serves it. They are the `.csv`, `.json` and `.jsonl` files that `collections/<name>.json` of the code names in its
+  `from` for the site's source of `content/` (`from.source` is that source's id, `content` when it is left out). A
+  pointer file in place of a table stops the preview, as the engine refuses it.
 - Before the push, one batch check asks the server which of these files it holds (one entry per distinct file,
   however many paths name it); the missing ones with a local copy are uploaded, and a pointer whose file is neither
   stored nor here stops the preview. Files uploaded before a later file was refused stay stored on the server; the

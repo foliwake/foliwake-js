@@ -70,10 +70,12 @@ function valid(name: string, left: Json): Pick<Known, 'value' | 'lost'> {
 
 /**
  * `collections`: absent, or `{}` to read the tables of the site's collections (the engine's
- * src/sites/collections-setting.ts). An unknown key in it is cut out, as in `data`; any other value is lost.
+ * src/sites/collections-setting.ts). It is one opt-in, taken whole or not at all: a value with keys is never cut
+ * down to `{}`, which would turn on what the engine refuses. Its keys are named as unknown; another value is lost.
  */
 function knownCollections(setting: unknown): Known {
-  if (setting === undefined || isObject(setting)) return only(setting, [], 'collections');
+  if (setting === undefined || isEmpty(setting)) return { value: setting, unknown: [] };
+  if (isObject(setting)) return { value: undefined, unknown: only(setting, [], 'collections').unknown };
   const why = 'collections: must be {} (it turns the reading of collection tables on)';
   return { value: undefined, unknown: [], lost: [why] };
 }

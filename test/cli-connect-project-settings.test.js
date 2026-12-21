@@ -7,6 +7,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
+import { connectStep } from '../packages/cli/dist/create-connect.js';
 import { runCli } from './helpers/cli.js';
 import {
   GIT_IDENTITY,
@@ -48,10 +49,85 @@ describe('a new site and the settings of foliwake.config.json', () => {
   });
 
   test('`site create` takes them too', async () => {
-    const cwd = await project('direct', [site('direct', { sources: [contentSource({ mappings: RULES })] })]);
+    const settings = { sources: [contentSource({ mappings: RULES })], collections: {} };
+    const cwd = await project('direct', [site('direct', settings)]);
     const run = await runCli(['site', 'create', 'direct'], { env: newSite.env, cwd });
     assert.equal(run.code, 0, run.stderr);
     assert.deepEqual(newSite.entry.sources[0].mappings, RULES);
+    assert.deepEqual(newSite.entry.collections, {});
+  });
+
+  /** A collection file of the code that reads `from`. */
+  const collectionReading = (from) => JSON.stringify({ schema: 'foliwake-collection/1', model: 'link', from });
+
+  test('collections that read content/ under another source id stop the command, with how to align them', async () => {
+    const sources = [contentSource({ id: 'pages' })];
+    const files = {
+      'collections/links.json': collectionReading({ source: 'pages', path: 'data/links.json' }),
+      'collections/terms.json': collectionReading({ source: 'nowhere', path: 'data/terms.csv' }),
+      'collections/kept.json': collectionReading({ path: 'data/kept.csv' }),
+    };
+    const cwd = await project('renamed', [site('renamed', { sources, collections: {} })], files);
+    const run = await connect(cwd, 'renamed');
+    assert.equal(run.code, 1);
+    assert.equal(creations('renamed').length, 0);
+    assert.match(run.stderr, /collections\/links\.json reads the source "pages", the source of content\/ in /);
+    assert.match(run.stderr, /collections\/terms\.json reads the source "nowhere", which no source has/);
+    assert.match(run.stderr, /the new site reads content\/ as the source "content"/);
+    assert.match(run.stderr, /"id": "content" for the source of content\//);
+    assert.doesNotMatch(run.stderr, /kept\.json/);
+    assert.match(run.stderr, /COLLECTION_SOURCE_UNKNOWN/);
+    assert.match(run.stderr, /Nothing was created/);
+
+    const skipped = await connect(cwd, 'renamed', '--skip-settings');
+    assert.equal(skipped.code, 0, skipped.stderr);
+    assert.match(skipped.stderr, /collections\/links\.json reads the source "pages"/);
+    assert.deepEqual(newSite.entry.collections, {});
+  });
+
+  test('a collection that reads another source of the file is named with that source only', async () => {
+    const sources = [contentSource(), { id: 'drive', plugin: 'google-drive', owns: ['/d'], settings: {} }];
+    const files = { 'collections/sheet.json': collectionReading({ source: 'drive', path: 'Data/Sheet' }) };
+    const cwd = await project('drive-table', [site('drive-table', { sources })], files);
+    const run = await connect(cwd, 'drive-table');
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /source drive \(google-drive\).*foliwake source add/);
+    assert.doesNotMatch(run.stderr, /sheet\.json/);
+  });
+
+  test('in a terminal, settings that stop a new site stop it before a server is asked or signed in to', async () => {
+    const cwd = await project('preflight', [site('preflight', { sources: [contentSource()], collections: true })]);
+    const signIns = [];
+    const err = [];
+    const step = {
+      target: cwd,
+      siteId: 'preflight',
+      committed: true,
+      interactive: true,
+      createSite: true,
+      linkSite: undefined,
+      server: 'https://foliwake.invalid',
+      relink: false,
+      prompts: { input: process.stdin, output: process.stdout },
+      signIn: async (origin) => signIns.push(origin) > 0,
+    };
+    const io = { out: () => {}, err: (line) => err.push(line) };
+    assert.equal(await connectStep(step, io), 1);
+    assert.deepEqual(signIns, []);
+    assert.match(err.join('\n'), /collections: must be \{\}/);
+    assert.equal(creations('preflight').length, 0);
+  });
+
+  test('the collections are those of the commit that is sent', async () => {
+    const files = { 'collections/links.json': collectionReading({ source: 'pages', path: 'data/links.json' }) };
+    const cwd = await project('fixed-later', [site('fixed-later', { sources: [contentSource()] })], files);
+    await writeFile(path.join(cwd, 'collections/links.json'), collectionReading({ path: 'data/links.json' }));
+    const run = await connect(cwd, 'fixed-later');
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /collections\/links\.json reads the source "pages"/);
+    execFileSync('git', ['commit', '--quiet', '-am', 'align'], { cwd, env: { ...process.env, ...GIT_IDENTITY } });
+    const fixed = await connect(cwd, 'fixed-later');
+    assert.equal(fixed.code, 0, fixed.stderr);
   });
 
   test('a project without settings of its own changes nothing on the new site', async () => {
