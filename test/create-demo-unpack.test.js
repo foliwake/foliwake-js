@@ -59,6 +59,14 @@ test('the demo that the faults are put into is good', TIMEOUT, async () => {
   }
 });
 
+test('the engine\'s setting `collections`: absent or {}', () => {
+  const config = JSON.parse(starter.find((file) => file.path === 'foliwake.config.json').bytes);
+  const pages = ['content/index.md'];
+  assert.equal(demoConfigProblem(config, pages), undefined);
+  config.sites[0].collections = {};
+  assert.equal(demoConfigProblem(config, pages), undefined);
+});
+
 test('a name that leaves the folder, or is Git metadata, or is no plain name', TIMEOUT, async () => {
   const names = [
     '../../../../escaped.txt',
@@ -266,6 +274,10 @@ test('a local configuration that could not show the demo', TIMEOUT, async () => 
     [(config, site) => (site.files = { allow: 'indexed' }), /"files\.allow" must be a list of/],
     [(config, site) => (site.files = { allow: ['exe'] }), /"files\.allow" must be a list of/],
     [(config, site) => (site.files = { typo: 1 }), /unknown key "files\.typo"/],
+    ...[true, null, [], 'on', { tables: true }].map((value) => [
+      (config, site) => (site.collections = value),
+      /"collections" must be \{\} \(it turns the reading of collection tables on\)/,
+    ]),
     [(config, site) => delete site.sources, /"sources" must list exactly one source/],
     [(config, site) => (site.sources = []), /"sources" must list exactly one source/],
     [(config, site, source) => site.sources.push(source), /"sources" must list exactly one source/],

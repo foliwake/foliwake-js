@@ -4,6 +4,9 @@
 // the folder, all pages from one local Markdown folder, and simple rules for their addresses. Such a file can name no
 // server, storage, credential or outside folder. A demo that needs more needs a change here first.
 //
+// The setting `collections` is taken as the engine takes it: absent, or `{}` to read the tables of the site's
+// collections (`models/` and `collections/`, which are code and copied as such).
+//
 // One rule may keep a file from being a page, `{ "match": "showroom.md", "ignore": true }` as the engine writes it,
 // but only a file that the demo leaves out (template.json). A copy does not get that rule: it names no file it lacks.
 import { type JsonObject, isObject } from './demo-files.js';
@@ -159,6 +162,13 @@ function filesProblem(files: unknown): Problem {
   return unknownKey(files, ['allow'], 'files.');
 }
 
+/** The engine's rule (its src/sites/collections-setting.ts): absent, or `{}`. */
+function collectionsProblem(collections: unknown): Problem {
+  if (collections === undefined) return undefined;
+  if (isObject(collections) && Object.keys(collections).length === 0) return undefined;
+  return '"collections" must be {} (it turns the reading of collection tables on)';
+}
+
 /** Why the configuration cannot show a project with these files; undefined when it can. */
 export function demoConfigProblem(
   config: JsonObject,
@@ -175,8 +185,9 @@ export function demoConfigProblem(
   if (!Array.isArray(site.sources) || site.sources.length !== 1) return '"sources" must list exactly one source';
   return (
     filesProblem(site.files) ??
+    collectionsProblem(site.collections) ??
     sourceProblem(site.sources[0], { kept: files, leftOut }) ??
     unknownKey(config, ['version', 'sites']) ??
-    unknownKey(site, ['id', 'code', 'sources', 'files'], 'sites[0].')
+    unknownKey(site, ['id', 'code', 'sources', 'files', 'collections'], 'sites[0].')
   );
 }

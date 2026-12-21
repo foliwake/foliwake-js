@@ -1,7 +1,7 @@
 // A content folder split into what a push carries as it is and the files that stand behind a pointer (file-layer
-// §8.4), for `foliwake preview` (folder-push.ts) and `foliwake asset push` (asset-push.ts). Ported from the engine's
-// src/files/local/folder-assets.ts (`planFolder`, foliwake/foliwake), which this package cannot import. Keep them in
-// step.
+// §8.4; the tables of collections always as they are), for `foliwake preview` (folder-push.ts) and `foliwake asset
+// push` (asset-push.ts). Ported from the engine's src/files/local/folder-assets.ts (`planFolder`, foliwake/foliwake),
+// which this package cannot import. Keep them in step.
 import { isPointerPath, pointedFormatOf, pointedPathOf, pointerPathOf } from './data-paths.js';
 import type { DataFormat } from './data-kinds.js';
 import type { AssetBlob } from './ensure-blobs.js';
@@ -62,19 +62,33 @@ export interface PlanRules {
   hash?: FileHash;
   /** Why a large data file cannot go by pointer under its name, or null. */
   nameProblem?: (file: string) => string | null;
+  /**
+   * Folder-relative paths of the tables the site's collections read from this folder (collection-tables.ts). A table
+   * is read whole by the engine and never served, so it always goes inline: never as a blob or a pointer.
+   */
+  tables?: readonly string[];
 }
+
+/** A pointer that stands for a table: the engine refuses it. */
+const tablePointerLine = (file: string): string =>
+  `${file}: a table a collection reads cannot be a pointer; keep the file itself (remove the pointer)`;
 
 /** Splits the folder: blobs for pointers and large data files, everything else inline. */
 export async function planFolder(
   files: readonly FolderFile[],
   thresholdBytes: number,
-  { hash = fileDigest, nameProblem = pushProblem }: PlanRules = {},
+  { hash = fileDigest, nameProblem = pushProblem, tables = [] }: PlanRules = {},
 ): Promise<FolderPlan> {
   const byPath = new Map(files.map((file) => [file.path, file]));
+  const isTable = new Set(tables);
   const plan: FolderPlan = { inline: [], blobs: [], problems: [] };
   const place = async (file: FolderFile): Promise<void> => {
     const data = pointedFormatOf(file.path);
-    if (isPointerPath(file.path)) {
+    if (isTable.has(file.path)) {
+      plan.inline.push(file); // a collection's input: whole, in the push
+    } else if (isPointerPath(file.path) && isTable.has(pointedPathOf(file.path))) {
+      plan.problems.push(tablePointerLine(file.path));
+    } else if (isPointerPath(file.path)) {
       const blob = await pointerBlob(file, byPath.get(pointedPathOf(file.path)), hash);
       if ('problem' in blob) plan.problems.push(blob.problem);
       else plan.blobs.push(blob); // carried as the canonical bytes checked here, never read again

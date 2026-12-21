@@ -1,17 +1,20 @@
 // The files of content/ that `foliwake preview` pushes (file-layer slice 4d): pages, images, data files, companion
 // records and pointers; data files over 256 KiB and the files pointers name are stored through the files API first
-// (files/folder-push.ts). An engine without slice 4d takes pages and images only: a folder with more is refused with
-// a message that names the engine it needs, never pushed without its files. Such an engine is recognised by the
-// first `check` request (no route for it), or, for a folder with no blob, by its refusal of the push's data paths,
-// which every path passed this CLI's own copy of the push rules first.
+// (files/folder-push.ts). The tables the project's collections read always go inline (files/collection-tables.ts). An
+// engine without slice 4d takes pages and images only: a folder with more is refused with a message that names the
+// engine it needs, never pushed without its files. Such an engine is recognised by the first `check` request (no route
+// for it), or, for a folder with no blob, by its refusal of the push's data paths, which every path passed this CLI's
+// own copy of the push rules first.
 import path from 'node:path';
 
 import { ConnectRefused, type ConnectIO } from './connect.js';
+import { collectionInputs, tablePathsOf } from './files/collection-tables.js';
 import { dataExtensions, isPageOrImage } from './files/data-paths.js';
 import { type AssetOutcome, FilesApiMissing } from './files/ensure-blobs.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FolderPushError, pushFolder } from './files/folder-push.js';
 import { type FolderScan, FolderRootError, type SkippedPath, scanFolder } from './files/folder-scan.js';
+import { readCollectionTexts } from './project-file.js';
 import { COMMAND } from './settings.js';
 import { cliVersion } from './version.js';
 
@@ -86,10 +89,28 @@ function filesApiRefusal(error: FilesApiError): ConnectRefused {
   return new ConnectRefused(line);
 }
 
-/** Stores the large and pointed files of content/, and returns what the push carries. */
-export async function contentPush(scan: FolderScan, target: FilesTarget, io: ConnectIO): Promise<ContentPush> {
+/**
+ * The tables the collections of `commit` (`collections/` of the code that is sent) read from the source `sourceId` of
+ * content/: a push carries them inline, whatever their size. The folder's own changes to collections/ do not count.
+ */
+export async function contentTables(cwd: string, sourceId: string, commit: string): Promise<string[]> {
+  return tablePathsOf(collectionInputs(await readCollectionTexts(cwd, commit)), sourceId);
+}
+
+/**
+ * Stores the large and pointed files of content/, and returns what the push carries. `tables` (contentTables) always
+ * go inline.
+ */
+export async function contentPush(
+  scan: FolderScan,
+  target: FilesTarget,
+  io: ConnectIO,
+  tables: readonly string[] = [],
+): Promise<ContentPush> {
   try {
-    const pushed = await pushFolder(scan, filesClientOf(target, io)).finally(() => io.transfers?.clear());
+    const pushed = await pushFolder({ ...scan, tables }, filesClientOf(target, io)).finally(() =>
+      io.transfers?.clear(),
+    );
     io.transfers?.finish();
     reportBlobs(pushed.outcomes, pushed.sent, io);
     const data = pushed.files.map((file) => ({ path: file.path, data: file.bytes.toString('base64') }));

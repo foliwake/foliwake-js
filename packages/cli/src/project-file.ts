@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { ConnectRefused } from './connect-choices.js';
+import { COLLECTIONS_FOLDER, folderCollectionTexts, isCollectionFile } from './files/collection-tables.js';
 import { COMMAND } from './settings.js';
 
 export const PROJECT_FILE = `${COMMAND}.config.json`;
@@ -44,6 +45,21 @@ async function committedText(cwd: string, commit: string): Promise<string | null
   const { stdout: listed } = await git(['ls-tree', '--name-only', commit, '--', PROJECT_FILE]);
   if (listed.trim() === '') return null;
   return (await git(['show', `${commit}:${PROJECT_FILE}`])).stdout;
+}
+
+/**
+ * The collection files (`collections/<name>.json`) of `commit`, or without one of the folder, by code path: the
+ * collections the new site's code has, whose sources it must have.
+ */
+export async function readCollectionTexts(cwd: string, commit: string | null): Promise<Map<string, string>> {
+  if (!commit) return folderCollectionTexts(cwd);
+  const git = (args: string[]) => run('git', args, { cwd, maxBuffer: 16 << 20 });
+  const { stdout } = await git(['ls-tree', commit, '--', `${COLLECTIONS_FOLDER}/`]);
+  const blobs = stdout.split('\n').map((line) => /^\d+ blob \S+\t(.+)$/.exec(line)?.[1]);
+  const files = blobs.filter((file): file is string => file !== undefined && isCollectionFile(file)).sort();
+  const texts = new Map<string, string>();
+  for (const file of files) texts.set(file, (await git(['show', `${commit}:${file}`])).stdout);
+  return texts;
 }
 
 function parsed(text: string, from: string): Json {

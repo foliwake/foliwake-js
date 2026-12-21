@@ -70,16 +70,26 @@ export function pointedFormatOf(file: string): DataFormat | null {
 
 const PAGE_OR_IMAGE = /\.(md|png|jpe?g|gif|webp|avif)$/i;
 
-/** The extensions `sources.push` takes besides pages and images: every data kind's, `.json`, `.zip` and `.ptr`. */
+/**
+ * Extensions of the table files a site's collections read that no data kind has (the engine's push schema takes
+ * every `tableFormatOf` path: `.csv`, `.json`, `.jsonl`). Such a file is read by the sync, never served.
+ */
+const TABLE_ONLY_EXTENSIONS: readonly string[] = ['.jsonl'];
+
+/**
+ * The extensions `sources.push` takes besides pages and images: every data kind's, `.json`, `.zip`, `.ptr` and those
+ * of collection tables.
+ */
 const DATA_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   ...DATA_KINDS.flatMap(extensionsOf),
   '.json',
   '.zip',
   POINTER_SUFFIX,
+  ...TABLE_ONLY_EXTENSIONS,
 ]);
 
 /** The extensions of the data files a push takes, for people. */
-export const dataExtensions = (): string[] => DATA_KINDS.flatMap(extensionsOf);
+export const dataExtensions = (): string[] => [...DATA_KINDS.flatMap(extensionsOf), ...TABLE_ONLY_EXTENSIONS];
 
 /**
  * Kinds of data files a server has and this list lacks: `served` are the kind ids of a site's file limits
