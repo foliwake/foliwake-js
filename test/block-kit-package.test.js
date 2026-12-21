@@ -103,6 +103,62 @@ test('a block module compiles against @foliwake/block-kit alone; its types agree
   assert.deepEqual(compile(dir, { 'block.ts': AUTHOR }), []);
 });
 
+// A typed block (an entry in `FoliwakeBlocks`, as a generated `.foliwake/types/blocks/<name>.d.ts` adds it) with
+// an `items` field whose items hold another `items` field. Each `@ts-expect-error` must be needed.
+const TYPED_ITEMS = `
+import { defineBlock } from '@foliwake/block-kit';
+
+declare module '@foliwake/block-kit' {
+  interface FoliwakeBlocks {
+    tabs: {
+      fields: {
+        heading?: string;
+        tabs: { title: string; stops?: { label: string; note?: string }[] }[];
+        source?: { href: string; text: string };
+      };
+      events: {};
+      ui: never;
+    };
+  }
+}
+
+export default defineBlock('tabs', (fields, ctx) => {
+  const top: HTMLElement | null = ctx.field('tabs');
+  void top;
+  // @ts-expect-error without an item, only the block's own field names
+  ctx.field('title');
+  ctx.list('tabs', (item, value) => {
+    const title: string = value.title;
+    void title;
+    ctx.field('title', item);
+    ctx.field('stops', item);
+    ctx.field('label', item);
+    ctx.field('note', item);
+    // @ts-expect-error a name no item has
+    ctx.field('nope', item);
+  });
+  // The old callback form: map passes the index as the second argument.
+  const elements: (HTMLElement | null)[] = (['heading', 'tabs'] as const).map(ctx.field);
+  void elements;
+  void fields;
+});
+
+// A block without types: any name, with or without an item.
+export const plain = defineBlock('plain', (fields, ctx) => {
+  ctx.field('anything');
+  ctx.field('anything', ctx.root);
+  const elements: (HTMLElement | null)[] = ['a', 'b'].map(ctx.field);
+  void elements;
+  void fields;
+});
+`;
+
+test('ctx.field types: the block\'s field names at the root, the names inside its items (any depth) with an item; '
+  + 'map(ctx.field) still compiles', () => {
+  const dir = path.join(ROOT, 'test', `.block-kit-types-items-${process.pid}`);
+  assert.deepEqual(compile(dir, { 'tabs.ts': TYPED_ITEMS }), []);
+});
+
 test('the standalone declaration (for `.foliwake/types/foliwake.d.ts`) imports nothing', () => {
   const declaration = read('dist/foliwake.d.ts');
   assert.doesNotMatch(declaration, /^\s*import\b|\bfrom\s+['"]/m);

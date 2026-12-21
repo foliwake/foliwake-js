@@ -78,6 +78,20 @@ export type Events<Name extends string> = Of<Name> extends { events: infer E }
 export type Labels<Name extends string> = Of<Name> extends { ui: infer U extends string } ? U : string;
 /** The item type of a list. */
 export type ItemOf<T> = T extends ReadonlyArray<infer U> ? U : unknown;
+/**
+ * The names of the fields inside the items of `F`'s list fields (an `items` field's objects), at any depth: what
+ * `ctx.field(name, item)` accepts. Any name for fields without types.
+ */
+export type ItemFieldName<F> = string extends keyof F
+  ? string
+  : {
+      // An item object gives its own field names and those inside its items; a list of plain values gives none.
+      [K in keyof F]-?: ItemOf<NonNullable<F[K]>> extends infer Item
+        ? Item extends object
+          ? (keyof Item & string) | ItemFieldName<Item>
+          : never
+        : never;
+    }[keyof F];
 
 /** A view: what `html` returns, or `nothing`. */
 export type View = TemplateResult | typeof nothing | string | number | null | undefined;
@@ -166,11 +180,14 @@ export interface BlockContext<Name extends string> {
   /** Aborted when the block is disposed. */
   signal: AbortSignal;
   fields: Fields<Name>;
+  /** The element of field `name`, a direct child of the root, or `null`. */
+  field(name: keyof Fields<Name> & string): HTMLElement | null;
   /**
-   * The element of field `name`: a direct child of the root, or with `item` (an item of an `items` field, as
-   * `list` passes it) a direct child of that item.
+   * The element of field `name` among the direct children of `item` (an item of an `items` field, as `list`
+   * passes it), or `null`. A second argument that is not an element is ignored: `names.map(ctx.field)` still
+   * looks at the root.
    */
-  field(name: keyof Fields<Name> & string, item?: Element): HTMLElement | null;
+  field(name: ItemFieldName<Fields<Name>>, item: Element): HTMLElement | null;
   /** A unique id of this block instance, for `id`/`for`/`aria-*` (`suffix` tells several apart). */
   id(suffix?: string): string;
   /** Sets attributes of a server node: true → "" ("true" for aria-*), false/null/undefined → removed. */
@@ -454,10 +471,15 @@ function itemsOf(el: Element | null): HTMLElement[] {
   return [...el.children] as HTMLElement[];
 }
 
-/** `ctx.field(name, item)`: among the root's direct children, or those of `item`, an element inside the block. */
-function scopedField(root: HTMLElement, name: string, item: Element | undefined): HTMLElement | null {
-  if (item === undefined) return fieldOf(root, name);
-  if (item?.nodeType === 1 && root.contains(item)) return fieldOf(item, name);
+const isElement = (value: unknown): value is Element => (value as Partial<Node> | null)?.nodeType === 1;
+
+/**
+ * `ctx.field(name, item)`: among the direct children of `item`, an element inside the block, or of the root. A
+ * second argument that is not an element (the index `map` passes) is ignored, as before items existed.
+ */
+function scopedField(root: HTMLElement, name: string, item: unknown): HTMLElement | null {
+  if (!isElement(item)) return fieldOf(root, name);
+  if (root.contains(item)) return fieldOf(item, name);
   throw new TypeError('field: the item must be an element inside the block');
 }
 
@@ -649,7 +671,7 @@ function createContext(
     key,
     signal,
     fields,
-    field: (fieldName, item) => scopedField(root, fieldName, item),
+    field: (fieldName: string, item?: unknown) => scopedField(root, fieldName, item),
     id: (suffix = '') => `${name}-${id}${suffix ? `-${suffix}` : ''}`,
     attrs(el, values) {
       for (const [attribute, value] of Object.entries(values)) setAttribute(el, attribute, value);
@@ -815,17 +837,33 @@ function mountView<Props>(
   return handle;
 }
 
+/** Whether `error` is `readFields`' error for a field kind this kit does not know. */
+function isUnknownKind(error: unknown): error is TypeError {
+  return (error as { code?: unknown } | null)?.code === UNKNOWN_KIND;
+}
+
 /**
- * The root's fields, or null after reporting HTML this kit cannot read (a field kind it does not know): the
- * block's `error` event (BLOCK_FIELD_KIND_UNKNOWN, not recoverable), then the block is disposed without setup.
+ * Ends a block whose HTML this kit cannot read (a field kind it does not know), without setup. Its final handle is
+ * published first, so `init(root)` from an error listener returns it and starts nothing. Then the block's `error`
+ * event (BLOCK_FIELD_KIND_UNKNOWN, not recoverable), then the dispose.
  */
-function fieldsOrError(root: Element, instance: Instance): Record<string, unknown> | null {
+function refuseUnreadable(instance: Instance, handle: Disposable, error: TypeError): Disposable {
+  instance.handle = handle;
+  instance.dispatch('error', { code: UNKNOWN_KIND, message: error.message, recoverable: false });
+  instance.dispose();
+  return handle;
+}
+
+/**
+ * The root's fields, or null once the block was refused for a field kind this kit does not know. Any other error
+ * of reading them is thrown.
+ */
+function fieldsOrRefuse(root: Element, instance: Instance, handle: Disposable): Record<string, unknown> | null {
   try {
     return readFields(root);
   } catch (error) {
-    if ((error as { code?: unknown } | null)?.code !== UNKNOWN_KIND) throw error;
-    instance.dispatch('error', { code: UNKNOWN_KIND, message: (error as Error).message, recoverable: false });
-    instance.dispose();
+    if (!isUnknownKind(error)) throw error;
+    refuseUnreadable(instance, handle, error);
     return null;
   }
 }
@@ -875,10 +913,11 @@ export function defineBlock<Name extends string>(
       instance.dispose();
       if (root[ROOT] === instance) delete root[ROOT]; // a failed setup may run again
     };
-    const fields = fieldsOrError(root, instance);
-    if (!fields) return (instance.handle = handle);
     let out;
     try {
+      // Read inside this boundary: a field that throws while it is read disposes the block like a failed setup.
+      const fields = fieldsOrRefuse(root, instance, handle);
+      if (!fields) return handle;
       // The context is typed by the block's name only for its author: at run time every block's is the same.
       const ctx = createContext(root, host, meta, name, instance, fields) as BlockContext<Name>;
       out = setup(ctx.fields, ctx);
