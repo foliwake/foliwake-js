@@ -113,8 +113,34 @@ interface Row {
   children?: Row[];
 }
 
+// Two item types that hold each other, and are assignable to each other: each still gives its own names.
+interface A {
+  label: string;
+  bs?: B[];
+}
+
+interface B {
+  label: string;
+  as?: A[];
+  leaves?: { caption: string }[];
+}
+
 declare module '@foliwake/block-kit' {
   interface FoliwakeBlocks {
+    // An item assignable to the block's fields (its \`days\` is optional) still has its own nested items.
+    trip: {
+      fields: {
+        title: string;
+        days?: { title: string; stops: { address: string }[] }[];
+      };
+      events: {};
+      ui: never;
+    };
+    mutual: {
+      fields: { rows: A[] };
+      events: {};
+      ui: never;
+    };
     tree: {
       fields: { heading?: string; rows: Row[] };
       events: {};
@@ -176,6 +202,31 @@ export const tree = defineBlock('tree', (fields, ctx) => {
   void fields;
 });
 
+export const trip = defineBlock('trip', (fields, ctx) => {
+  ctx.list('days', (item) => {
+    ctx.field('title', item);
+    ctx.field('stops', item);
+    ctx.field('address', item);
+    // @ts-expect-error a name no item has
+    ctx.field('nope', item);
+  });
+  void fields;
+});
+
+export const mutual = defineBlock('mutual', (fields, ctx) => {
+  ctx.list('rows', (item) => {
+    ctx.field('label', item);
+    ctx.field('bs', item);
+    ctx.field('as', item);
+    ctx.field('leaves', item);
+    ctx.field('caption', item);
+    // @ts-expect-error a name no item has
+    ctx.field('nope', item);
+  });
+  const elements: (HTMLElement | null)[] = (['rows'] as const).map(ctx.field);
+  void [elements, fields];
+});
+
 // A block without types: any name, with or without an item.
 export const plain = defineBlock('plain', (fields, ctx) => {
   ctx.field('anything');
@@ -186,8 +237,9 @@ export const plain = defineBlock('plain', (fields, ctx) => {
 });
 `;
 
-test('ctx.field types: the block\'s field names at the root, the names inside its items (any depth, an item type '
-  + 'that holds itself included) with an item; map(ctx.field), call, apply and Parameters still compile', () => {
+test('ctx.field types: the block\'s field names at the root, the names inside its items (any depth: item types '
+  + 'that hold themselves or each other, or are assignable to an ancestor) with an item; map(ctx.field), call, '
+  + 'apply and Parameters still compile', () => {
   const dir = path.join(ROOT, 'test', `.block-kit-types-items-${process.pid}`);
   assert.deepEqual(compile(dir, { 'tabs.ts': TYPED_ITEMS }), []);
 });

@@ -1393,12 +1393,19 @@ test('ctx.field: a second argument that is not a DOM element is ignored, so name
     const otherFrameItem = frame.contentDocument.createElement('div');
     otherFrameItem.innerHTML = '<h2 data-field="title">Framed</h2>';
     root.append(otherFrameItem);
+    const throwingNodeType = {
+      get nodeType() {
+        throw new Error('nodeType');
+      },
+    };
     let found;
     window.kit.defineBlock('tabs', (fields, c) => {
       found = {
         mapped: ['tabs', 'source', 'title'].map(c.field).map(nameOf),
         lookalike: nameOf(c.field('source', { nodeType: 1 })),
         lookalikeTitle: nameOf(c.field('title', { nodeType: 1, contains: () => true })),
+        fromPrototype: nameOf(c.field('source', Object.create(Element.prototype))),
+        throwingNodeType: nameOf(c.field('source', throwingNodeType)),
         otherFrame: nameOf(c.field('title', otherFrameItem)),
       };
     })(root);
@@ -1408,6 +1415,8 @@ test('ctx.field: a second argument that is not a DOM element is ignored, so name
     mapped: ['tabs', 'source', null],
     lookalike: 'source',
     lookalikeTitle: null,
+    fromPrototype: 'source',
+    throwingNodeType: 'source',
     otherFrame: 'title',
   });
   assert.deepEqual(page.errors, []);

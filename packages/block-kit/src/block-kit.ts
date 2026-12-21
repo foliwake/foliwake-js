@@ -85,7 +85,7 @@ export type ItemOf<T> = T extends ReadonlyArray<infer U> ? U : unknown;
  */
 export type ItemFieldName<F, Seen = never> = string extends keyof F
   ? string
-  : [F] extends [Seen]
+  : true extends Visited<F, Seen>
     ? never
     : {
         // An item object gives its own field names and those inside its items; a list of plain values gives none.
@@ -95,6 +95,16 @@ export type ItemFieldName<F, Seen = never> = string extends keyof F
             : never
           : never;
       }[keyof F];
+
+/**
+ * `true` when `F` is one of the types in `Seen`, the same type and not only an assignable one: an item that shares
+ * an ancestor's fields, or two item types that hold each other, still have names of their own to read.
+ */
+type Visited<F, Seen> = Seen extends unknown
+  ? (<T>() => T extends F ? 1 : 2) extends <T>() => T extends Seen ? 1 : 2
+    ? true
+    : false
+  : never;
 
 /** A view: what `html` returns, or `nothing`. */
 export type View = TemplateResult | typeof nothing | string | number | null | undefined;
@@ -480,8 +490,9 @@ function itemsOf(el: Element | null): HTMLElement[] {
  * nodes only, so an object that only looks like an element (`{ nodeType: 1 }`) is not one.
  */
 function isElementFor(root: Element, value: unknown): value is Element {
-  if ((value as Partial<Node> | null)?.nodeType !== 1) return false;
   try {
+    // Both inside: a native getter on an object that is not a node (Object.create(Element.prototype)) throws.
+    if ((value as Partial<Node> | null)?.nodeType !== 1) return false;
     root.contains(value as Node);
     return true;
   } catch {
