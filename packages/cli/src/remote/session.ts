@@ -2,7 +2,6 @@
 import type { CoreCaller } from '@foliwake/core-contract';
 
 import { setting } from '../settings.js';
-import { noteServer } from '../update/notices.js';
 import { type CredentialStore, credentialStore } from './credentials.js';
 import { createRemoteCaller } from './remote-caller.js';
 import {
@@ -38,17 +37,13 @@ export function tokenFor(origin: string, env: NodeJS.ProcessEnv = process.env): 
   return storedToken(origin, env);
 }
 
-/**
- * The caller of a server with this computer's token for it; SignInMovedError rather than call without it.
- * The server's core API version is checked for the update notices (update/notices.ts).
- */
+/** The caller of a server with this computer's token for it; SignInMovedError rather than call without it. */
 export function remoteCallerFor(origin: string, env: NodeJS.ProcessEnv = process.env): CoreCaller {
   const token = tokenFor(origin, env);
   if (token === null) {
     const moved = signInMoved(origin, env);
     if (moved) throw new SignInMovedError(moved);
   }
-  noteServer(origin);
   return createRemoteCaller({ origin, token });
 }
 

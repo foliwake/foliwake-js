@@ -1,17 +1,33 @@
 // The update notices of @foliwake/cli (packages/cli/src/update/): the version comparison, when they are shown at
-// all, their texts, the daily cache and the server's core API version. The registry and the servers are fakes
-// (`get`) and the background check runs in this process (`launch`); nothing here reaches a network.
+// all, their texts, how the install method is told, the daily checks and the server's core API version. The
+// registry and the servers are fakes (`get`) and the background check runs in this process (`launch`); nothing
+// here reaches a network. The transport, the worker process and the exit output: cli-update-notices-process.test.js.
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
-import { CHECK_INTERVAL_MS, isFresh, readCheckCache } from '../packages/cli/dist/update/check-cache.js';
-import { installMethodOf, methodName } from '../packages/cli/dist/update/install-method.js';
+import {
+  CHECK_INTERVAL_MS,
+  MAX_ANSWER_AGE_MS,
+  entryFile,
+  isFresh,
+  readEntry,
+} from '../packages/cli/dist/update/check-cache.js';
+import { globalPlaces, installMethodOf, methodName } from '../packages/cli/dist/update/install-method.js';
 import { DIST_TAGS_URL, latestOf } from '../packages/cli/dist/update/npm-latest.js';
 import { CHECK_TIMEOUT_MS, apiOf, checkArgs, checkOfArgs, runCheck } from '../packages/cli/dist/update/check-run.js';
-import { UpdateNotices, noticesAllowed, npmNotice, serverNotice } from '../packages/cli/dist/update/notices.js';
+import {
+  CI_VARIABLES,
+  UpdateNotices,
+  isUpdateCommand,
+  noticesAllowed,
+  npmNotice,
+  serverNotice,
+} from '../packages/cli/dist/update/notices.js';
+import { forOclif } from '../packages/cli/dist/main.js';
 import { compareVersions, isUpdate, parseVersion } from '../packages/cli/dist/update/semver.js';
 
 const GLOBAL_NPM = { kind: 'global', manager: 'npm', folder: '/usr/local/lib/node_modules' };
@@ -68,6 +84,28 @@ describe('update notices: when they are shown', () => {
     assert.equal(allowed({ env: { FOLIWAKE_NO_UPDATE_CHECK: '1' } }), false);
     assert.equal(allowed({ env: { NO_UPDATE_NOTIFIER: '' } }), false);
   });
+
+  test('CI: set with any value, even empty, or a CI service variable without CI', () => {
+    assert.equal(allowed({ env: { CI: '' } }), false);
+    assert.equal(allowed({ env: { CI: 'false' } }), false, 'set is set');
+    for (const name of ['GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'TF_BUILD', 'JENKINS_URL']) {
+      assert.ok(CI_VARIABLES.includes(name));
+      assert.equal(allowed({ env: { [name]: 'true' } }), false, name);
+    }
+  });
+
+  test("JSON output chosen as oclif does: FOLIWAKE_CONTENT_TYPE=json, in any case", () => {
+    assert.equal(allowed({ env: { FOLIWAKE_CONTENT_TYPE: 'json' } }), false);
+    assert.equal(allowed({ env: { FOLIWAKE_CONTENT_TYPE: 'JSON' } }), false);
+    assert.equal(allowed({ env: { FOLIWAKE_CONTENT_TYPE: 'text' } }), true);
+  });
+
+  test('`foliwake update` checks for itself, also with its flags before the command word', async () => {
+    assert.equal(isUpdateCommand(await forOclif(['update', '--check'])), true);
+    assert.equal(isUpdateCommand(await forOclif(['--check', 'update'])), true);
+    assert.equal(isUpdateCommand(await forOclif(['--yes', 'update'])), true);
+    assert.equal(isUpdateCommand(await forOclif(['site', 'status'])), false);
+  });
 });
 
 describe('update notices: texts', () => {
@@ -108,36 +146,98 @@ describe('update notices: texts', () => {
 });
 
 describe('update notices: install methods', () => {
-  const none = () => false;
-  const method = (dir, exists = none) => methodName(installMethodOf(dir, exists));
+  const HOME = '/home/user';
+  const globals = [
+    { manager: 'npm', root: '/usr/local/lib/node_modules' },
+    { manager: 'npm', root: `${HOME}/.nvm/versions/node/v22.23.4/lib/node_modules` },
+    { manager: 'pnpm', root: `${HOME}/.local/share/pnpm/global` },
+    { manager: 'yarn', root: `${HOME}/.config/yarn/global/node_modules` },
+    { manager: 'bun', root: `${HOME}/.bun/install/global/node_modules` },
+  ];
+  /** Places with these global roots, and these files (path → JSON, or true for a file that only exists). */
+  const places = (files = {}, extra = {}) => ({
+    globals,
+    exists: (file) => Object.hasOwn(files, file),
+    readJson: (file) => (typeof files[file] === 'object' ? files[file] : undefined),
+    caseInsensitive: false,
+    ...extra,
+  });
+  const method = (dir, files) => methodName(installMethodOf(dir, places(files)));
+  const listed = (field) => ({ name: 'site', [field]: { '@foliwake/cli': '^0.16.0' } });
 
-  test('global installs of npm, pnpm, Yarn and Bun', () => {
+  test("global installs of npm, pnpm, Yarn and Bun: in the managers' own global folders", () => {
     assert.equal(method('/usr/local/lib/node_modules/@foliwake/cli'), 'npm-global');
-    assert.equal(method('/Users/a/.nvm/versions/node/v22.23.4/lib/node_modules/@foliwake/cli'), 'npm-global');
-    assert.equal(method('C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\@foliwake\\cli'), 'npm-global');
-    const pnpm = '/Users/a/Library/pnpm/global/5/.pnpm/@foliwake+cli@0.16.0/node_modules/@foliwake/cli';
-    assert.equal(method(pnpm), 'pnpm-global');
-    assert.equal(method('/home/a/.config/yarn/global/node_modules/@foliwake/cli'), 'yarn-global');
-    assert.equal(method('/home/a/.bun/install/global/node_modules/@foliwake/cli'), 'bun-global');
+    assert.equal(method(`${HOME}/.nvm/versions/node/v22.23.4/lib/node_modules/@foliwake/cli`), 'npm-global');
+    const pnpmGlobal = `${HOME}/.local/share/pnpm/global/5/node_modules`;
+    const pnpmCopy = `${pnpmGlobal}/.pnpm/@foliwake+cli@0.16.0/node_modules/@foliwake/cli`;
+    assert.deepEqual(installMethodOf(pnpmCopy, places()), {
+      kind: 'global',
+      manager: 'pnpm',
+      folder: pnpmGlobal,
+    });
+    assert.equal(method(`${HOME}/.config/yarn/global/node_modules/@foliwake/cli`), 'yarn-global');
+    assert.equal(method(`${HOME}/.bun/install/global/node_modules/@foliwake/cli`), 'bun-global');
+  });
+
+  test('Windows: the npm folder of APPDATA, compared without case', () => {
+    const win = { globals: [{ manager: 'npm', root: 'C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules' }] };
+    const dir = 'c:\\users\\user\\appdata\\roaming\\npm\\node_modules\\@foliwake\\cli';
+    const found = installMethodOf(dir, places({}, { ...win, caseInsensitive: true }));
+    const folder = 'C:/Users/user/AppData/Roaming/npm/node_modules';
+    assert.deepEqual(found, { kind: 'global', manager: 'npm', folder });
+  });
+
+  test('a project folder named lib or npm is no global install (no positive evidence)', () => {
+    const files = { '/project/package.json': listed('devDependencies'), '/project/package-lock.json': true };
+    assert.equal(method('/project/lib/node_modules/@foliwake/cli', files), 'unknown');
+    assert.equal(method('/work/npm/node_modules/@foliwake/cli'), 'unknown');
+    const site = { '/work/lib/package.json': listed('dependencies') };
+    assert.equal(method('/work/lib/node_modules/@foliwake/cli', site), 'npm-project');
+    assert.equal(method('/work/pnpm/global/5/node_modules/@foliwake/cli'), 'unknown', 'not pnpm home');
+    assert.equal(method('/usr/local/lib/node_modules/tool/node_modules/@foliwake/cli'), 'unknown', 'nested');
+  });
+
+  test("the global places come from the running Node.js and the managers' variables", () => {
+    const surroundings = {
+      env: { PNPM_HOME: '/opt/pnpm', BUN_INSTALL: '/opt/bun', XDG_CONFIG_HOME: '/cfg' },
+      platform: 'linux',
+      execPath: '/opt/node/bin/node',
+      home: HOME,
+    };
+    const roots = globalPlaces(surroundings).map(({ manager, root }) => `${manager} ${root}`);
+    assert.deepEqual(roots, [
+      'npm /opt/node/lib/node_modules',
+      'pnpm /opt/pnpm/global',
+      `pnpm ${HOME}/.local/share/pnpm/global`,
+      'yarn /cfg/yarn/global/node_modules',
+      'bun /opt/bun/install/global/node_modules',
+    ]);
   });
 
   test('one-off runs', () => {
-    assert.equal(method('/Users/a/.npm/_npx/1a2b3c/node_modules/@foliwake/cli'), 'npx');
-    assert.equal(method('/Users/a/Library/Caches/pnpm/dlx/abc/node_modules/@foliwake/cli'), 'pnpm-dlx');
+    assert.equal(method('/home/user/.npm/_npx/1a2b3c/node_modules/@foliwake/cli'), 'npx');
+    assert.equal(method('/home/user/.cache/pnpm/dlx/abc/node_modules/@foliwake/cli'), 'pnpm-dlx');
     assert.equal(method('/private/tmp/bunx-501-@foliwake/cli@latest/node_modules/@foliwake/cli'), 'bunx');
   });
 
-  test('a project dependency, with the manager of its lockfile', () => {
-    const project = installMethodOf('/work/site/node_modules/@foliwake/cli', none);
-    assert.deepEqual(project, { kind: 'project', manager: 'npm', project: '/work/site' });
-    const pnpmLock = (file) => file === path.join('/work/site', 'pnpm-lock.yaml');
-    assert.equal(method('/work/site/node_modules/.pnpm/x/node_modules/@foliwake/cli', pnpmLock), 'pnpm-project');
-    assert.equal(method('/work/lib/node_modules/a/node_modules/@foliwake/cli'), 'npm-project', 'nested: a project');
+  test('a project dependency: the manager of the nearest lockfile, the field that lists it', () => {
+    const files = { '/work/site/package.json': listed('devDependencies') };
+    const project = installMethodOf('/work/site/node_modules/@foliwake/cli', places(files));
+    assert.deepEqual(project, { kind: 'project', manager: 'npm', project: '/work/site', field: 'devDependencies' });
+    const pnpm = { ...files, '/work/site/pnpm-lock.yaml': true };
+    assert.equal(method('/work/site/node_modules/.pnpm/x/node_modules/@foliwake/cli', pnpm), 'pnpm-project');
+    const workspace = { '/work/mono/apps/site/package.json': listed('dependencies'), '/work/mono/yarn.lock': true };
+    const member = installMethodOf('/work/mono/apps/site/node_modules/@foliwake/cli', places(workspace));
+    assert.deepEqual([member.manager, member.field], ['yarn', 'dependencies'], 'the workspace root lockfile');
+    const other = places({ '/work/other/package.json': {} });
+    const unlisted = installMethodOf('/work/other/node_modules/@foliwake/cli', other);
+    assert.equal(unlisted.field, null);
   });
 
   test('anything else: unknown', () => {
-    assert.equal(method('/Users/a/sandbox/foliwake-js/packages/cli'), 'unknown');
+    assert.equal(method('/home/user/src/foliwake-js/packages/cli'), 'unknown');
     assert.equal(method('/work/node_modules/@foliwake/cli-other'), 'unknown');
+    assert.equal(method('/work/site/node_modules/@foliwake/cli'), 'unknown', 'no package.json found');
   });
 });
 
@@ -177,7 +277,7 @@ describe('update notices: the daily checks', () => {
     return { notices, launched, finishChecks };
   }
 
-  test('a cache older than a day is checked; a fresh one is not', () => {
+  test('a check attempted less than a day ago is fresh', () => {
     assert.equal(isFresh(undefined, NOW), false);
     assert.equal(isFresh(NOW - CHECK_INTERVAL_MS + 1, NOW), true);
     assert.equal(isFresh(NOW - CHECK_INTERVAL_MS, NOW), false);
@@ -201,7 +301,7 @@ describe('update notices: the daily checks', () => {
     await first.finishChecks();
     assert.equal(requests[0].options.timeoutMs, CHECK_TIMEOUT_MS);
     assert.equal(CHECK_TIMEOUT_MS, 1500);
-    assert.deepEqual(readCheckCache(env).npm, { checkedAt: NOW, latest: '0.17.0' });
+    assert.deepEqual(readEntry({ kind: 'npm' }, env), { attemptedAt: NOW, answeredAt: NOW, value: '0.17.0' });
     const later = command(env, get, { now: NOW + 60 * 60 * 1000 });
     later.notices.checkNpm();
     assert.deepEqual(later.launched, [], 'within the day nothing is asked again');
@@ -219,7 +319,7 @@ describe('update notices: the daily checks', () => {
     assert.deepEqual(next.launched, []);
   });
 
-  test('a failed check is silent, keeps the last answer and waits a day', async () => {
+  test('a failed check is silent and keeps the last answer and its time; shown for a week, not longer', async () => {
     const env = freshEnv();
     const answered = command(env, fakeGet({ [DIST_TAGS_URL]: '{"latest":"0.17.0"}' }).get);
     answered.notices.checkNpm();
@@ -230,8 +330,28 @@ describe('update notices: the daily checks', () => {
     failed.notices.checkNpm();
     await failed.finishChecks();
     assert.equal(requests.length, 1);
-    assert.deepEqual(readCheckCache(env).npm, { checkedAt: nextDay, latest: '0.17.0' });
+    assert.deepEqual(readEntry({ kind: 'npm' }, env), { attemptedAt: nextDay, answeredAt: NOW, value: '0.17.0' });
     assert.equal(failed.notices.lines().length, 1, 'the kept answer is still shown');
+    const weekLater = command(env, get, { now: NOW + MAX_ANSWER_AGE_MS });
+    assert.deepEqual(weekLater.notices.lines(), [], 'an answer a week old is no longer shown');
+  });
+
+  test('a server that answered API 2 once and then stops answering: its warning ends after a week', async () => {
+    const env = freshEnv();
+    const version = `${SERVER}/api/version`;
+    const first = command(env, fakeGet({ [version]: '{"api":2}' }).get);
+    first.notices.noteServer(SERVER);
+    await first.finishChecks();
+    let at = NOW;
+    while (at < NOW + MAX_ANSWER_AGE_MS) {
+      at += CHECK_INTERVAL_MS;
+      const silent = command(env, fakeGet({}).get, { now: at });
+      silent.notices.noteServer(SERVER);
+      await silent.finishChecks();
+    }
+    const after = command(env, fakeGet({}).get, { now: at });
+    after.notices.noteServer(SERVER);
+    assert.deepEqual(after.notices.lines(), []);
   });
 
   test('no line when the installed version is the latest', async () => {
@@ -272,14 +392,27 @@ describe('update notices: the daily checks', () => {
     const first = command(env, get);
     for (const origin of [same, quiet, old]) first.notices.noteServer(origin);
     await first.finishChecks();
-    const cache = JSON.parse(await readFile(path.join(env.FOLIWAKE_CONFIG_DIR, 'update-check.json'), 'utf8'));
-    assert.deepEqual(cache.servers[same], { checkedAt: NOW, api: 1 });
-    assert.deepEqual(cache.servers[quiet], { checkedAt: NOW, api: null });
+    const kept = (origin) => JSON.parse(readFileSync(entryFile({ kind: 'server', origin }, env), 'utf8'));
+    assert.deepEqual(kept(same), { origin: same, attemptedAt: NOW, answeredAt: NOW, value: 1 });
+    assert.deepEqual(kept(quiet), { origin: quiet, attemptedAt: NOW, answeredAt: null, value: null });
     const later = command(env, get);
     later.notices.noteServer(same);
     later.notices.noteServer(quiet);
     assert.deepEqual(later.notices.lines(), []);
     later.notices.noteServer(old);
     assert.match(later.notices.lines()[0], /old\.example speaks core API 0, .*: update the server/);
+  });
+
+  test('a server that answers without an api clears an earlier one', async () => {
+    const env = freshEnv();
+    const version = `${SERVER}/api/version`;
+    const first = command(env, fakeGet({ [version]: '{"api":2}' }).get);
+    first.notices.noteServer(SERVER);
+    await first.finishChecks();
+    const nextDay = NOW + CHECK_INTERVAL_MS;
+    const second = command(env, fakeGet({ [version]: '{"engine":"0.0.0"}' }).get, { now: nextDay });
+    second.notices.noteServer(SERVER);
+    await second.finishChecks();
+    assert.equal(readEntry({ kind: 'server', origin: SERVER }, env).value, null);
   });
 });

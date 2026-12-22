@@ -1,8 +1,11 @@
 // A core caller that calls a server: `core.sites.status(input)` becomes the tRPC query `sites.status` on
 // `<server>/api/rpc`, with the sign-in token. Which procedures exist and which are queries comes from the
-// contract (`@foliwake/core-contract`); a server's `CoreError` arrives as a `CoreFailure`.
+// contract (`@foliwake/core-contract`); a server's `CoreError` arrives as a `CoreFailure`. Each request names its
+// server to the update notices of a running `foliwake` (update/notices.ts), which compare its core API version;
+// outside a `foliwake` command line that does nothing.
 import { PROCEDURES, type CoreCaller } from '@foliwake/core-contract';
 
+import { noteServer } from '../update/notices.js';
 import { clientName } from '../version.js';
 import { type CoreError, CoreFailure } from './core-failure.js';
 import { RpcError, RpcTransportError, rpcCall } from './rpc-wire.js';
@@ -50,6 +53,7 @@ export function createRemoteCaller(options: RemoteCallerOptions): CoreCaller {
     const type = Object.hasOwn(manifest, path) ? manifest[path] : undefined;
     if (type === undefined) throw new TypeError(`core has no procedure ${path}`);
     const url = `${origin}${RPC_PATH}/${path}`;
+    noteServer(origin);
     try {
       return await rpcCall({ url, type, input, headers, fetch: fetchImpl });
     } catch (error) {

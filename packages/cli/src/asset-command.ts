@@ -53,7 +53,8 @@ export abstract class AssetCommand extends Command {
     const { siteLine } = await import('./project-folder.js');
     this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
     this.display = new TransferDisplay({ output: process.stderr, plain: this.jsonEnabled() });
-    this.client = { origin: target.origin, site, token, onTransfer: this.display.show };
+    const fetch = await notingFetch(target.origin);
+    this.client = { origin: target.origin, site, token, fetch, onTransfer: this.display.show };
     return this.client;
   }
 
@@ -137,12 +138,19 @@ async function linkedSite(): Promise<string | null> {
   return readConnection(process.cwd())?.site || null;
 }
 
+/** fetch that names the server to the update notices (update/notices.ts) as each request is sent. */
+async function notingFetch(origin: string): Promise<typeof globalThis.fetch> {
+  const { noteServer } = await import('./update/notices.js');
+  return (input, init) => {
+    noteServer(origin);
+    return globalThis.fetch(input, init);
+  };
+}
+
 async function tokenOf(origin: string): Promise<string> {
   const { tokenFor } = await import('./remote/session.js');
   const { signInMoved } = await import('./remote/servers.js');
   const token = tokenFor(origin);
-  const { noteServer } = await import('./update/notices.js');
-  noteServer(origin);
   if (token !== null) return token;
   const notSignedIn = `This computer is not signed in to ${origin}: run \`${C} login ${origin}\`.`;
   throw new UsageError(signInMoved(origin) ?? notSignedIn);

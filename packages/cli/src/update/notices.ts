@@ -1,25 +1,46 @@
 // The update notices of `foliwake` (bin.ts → main.ts): one stderr line at the end of a command when npm has a
-// newer @foliwake/cli, and one when a server the command called speaks another core API version than this CLI.
-// The notices come from what update-check.json keeps. When an answer there is a day old (or missing), a detached
-// background process (check-worker.ts) asks again and keeps the new answer for later commands: the command never
-// waits for the network. Never shown with `--json`, without a terminal on stdout and stderr, in CI, with
-// FOLIWAKE_NO_UPDATE_CHECK=1 or with NO_UPDATE_NOTIFIER set; then nothing is asked either.
+// newer @foliwake/cli, and one for each server the command sent a request to that speaks another core API version
+// than this CLI. The notices come from the answers kept in the settings folder (check-cache.ts). When a check was
+// last attempted a day ago (or never), a detached background process (check-worker.ts) asks again and keeps the
+// new answer for later commands: the command never waits for the network, and the first one shows nothing new.
+// Never shown, and nothing asked, with `--json` or FOLIWAKE_CONTENT_TYPE=json, without a terminal on stdout and
+// stderr, in CI (CI_VARIABLES), with FOLIWAKE_NO_UPDATE_CHECK=1 or with NO_UPDATE_NOTIFIER set.
 import { spawn } from 'node:child_process';
+import { writeSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { CORE_API } from '@foliwake/core-contract';
 
 import { COMMAND, setting } from '../settings.js';
 import { cliVersion } from '../version.js';
-import { type CheckCache, isFresh, readCheckCache, updateCheckCache } from './check-cache.js';
-import { type UpdateCheck, checkArgs } from './check-run.js';
+import { type CheckEntry, type UpdateCheck, claimCheck, readEntry, shownValue } from './check-cache.js';
+import { checkArgs } from './check-run.js';
 import { type InstallMethod, ownInstallMethod } from './install-method.js';
 import { PACKAGE_NAME } from './npm-latest.js';
 import { isUpdate } from './semver.js';
 import { latestRun } from './update-plan.js';
 
+/** `CI`, with any value (even empty), and the variables of CI services that do not always set it. */
+export const CI_VARIABLES = [
+  'CI',
+  'CONTINUOUS_INTEGRATION',
+  'GITHUB_ACTIONS',
+  'GITLAB_CI',
+  'BUILDKITE',
+  'CIRCLECI',
+  'TRAVIS',
+  'TF_BUILD',
+  'JENKINS_URL',
+  'TEAMCITY_VERSION',
+  'CODEBUILD_BUILD_ID',
+  'BITBUCKET_BUILD_NUMBER',
+] as const;
+
+/** No more lines than this are written at exit. */
+const MAX_LINES = 8;
+
 export interface NoticeSurroundings {
-  /** The command line, as main() gets it. */
+  /** The command line as oclif gets it (command words first: main.ts). */
   argv: readonly string[];
   env: NodeJS.ProcessEnv;
   stdoutIsTerminal: boolean;
@@ -32,14 +53,25 @@ function ownArguments(argv: readonly string[]): readonly string[] {
   return end === -1 ? argv : argv.slice(0, end);
 }
 
+/** JSON output, as oclif decides it: `--json`, or FOLIWAKE_CONTENT_TYPE=json in any case. */
+function jsonOutput(argv: readonly string[], env: NodeJS.ProcessEnv): boolean {
+  if (ownArguments(argv).includes('--json')) return true;
+  return setting('CONTENT_TYPE', env)?.toLowerCase() === 'json';
+}
+
+export const inCi = (env: NodeJS.ProcessEnv): boolean => CI_VARIABLES.some((name) => env[name] !== undefined);
+
 /** Whether notices may be shown (and their checks made) for this command line. */
 export function noticesAllowed({ argv, env, stdoutIsTerminal, stderrIsTerminal }: NoticeSurroundings): boolean {
-  if (ownArguments(argv).includes('--json')) return false;
+  if (jsonOutput(argv, env)) return false;
   if (!stdoutIsTerminal || !stderrIsTerminal) return false;
-  if (env.CI) return false;
+  if (inCi(env)) return false;
   if (setting('NO_UPDATE_CHECK', env) === '1') return false;
   return env.NO_UPDATE_NOTIFIER === undefined;
 }
+
+/** `foliwake update` checks for itself; `line` has its command words first. */
+export const isUpdateCommand = (line: readonly string[]): boolean => line[0] === 'update';
 
 /** How to update, as the notice says it: `foliwake update`, or the one-off run with @latest. */
 function updateHint(method: InstallMethod): string {
@@ -71,48 +103,45 @@ export interface NoticeDeps {
   cliApi: number;
 }
 
-/** The notices of one command: the kept answers read at its start, checks launched when they are old. */
+const stringOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const numberOrNull = (value: unknown): number | null => (typeof value === 'number' ? value : null);
+
+/** The notices of one command: the answers kept when it started (or met a server), checks launched when old. */
 export class UpdateNotices {
-  private readonly cache: CheckCache;
-  private readonly servers = new Set<string>();
+  private npm: CheckEntry | null;
+  private readonly servers = new Map<string, CheckEntry | null>();
 
   constructor(private readonly deps: NoticeDeps) {
-    this.cache = readCheckCache(deps.env);
+    this.npm = readEntry({ kind: 'npm' }, deps.env);
   }
 
-  /** Asks npm again unless that was done less than a day ago. */
+  /** Asks npm again unless that was attempted less than a day ago (by any command). */
   checkNpm(): void {
-    const { now, env, launch } = this.deps;
-    if (isFresh(this.cache.npm?.checkedAt, now())) return;
-    // Noted first: the next commands do not start the same check while this one runs.
-    const known = this.cache.npm?.latest ?? null;
-    updateCheckCache((cache) => {
-      cache.npm = { checkedAt: now(), latest: cache.npm?.latest ?? known };
-    }, env);
-    launch({ kind: 'npm' });
+    this.claimAndLaunch({ kind: 'npm' });
   }
 
-  /** A server the command calls: its core API version is asked again unless that was done less than a day ago. */
+  /** A server the command sends a request to: its core API version is asked again once a day. */
   noteServer(origin: string): void {
-    const { now, env, launch } = this.deps;
     if (this.servers.has(origin)) return;
-    this.servers.add(origin);
-    if (isFresh(this.cache.servers[origin]?.checkedAt, now())) return;
-    const known = this.cache.servers[origin]?.api ?? null;
-    updateCheckCache((cache) => {
-      cache.servers[origin] = { checkedAt: now(), api: cache.servers[origin]?.api ?? known };
-    }, env);
-    launch({ kind: 'server', origin });
+    const check: UpdateCheck = { kind: 'server', origin };
+    this.servers.set(origin, readEntry(check, this.deps.env));
+    this.claimAndLaunch(check);
   }
 
-  /** The lines to show at the end of the command, from the answers kept when it started. */
+  /** The claim (check-cache.ts) makes sure that commands running at once launch a check only once. */
+  private claimAndLaunch(check: UpdateCheck): void {
+    const { now, env, launch } = this.deps;
+    if (claimCheck(check, now(), env)) launch(check);
+  }
+
+  /** The lines to show at the end of the command, from the answers read before its checks. */
   lines(): string[] {
-    const { current, method, cliApi } = this.deps;
-    const npm = npmNotice(this.cache.npm?.latest ?? null, current, method);
-    const servers = [...this.servers].map((origin) => {
-      const api = this.cache.servers[origin]?.api ?? null;
-      return serverNotice(origin, api, cliApi, current);
-    });
+    const { current, method, cliApi, now } = this.deps;
+    const at = now();
+    const npm = npmNotice(stringOrNull(shownValue(this.npm, at)), current, method);
+    const servers = [...this.servers].map(([origin, entry]) =>
+      serverNotice(origin, numberOrNull(shownValue(entry, at)), cliApi, current),
+    );
     return [npm, ...servers].filter((line): line is string => line !== null);
   }
 }
@@ -152,23 +181,39 @@ const ownDeps = (): NoticeDeps => ({
   cliApi: CORE_API,
 });
 
-function writeLines(lines: string[]): void {
-  for (const line of lines) process.stderr.write(`${line}\n`);
+/**
+ * Writes lines to stderr at once, as an `exit` handler must (it cannot wait for a stream). At most MAX_LINES;
+ * a failed write ends the writing and changes nothing else (not the exit code).
+ */
+export function writeNow(lines: readonly string[], fd = 2): void {
+  try {
+    for (const line of lines.slice(0, MAX_LINES)) writeSync(fd, `${line}\n`);
+  } catch {
+    // A closed or full stderr: the notice is lost, the command's outcome is not.
+  }
 }
 
-/**
- * Starts the notices of this command line; they are shown when the process exits (also after an error, which
- * oclif ends with process.exit). `foliwake update` checks for itself.
- */
-export function startUpdateNotices(argv: readonly string[]): void {
-  if (argv[0] === 'update' || !noticesAllowed(surroundings(argv))) return;
+/** Shows the lines of `notices` when the process exits, also after an error that oclif ends with process.exit. */
+export function showAtExit(lines: () => string[]): void {
+  process.once('exit', () => {
+    try {
+      writeNow(lines());
+    } catch {
+      // Never let a notice change how the command ends.
+    }
+  });
+}
+
+/** Starts the notices of a command line; `line` is the one oclif runs (main.ts puts the command words first). */
+export function startUpdateNotices(line: readonly string[]): void {
+  if (isUpdateCommand(line) || !noticesAllowed(surroundings(line))) return;
   const notices = new UpdateNotices(ownDeps());
   active = notices;
   notices.checkNpm();
-  process.once('exit', () => writeLines(notices.lines()));
+  showAtExit(() => notices.lines());
 }
 
-/** A server this command calls (remote/session.ts, asset-command.ts); nothing when the notices are off. */
+/** A server this command sends a request to (the request boundaries); nothing when the notices are off. */
 export function noteServer(origin: string): void {
   active?.noteServer(origin);
 }

@@ -9,7 +9,7 @@ import { NEEDS_ENGINE } from './core-flags.js';
 import { startUpdateNotices } from './update/notices.js';
 
 /** The command line for oclif: as given, or with the command words moved before the flags given first. */
-async function forOclif(argv: string[]): Promise<string[]> {
+export async function forOclif(argv: string[]): Promise<string[]> {
   const project = projectCommand(argv);
   if (project) return project;
   if (!argv.slice(0, 2).some((arg) => arg.startsWith('-'))) return argv;
@@ -33,9 +33,11 @@ export async function main(argv: string[]): Promise<number> {
     process.stderr.write(`${argv[0]} ${engineFlag} ${NEEDS_ENGINE}\n`);
     return 2;
   }
-  startUpdateNotices(argv);
   try {
-    await run(await forOclif(argv), import.meta.url);
+    // Normalized once: the notices see the command words as oclif runs them (`--check update` is `update`).
+    const line = await forOclif(argv);
+    startUpdateNotices(line);
+    await run(line, import.meta.url);
     await flush();
     return Number(process.exitCode ?? 0);
   } catch (error) {

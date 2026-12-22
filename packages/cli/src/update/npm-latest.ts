@@ -1,5 +1,5 @@
 // The latest version of @foliwake/cli on npm: its `latest` dist-tag, read from the registry's dist-tags
-// endpoint (a few bytes; nothing about this computer is sent).
+// endpoint (a few bytes; the request carries only the address and an Accept header).
 import type { GetText } from './http-get.js';
 import { parseVersion } from './semver.js';
 
@@ -18,8 +18,11 @@ export function latestOf(body: string | null): string | null {
   }
 }
 
+/** The registry's dist-tags answer, or null when it cannot be read in time. */
+export const npmLatestBody = (get: GetText, timeoutMs: number): Promise<string | null> =>
+  get(DIST_TAGS_URL, { timeoutMs, accept: 'application/json' });
+
 /** The latest version on npm, or null when the registry cannot be read in time. */
 export async function npmLatest(get: GetText, timeoutMs: number): Promise<string | null> {
-  const body = await get(DIST_TAGS_URL, { timeoutMs, accept: 'application/json' });
-  return latestOf(body);
+  return latestOf(await npmLatestBody(get, timeoutMs));
 }
