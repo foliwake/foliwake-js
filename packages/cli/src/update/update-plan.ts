@@ -1,5 +1,7 @@
 // What updating the CLI to a version means for each install method: the command that installs it, whether
-// `foliwake update` runs that command itself, and what to tell people when it does not.
+// `foliwake update` runs that command itself, and what to tell people when it does not. It runs a command only for a
+// global install of npm on a POSIX system, where npm can be asked which global folder it installs into. pnpm, Yarn
+// and Bun global installs, and every install on Windows, get their exact command as advice.
 import { COMMAND } from '../settings.js';
 import type { DependencyField, InstallMethod, Manager, Runner } from './install-method.js';
 import { PACKAGE_NAME } from './npm-latest.js';
@@ -7,7 +9,7 @@ import { PACKAGE_NAME } from './npm-latest.js';
 export interface UpdatePlan {
   /** The command that installs the version; null when there is none to name (a one-off run, an unlisted one). */
   command: string[] | null;
-  /** True when `foliwake update` runs `command` itself: a global install only. */
+  /** True when `foliwake update` runs `command` itself: a global install of npm, not on Windows. */
   runs: boolean;
   /** Said instead of running the command; empty when it runs. */
   advice: string;
@@ -71,10 +73,22 @@ function unknownAdvice(command: string[]): string {
   );
 }
 
-/** The plan of an update to `version` for this install method. */
-export function updatePlan(method: InstallMethod, version: string): UpdatePlan {
+function globalAdvice(manager: Manager, platform: NodeJS.Platform, command: string[]): string {
+  const why =
+    platform === 'win32'
+      ? `On Windows \`${COMMAND} update\` does not run a package manager`
+      : `\`${COMMAND} update\` runs only npm itself, whose global folder it can check`;
+  return `This @foliwake/cli is a global install of ${manager}. ${why}; update it with: \`${commandLine(command)}\``;
+}
+
+/** The plan of an update to `version` for this install method on `platform`. */
+export function updatePlan(method: InstallMethod, version: string, platform: NodeJS.Platform): UpdatePlan {
   const spec = `${PACKAGE_NAME}@${version}`;
-  if (method.kind === 'global') return { command: [...GLOBAL_ADD[method.manager], spec], runs: true, advice: '' };
+  if (method.kind === 'global') {
+    const command = [...GLOBAL_ADD[method.manager], spec];
+    if (method.manager === 'npm' && platform !== 'win32') return { command, runs: true, advice: '' };
+    return { command, runs: false, advice: globalAdvice(method.manager, platform, command) };
+  }
   if (method.kind === 'project') {
     if (method.field === null) return { command: null, runs: false, advice: unlistedAdvice(method.project) };
     const command = [...PROJECT_ADD[method.field][method.manager], spec];

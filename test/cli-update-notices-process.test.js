@@ -12,7 +12,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { entryFile, readEntry } from '../packages/cli/dist/update/check-cache.js';
+import { CHECK_INTERVAL_MS, attemptFile, latestAnswer, slotOf } from '../packages/cli/dist/update/check-cache.js';
 import { MAX_BODY_BYTES, getText } from '../packages/cli/dist/update/http-get.js';
 import { CI_VARIABLES } from '../packages/cli/dist/update/notices.js';
 
@@ -114,15 +114,25 @@ before(async () => {
 after(() => rm(root, { recursive: true, force: true }));
 
 let round = 0;
-/** A settings folder of its own whose npm check is fresh (no command asks the registry), and a work folder. */
+/** The slots of now and of the next day: claimed in advance, a test that crosses midnight claims nothing new. */
+const slotsAround = () => [slotOf(Date.now()), slotOf(Date.now() + CHECK_INTERVAL_MS)];
+
+/** A server's attempt files for now and the next day, all with `content`. */
+async function writeAttempts(check, configDir, content) {
+  for (const slot of slotsAround()) {
+    const file = attemptFile(check, slot, { FOLIWAKE_CONFIG_DIR: configDir });
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ ...content, slot }));
+  }
+}
+
+/** A settings folder of its own whose npm check is claimed (no command asks the registry), and a work folder. */
 async function freshFolders() {
   round += 1;
   const configDir = path.join(root, `config-${round}`);
   const cwd = path.join(root, `work-${round}`);
   await mkdir(cwd, { recursive: true });
-  const npm = entryFile({ kind: 'npm' }, { FOLIWAKE_CONFIG_DIR: configDir });
-  await mkdir(path.dirname(npm), { recursive: true });
-  await writeFile(npm, JSON.stringify({ attemptedAt: Date.now(), answeredAt: null, value: null }));
+  await writeAttempts({ kind: 'npm' }, configDir, { claimedAt: Date.now() });
   return { configDir, cwd };
 }
 
@@ -200,13 +210,14 @@ describe('update checks: the worker process', () => {
     const { configDir } = await freshFolders();
     try {
       const env = { FOLIWAKE_CONFIG_DIR: configDir };
-      const { code } = await runNode([workerFile, 'server', stub.origin], { env, timeoutMs: 10_000 });
+      const slot = String(slotOf(Date.now()));
+      const { code } = await runNode([workerFile, 'server', slot, stub.origin], { env, timeoutMs: 10_000 });
       assert.equal(code, 0);
       assert.deepEqual(
         stub.requests.map(({ path }) => path),
         ['/api/version'],
       );
-      assert.equal(readEntry({ kind: 'server', origin: stub.origin }, env).value, 3);
+      assert.equal(latestAnswer({ kind: 'server', origin: stub.origin }, env).value, 3);
     } finally {
       await stub.close();
     }
@@ -217,8 +228,8 @@ describe('update checks: commands running at once', () => {
   const claimScript = (origin, startAt) => `
     const { claimCheck } = await import(${moduleUrl('update/check-cache.js')});
     while (Date.now() < ${startAt}) {}
-    const npm = claimCheck({ kind: 'npm' }, Date.now());
-    const server = claimCheck({ kind: 'server', origin: ${JSON.stringify(origin)} }, Date.now());
+    const npm = claimCheck({ kind: 'npm' }, Date.now) !== null;
+    const server = claimCheck({ kind: 'server', origin: ${JSON.stringify(origin)} }, Date.now) !== null;
     process.stdout.write(JSON.stringify({ npm, server }));
   `;
 
@@ -242,7 +253,8 @@ describe('update checks: commands running at once', () => {
       const { recordOutcome } = await import(${moduleUrl('update/check-cache.js')});
       while (Date.now() < ${startAt}) {}
       const check = ${JSON.stringify(check)};
-      for (let i = 0; i < 20; i++) recordOutcome(check, { value: ${JSON.stringify(value)} }, Date.now());
+      const slot = ${slotOf(startAt)};
+      for (let i = 0; i < 20; i++) recordOutcome(check, slot, { value: ${JSON.stringify(value)} }, Date.now());
     `;
     const checks = [
       [{ kind: 'npm' }, '0.17.0'],
@@ -251,7 +263,7 @@ describe('update checks: commands running at once', () => {
     ];
     await Promise.all(checks.map(([check, value]) => runScript(record(check, value), { env })));
     assert.deepEqual(
-      checks.map(([check]) => readEntry(check, env)?.value),
+      checks.map(([check]) => latestAnswer(check, env)?.value),
       ['0.17.0', 1, 2],
     );
   });
@@ -295,8 +307,10 @@ describe('update notices: only servers a request was sent to', () => {
       assert.match(stderr, /not signed in/);
       await new Promise((resolve) => setTimeout(resolve, 2500));
       assert.deepEqual(stub.requests, []);
-      const file = entryFile({ kind: 'server', origin: stub.origin }, { FOLIWAKE_CONFIG_DIR: configDir });
-      assert.equal(existsSync(file), false, 'no check was claimed');
+      const server = { kind: 'server', origin: stub.origin };
+      const env = { FOLIWAKE_CONFIG_DIR: configDir };
+      const claimed = slotsAround().some((slot) => existsSync(attemptFile(server, slot, env)));
+      assert.equal(claimed, false, 'no check was claimed');
     } finally {
       await stub.close();
     }
@@ -310,21 +324,25 @@ describe('update notices: only servers a request was sent to', () => {
         for (const stream of [process.stdout, process.stderr]) stream.isTTY = true;
         const { startUpdateNotices } = await import(${moduleUrl('update/notices.js')});
         const { createRemoteCaller } = await import(${moduleUrl('remote/remote-caller.js')});
-        const { entryFile } = await import(${moduleUrl('update/check-cache.js')});
+        const { latestAnswer, attemptFile, slotOf } = await import(${moduleUrl('update/check-cache.js')});
         const { existsSync } = await import('node:fs');
-        const claimed = () => existsSync(entryFile({ kind: 'server', origin: ${JSON.stringify(stub.origin)} }));
+        const server = { kind: 'server', origin: ${JSON.stringify(stub.origin)} };
+        const claimed = () => existsSync(attemptFile(server, slotOf(Date.now())));
         startUpdateNotices(['login']);
         const caller = createRemoteCaller({ origin: ${JSON.stringify(stub.origin)}, token: null });
         const made = claimed();
         await caller.noSuchProcedure().catch(() => {});
         const refused = claimed();
+        // An input that cannot be written as JSON fails before any request is sent.
+        await caller.sites.status({ site: 1n }).catch(() => {});
+        const unbuilt = claimed();
         await caller.whoami().catch(() => {});
-        process.stdout.write(JSON.stringify({ made, refused, sent: claimed() }));
+        process.stdout.write(JSON.stringify({ made, refused, unbuilt, sent: claimed() }));
       `;
       const { stdout } = await runScript(script, { env: cliEnv(configDir), cwd });
-      assert.deepEqual(JSON.parse(stdout.split('\n')[0]), { made: false, refused: false, sent: true });
+      assert.deepEqual(JSON.parse(stdout.split('\n')[0]), { made: false, refused: false, unbuilt: false, sent: true });
       const env = { FOLIWAKE_CONFIG_DIR: configDir };
-      assert.ok(await until(() => readEntry({ kind: 'server', origin: stub.origin }, env)?.answeredAt, 5000));
+      assert.ok(await until(() => latestAnswer({ kind: 'server', origin: stub.origin }, env)?.answeredAt, 5000));
     } finally {
       await stub.close();
     }
@@ -342,7 +360,7 @@ describe('update notices: only servers a request was sent to', () => {
       const asked = () => stub.requests.some(({ path }) => path === '/api/version');
       assert.ok(await until(asked, 5000), 'the worker asked GET /api/version');
       const env = { FOLIWAKE_CONFIG_DIR: configDir };
-      assert.ok(await until(() => readEntry({ kind: 'server', origin: stub.origin }, env)?.value === 1, 5000));
+      assert.ok(await until(() => latestAnswer({ kind: 'server', origin: stub.origin }, env)?.value === 1, 5000));
     } finally {
       await stub.close();
     }
@@ -355,10 +373,8 @@ describe('update notices: only servers a request was sent to', () => {
     });
     const { configDir, cwd } = await freshFolders();
     try {
-      const env = { FOLIWAKE_CONFIG_DIR: configDir };
-      const file = entryFile({ kind: 'server', origin: stub.origin }, env);
-      const now = Date.now();
-      await writeFile(file, JSON.stringify({ origin: stub.origin, attemptedAt: now, answeredAt: now, value: 2 }));
+      const content = { origin: stub.origin, answeredAt: Date.now(), value: 2 };
+      await writeAttempts({ kind: 'server', origin: stub.origin }, configDir, content);
       const quiet = await runCli(['whoami', '--server', stub.origin, '--json'], { configDir, cwd });
       const shown = await runCli(['whoami', '--server', stub.origin], { configDir, cwd });
       assert.doesNotMatch(quiet.stderr, /speaks core API/);

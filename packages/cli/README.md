@@ -363,14 +363,18 @@ every operation of the CLI: one it lacks is still answered with `PROCEDURE_UNKNO
 ## Updates
 
 At the end of a command the CLI may write lines on stderr: one when npm has a newer `@foliwake/cli` (a prerelease
-only to someone on a prerelease), and one for each server the command sent a request to that speaks another core API
-version than the CLI (a newer one asks to update the CLI, an older one to update the server).
+only to someone on a prerelease), and one for each server that speaks another core API version than the CLI (a newer
+one asks to update the CLI, an older one to update the server). The servers are those the command sent a core
+operation (`whoami` after a sign-in included) or a `foliwake asset` request to; the requests of `login` and `logout`
+themselves (device sign-in, revoking a token) do not count. At most 8 lines are written.
 
 These lines come from answers kept on this computer, so a newly found version shows in a later command, not in the
-one that asked. A check is launched when it was last attempted a day ago or more, by a short background process with
-a 1.5 s timeout; the command never waits for it. Commands running at the same time launch it once. A failed check
-keeps the earlier answer, and an answer is shown for at most a week after it came. The answers, and the origins of
-the servers they are about, are kept in `update-check/` in the settings folder (`$FOLIWAKE_CONFIG_DIR`, else
+one that asked. A check is launched at most once per UTC day for npm and once per UTC day for each server: the first
+command of the day that needs it creates that day's attempt file, which only one of the commands running at the
+same time can do, and a short background process with a 1.5 s timeout writes the answer into it. The command never
+waits for it. A clock set back does not check again for a day already checked. A failed check keeps the earlier
+answer, and an answer is shown for at most a week after it came. The answers, and the origins of the servers they
+are about, are kept in `update-check/` in the settings folder (`$FOLIWAKE_CONFIG_DIR`, else
 `$XDG_CONFIG_HOME/foliwake`, else `~/.config/foliwake`). When that folder cannot be written, no check is made.
 
 The checks make two kinds of requests, without a sign-in:
@@ -378,7 +382,7 @@ The checks make two kinds of requests, without a sign-in:
 | To | Request | Sent with it |
 | --- | --- | --- |
 | the npm registry | `GET https://registry.npmjs.org/-/package/@foliwake%2Fcli/dist-tags` | an `Accept` header |
-| a server a command sent a request to | `GET <server>/api/version` | an `Accept` header |
+| a server as described above | `GET <server>/api/version` | an `Accept` header |
 
 No token, cookie, user agent, CLI version or site is sent, and the registry is not told which servers you use. Like
 any request, each one shows the receiving service your network address.
@@ -387,23 +391,28 @@ Nothing is shown, and no check is made, with `--json` or `FOLIWAKE_CONTENT_TYPE=
 a terminal, in CI (when `CI` is set, to any value, or one of `CONTINUOUS_INTEGRATION`, `GITHUB_ACTIONS`, `GITLAB_CI`,
 `BUILDKITE`, `CIRCLECI`, `TRAVIS`, `TF_BUILD`, `JENKINS_URL`, `TEAMCITY_VERSION`, `CODEBUILD_BUILD_ID`,
 `BITBUCKET_BUILD_NUMBER`), with `FOLIWAKE_NO_UPDATE_CHECK=1`, or with `NO_UPDATE_NOTIFIER` set. These turn off the
-automatic checks only: `foliwake update` (also `--check`, `--json` and in CI) always asks the npm registry.
+automatic checks only: `foliwake update` (also `--check`, `--json` and in CI) asks the npm registry, except in the
+engine's own `foliwake`, which refuses `update` first.
 
-`foliwake update` updates the CLI itself, but only a global install it can recognise: one in the global folder of
-npm (of the running Node.js, or `npm_config_prefix`), pnpm (`PNPM_HOME` or its default), Yarn 1 or Bun (`BUN_INSTALL`
-or `~/.bun`). It runs that package manager, found as an absolute executable (npm beside the running Node.js first,
-then the absolute folders of `PATH`), and only when the manager names the same global folder (Bun: from
-`BUN_INSTALL`). The command is shown first and asked in a terminal (`--yes` without one, or with `--json`). It never
-uses sudo: when the global folder is not yours to write, it prints the command instead. Afterwards the version in that
-folder is read again; only the latest version there counts as updated (`updated: true`), anything else ends with exit
-code 1. Another copy of `foliwake` earlier in your `PATH` is not changed.
+`foliwake update` installs the update itself only for a global install of npm on macOS or Linux: one in npm's
+global folder of the running Node.js, or of `npm_config_prefix`. It runs npm as an absolute executable (beside the
+running Node.js first, then the first executable `npm` in an absolute folder of `PATH`), in the folder of that
+install above its `node_modules` (`<prefix>/lib`), not in the folder you started it in, and only when
+`npm root --global` there names the global folder this CLI is in. The command is shown first and asked in a terminal
+(`--yes` without one, or with `--json`). It never uses sudo: when the global folder is not yours to write, it prints
+the command instead. Afterwards the version in that folder is read again. Only the latest version there counts as
+updated (`updated: true`). When npm succeeds but another version, or none, is read, the command ends with exit code
+1; when npm fails, with npm's exit code (127 when it could not be started). Another copy of `foliwake` earlier in
+your `PATH` is not changed.
 
-A dependency of a project is updated in that project, with the command of its nearest lockfile's manager, keeping it
-in `dependencies` or `devDependencies` where its package.json lists it. `npx` needs no update
-(`npx @foliwake/cli@latest` runs the latest). For these, and for an install it does not recognise, `foliwake update`
-says what to run and changes nothing. `--check` only reports. `--json` answers
-`{ current, latest, method, command, updated, installed }`. A server in Docker is updated with
-`foliwake docker update`; the engine's own `foliwake` pins its `@foliwake/cli` and refuses `update`.
+Every other install gets the command to run, and `foliwake update` changes nothing: a global install of pnpm (pnpm
+11's layout included), Yarn 1 or Bun gets that manager's exact command, and on Windows a global install of npm too.
+A dependency of a project gets the command of its nearest lockfile's manager, keeping it in `dependencies` or
+`devDependencies` where its package.json lists it; one its package.json does not list gets an explanation and no
+command. `npx` needs no update (`npx @foliwake/cli@latest` runs the latest). An install it does not recognise gets
+npm's global command as an example. `--check` only reports. `--json` answers
+`{ current, latest, method, command, updated, installed }` (`command` is null where there is none to name). A server
+in Docker is updated with `foliwake docker update`.
 
 ## Limits
 

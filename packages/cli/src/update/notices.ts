@@ -1,8 +1,9 @@
 // The update notices of `foliwake` (bin.ts → main.ts): one stderr line at the end of a command when npm has a
-// newer @foliwake/cli, and one for each server the command sent a request to that speaks another core API version
-// than this CLI. The notices come from the answers kept in the settings folder (check-cache.ts). When a check was
-// last attempted a day ago (or never), a detached background process (check-worker.ts) asks again and keeps the
-// new answer for later commands: the command never waits for the network, and the first one shows nothing new.
+// newer @foliwake/cli, and one for each server that the command sent a core operation (remote/remote-caller.ts) or a
+// files API request (`foliwake asset`) to and that speaks another core API version than this CLI. Sign-in and
+// sign-out requests do not count. The notices come from the answers kept in the settings folder (check-cache.ts).
+// When a check has no attempt in the current day slot, a detached background process (check-worker.ts) asks again
+// and keeps the new answer for later commands: the command never waits for the network, and shows nothing new.
 // Never shown, and nothing asked, with `--json` or FOLIWAKE_CONTENT_TYPE=json, without a terminal on stdout and
 // stderr, in CI (CI_VARIABLES), with FOLIWAKE_NO_UPDATE_CHECK=1 or with NO_UPDATE_NOTIFIER set.
 import { spawn } from 'node:child_process';
@@ -13,8 +14,8 @@ import { CORE_API } from '@foliwake/core-contract';
 
 import { COMMAND, setting } from '../settings.js';
 import { cliVersion } from '../version.js';
-import { type CheckEntry, type UpdateCheck, claimCheck, readEntry, shownValue } from './check-cache.js';
-import { checkArgs } from './check-run.js';
+import { type CheckAnswer, type UpdateCheck, claimCheck, latestAnswer, shownValue } from './check-cache.js';
+import { type CheckAttempt, checkArgs } from './check-run.js';
 import { type InstallMethod, ownInstallMethod } from './install-method.js';
 import { PACKAGE_NAME } from './npm-latest.js';
 import { isUpdate } from './semver.js';
@@ -96,8 +97,8 @@ export function serverNotice(origin: string, serverApi: number | null, cliApi: n
 export interface NoticeDeps {
   env: NodeJS.ProcessEnv;
   now: () => number;
-  /** Starts a check in the background; it does not wait for it. */
-  launch(check: UpdateCheck): void;
+  /** Starts the attempt of a check in the background; it does not wait for it. */
+  launch(attempt: CheckAttempt): void;
   current: string;
   method: InstallMethod;
   cliApi: number;
@@ -108,30 +109,31 @@ const numberOrNull = (value: unknown): number | null => (typeof value === 'numbe
 
 /** The notices of one command: the answers kept when it started (or met a server), checks launched when old. */
 export class UpdateNotices {
-  private npm: CheckEntry | null;
-  private readonly servers = new Map<string, CheckEntry | null>();
+  private readonly npm: CheckAnswer | null;
+  private readonly servers = new Map<string, CheckAnswer | null>();
 
   constructor(private readonly deps: NoticeDeps) {
-    this.npm = readEntry({ kind: 'npm' }, deps.env);
+    this.npm = latestAnswer({ kind: 'npm' }, deps.env);
   }
 
-  /** Asks npm again unless that was attempted less than a day ago (by any command). */
+  /** Asks npm again unless that was attempted in this day slot (by any command). */
   checkNpm(): void {
     this.claimAndLaunch({ kind: 'npm' });
   }
 
-  /** A server the command sends a request to: its core API version is asked again once a day. */
+  /** A server the command sends a request to: its core API version is asked again once a day slot. */
   noteServer(origin: string): void {
     if (this.servers.has(origin)) return;
     const check: UpdateCheck = { kind: 'server', origin };
-    this.servers.set(origin, readEntry(check, this.deps.env));
+    this.servers.set(origin, latestAnswer(check, this.deps.env));
     this.claimAndLaunch(check);
   }
 
   /** The claim (check-cache.ts) makes sure that commands running at once launch a check only once. */
   private claimAndLaunch(check: UpdateCheck): void {
     const { now, env, launch } = this.deps;
-    if (claimCheck(check, now(), env)) launch(check);
+    const slot = claimCheck(check, now, env);
+    if (slot !== null) launch({ check, slot });
   }
 
   /** The lines to show at the end of the command, from the answers read before its checks. */
@@ -149,10 +151,10 @@ export class UpdateNotices {
 const WORKER = fileURLToPath(new URL('./check-worker.js', import.meta.url));
 
 /** check-worker.ts in a process of its own that outlives this one; a failure to start it says nothing. */
-function launchWorker(check: UpdateCheck): void {
+function launchWorker(attempt: CheckAttempt): void {
   try {
     const options = { detached: true, stdio: 'ignore', windowsHide: true } as const;
-    const child = spawn(process.execPath, [WORKER, ...checkArgs(check)], options);
+    const child = spawn(process.execPath, [WORKER, ...checkArgs(attempt)], options);
     child.on('error', () => {});
     child.unref();
   } catch {
@@ -216,4 +218,13 @@ export function startUpdateNotices(line: readonly string[]): void {
 /** A server this command sends a request to (the request boundaries); nothing when the notices are off. */
 export function noteServer(origin: string): void {
   active?.noteServer(origin);
+}
+
+/** `fetchImpl` that names `origin` to the notices as each request is sent (after it was built). */
+export function notingFetch(origin: string, fetchImpl: typeof globalThis.fetch = globalThis.fetch) {
+  const noting: typeof globalThis.fetch = (input, init) => {
+    noteServer(origin);
+    return fetchImpl(input, init);
+  };
+  return noting;
 }

@@ -1,12 +1,18 @@
 // One update check, as the background process (check-worker.ts) makes it: ask npm for the latest version, or a
-// server for its core API version (`GET /api/version`, no sign-in), and keep the answer in the check's file.
-// A failed check keeps the earlier answer and its time (check-cache.ts says how long it is shown).
+// server for its core API version (`GET /api/version`, no sign-in), and keep the answer in the file of the attempt
+// (its day slot) that launched it. A failed check writes nothing: the earlier answer stays (check-cache.ts).
 // No credential is sent: only the address and an Accept header (http-get.ts).
 import { type CheckValue, type UpdateCheck, recordOutcome } from './check-cache.js';
 import type { GetText } from './http-get.js';
 import { latestOf, npmLatestBody } from './npm-latest.js';
 
 export type { UpdateCheck } from './check-cache.js';
+
+/** A check and the day slot of the attempt it answers. */
+export interface CheckAttempt {
+  check: UpdateCheck;
+  slot: number;
+}
 
 /** A check waits no longer than this for its answer. */
 export const CHECK_TIMEOUT_MS = 1500;
@@ -47,25 +53,25 @@ function npmAnswer(body: string | null): { value: CheckValue } | null {
   return latest === null ? null : { value: latest };
 }
 
-async function checkNpm({ get, now, env }: CheckRunDeps): Promise<void> {
-  const body = await npmLatestBody(get, CHECK_TIMEOUT_MS);
-  recordOutcome({ kind: 'npm' }, npmAnswer(body), now(), env);
+async function answerOf(check: UpdateCheck, get: GetText): Promise<{ value: CheckValue } | null> {
+  if (check.kind === 'npm') return npmAnswer(await npmLatestBody(get, CHECK_TIMEOUT_MS));
+  const options = { timeoutMs: CHECK_TIMEOUT_MS, accept: 'application/json' };
+  return serverAnswer(await get(`${check.origin}/api/version`, options));
 }
 
-async function checkServer(origin: string, { get, now, env }: CheckRunDeps): Promise<void> {
-  const body = await get(`${origin}/api/version`, { timeoutMs: CHECK_TIMEOUT_MS, accept: 'application/json' });
-  recordOutcome({ kind: 'server', origin }, serverAnswer(body), now(), env);
+export async function runCheck({ check, slot }: CheckAttempt, { get, now, env }: CheckRunDeps): Promise<void> {
+  recordOutcome(check, slot, await answerOf(check, get), now(), env);
 }
 
-export function runCheck(check: UpdateCheck, deps: CheckRunDeps): Promise<void> {
-  return check.kind === 'npm' ? checkNpm(deps) : checkServer(check.origin, deps);
+/** The arguments of check-worker.ts for an attempt (`npm <slot>`, `server <slot> <origin>`), and back. */
+export function checkArgs({ check, slot }: CheckAttempt): string[] {
+  return check.kind === 'npm' ? ['npm', String(slot)] : ['server', String(slot), check.origin];
 }
 
-/** The arguments of check-worker.ts for a check, and back. */
-export const checkArgs = (check: UpdateCheck): string[] => (check.kind === 'npm' ? ['npm'] : ['server', check.origin]);
-
-export function checkOfArgs([kind, origin]: readonly string[]): UpdateCheck | null {
-  if (kind === 'npm') return { kind: 'npm' };
-  if (kind === 'server' && origin) return { kind: 'server', origin };
+export function checkOfArgs([kind, slotText, origin]: readonly string[]): CheckAttempt | null {
+  const slot = Number(slotText);
+  if (!Number.isSafeInteger(slot) || slot < 0) return null;
+  if (kind === 'npm') return { check: { kind: 'npm' }, slot };
+  if (kind === 'server' && origin) return { check: { kind: 'server', origin }, slot };
   return null;
 }

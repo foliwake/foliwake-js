@@ -12,9 +12,11 @@ import { after, before, describe, test } from 'node:test';
 import {
   CHECK_INTERVAL_MS,
   MAX_ANSWER_AGE_MS,
-  entryFile,
-  isFresh,
-  readEntry,
+  attemptFile,
+  claimCheck,
+  latestAnswer,
+  recordOutcome,
+  slotOf,
 } from '../packages/cli/dist/update/check-cache.js';
 import { globalPlaces, installMethodOf, methodName } from '../packages/cli/dist/update/install-method.js';
 import { DIST_TAGS_URL, latestOf } from '../packages/cli/dist/update/npm-latest.js';
@@ -175,6 +177,17 @@ describe('update notices: install methods', () => {
       manager: 'pnpm',
       folder: pnpmGlobal,
     });
+    const pnpm11 = `${HOME}/.local/share/pnpm/global/v11/0d3f9a/node_modules`;
+    assert.deepEqual(installMethodOf(`${pnpm11}/@foliwake/cli`, places()), {
+      kind: 'global',
+      manager: 'pnpm',
+      folder: pnpm11,
+    });
+    const pnpm11Copy = `${pnpm11}/.pnpm/@foliwake+cli@0.16.0/node_modules/@foliwake/cli`;
+    assert.equal(method(pnpm11Copy), 'pnpm-global');
+    const links = `${HOME}/.local/share/pnpm/store/v11/links`;
+    const virtualStore = `${links}/@foliwake/cli/0.16.0/abc/node_modules/@foliwake/cli`;
+    assert.equal(method(virtualStore), 'unknown', "pnpm 11's global virtual store: outside the global folder");
     assert.equal(method(`${HOME}/.config/yarn/global/node_modules/@foliwake/cli`), 'yarn-global');
     assert.equal(method(`${HOME}/.bun/install/global/node_modules/@foliwake/cli`), 'bun-global');
   });
@@ -277,17 +290,39 @@ describe('update notices: the daily checks', () => {
     return { notices, launched, finishChecks };
   }
 
-  test('a check attempted less than a day ago is fresh', () => {
-    assert.equal(isFresh(undefined, NOW), false);
-    assert.equal(isFresh(NOW - CHECK_INTERVAL_MS + 1, NOW), true);
-    assert.equal(isFresh(NOW - CHECK_INTERVAL_MS, NOW), false);
-    assert.equal(isFresh(NOW + 60_000, NOW), false, 'a check from the future is not trusted');
+  test('one attempt per day slot: a second claim in it, at an earlier time or in an earlier slot, gets nothing', () => {
+    const env = freshEnv();
+    const npm = { kind: 'npm' };
+    assert.equal(claimCheck(npm, () => NOW + 1, env), slotOf(NOW));
+    assert.equal(claimCheck(npm, () => NOW, env), null, 'reversed timestamps in the same slot');
+    assert.equal(claimCheck(npm, () => NOW - CHECK_INTERVAL_MS, env), null, 'a clock that went back a day');
+    assert.equal(claimCheck(npm, () => NOW + CHECK_INTERVAL_MS, env), slotOf(NOW) + 1, 'the next slot');
   });
 
-  test('the worker gets its check as arguments', () => {
-    assert.deepEqual(checkArgs({ kind: 'npm' }), ['npm']);
-    assert.deepEqual(checkOfArgs(checkArgs({ kind: 'server', origin: SERVER })), { kind: 'server', origin: SERVER });
-    assert.equal(checkOfArgs(['server']), null);
+  test('the time of a claim is read when the claim is made', () => {
+    const env = freshEnv();
+    let reads = 0;
+    const clock = () => (reads += 1, NOW);
+    claimCheck({ kind: 'npm' }, clock, env);
+    assert.equal(reads, 1);
+  });
+
+  test('a late answer of an older attempt does not replace a newer one', () => {
+    const env = freshEnv();
+    const npm = { kind: 'npm' };
+    const older = claimCheck(npm, () => NOW, env);
+    const newer = claimCheck(npm, () => NOW + CHECK_INTERVAL_MS, env);
+    recordOutcome(npm, newer, { value: '0.18.0' }, NOW + CHECK_INTERVAL_MS, env);
+    recordOutcome(npm, older, { value: '0.17.0' }, NOW + CHECK_INTERVAL_MS + 5000, env);
+    assert.equal(latestAnswer(npm, env).value, '0.18.0');
+  });
+
+  test('the worker gets its attempt as arguments', () => {
+    const server = { check: { kind: 'server', origin: SERVER }, slot: 20441 };
+    assert.deepEqual(checkArgs({ check: { kind: 'npm' }, slot: 20441 }), ['npm', '20441']);
+    assert.deepEqual(checkOfArgs(checkArgs(server)), server);
+    assert.equal(checkOfArgs(['server', '20441']), null);
+    assert.equal(checkOfArgs(['npm', 'x']), null);
     assert.equal(checkOfArgs([]), null);
   });
 
@@ -296,12 +331,12 @@ describe('update notices: the daily checks', () => {
     const { get, requests } = fakeGet({ [DIST_TAGS_URL]: '{"latest":"0.17.0"}' });
     const first = command(env, get);
     first.notices.checkNpm();
-    assert.deepEqual(first.launched, [{ kind: 'npm' }]);
+    assert.deepEqual(first.launched, [{ check: { kind: 'npm' }, slot: slotOf(NOW) }]);
     assert.deepEqual(first.notices.lines(), [], 'the command does not wait for the answer');
     await first.finishChecks();
     assert.equal(requests[0].options.timeoutMs, CHECK_TIMEOUT_MS);
     assert.equal(CHECK_TIMEOUT_MS, 1500);
-    assert.deepEqual(readEntry({ kind: 'npm' }, env), { attemptedAt: NOW, answeredAt: NOW, value: '0.17.0' });
+    assert.deepEqual(latestAnswer({ kind: 'npm' }, env), { slot: slotOf(NOW), answeredAt: NOW, value: '0.17.0' });
     const later = command(env, get, { now: NOW + 60 * 60 * 1000 });
     later.notices.checkNpm();
     assert.deepEqual(later.launched, [], 'within the day nothing is asked again');
@@ -320,6 +355,7 @@ describe('update notices: the daily checks', () => {
   });
 
   test('a failed check is silent and keeps the last answer and its time; shown for a week, not longer', async () => {
+    // The answer of the slot before stays the latest answered one.
     const env = freshEnv();
     const answered = command(env, fakeGet({ [DIST_TAGS_URL]: '{"latest":"0.17.0"}' }).get);
     answered.notices.checkNpm();
@@ -330,7 +366,7 @@ describe('update notices: the daily checks', () => {
     failed.notices.checkNpm();
     await failed.finishChecks();
     assert.equal(requests.length, 1);
-    assert.deepEqual(readEntry({ kind: 'npm' }, env), { attemptedAt: nextDay, answeredAt: NOW, value: '0.17.0' });
+    assert.deepEqual(latestAnswer({ kind: 'npm' }, env), { slot: slotOf(NOW), answeredAt: NOW, value: '0.17.0' });
     assert.equal(failed.notices.lines().length, 1, 'the kept answer is still shown');
     const weekLater = command(env, get, { now: NOW + MAX_ANSWER_AGE_MS });
     assert.deepEqual(weekLater.notices.lines(), [], 'an answer a week old is no longer shown');
@@ -370,7 +406,7 @@ describe('update notices: the daily checks', () => {
     const first = command(env, get);
     first.notices.noteServer(SERVER);
     first.notices.noteServer(SERVER);
-    assert.deepEqual(first.launched, [{ kind: 'server', origin: SERVER }]);
+    assert.deepEqual(first.launched, [{ check: { kind: 'server', origin: SERVER }, slot: slotOf(NOW) }]);
     await first.finishChecks();
     assert.deepEqual(
       requests.map((request) => request.url),
@@ -392,9 +428,10 @@ describe('update notices: the daily checks', () => {
     const first = command(env, get);
     for (const origin of [same, quiet, old]) first.notices.noteServer(origin);
     await first.finishChecks();
-    const kept = (origin) => JSON.parse(readFileSync(entryFile({ kind: 'server', origin }, env), 'utf8'));
-    assert.deepEqual(kept(same), { origin: same, attemptedAt: NOW, answeredAt: NOW, value: 1 });
-    assert.deepEqual(kept(quiet), { origin: quiet, attemptedAt: NOW, answeredAt: null, value: null });
+    const slot = slotOf(NOW);
+    const kept = (origin) => JSON.parse(readFileSync(attemptFile({ kind: 'server', origin }, slot, env), 'utf8'));
+    assert.deepEqual(kept(same), { origin: same, slot, answeredAt: NOW, value: 1 });
+    assert.deepEqual(kept(quiet), { origin: quiet, slot, claimedAt: NOW }, 'claimed, never answered');
     const later = command(env, get);
     later.notices.noteServer(same);
     later.notices.noteServer(quiet);
@@ -413,6 +450,6 @@ describe('update notices: the daily checks', () => {
     const second = command(env, fakeGet({ [version]: '{"engine":"0.0.0"}' }).get, { now: nextDay });
     second.notices.noteServer(SERVER);
     await second.finishChecks();
-    assert.equal(readEntry({ kind: 'server', origin: SERVER }, env).value, null);
+    assert.equal(latestAnswer({ kind: 'server', origin: SERVER }, env).value, null);
   });
 });

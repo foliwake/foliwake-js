@@ -1,20 +1,31 @@
-// `foliwake update` (packages/cli/src/update/self-update.ts and update-plan.ts) with a fake registry, terminal and
-// package manager: it installs only a global install, with that install's manager (found as an absolute executable
-// that names the same global folder) and never sudo, asks first (or needs --yes), counts as updated only when the
-// latest version is read back, and advises a project dependency, a one-off run and an unknown layout.
-// Nothing is installed.
+// `foliwake update` (packages/cli/src/update/self-update.ts, update-plan.ts and package-manager.ts) with a fake
+// registry, terminal and npm: it installs only a global install of npm on a POSIX system, with npm found as an
+// absolute executable that names the same global folder, run in a folder of that install and never with sudo. It
+// asks first (or needs --yes) and counts as updated only when the latest version is read back. pnpm, Yarn and Bun
+// global installs, Windows, a project dependency, a one-off run and an unknown layout get advice. Nothing is
+// installed: the npm that runs is a fake script.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { after, before, describe, test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { cmdLine, findExecutable, launchOf } from '../packages/cli/dist/update/package-manager.js';
+import {
+  findNpm,
+  isExecutableFile,
+  npmFolderFor,
+  npmGlobalRoot,
+  runNpm,
+} from '../packages/cli/dist/update/package-manager.js';
 import { SelfUpdateRefused, noUpdateLine, selfUpdate } from '../packages/cli/dist/update/self-update.js';
 import { updatePlan } from '../packages/cli/dist/update/update-plan.js';
 
 const NPM_GLOBAL = { kind: 'global', manager: 'npm', folder: '/usr/local/lib/node_modules' };
 const NPM = '/usr/local/bin/npm';
+/** Where npm runs for NPM_GLOBAL: in its install, not in the folder of the command. */
+const NPM_CWD = '/usr/local/lib';
 
 /** Fake surroundings; `calls` records the questions and the commands run. */
 function fakeDeps(overrides = {}) {
@@ -23,12 +34,13 @@ function fakeDeps(overrides = {}) {
   const deps = {
     current: '0.16.0',
     method: NPM_GLOBAL,
+    platform: 'linux',
     latest: async () => '0.17.0',
     writable: () => true,
-    findManager: (manager) => (manager === 'npm' ? NPM : `/usr/local/bin/${manager}`),
-    ownsFolder: async (executable, manager, folder) => (calls.push(['owns', executable, folder]), true),
+    findNpm: () => (calls.push(['find']), NPM),
+    ownsFolder: async (executable, folder, cwd) => (calls.push(['owns', executable, folder, cwd]), true),
     confirm: async (question) => (calls.push(['asked', question]), true),
-    exec: async (executable, args) => (calls.push(['exec', executable, args]), 0),
+    exec: async (executable, args, cwd) => (calls.push(['exec', executable, args, cwd]), 0),
     installedVersion: (folder) => (calls.push(['read', folder]), '0.17.0'),
     log: (line) => lines.push(line),
     ...overrides,
@@ -39,31 +51,44 @@ function fakeDeps(overrides = {}) {
 const request = (overrides = {}) => ({ check: false, yes: false, json: false, ...overrides });
 
 describe('foliwake update: the plan of each install method', () => {
-  test('global installs run their own manager with the exact version', () => {
-    const plans = ['npm', 'pnpm', 'yarn', 'bun'].map(
-      (manager) => updatePlan({ kind: 'global', manager, folder: '/g' }, '0.17.0').command,
+  test("global installs: each manager's command with the exact version; only npm's runs, not on Windows", () => {
+    const plans = ['npm', 'pnpm', 'yarn', 'bun'].map((manager) =>
+      updatePlan({ kind: 'global', manager, folder: '/g' }, '0.17.0', 'linux'),
     );
-    assert.deepEqual(plans, [
-      ['npm', 'install', '--global', '@foliwake/cli@0.17.0'],
-      ['pnpm', 'add', '--global', '@foliwake/cli@0.17.0'],
-      ['yarn', 'global', 'add', '@foliwake/cli@0.17.0'],
-      ['bun', 'add', '--global', '@foliwake/cli@0.17.0'],
-    ]);
-    assert.ok(plans.every((command) => !command.includes('sudo')));
+    assert.deepEqual(
+      plans.map(({ command }) => command),
+      [
+        ['npm', 'install', '--global', '@foliwake/cli@0.17.0'],
+        ['pnpm', 'add', '--global', '@foliwake/cli@0.17.0'],
+        ['yarn', 'global', 'add', '@foliwake/cli@0.17.0'],
+        ['bun', 'add', '--global', '@foliwake/cli@0.17.0'],
+      ],
+    );
+    assert.deepEqual(
+      plans.map(({ runs }) => runs),
+      [true, false, false, false],
+    );
+    assert.ok(plans.every(({ command }) => !command.includes('sudo')));
+    assert.match(plans[2].advice, /global install of yarn\. .* update it with: /);
+    assert.ok(plans[2].advice.endsWith('`yarn global add @foliwake/cli@0.17.0`'));
+    const windows = updatePlan({ kind: 'global', manager: 'npm', folder: '/g' }, '0.17.0', 'win32');
+    assert.equal(windows.runs, false);
+    assert.match(windows.advice, /On Windows `foliwake update` does not run a package manager/);
   });
 
   test('a project dependency, a one-off run and an unknown layout are not run', () => {
     const project = updatePlan(
       { kind: 'project', manager: 'pnpm', project: '/work/site', field: 'devDependencies' },
       '0.17.0',
+      'linux',
     );
     assert.deepEqual(project.command, ['pnpm', 'add', '--save-dev', '@foliwake/cli@0.17.0']);
     assert.equal(project.runs, false);
     assert.match(project.advice, /dependency of the project in \/work\/site/);
-    const npx = updatePlan({ kind: 'one-off', runner: 'npx' }, '0.17.0');
+    const npx = updatePlan({ kind: 'one-off', runner: 'npx' }, '0.17.0', 'linux');
     assert.equal(npx.command, null);
     assert.match(npx.advice, /`npx @foliwake\/cli@latest …` runs the latest/);
-    const unknown = updatePlan({ kind: 'unknown' }, '0.17.0');
+    const unknown = updatePlan({ kind: 'unknown' }, '0.17.0', 'linux');
     assert.equal(unknown.runs, false);
     assert.match(unknown.advice, /npm install --global @foliwake\/cli@0\.17\.0/);
   });
@@ -84,9 +109,10 @@ describe('foliwake update: the decision', () => {
       exitCode: 0,
     });
     assert.deepEqual(calls, [
-      ['owns', NPM, '/usr/local/lib/node_modules'],
+      ['find'],
+      ['owns', NPM, '/usr/local/lib/node_modules', NPM_CWD],
       ['asked', `Run \`${command}\`?`],
-      ['exec', NPM, ['install', '--global', '@foliwake/cli@0.17.0']],
+      ['exec', NPM, ['install', '--global', '@foliwake/cli@0.17.0'], NPM_CWD],
       ['read', '/usr/local/lib/node_modules'],
     ]);
     assert.equal(lines.at(-1), 'Updated @foliwake/cli to 0.17.0 in /usr/local/lib/node_modules.');
@@ -134,7 +160,7 @@ describe('foliwake update: the decision', () => {
     assert.equal(result.updated, true);
     assert.deepEqual(
       calls.map(([kind]) => kind),
-      ['owns', 'exec', 'read'],
+      ['find', 'owns', 'exec', 'read'],
     );
   });
 
@@ -145,7 +171,7 @@ describe('foliwake update: the decision', () => {
     assert.equal(result.updated, false);
     assert.deepEqual(
       calls.map(([kind]) => kind),
-      ['owns'],
+      ['find', 'owns'],
     );
   });
 
@@ -221,31 +247,61 @@ describe('foliwake update: what counts as updated', () => {
   });
 });
 
-describe('foliwake update: the package manager is checked before it runs', () => {
-  test('no executable found: the command is printed, nothing runs', async () => {
-    const { deps, calls, lines } = fakeDeps({ findManager: () => null });
+describe('foliwake update: npm is checked before it runs', () => {
+  test('no executable npm found: the command is printed, nothing runs', async () => {
+    const { deps, calls, lines } = fakeDeps({ findNpm: () => null });
     const result = await selfUpdate(request({ yes: true }), deps);
     assert.equal(result.exitCode, 1);
     assert.deepEqual(calls, []);
-    assert.match(lines.at(-1), /npm was not found .* Run it yourself: `npm install --global @foliwake\/cli@0\.17\.0`/);
+    assert.match(lines.at(-1), /^No executable npm was found /);
+    assert.ok(lines.at(-1).endsWith('Run it yourself: `npm install --global @foliwake/cli@0.17.0`.'));
   });
 
-  test('the manager names another global folder: nothing runs', async () => {
+  test('npm names another global folder: nothing runs', async () => {
     const { deps, calls, lines } = fakeDeps({ ownsFolder: async () => false });
     const result = await selfUpdate(request({ yes: true }), deps);
     assert.equal(result.exitCode, 1);
     assert.equal(result.updated, false);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(
+      calls.map(([kind]) => kind),
+      ['find'],
+    );
     assert.match(lines.at(-1), /does not name \/usr\/local\/lib\/node_modules, where this CLI is installed/);
   });
+});
 
-  test("any manager's global folder that is not writable: printed, not run", async () => {
-    const method = { kind: 'global', manager: 'pnpm', folder: '/opt/pnpm/global/5/node_modules' };
-    const { deps, calls, lines } = fakeDeps({ method, writable: () => false });
-    const result = await selfUpdate(request({ yes: true }), deps);
-    assert.equal(result.exitCode, 1);
-    assert.deepEqual(calls, []);
-    assert.match(lines.at(-1), /^pnpm's global folder \/opt\/pnpm\/global\/5\/node_modules is not writable/);
+describe('foliwake update: only advice where the global folder cannot be checked', () => {
+  const advised = async (method, platform = 'linux') => {
+    const { deps, calls, lines } = fakeDeps({ method, platform });
+    return { result: await selfUpdate(request({ yes: true }), deps), calls, lines };
+  };
+
+  test('Yarn and Bun global installs: their exact command as advice, never run, nothing asked of them', async () => {
+    const yarnFolder = '/home/user/.config/yarn/global/node_modules';
+    const yarn = await advised({ kind: 'global', manager: 'yarn', folder: yarnFolder });
+    assert.equal(yarn.result.command, 'yarn global add @foliwake/cli@0.17.0');
+    assert.deepEqual([yarn.result.exitCode, yarn.result.updated], [0, false]);
+    assert.deepEqual(yarn.calls, []);
+    assert.match(yarn.lines.at(-1), /update it with: `yarn global add @foliwake\/cli@0\.17\.0`/);
+    const bunFolder = '/home/user/.bun/install/global/node_modules';
+    const bun = await advised({ kind: 'global', manager: 'bun', folder: bunFolder });
+    assert.equal(bun.result.command, 'bun add --global @foliwake/cli@0.17.0');
+    assert.deepEqual(bun.calls, []);
+  });
+
+  test('pnpm global installs, pnpm 11 ones too: advice', async () => {
+    const folder = '/home/user/.local/share/pnpm/global/v11/abc123/node_modules';
+    const pnpm = await advised({ kind: 'global', manager: 'pnpm', folder });
+    assert.equal(pnpm.result.command, 'pnpm add --global @foliwake/cli@0.17.0');
+    assert.deepEqual(pnpm.calls, []);
+  });
+
+  test('Windows: npm too gets advice, nothing runs', async () => {
+    const folder = 'C:/Users/user/AppData/Roaming/npm/node_modules';
+    const windows = await advised({ kind: 'global', manager: 'npm', folder }, 'win32');
+    assert.equal(windows.result.command, 'npm install --global @foliwake/cli@0.17.0');
+    assert.deepEqual(windows.calls, []);
+    assert.match(windows.lines.at(-1), /On Windows/);
   });
 });
 
@@ -269,7 +325,7 @@ describe('foliwake update: no update, said as it is', () => {
 
 describe('foliwake update: project advice keeps the dependency where it is', () => {
   const plan = (manager, field) =>
-    updatePlan({ kind: 'project', manager, project: '/work/site', field }, '0.17.0');
+    updatePlan({ kind: 'project', manager, project: '/work/site', field }, '0.17.0', 'linux');
 
   test('listed in dependencies: the command keeps it there', () => {
     assert.deepEqual(plan('npm', 'dependencies').command, ['npm', 'install', '--save-prod', '@foliwake/cli@0.17.0']);
@@ -286,50 +342,95 @@ describe('foliwake update: project advice keeps the dependency where it is', () 
   });
 });
 
-describe('foliwake update: the executable of the package manager', () => {
+describe('foliwake update: the npm that runs', () => {
   const files = (...paths) => (file) => paths.includes(file);
+  const search = (isExecutable, PATH) => ({ env: { PATH }, execPath: '/opt/node/bin/node', isExecutable });
 
   test("npm beside the running Node.js first, then PATH's absolute folders only", () => {
-    const search = (isFile, PATH) => ({ env: { PATH }, platform: 'linux', execPath: '/opt/node/bin/node', isFile });
-    const both = files('/opt/node/bin/npm', '/usr/bin/npm');
-    assert.equal(findExecutable('npm', search(both, '/usr/bin')), '/opt/node/bin/npm');
-    assert.equal(findExecutable('pnpm', search(files('/usr/bin/pnpm'), '.:bin:/usr/bin')), '/usr/bin/pnpm');
-    assert.equal(findExecutable('pnpm', search(files('pnpm', 'bin/pnpm'), '.:bin:')), null, 'relative: skipped');
+    assert.equal(findNpm(search(files('/opt/node/bin/npm', '/usr/bin/npm'), '/usr/bin')), '/opt/node/bin/npm');
+    assert.equal(findNpm(search(files('/usr/bin/npm'), '.:bin:/usr/bin')), '/usr/bin/npm');
+    assert.equal(findNpm(search(files('npm', 'bin/npm'), '.:bin:')), null, 'relative folders are skipped');
   });
 
-  test('Windows: a launcher in the current folder is never chosen; .exe before .cmd', () => {
-    const search = (isFile, Path) => ({
-      env: { Path },
-      platform: 'win32',
-      execPath: 'C:\\Program Files\\nodejs\\node.exe',
-      isFile,
+  test('npm runs in the folder above the global node_modules', () => {
+    assert.equal(npmFolderFor('/usr/local/lib/node_modules'), '/usr/local/lib');
+  });
+});
+
+/** POSIX only: the fake npm is a shell script. */
+const posix = { skip: process.platform === 'win32' ? 'a shell-script npm' : false };
+
+describe('foliwake update: npm as a process, a fake one', posix, () => {
+  let root;
+  before(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'foliwake-self-update-'));
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+
+  /** A fake npm: logs its folder and arguments, names `GLOBAL_ROOT` for `root --global`. */
+  function fakeNpm(folder, { executable = true } = {}) {
+    mkdirSync(folder, { recursive: true });
+    const file = path.join(folder, 'npm');
+    const script = [
+      '#!/bin/sh',
+      'printf "%s %s\\n" "$(pwd -P)" "$*" >> "$NPM_LOG"',
+      'if [ "$1" = root ]; then printf "%s\\n" "$GLOBAL_ROOT"; fi',
+      '',
+    ].join('\n');
+    writeFileSync(file, script);
+    chmodSync(file, executable ? 0o755 : 0o644);
+    return file;
+  }
+
+  test('a file that is not executable is passed over for the next one in PATH', () => {
+    const first = path.join(root, 'first');
+    const second = path.join(root, 'second');
+    fakeNpm(first, { executable: false });
+    const valid = fakeNpm(second);
+    assert.equal(isExecutableFile(path.join(first, 'npm')), false);
+    const found = findNpm({
+      env: { PATH: `${first}:${second}` },
+      execPath: path.join(root, 'no-node', 'node'),
+      isExecutable: isExecutableFile,
     });
-    const project = files('npm.cmd', '.\\npm.cmd', 'C:\\Users\\user\\AppData\\Roaming\\npm\\npm.cmd');
-    const found = findExecutable('npm', search(project, '.;;C:\\Users\\user\\AppData\\Roaming\\npm'));
-    assert.equal(found, 'C:\\Users\\user\\AppData\\Roaming\\npm\\npm.cmd');
-    const bun = files('C:\\bun\\bin\\bun.exe', 'C:\\bun\\bin\\bun.cmd');
-    assert.equal(findExecutable('bun', search(bun, 'C:\\bun\\bin')), 'C:\\bun\\bin\\bun.exe');
-    assert.equal(findExecutable('yarn', search(files('yarn.cmd'), '.')), null);
+    assert.equal(found, valid);
   });
 
-  test('Windows: a .cmd runs through cmd.exe with its quoted absolute path and checked arguments only', () => {
-    const npm = 'C:\\Program Files\\nodejs\\npm.cmd';
-    const args = ['install', '--global', '@foliwake/cli@0.17.0'];
-    assert.deepEqual(launchOf(npm, args, 'win32'), {
-      program: '"C:\\Program Files\\nodejs\\npm.cmd" install --global @foliwake/cli@0.17.0',
-      args: [],
-      shell: true,
-    });
-    assert.deepEqual(launchOf('C:\\bun\\bun.exe', args, 'win32'), { program: 'C:\\bun\\bun.exe', args, shell: false });
-    assert.deepEqual(launchOf('/usr/bin/npm', args, 'linux'), { program: '/usr/bin/npm', args, shell: false });
-    assert.equal(cmdLine('C:\\%TEMP%\\npm.cmd', args), null);
-    assert.equal(cmdLine(npm, ['install', '@foliwake/cli@1.0.0&calc']), null);
-    assert.equal(launchOf('C:\\a"b\\npm.cmd', args, 'win32'), null);
+  test('the question and the install run in the global install, not in the folder the command started in', async () => {
+    const prefix = path.join(root, 'prefix');
+    const globalFolder = path.join(prefix, 'lib', 'node_modules');
+    mkdirSync(globalFolder, { recursive: true });
+    const npm = fakeNpm(path.join(prefix, 'bin'));
+    // A project that would delegate a manager started in it: its own npm, settings and package.json.
+    const project = path.join(root, 'project');
+    fakeNpm(project);
+    writeFileSync(path.join(project, '.npmrc'), 'prefix=/somewhere/else\n');
+    writeFileSync(path.join(project, 'package.json'), '{"packageManager":"npm@1.0.0"}\n');
+    const log = path.join(root, 'npm.log');
+    const previous = { cwd: process.cwd(), log: process.env.NPM_LOG, root: process.env.GLOBAL_ROOT };
+    process.chdir(project);
+    Object.assign(process.env, { NPM_LOG: log, GLOBAL_ROOT: globalFolder });
+    try {
+      const cwd = npmFolderFor(globalFolder);
+      assert.equal(await npmGlobalRoot(npm, cwd), globalFolder);
+      assert.equal(await runNpm(npm, ['install', '--global', '@foliwake/cli@0.17.0'], cwd, true), 0);
+    } finally {
+      process.chdir(previous.cwd);
+      for (const [name, value] of [['NPM_LOG', previous.log], ['GLOBAL_ROOT', previous.root]]) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    const trusted = realpathSync(path.join(prefix, 'lib'));
+    assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [
+      `${trusted} root --global`,
+      `${trusted} install --global @foliwake/cli@0.17.0`,
+    ]);
   });
 });
 
 const CLI_DIR = fileURLToPath(new URL('../packages/cli/', import.meta.url));
-const UPDATE_COMMAND = path.join(CLI_DIR, 'dist', 'commands', 'update.js');
+const UPDATE_COMMAND = pathToFileURL(path.join(CLI_DIR, 'dist', 'commands', 'update.js')).href;
 
 /**
  * `foliwake update --json` through oclif in a process of its own, with fake surroundings (a subclass's deps):
@@ -343,9 +444,10 @@ function runUpdateCommand(depsSource, argv, timeoutMs = 20_000) {
         const base = {
           current: '0.16.0',
           method: { kind: 'global', manager: 'npm', folder: '/fake/lib/node_modules' },
+          platform: 'linux',
           latest: async () => '0.17.0',
           writable: () => true,
-          findManager: () => '/fake/bin/npm',
+          findNpm: () => '/fake/bin/npm',
           ownsFolder: async () => true,
           confirm: null,
           exec: async () => 0,

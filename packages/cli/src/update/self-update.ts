@@ -1,29 +1,32 @@
 // `foliwake update`: the steps from "which version is installed, and how" to the install of the latest one.
-// Only a global install is updated here, with its own package manager and never with sudo, and only after the
-// manager has been found as an absolute executable whose global folder is the one this CLI is in. A project's
-// dependency, a one-off run and an unknown layout get advice instead. After the install the version in that
-// global folder is read again: only the latest version there counts as updated. Everything outside (the registry,
-// the terminal question, the package manager) comes in `SelfUpdateDeps`, so tests run it without a network.
-import type { InstallMethod, Manager } from './install-method.js';
+// Only a global install of npm on a POSIX system is updated here (update-plan.ts), never with sudo, and only after
+// npm has been found as an absolute executable that names the global folder this CLI is in. npm runs in a folder of
+// that global install, not in the folder the command was started in (package-manager.ts). Every other install gets
+// advice. After the install the version in that global folder is read again: only the latest version there counts
+// as updated. Everything outside (the registry, the terminal question, npm) comes in `SelfUpdateDeps`, so tests run
+// it without a network.
+import type { InstallMethod } from './install-method.js';
 import { methodName } from './install-method.js';
+import { npmFolderFor } from './package-manager.js';
 import { isUpdate, parseVersion } from './semver.js';
 import { commandLine, updatePlan } from './update-plan.js';
 
 export interface SelfUpdateDeps {
   current: string;
   method: InstallMethod;
+  platform: NodeJS.Platform;
   /** The latest version on npm; null when the registry cannot be read. */
   latest(): Promise<string | null>;
-  /** Whether this user may write in `folder` (the manager's global folder). */
+  /** Whether this user may write in `folder` (npm's global folder). */
   writable(folder: string): boolean;
-  /** The manager's absolute executable; null when none is found. */
-  findManager(manager: Manager): string | null;
-  /** Whether `executable` reports `folder` as its global node_modules (asked of the manager itself). */
-  ownsFolder(executable: string, manager: Manager, folder: string): Promise<boolean>;
+  /** npm's absolute executable; null when none is found. */
+  findNpm(): string | null;
+  /** Whether `executable`, run in `cwd`, names `folder` as its global node_modules. */
+  ownsFolder(executable: string, folder: string, cwd: string): Promise<boolean>;
   /** Asks to go on; null without a terminal. */
   confirm: ((question: string) => Promise<boolean>) | null;
-  /** Runs the manager with this terminal; resolves to its exit code. */
-  exec(executable: string, args: string[]): Promise<number>;
+  /** Runs npm in `cwd` with this terminal; resolves to its exit code. */
+  exec(executable: string, args: string[], cwd: string): Promise<number>;
   /** The version of @foliwake/cli in a global folder now; null when it cannot be read. */
   installedVersion(folder: string): string | null;
   log(line: string): void;
@@ -63,17 +66,17 @@ export class SelfUpdateRefused extends Error {
 
 const NO_REGISTRY = 'The npm registry did not answer with the latest version of @foliwake/cli; nothing was changed.';
 
-const notWritable = (manager: Manager, folder: string, command: string): string =>
-  `${manager}'s global folder ${folder} is not writable by you, so \`foliwake update\` does not run \`${command}\` ` +
+const notWritable = (folder: string, command: string): string =>
+  `npm's global folder ${folder} is not writable by you, so \`foliwake update\` does not run \`${command}\` ` +
   '(it never uses sudo). Run it yourself with the rights that folder needs, or use a Node.js version manager ' +
   '(nvm, fnm, Volta) that keeps global packages in your home folder.';
 
-const noManager = (manager: Manager, command: string): string =>
-  `${manager} was not found in the folder of this Node.js or in the absolute folders of PATH, so ` +
+const noNpm = (command: string): string =>
+  'No executable npm was found beside this Node.js or in the absolute folders of PATH, so ' +
   `\`foliwake update\` does not run it. Run it yourself: \`${command}\`.`;
 
-const otherFolder = (manager: Manager, folder: string, command: string): string =>
-  `${manager} does not name ${folder}, where this CLI is installed, as its global folder (another Node.js or ` +
+const otherFolder = (folder: string, command: string): string =>
+  `npm does not name ${folder}, where this CLI is installed, as its global folder (another Node.js or ` +
   `another configuration), so \`foliwake update\` does not run it. Run it yourself: \`${command}\`.`;
 
 const needsYes = (command: string): string =>
@@ -109,7 +112,7 @@ export async function selfUpdate(request: SelfUpdateRequest, deps: SelfUpdateDep
     log(noUpdateLine(latest, current));
     return result;
   }
-  const plan = updatePlan(method, latest);
+  const plan = updatePlan(method, latest, deps.platform);
   log(`@foliwake/cli ${current} is installed (${result.method}); the latest is ${latest}.`);
   if (!plan.runs || plan.command === null || method.kind !== 'global') {
     log(plan.advice);
@@ -120,10 +123,12 @@ export async function selfUpdate(request: SelfUpdateRequest, deps: SelfUpdateDep
     log(`\`foliwake update\` would run: ${command}`);
     return { ...result, command };
   }
-  return globalUpdate({ ...method, args: plan.command.slice(1) }, request, deps, { ...result, command });
+  const target = { folder: method.folder, cwd: npmFolderFor(method.folder), args: plan.command.slice(1) };
+  return globalUpdate(target, request, deps, { ...result, command });
 }
 
-type GlobalTarget = { manager: Manager; folder: string; args: string[] };
+/** npm's global folder, the folder npm runs in, and the arguments of the install. */
+type GlobalTarget = { folder: string; cwd: string; args: string[] };
 
 /** The checks before a global install, the question, the install and the version read back. */
 async function globalUpdate(
@@ -145,20 +150,20 @@ async function globalUpdate(
   return install(refusal.executable, target, deps, result);
 }
 
-/** Why the install is not run (a line to say), or the manager's executable when it may be. */
+/** Why the install is not run (a line to say), or npm's executable when it may be. */
 async function refusalOf(
-  { manager, folder }: GlobalTarget,
+  { folder, cwd }: GlobalTarget,
   deps: SelfUpdateDeps,
   command: string,
 ): Promise<string | { executable: string }> {
-  if (!deps.writable(folder)) return notWritable(manager, folder, command);
-  const executable = deps.findManager(manager);
-  if (executable === null) return noManager(manager, command);
-  if (!(await deps.ownsFolder(executable, manager, folder))) return otherFolder(manager, folder, command);
+  if (!deps.writable(folder)) return notWritable(folder, command);
+  const executable = deps.findNpm();
+  if (executable === null) return noNpm(command);
+  if (!(await deps.ownsFolder(executable, folder, cwd))) return otherFolder(folder, command);
   return { executable };
 }
 
-/** Without a terminal (or with --json) --yes is needed: refused before anything is run, the manager too. */
+/** Without a terminal (or with --json) --yes is needed: refused before anything is run, npm too. */
 function requireAnswer(request: SelfUpdateRequest, deps: SelfUpdateDeps, command: string): void {
   if (request.yes) return;
   if (request.json || deps.confirm === null) throw new SelfUpdateRefused(needsYes(command), 2);
@@ -172,12 +177,12 @@ async function confirmed(request: SelfUpdateRequest, deps: SelfUpdateDeps, comma
 
 async function install(
   executable: string,
-  { folder, args }: GlobalTarget,
+  { folder, cwd, args }: GlobalTarget,
   deps: SelfUpdateDeps,
   result: SelfUpdateResult & { command: string },
 ): Promise<SelfUpdateResult> {
   deps.log(`Running: ${[executable, ...args].join(' ')}`);
-  const exitCode = await deps.exec(executable, args);
+  const exitCode = await deps.exec(executable, args, cwd);
   const installed = deps.installedVersion(folder);
   if (exitCode !== 0) {
     deps.log(`\`${result.command}\` failed (exit ${exitCode}). ${foundLine(folder, installed)}`);
@@ -187,7 +192,7 @@ async function install(
     deps.log(`Updated @foliwake/cli to ${installed} in ${folder}.`);
     return { ...result, installed, updated: true };
   }
-  deps.log(`The package manager finished, but the update is not verified: ${foundLine(folder, installed)}`);
+  deps.log(`npm finished, but the update is not verified: ${foundLine(folder, installed)}`);
   return { ...result, installed, exitCode: 1 };
 }
 

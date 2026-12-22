@@ -18,7 +18,7 @@ export type Runner = 'npx' | 'pnpm dlx' | 'bunx' | 'yarn dlx';
 export type DependencyField = 'dependencies' | 'devDependencies';
 
 export type InstallMethod =
-  /** `folder`: the manager's global node_modules, where `@foliwake/cli` is read again after an update. */
+  /** `folder`: the manager's global node_modules (for npm, where `@foliwake/cli` is read again after an update). */
   | { kind: 'global'; manager: Manager; folder: string }
   | { kind: 'project'; manager: Manager; project: string; field: DependencyField | null }
   | { kind: 'one-off'; runner: Runner }
@@ -53,10 +53,14 @@ const ONE_OFF_MARKS: ReadonlyArray<readonly [RegExp, Runner]> = [
   [/\/dlx-\d+\//, 'yarn dlx'],
 ];
 
-/** Below `<pnpm home>/global`: `<n>/node_modules/@foliwake/cli`, or its copy in pnpm's `.pnpm` folder. */
+/**
+ * Below `<pnpm home>/global`: `<n>/node_modules/@foliwake/cli` (pnpm up to 10), or `v<n>/<hash>/node_modules/…`
+ * (pnpm 11, one folder per global package), or the copy in pnpm's `.pnpm` folder there. pnpm global installs only
+ * get advice (update-plan.ts); a copy in pnpm 11's global virtual store, outside this folder, counts as unknown.
+ */
 const PNPM_GLOBAL_TAIL = new RegExp(
   [
-    String.raw`^(\d+)/`,
+    String.raw`^(\d+|v\d+/[^/]+)/`,
     String.raw`(?:node_modules/@foliwake/cli`,
     String.raw`|(?:node_modules/)?\.pnpm/@foliwake\+cli@[^/]+/node_modules/@foliwake/cli)$`,
   ].join(''),

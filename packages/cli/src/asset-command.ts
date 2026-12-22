@@ -53,7 +53,8 @@ export abstract class AssetCommand extends Command {
     const { siteLine } = await import('./project-folder.js');
     this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
     this.display = new TransferDisplay({ output: process.stderr, plain: this.jsonEnabled() });
-    const fetch = await notingFetch(target.origin);
+    const { notingFetch } = await import('./update/notices.js');
+    const fetch = notingFetch(target.origin);
     this.client = { origin: target.origin, site, token, fetch, onTransfer: this.display.show };
     return this.client;
   }
@@ -136,15 +137,6 @@ const isDebug = (): boolean => process.argv.includes('--debug');
 async function linkedSite(): Promise<string | null> {
   const { readConnection } = await import('./remote/connection.js');
   return readConnection(process.cwd())?.site || null;
-}
-
-/** fetch that names the server to the update notices (update/notices.ts) as each request is sent. */
-async function notingFetch(origin: string): Promise<typeof globalThis.fetch> {
-  const { noteServer } = await import('./update/notices.js');
-  return (input, init) => {
-    noteServer(origin);
-    return globalThis.fetch(input, init);
-  };
 }
 
 async function tokenOf(origin: string): Promise<string> {
