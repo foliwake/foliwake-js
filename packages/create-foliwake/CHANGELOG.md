@@ -5,6 +5,15 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.19.0
+
+### Patch Changes
+
+- Updated dependencies [9716cb4]
+  - @foliwake/block-kit@0.19.0
+  - @foliwake/core-contract@0.19.0
+  - @foliwake/site-check@0.19.0
+
 ## 0.18.0
 
 ### Minor Changes
