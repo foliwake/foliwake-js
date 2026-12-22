@@ -64,7 +64,7 @@ const ONE_OFF_MARKS: ReadonlyArray<readonly [RegExp, Runner]> = [
 /**
  * Below `<pnpm home>/global`: `<n>/node_modules/@foliwake/cli` (pnpm up to 10), or `v<n>/<hash>/node_modules/…`
  * (pnpm 11, one folder per global package), or the copy in pnpm's `.pnpm` folder there. pnpm global installs only
- * get advice (update-plan.ts); a copy in pnpm 11's global virtual store, outside this folder, counts as unknown.
+ * get advice (update-plan.ts). A copy in pnpm 11's shared store, outside this folder: linkedPnpmInstall.
  */
 const PNPM_GLOBAL_TAIL = new RegExp(
   [
@@ -128,7 +128,7 @@ function pnpmGlobalFolders(root: string, places: InstallPlaces): string[] {
   });
 }
 
-/** A pnpm global install whose `@foliwake/cli` link resolves to `dir` (pnpm 11's shared store). */
+/** A pnpm global install whose `@foliwake/cli` link resolves to `dir`, a copy in pnpm 11's shared store. */
 function linkedPnpmInstall(dir: string, places: InstallPlaces): InstallMethod | null {
   const target = keyOf(dir, places);
   for (const place of places.globals.filter(({ manager }) => manager === 'pnpm')) {
@@ -188,10 +188,12 @@ export function installMethodOf(packageDir: string, places: InstallPlaces): Inst
   const dir = slashed(packageDir);
   const runner = oneOffRunner(dir);
   if (runner) return { kind: 'one-off', runner };
-  const global = globalInstall(dir, places) ?? linkedPnpmInstall(dir, places);
+  const global = globalInstall(dir, places);
   if (global) return global;
-  if (PNPM_STORE_COPY.test(places.caseInsensitive ? dir.toLowerCase() : dir)) return { kind: 'pnpm-store' };
-  return projectInstall(dir, places);
+  // Only a copy in the shared store is looked for among pnpm's global links: a project's own copy stays the
+  // project's, even when a global link also resolves to it.
+  if (!PNPM_STORE_COPY.test(places.caseInsensitive ? dir.toLowerCase() : dir)) return projectInstall(dir, places);
+  return linkedPnpmInstall(dir, places) ?? { kind: 'pnpm-store' };
 }
 
 /** Where a computer keeps things; the running process's by default. */

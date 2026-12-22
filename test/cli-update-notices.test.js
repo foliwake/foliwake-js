@@ -265,6 +265,19 @@ describe('update notices: install methods', () => {
     assert.equal(unlisted.field, null);
   });
 
+  test("a project's own copy stays the project's, even when a global link of pnpm resolves to it", () => {
+    const dir = '/project/node_modules/@foliwake/cli';
+    const files = { '/project/package.json': listed('devDependencies'), '/project/pnpm-lock.yaml': true };
+    const pnpmGlobal = `${HOME}/.local/share/pnpm/global`;
+    const listings = { [pnpmGlobal]: ['v11'], [`${pnpmGlobal}/v11`]: ['0d3f9a'] };
+    const linked = places(files, {
+      list: (folder) => listings[folder] ?? [],
+      realpath: (file) => (file === `${pnpmGlobal}/v11/0d3f9a/node_modules/@foliwake/cli` ? dir : null),
+    });
+    const found = installMethodOf(dir, linked);
+    assert.deepEqual([found.kind, found.manager, found.field], ['project', 'pnpm', 'devDependencies']);
+  });
+
   test('anything else: unknown', () => {
     assert.equal(method('/home/user/src/foliwake-js/packages/cli'), 'unknown');
     assert.equal(method('/work/node_modules/@foliwake/cli-other'), 'unknown');
