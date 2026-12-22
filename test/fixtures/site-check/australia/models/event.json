@@ -1,0 +1,13 @@
+{
+  "schema": "foliwake-model/1",
+  "label": { "en": "Historical event" },
+  "key": "id",
+  "fields": [
+    { "name": "id", "type": "string", "public": true, "pattern": "^[a-z][a-z0-9-]*-[0-9]{4}$" },
+    { "name": "year", "type": "int", "required": true, "public": true, "label": { "en": "Year" } },
+    { "name": "title", "type": "string", "required": true, "public": true, "label": { "en": "Title" } },
+    { "name": "place", "type": "ref", "collection": "australia", "required": true, "public": true },
+    { "name": "source", "type": "string", "required": true, "public": true }
+  ],
+  "display": { "label": "title", "title": "year" }
+}

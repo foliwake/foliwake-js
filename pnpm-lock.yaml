@@ -277,6 +277,9 @@ importers:
       micromark-util-sanitize-uri:
         specifier: 2.0.1
         version: 2.0.1
+      re2js:
+        specifier: 2.11.0
+        version: 2.11.0
       remark-parse:
         specifier: 11.0.0
         version: 11.0.0
@@ -1881,6 +1884,10 @@ packages:
 
   property-information@7.2.0:
     resolution: {integrity: sha512-IAtzIB6sUiWaJYrX9smp3V46pBGbBeLFRGdh25kg1334VcBlD8HzhPeNIWQH9zhGmo2itIe25EHt9dQP7G5hmg==}
+
+  re2js@2.11.0:
+    resolution: {integrity: sha512-AUEYOZh80ndDTsO4lge/I158J/3DPdBMyl1Al7v01bRbLfbrmTAYY+QzJaNNhNosEyyl0JsPw6aXL/TOCrru0Q==}
+    engines: {node: '>=20.0.0'}
 
   react-dom@19.3.0:
     resolution: {integrity: sha512-JDk8dgif51OjFoDE70+OT9ICyYr+69HlmihNwp1+Nsfbna3t5sIiCa9ZJktDmQ4/1b/rn26hIAR2uYXDMr5r0Q==}
@@ -3704,6 +3711,8 @@ snapshots:
   preact@10.29.8: {}
 
   property-information@7.2.0: {}
+
+  re2js@2.11.0: {}
 
   react-dom@19.3.0(react@19.3.0):
     dependencies:

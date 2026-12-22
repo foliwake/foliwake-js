@@ -12,7 +12,7 @@ export default class SiteCreate extends Command {
     `folder's last commit (its code and pages, sent as a Git bundle), links the folder to it and prints what to ` +
     `set up next (GitHub, workflows, content sources). Nothing on GitHub is changed. The site takes ` +
     `the settings of foliwake.config.json that say how content/ is read (address rules, owned paths, images, data ` +
-    `files). To use a site that exists already: \`foliwake site link <id>\`.`;
+    `files, collections). To use a site that exists already: \`foliwake site link <id>\`.`;
 
   static examples = [
     '<%= config.bin %> site create mytest',

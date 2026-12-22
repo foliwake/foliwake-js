@@ -1,5 +1,26 @@
 # @foliwake/core-contract
 
+## 0.19.0
+
+No changes in this release.
+
+## 0.18.0
+
+### Minor Changes
+
+- 65c77ab: Copies from the engine updated to foliwake/foliwake a2a141ca.
+  
+  - `@foliwake/core-contract` gains every API the engine added since the last copy: the storage-management procedures
+    and their operation kinds, the Pages answers' `dataUpdated` filter and `dataKnown` / `dataUpdated` fields
+    (structured content), the code-deploy gate `data` (an automatic release is held when a migration read collection
+    data again) and the new error codes.
+  - `@foliwake/site-check`: the structured-content checks gain file fields, refs shown in a display and picture kinds.
+  - `@foliwake/client`: the indexed-file reader records its new source commit; its files are unchanged.
+
+## 0.17.0
+
+No changes in this release.
+
 ## 0.16.0
 
 No changes in this release.

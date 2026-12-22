@@ -5,7 +5,8 @@
 //     must hold. A real file beside its pointer is never in the `sources.push` payload: the pointer stands for it,
 //     and it is used only as the local copy to upload, when its size and SHA-256 are the pointer's
 //     (CONTENT_POINTER_MISMATCH otherwise).
-//   - Pages, images, small data files, companion records, narration sidecars and prepared companion files go inline.
+//   - Pages, images, small data files, companion records, narration sidecars and prepared companion files go inline,
+//     and so do the tables the site's collections read, whatever their size (the engine reads them whole).
 //     When they would make the push larger than it may be, small data files go by pointer too (largest first); what
 //     cannot go by pointer (pages, images, records) is refused. All of this is decided before anything is uploaded.
 //   - One `check` batch asks which blobs are stored, one entry per distinct blob (SHA-256, extension and size): the
@@ -71,12 +72,12 @@ function addWeight(weight: PushWeight, file: string, size: number, sign = 1): vo
 
 const fits = (weight: PushWeight): boolean => weight.raw <= MAX_INLINE_BYTES && weight.body <= MAX_PUSH_BODY_BYTES;
 
-/** Inline data files that may go by pointer instead and get smaller by it, largest first. */
-function promotable(plan: FolderPlan): Array<{ file: FolderFile; format: DataFormat }> {
+/** Inline data files that may go by pointer instead and get smaller by it, largest first; never a table. */
+function promotable(plan: FolderPlan, tables: ReadonlySet<string>): Array<{ file: FolderFile; format: DataFormat }> {
   const found: Array<{ file: FolderFile; format: DataFormat }> = [];
   for (const file of plan.inline) {
     const format = pointedFormatOf(file.path);
-    if (format === null || !pointerFits(file.path)) continue;
+    if (format === null || tables.has(file.path) || !pointerFits(file.path)) continue;
     if (pointerSizeOf(file, format) < file.size) found.push({ file, format });
   }
   return found.sort((a, b) => b.file.size - a.file.size);
@@ -88,7 +89,7 @@ function tooLarge(weight: PushWeight): string {
   return (
     `the files the push carries as they are come to ${weight.raw} bytes, ${weight.body} bytes as a request; one ` +
     `push takes ${raw} and ${body}. Data files already go by pointer where that makes them smaller; pages, ` +
-    'images and records cannot (fewer files, or shorter paths, fit)'
+    'images, records and the tables of collections cannot (fewer files, smaller tables, or shorter paths, fit)'
   );
 }
 
@@ -103,12 +104,12 @@ async function promote(plan: FolderPlan, weight: PushWeight, file: FolderFile, f
 
 /**
  * Keeps the push within MAX_INLINE_BYTES of files and MAX_PUSH_BODY_BYTES of request before anything is uploaded:
- * small data files go by pointer, largest first, until it fits. A problem when it cannot (too many pages, images or
- * records, or too long paths).
+ * small data files go by pointer, largest first, until it fits; the tables of collections never do. A problem when it
+ * cannot (too many pages, images, records or tables, or too long paths).
  */
-export async function fitInline(plan: FolderPlan): Promise<void> {
+export async function fitInline(plan: FolderPlan, tables: readonly string[] = []): Promise<void> {
   const weight = weightOf(plan);
-  for (const { file, format } of promotable(plan)) {
+  for (const { file, format } of promotable(plan, new Set(tables))) {
     if (fits(weight)) break;
     await promote(plan, weight, file, format);
   }
@@ -193,11 +194,19 @@ function sameNameLines(plan: FolderPlan): string[] {
   return lines;
 }
 
+/** The folder to push: its files, the problems of its scan, and the tables of collections in it (always inline). */
+export interface PushScan {
+  files: readonly FolderFile[];
+  problems: readonly string[];
+  tables?: readonly string[];
+}
+
 /** The plan of a push, refused whole before any upload when anything in it cannot be carried. */
-async function plannedPush(files: readonly FolderFile[], problems: readonly string[], thresholdBytes: number) {
-  const plan = await planFolder(files, thresholdBytes);
-  plan.problems.unshift(...problems);
-  if (plan.problems.length === 0) await fitInline(plan);
+async function plannedPush(scan: PushScan, thresholdBytes: number) {
+  const tables = scan.tables ?? [];
+  const plan = await planFolder(scan.files, thresholdBytes, { tables });
+  plan.problems.unshift(...scan.problems);
+  if (plan.problems.length === 0) await fitInline(plan, tables);
   if (plan.problems.length === 0) plan.problems.push(...sameNameLines(plan));
   if (plan.problems.length > 0) throw new FolderPushError(plan.problems);
   return plan;
@@ -210,11 +219,11 @@ async function plannedPush(files: readonly FolderFile[], problems: readonly stri
  * blob was refused stay stored; the next preview finds them present).
  */
 export async function pushFolder(
-  scan: { files: readonly FolderFile[]; problems: readonly string[] },
+  scan: PushScan,
   clientOf: FilesClientOf,
   thresholdBytes = ASSET_THRESHOLD_BYTES,
 ): Promise<FolderPush> {
-  const plan = await plannedPush(scan.files, scan.problems, thresholdBytes);
+  const plan = await plannedPush(scan, thresholdBytes);
   const ensured = plan.blobs.length > 0 ? await ensureBlobs(clientOf(), plan.blobs) : { outcomes: [], sent: 0 };
   const failed = ensured.outcomes.filter((outcome) => !isStored(outcome));
   if (failed.length > 0) throw new FolderPushError(failed.map(outcomeLine));

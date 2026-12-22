@@ -32,7 +32,7 @@ import type { AssessmentHost } from '@foliwake/block-kit/assessment';
 
 | Entry | What |
 | --- | --- |
-| `@foliwake/block-kit` | `defineBlock`, `html`, `nothing`, `readFields`, `version`, `CONTRACT`; the kit's types (`BlockContext`, `ViewAdapter`/`ViewHandle` of `ctx.mount`, …) and the blocks contract's (`BlockHost`, `BlockEvents`, `MountHandle`, …; the contract's `BlockInit` as `ContractBlockInit`) |
+| `@foliwake/block-kit` | `defineBlock`, `html`, `nothing`, `readFields`, `fieldKinds`, `version`, `CONTRACT`; the kit's types (`BlockContext`, `ViewAdapter`/`ViewHandle` of `ctx.mount`, …) and the blocks contract's (`BlockHost`, `BlockEvents`, `MountHandle`, …; the contract's `BlockInit` as `ContractBlockInit`) |
 | `@foliwake/block-kit/assessment` | the types of the assessment extension of the blocks contract |
 | `@foliwake/block-kit/block-kit.js`, `/lit-html.js`, `/lit-html.LICENSE` | the browser files of a code release's `_foliwake/` (lit-html 3.3.3, BSD-3-Clause); `block-kit.js` is minified |
 | `@foliwake/block-kit/block-kit.debug.js` | the same kit as one readable module, for reading and debugging; not part of a code release |
@@ -76,6 +76,52 @@ Once lit-html has loaded, every render paints at once.
 If `lit-html.js` cannot be loaded, or a first paint throws, the block sends `error` with
 `{ code: 'BLOCK_MOUNT_FAILED', message, recoverable: true }`: its authored HTML stays, and `ready` is still sent.
 The next render on the page tries the load again.
+
+## Field kinds
+
+A field whose kind its tag does not tell carries `data-field-kind`. `fieldKinds` lists the kinds this kit reads.
+
+| Kind | HTML | Value in `fields` |
+| --- | --- | --- |
+| `items` | `<div data-field="stops" data-field-kind="items">` with `<div data-item>` children | an object per item, its fields read like the block's |
+| `content` | `<div data-field="body" data-field-kind="content">` | its text, as lines (see below) |
+| `link` | `<p data-field="source" data-field-kind="link"><a href>` | `{ href, text }` |
+
+Only the direct `[data-item]` children of an `items` field are its items; an item may hold another `items` field.
+
+A `content` field's text is read element by element:
+
+- Each direct child element is one line: its text with every run of whitespace collapsed to one space, trimmed.
+  Text directly inside the field, outside any child element, is not read.
+- A direct `<ul>` or `<ol>` gives a line per item instead. A nested list is flattened: each of its items is a line
+  of its own, after the item that holds it; an item's line leaves its nested lists out.
+- Images give no text (their `alt` is not read), so a paragraph with only an image gives an empty line.
+- Empty lines are dropped; the lines are joined with `\n`.
+
+A `link` field is `{ href, text }`: `href` of its first `<a>`, `text` the field's whole text, collapsed.
+
+A repeated link field is an unmarked wrapper with each occurrence marked; its value is a list of `{ href, text }`:
+
+```html
+<div data-field="more">
+  <p data-field-kind="link"><a href="/a">First</a></p>
+  <p data-field-kind="link"><a href="/b">Second</a></p>
+</div>
+```
+
+The marker belongs on each occurrence, not on the wrapper: a wrapper marked `link` is read as one link, the
+first `<a>`'s `href` with the text of all of them.
+
+- `ctx.field(name)` looks among the root's direct children. `ctx.field(name, item)` looks among the direct
+  children of `item`, an element of the block (an item `ctx.list` passes). A second argument that is not a DOM
+  element (an index, or a plain object with `nodeType: 1`) is ignored, so `names.map(ctx.field)` still reads the
+  root's fields. An item made in another frame and moved into the block counts as an element.
+- `ctx.list` over an `items` field passes each item element and its object; over a repeated link field, each
+  occurrence and its `{ href, text }`.
+- An unknown kind stops the block: it sends `error` with `{ code: 'BLOCK_FIELD_KIND_UNKNOWN', recoverable: false }`
+  and setup does not run.
+- No block definition can declare these kinds yet, so no page renders them. Fields without `data-field-kind` read as
+  before.
 
 ## `ctx.state`
 

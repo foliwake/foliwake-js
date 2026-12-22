@@ -1,5 +1,26 @@
 # foliwake
 
+## 0.19.0
+
+### Patch Changes
+
+- @foliwake/cli@0.19.0
+
+## 0.18.0
+
+### Patch Changes
+
+- Updated dependencies [1cf225c]
+  - @foliwake/cli@0.18.0
+
+## 0.17.0
+
+### Patch Changes
+
+- e3a0af0: The package pages on npm link to the Foliwake website, https://foliwake.org: each README names it in its first
+  lines, and it is the homepage of the `foliwake` package.
+- @foliwake/cli@0.17.0
+
 ## 0.16.0
 
 ### Minor Changes

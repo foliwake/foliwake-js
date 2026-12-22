@@ -1,11 +1,24 @@
-# Security
+# Security policy
 
-Please report a vulnerability in these packages privately, by email to **djioev@gmail.com**, not in a public
-issue or pull request. Include the package and version, what an attacker can do, and how to reproduce it.
+## Reporting a vulnerability
 
-You get an answer within a few days. A fix is released as a new version of the packages, with a note in their
-`CHANGELOG.md` once users can update. All eight packages share one version: `@foliwake/blocks-contract`,
-`@foliwake/block-kit`, `@foliwake/site-check`, `@foliwake/server`, `@foliwake/client`, `@foliwake/react`,
-`@foliwake/next` and `create-foliwake`.
+Please report security issues **privately**, never in a public issue, pull request or discussion.
 
-Supported versions: the latest published 0.x minor.
+Use GitHub's private vulnerability reporting: on this repository, open **Security → Report a vulnerability**. Include
+the package and its version, what an attacker can do, and the steps to reproduce it. If you cannot use GitHub, write
+to **team@foliwake.org**.
+
+You get an answer within three working days. We confirm the issue, agree a disclosure date with you, release the fix
+as a new version of the packages, with a note in their `CHANGELOG.md`, and then publish an advisory that credits you,
+unless you prefer not to be named.
+
+## Supported versions
+
+The packages are in public beta and share one version. Security fixes go into the latest published release; there are
+no long-term support branches yet.
+
+## Scope
+
+In scope: every package published from this repository (the `@foliwake/*` packages, `foliwake` and
+`create-foliwake`). The engine (server, dashboard, delivery, Docker image) lives in
+[foliwake/foliwake](https://github.com/foliwake/foliwake) and has its own policy.

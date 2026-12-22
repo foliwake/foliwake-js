@@ -17,7 +17,12 @@ import { suggestSiteId } from 'create-foliwake';
 
 import { ConnectRefused, type OrgPicker, chooseOrg, chooseRepository } from './connect-choices.js';
 import type { TransferDisplay } from './files/transfer-display.js';
-import { applyProjectSettings, checkProjectSettings, readProjectSettings } from './project-settings.js';
+import {
+  type ProjectSettings,
+  applyProjectSettings,
+  checkProjectSettings,
+  readProjectSettings,
+} from './project-settings.js';
 import { setting } from './settings.js';
 
 import type { CoreCaller, Grant, Operation, SiteCreateResult } from './core-types.js';
@@ -92,12 +97,17 @@ async function git(cwd: string, args: string[]): Promise<string> {
 }
 
 /** The project's commit as a bundle, or why there is none (then the site is created without code). */
-/** `codeOnly`: changes in content/ do not count as dirty (pages are pushed as they are). */
-export async function projectCommit(
+/** The project's last commit, or why there is none. */
+type ProjectHead = { commit: string; dirty: boolean } | { none: string };
+
+/**
+ * The project's last commit and whether the folder has changes, read without writing anything. `codeOnly`: changes in
+ * content/ do not count as dirty (pages are pushed as they are).
+ */
+export async function projectHead(
   cwd: string,
-  env: NodeJS.ProcessEnv,
   { codeOnly = false }: { codeOnly?: boolean } = {},
-): Promise<{ bundle: string; commit: string; dirty: boolean } | { none: string }> {
+): Promise<ProjectHead> {
   let top: string;
   try {
     top = await git(cwd, ['rev-parse', '--show-toplevel']);
@@ -120,6 +130,17 @@ export async function projectCommit(
       '.',
       ...(codeOnly ? [':(exclude)content'] : []),
     ])) !== '';
+  return { commit, dirty };
+}
+
+/** The commit as a Git bundle (written to a temporary folder and removed), or why it cannot be sent. */
+async function bundled(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  head: ProjectHead,
+): Promise<{ bundle: string; commit: string; dirty: boolean } | { none: string }> {
+  if ('none' in head) return head;
+  const { commit, dirty } = head;
   const dir = await mkdtemp(path.join(env.TMPDIR ?? os.tmpdir(), 'foliwake-connect-'));
   try {
     const file = path.join(dir, 'project.bundle');
@@ -130,6 +151,38 @@ export async function projectCommit(
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/** The project's last commit with its Git bundle, or why it cannot be sent. */
+export async function projectCommit(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  options: { codeOnly?: boolean } = {},
+): Promise<{ bundle: string; commit: string; dirty: boolean } | { none: string }> {
+  return bundled(cwd, env, await projectHead(cwd, options));
+}
+
+/**
+ * The project settings a new site takes, checked before anything is written: no bundle, no sign-in, no site. They are
+ * of the commit when the code is sent (`code`), else of the folder.
+ */
+export async function checkedSettings(
+  request: Pick<ConnectRequest, 'cwd' | 'site' | 'skipSettings'>,
+  head: ProjectHead | null,
+  say: (line: string) => void,
+): Promise<ProjectSettings> {
+  const commit = head && 'commit' in head ? head.commit : null;
+  const settings = await readProjectSettings(request.cwd, request.site, commit);
+  checkProjectSettings(settings, { skip: request.skipSettings === true, say });
+  return settings;
+}
+
+/** Refuses a new site whose project settings stop it (`ConnectRefused`), before the caller signs in or writes. */
+export async function preflightSettings(
+  request: Pick<ConnectRequest, 'cwd' | 'site' | 'skipSettings'>,
+): Promise<void> {
+  if (request.skipSettings === true) return;
+  await checkedSettings(request, await projectHead(request.cwd), () => {});
 }
 
 /** A server this computer knows: signed in (its account's e-mail when known), or signed out of. */
@@ -518,10 +571,14 @@ export async function createSite(request: ConnectRequest, io: ConnectIO): Promis
   try {
     const site = request.site;
     refuseNewSiteId(site);
-    const project = request.code ? await projectCommit(request.cwd, request.env) : null;
+    const head = request.code ? await projectHead(request.cwd) : null;
+    const say = (line: string) => io.err(line);
+    let settings = await checkedSettings(request, head, say);
+    // Only now is anything written: the bundle, in a temporary folder.
+    const project = head ? await bundled(request.cwd, request.env, head) : null;
     const sent = project && 'commit' in project ? project : null;
-    const settings = await readProjectSettings(request.cwd, site, sent?.commit ?? null);
-    checkProjectSettings(settings, { skip: request.skipSettings === true, say: (line) => io.err(line) });
+    // A commit too large to send: the site gets no code, so its settings are those of the folder.
+    if (head && 'commit' in head && !sent) settings = await checkedSettings(request, null, say);
     const signed = await signedInTo(request, io);
     server = signed.server;
     announce(`Server ${server}`);

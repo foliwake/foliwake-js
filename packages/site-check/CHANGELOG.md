@@ -5,6 +5,43 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.19.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.19.0
+
+## 0.18.0
+
+### Minor Changes
+
+- 2a64a0f: The site check reads `models/` and `collections/` (structured content) and refuses the models and collections the
+  engine refuses, with the engine's codes (`COLLECTION_CONFIG_INVALID`, `COLLECTION_NOT_PUBLIC`), messages and JSON paths:
+  each file on its own, then all of them together (a collection's model exists, its mapping names fields of the model,
+  `ref` targets have a key and a display, outputs read public fields only). The checks are the engine's own code,
+  copied from it. A name that is both a reference kind (`references/<name>.json`) and a collection
+  (`collections/<name>.json`) is refused, as the engine does. The result of a check has the checked models and
+  collections (`collections`); `@foliwake/site-check/collections` is a new entry. Deriving a collection from its table
+  stays the engine's (`foliwake collection check`).
+
+### Patch Changes
+
+- 65c77ab: Copies from the engine updated to foliwake/foliwake a2a141ca.
+  
+  - `@foliwake/core-contract` gains every API the engine added since the last copy: the storage-management procedures
+    and their operation kinds, the Pages answers' `dataUpdated` filter and `dataKnown` / `dataUpdated` fields
+    (structured content), the code-deploy gate `data` (an automatic release is held when a migration read collection
+    data again) and the new error codes.
+  - `@foliwake/site-check`: the structured-content checks gain file fields, refs shown in a display and picture kinds.
+  - `@foliwake/client`: the indexed-file reader records its new source commit; its files are unchanged.
+- @foliwake/blocks-contract@0.18.0
+
+## 0.17.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.17.0
+
 ## 0.16.0
 
 ### Patch Changes
