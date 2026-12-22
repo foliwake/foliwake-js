@@ -4,7 +4,9 @@
 // its check and slot (`npm-<slot>.json`, `server-<hash>-<slot>.json`). Claiming an attempt is creating its file
 // exclusively, so only one process of all those running at once wins it, and there is no lock to recover. Only the
 // worker launched for that attempt writes its answer into it. An attempt is not claimed when the same or a later slot
-// already has a file (a clock that went back does not check again). The answer shown is the one of the latest
+// already has a file (a clock that went back does not check again). A file more than one slot ahead of the clock
+// (FUTURE_SLOTS) was made while the clock was wrong: it is ignored, and removed at the next claim, so that a clock
+// once set far ahead does not stop the checks after it is corrected. The answer shown is the one of the latest
 // answered slot, for at most MAX_ANSWER_AGE_MS. A folder that cannot be written gets no checks.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -18,8 +20,11 @@ export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** An answer older than this is no longer shown, even when the checks since then failed. */
 export const MAX_ANSWER_AGE_MS = 7 * CHECK_INTERVAL_MS;
 
-/** Attempt files of older slots than this are removed when a new attempt is claimed. */
-const KEPT_SLOTS = 8;
+/** The newest attempt files kept of a check (a week of answers and today); older ones are removed at a claim. */
+const KEPT_ATTEMPTS = 8;
+
+/** Slots this far ahead of the clock still count (clocks of one computer differ a little); later ones do not. */
+const FUTURE_SLOTS = 1;
 
 export type UpdateCheck = { kind: 'npm' } | { kind: 'server'; origin: string };
 
@@ -65,6 +70,9 @@ function attemptSlots(check: UpdateCheck, env: NodeJS.ProcessEnv): number[] {
   return slots.sort((a, b) => b - a);
 }
 
+/** Whether a slot is no later than the clock allows (FUTURE_SLOTS). */
+const plausible = (slot: number, now: number): boolean => slot <= slotOf(now) + FUTURE_SLOTS;
+
 /** True when `at` is less than `maxAge` ago (a time in the future is not). */
 export function isWithin(at: number | null | undefined, now: number, maxAge: number): boolean {
   if (at === null || at === undefined) return false;
@@ -91,9 +99,13 @@ function answerIn(check: UpdateCheck, slot: number, env: NodeJS.ProcessEnv): Che
   }
 }
 
-/** The answer of the latest answered attempt; null when none was answered. */
-export function latestAnswer(check: UpdateCheck, env: NodeJS.ProcessEnv = process.env): CheckAnswer | null {
-  for (const slot of attemptSlots(check, env)) {
+/** The answer of the latest answered attempt at `now` (later slots ignored); null when none was answered. */
+export function latestAnswer(
+  check: UpdateCheck,
+  now: number,
+  env: NodeJS.ProcessEnv = process.env,
+): CheckAnswer | null {
+  for (const slot of attemptSlots(check, env).filter((other) => plausible(other, now))) {
     const answer = answerIn(check, slot, env);
     if (answer) return answer;
   }
@@ -108,10 +120,14 @@ export function shownValue(answer: CheckAnswer | null, now: number): CheckValue 
 
 const originPart = (check: UpdateCheck) => (check.kind === 'server' ? { origin: check.origin } : {});
 
-function removeOldAttempts(check: UpdateCheck, slot: number, env: NodeJS.ProcessEnv): void {
-  for (const old of attemptSlots(check, env).filter((other) => other <= slot - KEPT_SLOTS)) {
+/** Removes the attempt files from a wrong clock (too far ahead), and the oldest beyond KEPT_ATTEMPTS. */
+function removeOldAttempts(check: UpdateCheck, now: number, env: NodeJS.ProcessEnv): void {
+  const slots = attemptSlots(check, env);
+  const future = slots.filter((slot) => !plausible(slot, now));
+  const old = slots.filter((slot) => plausible(slot, now)).slice(KEPT_ATTEMPTS);
+  for (const slot of [...future, ...old]) {
     try {
-      unlinkSync(attemptFile(check, old, env));
+      unlinkSync(attemptFile(check, slot, env));
     } catch {
       // Removed by another process.
     }
@@ -129,7 +145,8 @@ export function claimCheck(
 ): number | null {
   const at = now();
   const slot = slotOf(at);
-  if ((attemptSlots(check, env)[0] ?? -1) >= slot) return null;
+  const latest = attemptSlots(check, env).find((other) => plausible(other, at)) ?? -1;
+  if (latest >= slot) return null;
   const file = attemptFile(check, slot, env);
   const claim = `${JSON.stringify({ ...originPart(check), slot, claimedAt: at })}\n`;
   try {
@@ -139,7 +156,7 @@ export function claimCheck(
   } catch {
     return null;
   }
-  removeOldAttempts(check, slot, env);
+  removeOldAttempts(check, at, env);
   return slot;
 }
 

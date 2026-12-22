@@ -3,7 +3,7 @@
 // of PATH (relative folders are skipped). It runs in a folder of the global install itself (`<prefix>/lib`, above
 // the global node_modules), never in the folder `foliwake update` was started in, so that no project's settings or
 // files take part: the question for the global folder and the install see the same surroundings.
-// Only POSIX systems: on Windows `foliwake update` gives advice and runs nothing (update-plan.ts).
+// Only macOS and Linux: elsewhere `foliwake update` gives advice and runs nothing (update-plan.ts).
 import { spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import path from 'node:path';
@@ -30,14 +30,14 @@ export function isExecutableFile(file: string): boolean {
 const pathFolders = (env: NodeJS.ProcessEnv): string[] =>
   (env.PATH ?? '').split(':').filter((folder) => folder !== '' && path.posix.isAbsolute(folder));
 
-/** The absolute npm executable to run, or null when none is found. */
+/** The absolute npm executable to run, or null when none is found (POSIX paths). */
 export function findNpm({ env, execPath, isExecutable }: ExecutableSearch): string | null {
-  const folders = [path.dirname(execPath), ...pathFolders(env)];
-  return folders.map((folder) => path.join(folder, 'npm')).find(isExecutable) ?? null;
+  const folders = [path.posix.dirname(execPath), ...pathFolders(env)];
+  return folders.map((folder) => path.posix.join(folder, 'npm')).find(isExecutable) ?? null;
 }
 
-/** The folder npm runs in for a global folder: the one above it (`<prefix>/lib`). */
-export const npmFolderFor = (globalFolder: string): string => path.dirname(globalFolder);
+/** The folder npm runs in for a global folder: the one above it (`<prefix>/lib`; POSIX paths). */
+export const npmFolderFor = (globalFolder: string): string => path.posix.dirname(globalFolder);
 
 /** A package manager naming its global folder takes well under this. */
 const QUERY_TIMEOUT_MS = 30_000;

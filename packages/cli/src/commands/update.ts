@@ -71,8 +71,8 @@ const ownNpm = (): string | null =>
 export default class Update extends Command {
   static description = [
     `Update this CLI to the latest @foliwake/cli on npm (a server in Docker: \`${COMMAND} docker update\`)`,
-    'A global install of npm is updated with npm (not on Windows), never with sudo. Other installs (pnpm, Yarn, ' +
-      'Bun, a project dependency, an npx run, Windows) get the command to run instead.',
+    'On macOS and Linux a global npm install of this CLI is updated with npm, never with sudo. Other installs ' +
+      '(pnpm, Yarn, Bun, a project dependency, an npx run, other systems) get the command to run instead.',
   ].join('\n');
 
   static examples = [

@@ -3,7 +3,7 @@
 // registry and the servers are fakes (`get`) and the background check runs in this process (`launch`); nothing
 // here reaches a network. The transport, the worker process and the exit output: cli-update-notices-process.test.js.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,8 @@ import {
   recordOutcome,
   slotOf,
 } from '../packages/cli/dist/update/check-cache.js';
-import { globalPlaces, installMethodOf, methodName } from '../packages/cli/dist/update/install-method.js';
+import { globalPlaces, installMethodOf, methodName, ownPlaces } from '../packages/cli/dist/update/install-method.js';
+import { updatePlan } from '../packages/cli/dist/update/update-plan.js';
 import { DIST_TAGS_URL, latestOf } from '../packages/cli/dist/update/npm-latest.js';
 import { CHECK_TIMEOUT_MS, apiOf, checkArgs, checkOfArgs, runCheck } from '../packages/cli/dist/update/check-run.js';
 import {
@@ -161,6 +162,8 @@ describe('update notices: install methods', () => {
     globals,
     exists: (file) => Object.hasOwn(files, file),
     readJson: (file) => (typeof files[file] === 'object' ? files[file] : undefined),
+    list: () => [],
+    realpath: () => null,
     caseInsensitive: false,
     ...extra,
   });
@@ -187,7 +190,7 @@ describe('update notices: install methods', () => {
     assert.equal(method(pnpm11Copy), 'pnpm-global');
     const links = `${HOME}/.local/share/pnpm/store/v11/links`;
     const virtualStore = `${links}/@foliwake/cli/0.16.0/abc/node_modules/@foliwake/cli`;
-    assert.equal(method(virtualStore), 'unknown', "pnpm 11's global virtual store: outside the global folder");
+    assert.equal(method(virtualStore), 'pnpm-store', "pnpm 11's shared store, no global link found: pnpm advice");
     assert.equal(method(`${HOME}/.config/yarn/global/node_modules/@foliwake/cli`), 'yarn-global');
     assert.equal(method(`${HOME}/.bun/install/global/node_modules/@foliwake/cli`), 'bun-global');
   });
@@ -227,6 +230,21 @@ describe('update notices: install methods', () => {
     ]);
   });
 
+  test('the global places of Windows, with Windows paths on any system', () => {
+    const surroundings = {
+      env: { APPDATA: 'C:\\Users\\user\\AppData\\Roaming', LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
+      platform: 'win32',
+      execPath: 'C:\\Program Files\\nodejs\\node.exe',
+      home: 'C:\\Users\\user',
+    };
+    const roots = globalPlaces(surroundings).map(({ manager, root }) => `${manager} ${root}`);
+    assert.deepEqual(roots.slice(0, 3), [
+      'npm C:\\Program Files\\nodejs\\node_modules',
+      'npm C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules',
+      'pnpm C:\\Users\\user\\AppData\\Local\\pnpm\\global',
+    ]);
+  });
+
   test('one-off runs', () => {
     assert.equal(method('/home/user/.npm/_npx/1a2b3c/node_modules/@foliwake/cli'), 'npx');
     assert.equal(method('/home/user/.cache/pnpm/dlx/abc/node_modules/@foliwake/cli'), 'pnpm-dlx');
@@ -251,6 +269,59 @@ describe('update notices: install methods', () => {
     assert.equal(method('/home/user/src/foliwake-js/packages/cli'), 'unknown');
     assert.equal(method('/work/node_modules/@foliwake/cli-other'), 'unknown');
     assert.equal(method('/work/site/node_modules/@foliwake/cli'), 'unknown', 'no package.json found');
+  });
+});
+
+describe("update notices: pnpm 11's shared store, through real links", () => {
+  let root;
+  before(async () => {
+    root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'foliwake-pnpm-store-')));
+  });
+  after(() => rm(root, { recursive: true, force: true }));
+
+  /** A copy of the package in a store folder, with a package.json, as pnpm 11 writes it. */
+  function storeCopy(...parts) {
+    const links = path.join(root, 'store', 'v11', 'links');
+    const copy = path.join(links, '@foliwake', 'cli', ...parts, 'node_modules', '@foliwake', 'cli');
+    mkdirSync(copy, { recursive: true });
+    writeFileSync(path.join(copy, 'package.json'), '{"name":"@foliwake/cli","version":"0.16.0"}\n');
+    return copy;
+  }
+
+  /** A link to a folder; a junction on Windows, which needs no special rights. */
+  function link(target, at) {
+    mkdirSync(path.dirname(at), { recursive: true });
+    symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir');
+  }
+
+  const realPlaces = (pnpmHome) => ({
+    ...ownPlaces(),
+    globals: [{ manager: 'pnpm', root: path.join(pnpmHome, 'global') }],
+  });
+
+  test('a copy that a global link of pnpm resolves to is a pnpm global install', () => {
+    const copy = storeCopy('0.16.0', 'aaa');
+    const pnpmHome = path.join(root, 'pnpm-home');
+    const globalFolder = path.join(pnpmHome, 'global', 'v11', '0d3f9a', 'node_modules');
+    link(copy, path.join(globalFolder, '@foliwake', 'cli'));
+    // As production gets it: the real path of the package, through the link.
+    const dir = realpathSync(path.join(globalFolder, '@foliwake', 'cli'));
+    assert.deepEqual(installMethodOf(dir, realPlaces(pnpmHome)), {
+      kind: 'global',
+      manager: 'pnpm',
+      folder: globalFolder.replaceAll('\\', '/'),
+    });
+  });
+
+  test('a copy in the store that no global link resolves to: pnpm advice, not npm', () => {
+    const copy = storeCopy('0.16.0', 'bbb');
+    const dir = realpathSync(copy);
+    const found = installMethodOf(dir, realPlaces(path.join(root, 'other-home')));
+    assert.deepEqual(found, { kind: 'pnpm-store' });
+    const plan = updatePlan(found, '0.17.0', 'linux');
+    assert.equal(plan.command, null);
+    assert.match(plan.advice, /pnpm add --global @foliwake\/cli@0\.17\.0/);
+    assert.doesNotMatch(plan.advice, /npm install/);
   });
 });
 
@@ -299,6 +370,29 @@ describe('update notices: the daily checks', () => {
     assert.equal(claimCheck(npm, () => NOW + CHECK_INTERVAL_MS, env), slotOf(NOW) + 1, 'the next slot');
   });
 
+  test('a clock set far ahead and then corrected: its day is ignored and removed, earlier answers stay', () => {
+    const env = freshEnv();
+    const npm = { kind: 'npm' };
+    const day = (n) => NOW + n * CHECK_INTERVAL_MS;
+    recordOutcome(npm, claimCheck(npm, () => day(0), env), { value: '0.17.0' }, day(0), env);
+    recordOutcome(npm, claimCheck(npm, () => day(1), env), { value: '0.17.1' }, day(1), env);
+    const wrong = claimCheck(npm, () => day(390), env);
+    assert.equal(wrong, slotOf(day(390)));
+    recordOutcome(npm, wrong, { value: '9.9.9' }, day(390), env);
+    assert.equal(latestAnswer(npm, day(2), env).value, '0.17.1', 'the far future answer is not taken');
+    assert.equal(claimCheck(npm, () => day(2), env), slotOf(day(2)), 'checked again once the clock is right');
+    assert.equal(existsSync(attemptFile(npm, wrong, env)), false, "the wrong clock's file is removed");
+    assert.equal(latestAnswer(npm, day(2), env).value, '0.17.1');
+    assert.equal(claimCheck(npm, () => day(1) + 1000, env), null, 'a day already checked stays checked');
+  });
+
+  test('a day just ahead of this clock still counts (clocks of one computer differ a little)', () => {
+    const env = freshEnv();
+    const npm = { kind: 'npm' };
+    claimCheck(npm, () => NOW + CHECK_INTERVAL_MS, env);
+    assert.equal(claimCheck(npm, () => NOW, env), null);
+  });
+
   test('the time of a claim is read when the claim is made', () => {
     const env = freshEnv();
     let reads = 0;
@@ -314,7 +408,7 @@ describe('update notices: the daily checks', () => {
     const newer = claimCheck(npm, () => NOW + CHECK_INTERVAL_MS, env);
     recordOutcome(npm, newer, { value: '0.18.0' }, NOW + CHECK_INTERVAL_MS, env);
     recordOutcome(npm, older, { value: '0.17.0' }, NOW + CHECK_INTERVAL_MS + 5000, env);
-    assert.equal(latestAnswer(npm, env).value, '0.18.0');
+    assert.equal(latestAnswer(npm, NOW + CHECK_INTERVAL_MS, env).value, '0.18.0');
   });
 
   test('the worker gets its attempt as arguments', () => {
@@ -336,7 +430,7 @@ describe('update notices: the daily checks', () => {
     await first.finishChecks();
     assert.equal(requests[0].options.timeoutMs, CHECK_TIMEOUT_MS);
     assert.equal(CHECK_TIMEOUT_MS, 1500);
-    assert.deepEqual(latestAnswer({ kind: 'npm' }, env), { slot: slotOf(NOW), answeredAt: NOW, value: '0.17.0' });
+    assert.deepEqual(latestAnswer({ kind: 'npm' }, NOW, env), { slot: slotOf(NOW), answeredAt: NOW, value: '0.17.0' });
     const later = command(env, get, { now: NOW + 60 * 60 * 1000 });
     later.notices.checkNpm();
     assert.deepEqual(later.launched, [], 'within the day nothing is asked again');
@@ -366,7 +460,7 @@ describe('update notices: the daily checks', () => {
     failed.notices.checkNpm();
     await failed.finishChecks();
     assert.equal(requests.length, 1);
-    assert.deepEqual(latestAnswer({ kind: 'npm' }, env), { slot: slotOf(NOW), answeredAt: NOW, value: '0.17.0' });
+    assert.deepEqual(latestAnswer({ kind: 'npm' }, NOW, env), { slot: slotOf(NOW), answeredAt: NOW, value: '0.17.0' });
     assert.equal(failed.notices.lines().length, 1, 'the kept answer is still shown');
     const weekLater = command(env, get, { now: NOW + MAX_ANSWER_AGE_MS });
     assert.deepEqual(weekLater.notices.lines(), [], 'an answer a week old is no longer shown');
@@ -450,6 +544,6 @@ describe('update notices: the daily checks', () => {
     const second = command(env, fakeGet({ [version]: '{"engine":"0.0.0"}' }).get, { now: nextDay });
     second.notices.noteServer(SERVER);
     await second.finishChecks();
-    assert.equal(latestAnswer({ kind: 'server', origin: SERVER }, env).value, null);
+    assert.equal(latestAnswer({ kind: 'server', origin: SERVER }, NOW + CHECK_INTERVAL_MS, env).value, null);
   });
 });

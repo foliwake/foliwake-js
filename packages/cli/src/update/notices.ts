@@ -113,7 +113,7 @@ export class UpdateNotices {
   private readonly servers = new Map<string, CheckAnswer | null>();
 
   constructor(private readonly deps: NoticeDeps) {
-    this.npm = latestAnswer({ kind: 'npm' }, deps.env);
+    this.npm = latestAnswer({ kind: 'npm' }, deps.now(), deps.env);
   }
 
   /** Asks npm again unless that was attempted in this day slot (by any command). */
@@ -125,7 +125,7 @@ export class UpdateNotices {
   noteServer(origin: string): void {
     if (this.servers.has(origin)) return;
     const check: UpdateCheck = { kind: 'server', origin };
-    this.servers.set(origin, latestAnswer(check, this.deps.env));
+    this.servers.set(origin, latestAnswer(check, this.deps.now(), this.deps.env));
     this.claimAndLaunch(check);
   }
 

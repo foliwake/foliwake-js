@@ -1,5 +1,5 @@
 // `foliwake update`: the steps from "which version is installed, and how" to the install of the latest one.
-// Only a global install of npm on a POSIX system is updated here (update-plan.ts), never with sudo, and only after
+// Only a global install of npm on macOS or Linux is updated here (update-plan.ts), never with sudo, and only after
 // npm has been found as an absolute executable that names the global folder this CLI is in. npm runs in a folder of
 // that global install, not in the folder the command was started in (package-manager.ts). Every other install gets
 // advice. After the install the version in that global folder is read again: only the latest version there counts

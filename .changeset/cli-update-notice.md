@@ -10,9 +10,10 @@ on. The checks send no token, cookie or user agent. They are off with `--json` o
 without a terminal, when `CI` or a common CI service variable is set, with `FOLIWAKE_NO_UPDATE_CHECK=1` or
 `NO_UPDATE_NOTIFIER`.
 
-New `foliwake update`: on macOS and Linux it updates a global install of npm itself, never with sudo and after
-showing the command and asking (`--yes` without a terminal). npm runs as an absolute executable in its global install,
-not in the current folder, and only when it names the global folder this CLI is in. The update counts as done only
-when the new version is read back from that folder. Global installs of pnpm, Yarn and Bun, Windows, project
-dependencies and `npx` runs get the command to run, or an explanation where there is none to name, and nothing is
-changed. `--check` only reports; `--json` answers `{ current, latest, method, command, updated, installed }`.
+New `foliwake update`: on macOS and Linux it can update a globally npm-installed copy of `@foliwake/cli`, without sudo
+and after showing the command and asking (`--yes` without a terminal). npm runs as an absolute executable in its
+global install, not in the current folder, and only when it names the global folder this CLI is in. The update counts
+as done only when the new version is read back from that folder. Global installs of pnpm, Yarn and Bun, npm on other
+systems (Windows included), project dependencies and `npx` runs get the command to run, or an explanation where there
+is none to name, and nothing is changed. `--check` only reports; `--json` answers
+`{ current, latest, method, command, updated, installed }`.

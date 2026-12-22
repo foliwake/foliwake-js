@@ -372,7 +372,8 @@ These lines come from answers kept on this computer, so a newly found version sh
 one that asked. A check is launched at most once per UTC day for npm and once per UTC day for each server: the first
 command of the day that needs it creates that day's attempt file, which only one of the commands running at the
 same time can do, and a short background process with a 1.5 s timeout writes the answer into it. The command never
-waits for it. A clock set back does not check again for a day already checked. A failed check keeps the earlier
+waits for it. A clock set back does not check again for a day already checked; a day more than one day ahead of
+the clock (a clock that was wrong) is ignored, and removed at the next check. A failed check keeps the earlier
 answer, and an answer is shown for at most a week after it came. The answers, and the origins of the servers they
 are about, are kept in `update-check/` in the settings folder (`$FOLIWAKE_CONFIG_DIR`, else
 `$XDG_CONFIG_HOME/foliwake`, else `~/.config/foliwake`). When that folder cannot be written, no check is made.
@@ -406,7 +407,10 @@ updated (`updated: true`). When npm succeeds but another version, or none, is re
 your `PATH` is not changed.
 
 Every other install gets the command to run, and `foliwake update` changes nothing: a global install of pnpm (pnpm
-11's layout included), Yarn 1 or Bun gets that manager's exact command, and on Windows a global install of npm too.
+11's layout included), Yarn 1 or Bun gets that manager's exact command, and so does a global install of npm on any
+other system than macOS and Linux (Windows included). A copy in pnpm's shared store counts as pnpm's global install
+when a link of pnpm's global folder resolves to it; otherwise its install is not known, and it gets pnpm's global
+command with a note that a project's dependency is updated in its project, and no `command` in the JSON answer.
 A dependency of a project gets the command of its nearest lockfile's manager, keeping it in `dependencies` or
 `devDependencies` where its package.json lists it; one its package.json does not list gets an explanation and no
 command. `npx` needs no update (`npx @foliwake/cli@latest` runs the latest). An install it does not recognise gets

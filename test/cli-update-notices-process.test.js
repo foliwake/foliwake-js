@@ -10,7 +10,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { CHECK_INTERVAL_MS, attemptFile, latestAnswer, slotOf } from '../packages/cli/dist/update/check-cache.js';
 import { MAX_BODY_BYTES, getText } from '../packages/cli/dist/update/http-get.js';
@@ -18,7 +18,7 @@ import { CI_VARIABLES } from '../packages/cli/dist/update/notices.js';
 
 const CLI_DIR = fileURLToPath(new URL('../packages/cli/', import.meta.url));
 const DIST = path.join(CLI_DIR, 'dist');
-const moduleUrl = (file) => JSON.stringify(new URL(`file://${path.join(DIST, file)}`).href);
+const moduleUrl = (file) => JSON.stringify(pathToFileURL(path.join(DIST, file)).href);
 
 /** A stub origin: `handle(req, res)` answers; `requests` records method, path and headers; `sockets` the open ones. */
 async function stubOrigin(handle) {
@@ -46,6 +46,9 @@ function endless(res) {
   const timer = setInterval(() => res.write('x'), 20);
   res.on('close', () => clearInterval(timer));
 }
+
+/** The latest answer kept for a server now. */
+const serverAnswer = (origin, env) => latestAnswer({ kind: 'server', origin }, Date.now(), env);
 
 /** Waits until `condition()` holds, at most `ms`. */
 async function until(condition, ms) {
@@ -217,7 +220,7 @@ describe('update checks: the worker process', () => {
         stub.requests.map(({ path }) => path),
         ['/api/version'],
       );
-      assert.equal(latestAnswer({ kind: 'server', origin: stub.origin }, env).value, 3);
+      assert.equal(serverAnswer(stub.origin, env).value, 3);
     } finally {
       await stub.close();
     }
@@ -263,7 +266,7 @@ describe('update checks: commands running at once', () => {
     ];
     await Promise.all(checks.map(([check, value]) => runScript(record(check, value), { env })));
     assert.deepEqual(
-      checks.map(([check]) => latestAnswer(check, env)?.value),
+      checks.map(([check]) => latestAnswer(check, Date.now(), env)?.value),
       ['0.17.0', 1, 2],
     );
   });
@@ -324,7 +327,7 @@ describe('update notices: only servers a request was sent to', () => {
         for (const stream of [process.stdout, process.stderr]) stream.isTTY = true;
         const { startUpdateNotices } = await import(${moduleUrl('update/notices.js')});
         const { createRemoteCaller } = await import(${moduleUrl('remote/remote-caller.js')});
-        const { latestAnswer, attemptFile, slotOf } = await import(${moduleUrl('update/check-cache.js')});
+        const { attemptFile, slotOf } = await import(${moduleUrl('update/check-cache.js')});
         const { existsSync } = await import('node:fs');
         const server = { kind: 'server', origin: ${JSON.stringify(stub.origin)} };
         const claimed = () => existsSync(attemptFile(server, slotOf(Date.now())));
@@ -342,7 +345,7 @@ describe('update notices: only servers a request was sent to', () => {
       const { stdout } = await runScript(script, { env: cliEnv(configDir), cwd });
       assert.deepEqual(JSON.parse(stdout.split('\n')[0]), { made: false, refused: false, unbuilt: false, sent: true });
       const env = { FOLIWAKE_CONFIG_DIR: configDir };
-      assert.ok(await until(() => latestAnswer({ kind: 'server', origin: stub.origin }, env)?.answeredAt, 5000));
+      assert.ok(await until(() => serverAnswer(stub.origin, env)?.answeredAt, 5000));
     } finally {
       await stub.close();
     }
@@ -360,7 +363,7 @@ describe('update notices: only servers a request was sent to', () => {
       const asked = () => stub.requests.some(({ path }) => path === '/api/version');
       assert.ok(await until(asked, 5000), 'the worker asked GET /api/version');
       const env = { FOLIWAKE_CONFIG_DIR: configDir };
-      assert.ok(await until(() => latestAnswer({ kind: 'server', origin: stub.origin }, env)?.value === 1, 5000));
+      assert.ok(await until(() => serverAnswer(stub.origin, env)?.value === 1, 5000));
     } finally {
       await stub.close();
     }

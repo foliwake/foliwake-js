@@ -71,9 +71,14 @@ describe('foliwake update: the plan of each install method', () => {
     assert.ok(plans.every(({ command }) => !command.includes('sudo')));
     assert.match(plans[2].advice, /global install of yarn\. .* update it with: /);
     assert.ok(plans[2].advice.endsWith('`yarn global add @foliwake/cli@0.17.0`'));
-    const windows = updatePlan({ kind: 'global', manager: 'npm', folder: '/g' }, '0.17.0', 'win32');
-    assert.equal(windows.runs, false);
-    assert.match(windows.advice, /On Windows `foliwake update` does not run a package manager/);
+    const npmOn = (platform) => updatePlan({ kind: 'global', manager: 'npm', folder: '/g' }, '0.17.0', platform);
+    assert.deepEqual(
+      ['darwin', 'linux', 'win32', 'freebsd', 'aix', 'android'].map((platform) => npmOn(platform).runs),
+      [true, true, false, false, false, false],
+      'an allow-list: macOS and Linux only',
+    );
+    assert.match(npmOn('win32').advice, /runs a package manager only on macOS and Linux, not on win32/);
+    assert.match(npmOn('freebsd').advice, /only on macOS and Linux, not on freebsd; update it with: `npm install/);
   });
 
   test('a project dependency, a one-off run and an unknown layout are not run', () => {
@@ -301,7 +306,21 @@ describe('foliwake update: only advice where the global folder cannot be checked
     const windows = await advised({ kind: 'global', manager: 'npm', folder }, 'win32');
     assert.equal(windows.result.command, 'npm install --global @foliwake/cli@0.17.0');
     assert.deepEqual(windows.calls, []);
-    assert.match(windows.lines.at(-1), /On Windows/);
+    assert.match(windows.lines.at(-1), /only on macOS and Linux, not on win32/);
+  });
+
+  test('another system than macOS and Linux: npm is not looked for, asked or run, even with --yes', async () => {
+    for (const platform of ['freebsd', 'openbsd', 'sunos', 'aix']) {
+      const other = await advised(NPM_GLOBAL, platform);
+      assert.deepEqual(other.calls, [], platform);
+      assert.deepEqual([other.result.updated, other.result.exitCode], [false, 0]);
+      assert.equal(other.result.command, 'npm install --global @foliwake/cli@0.17.0');
+    }
+    const darwin = await advised(NPM_GLOBAL, 'darwin');
+    assert.deepEqual(
+      darwin.calls.map(([kind]) => kind),
+      ['find', 'owns', 'exec', 'read'],
+    );
   });
 });
 
