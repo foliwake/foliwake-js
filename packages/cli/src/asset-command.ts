@@ -141,6 +141,8 @@ async function tokenOf(origin: string): Promise<string> {
   const { tokenFor } = await import('./remote/session.js');
   const { signInMoved } = await import('./remote/servers.js');
   const token = tokenFor(origin);
+  const { noteServer } = await import('./update/notices.js');
+  noteServer(origin);
   if (token !== null) return token;
   const notSignedIn = `This computer is not signed in to ${origin}: run \`${C} login ${origin}\`.`;
   throw new UsageError(signInMoved(origin) ?? notSignedIn);

@@ -1,10 +1,12 @@
 // The `foliwake` command of @foliwake/cli: oclif over the commands in dist/commands. People also write flags
 // before the command words (`foliwake --server x whoami`); those are moved behind the words first.
-// `preview` and `publish` are the linked folder's (`project preview|publish`).
+// `preview` and `publish` are the linked folder's (`project preview|publish`). The update notices
+// (update/notices.ts) are shown when the process exits.
 import { Config, flush, handle, run, settings } from '@oclif/core';
 
 import { commandWordsFirst, engineOnlyProject, projectCommand } from './command-words.js';
 import { NEEDS_ENGINE } from './core-flags.js';
+import { startUpdateNotices } from './update/notices.js';
 
 /** The command line for oclif: as given, or with the command words moved before the flags given first. */
 async function forOclif(argv: string[]): Promise<string[]> {
@@ -31,6 +33,7 @@ export async function main(argv: string[]): Promise<number> {
     process.stderr.write(`${argv[0]} ${engineFlag} ${NEEDS_ENGINE}\n`);
     return 2;
   }
+  startUpdateNotices(argv);
   try {
     await run(await forOclif(argv), import.meta.url);
     await flush();

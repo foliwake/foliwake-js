@@ -60,6 +60,7 @@ Each command calls one operation of the server and prints the same text and `--j
   remove | exec`: Foliwake servers in Docker on this computer (see [Docker](#docker))
 - `dev [--watch]`: the working files with live diagnostics, served by the engine in Docker (see [dev](#dev))
 - `dev --remote [preview|live]`, `dev --remote-url <url>`: your blocks over a deployed site's pages
+- `update [--check]`: this CLI to the latest @foliwake/cli on npm (see [Updates](#updates))
 
 `foliwake <command> --help` describes each; `--debug` prints the underlying error. The full list with flags
 is under [Command reference](#command-reference).
@@ -338,6 +339,32 @@ The CLI speaks core over HTTP as `@foliwake/core-contract` describes it, and nam
 `X-Foliwake-Cli`. A server older than the CLI answers `PROCEDURE_UNKNOWN` for an operation it does not have; the
 CLI then says to update the server or use an older `@foliwake/cli`. `GET /api/version` on the server names its
 engine and contract.
+
+Of these, only the core API version (`api`, now 1) says whether the two fit: the engine's version is its own (it is
+not a version of this package), and the contract digest changes with every addition, which API 1 allows. So the CLI
+compares the API versions only, and says when they differ (see [Updates](#updates)).
+
+## Updates
+
+At the end of a command the CLI says, in one line on stderr, when npm has a newer `@foliwake/cli` (a prerelease
+only to someone on a prerelease) and when a server the command called speaks another core API version than the CLI:
+a newer one asks to update the CLI, an older one to update the server. The answers are kept in
+`~/.config/foliwake/update-check.json` and asked again at most once a day (npm), or once a day per server, by a
+short background process with a 1.5 s timeout: the command never waits for them, and a failed check says nothing.
+The registry is asked for the dist-tags of `@foliwake/cli`
+(`https://registry.npmjs.org/-/package/@foliwake%2Fcli/dist-tags`), a server for `GET /api/version`, without a
+sign-in. Nothing about you, this computer or your sites is sent: no token, cookie or user agent.
+
+Nothing is shown, and nothing asked, with `--json`, when stdout or stderr is not a terminal, when `CI` is set,
+with `FOLIWAKE_NO_UPDATE_CHECK=1`, or with `NO_UPDATE_NOTIFIER` set.
+
+`foliwake update` updates the CLI itself: a global install of npm, pnpm, Yarn or Bun with the command of that
+package manager, shown first and asked in a terminal (`--yes` without one, or with `--json`). It never uses sudo:
+when npm's global folder is not yours to write, it prints the command instead. A dependency of a project is updated
+in that project (`npm i -D @foliwake/cli@latest`, or the command of its lockfile's manager), and `npx` needs no update
+(`npx @foliwake/cli@latest` runs the latest); `foliwake update` says so and changes nothing. `--check` only reports.
+`--json` answers `{ current, latest, method, command, updated }`. A server in Docker is updated with
+`foliwake docker update`; the engine's own `foliwake` pins its `@foliwake/cli` and refuses `update`.
 
 ## Limits
 
@@ -1159,6 +1186,13 @@ Read content sources into private snapshots and select them; preview and live ar
 - `--timings`: report the total time on stderr (one JSON line with --json); also FOLIWAKE_TIMINGS=1 (phase timings need
   the engine)
 - `--verbose`: also print codes, snapshots, attempts and the engine's technical text (for support)
+
+### `foliwake update`
+
+Update this CLI to the latest @foliwake/cli on npm (a server in Docker: `foliwake docker update`)
+
+- `--check`: only say the installed and latest versions and the command it would run
+- `--yes`: run the update without being asked (needed without a terminal)
 
 ### `foliwake whoami`
 
