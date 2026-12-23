@@ -53,7 +53,9 @@ export abstract class AssetCommand extends Command {
     const { siteLine } = await import('./project-folder.js');
     this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
     this.display = new TransferDisplay({ output: process.stderr, plain: this.jsonEnabled() });
-    this.client = { origin: target.origin, site, token, onTransfer: this.display.show };
+    const { notingFetch } = await import('./update/notices.js');
+    const fetch = notingFetch(target.origin);
+    this.client = { origin: target.origin, site, token, fetch, onTransfer: this.display.show };
     return this.client;
   }
 
