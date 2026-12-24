@@ -4,6 +4,7 @@ import { DATA_KINDS, type DataKind } from './files/data-kinds.js';
 import { isOlderEngineAnswer, FilesApiMissing } from './files/ensure-blobs.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FILES_GRANT } from './project-files.js';
+import { type CoreError, CoreFailure } from './remote/core-failure.js';
 import { COMMAND } from './settings.js';
 
 const C = COMMAND;
@@ -94,10 +95,29 @@ function unreachable(client: FilesClient, error: TypeError): string {
 const isFetchFailure = (error: unknown): error is TypeError =>
   error instanceof TypeError && (error.message === 'fetch failed' || error.message === 'terminated');
 
+const olderCatalog = (origin: string): string =>
+  `${origin} has no media catalog: its Foliwake engine is older than this command. Update the server.`;
+
+/** What core refused of the media catalog. */
+async function catalogLines(client: FilesClient, error: CoreError, file: string | undefined): Promise<string[]> {
+  if (error.code === 'PROCEDURE_UNKNOWN') return [olderCatalog(client.origin)];
+  const where = file === undefined ? '' : `${file}: `;
+  const fields = (error.fields ?? []).map((field) => `${field.path}: ${field.message}`);
+  const hint = await catalogHint(client, error);
+  return [`${where}${error.code}: ${error.message}`, ...fields, ...(hint === null ? [] : [hint])];
+}
+
+function catalogHint(client: FilesClient, { code, category }: CoreError): Promise<string | null> | string | null {
+  if (category === 'unauthorized') return `Sign in with \`${C} login ${client.origin}\`.`;
+  if (code === 'MEDIA_DUPLICATE') return 'Use that item, or add --allow-duplicate to make a second one on purpose.';
+  return refusalHint(client, code);
+}
+
 /** The lines for a failed `asset` command; `file`: the one it worked on, where it is known. */
 export async function failureLines(client: FilesClient | null, error: unknown, file?: string): Promise<string[]> {
   if (client === null) return [failureOf(error, file)];
   if (error instanceof FilesApiMissing || isOlderEngineAnswer(error)) return [olderServer(client.origin)];
+  if (error instanceof CoreFailure) return catalogLines(client, error.coreError, file);
   if (isFetchFailure(error)) return [unreachable(client, error)];
   if (!(error instanceof FilesApiError)) return [failureOf(error, file)];
   const where = file === undefined ? '' : `${file}: `;

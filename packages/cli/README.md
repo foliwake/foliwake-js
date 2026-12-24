@@ -198,6 +198,38 @@ serves `dev` (local content, and `--remote` with its block catalog), `operation 
 local state lock, and `--timings` reports the engine's phase timings. The hook is for the engine; its shape may
 change with it.
 
+## Pictures
+
+`foliwake asset` gives a picture (a still jpg, png, webp, gif or avif) a name in the site's media catalog, with versions:
+
+```sh
+foliwake asset ls --query "left arm"                      # is it there already?
+foliwake asset add content/signs/left-arm.png --alt "A driver signals a left turn"   # signs/left-arm
+foliwake asset add retouched.png --as signs/left-arm --update                        # its version 2
+foliwake asset mv signs/left-arm maneuvers/left-arm       # the old name still finds it
+foliwake asset tag maneuvers/left-arm signals --remove draft
+foliwake asset show maneuvers/left-arm
+foliwake asset push --images                              # every picture of content/
+```
+
+- Without `--as` the name is the path below `content/` without the extension, in small letters: accents go, and other
+  characters become `-` (`Signs/Left arm (final).png` is `signs/left-arm-final`). A picture elsewhere needs `--as`.
+- Nothing is written in the project. The bytes are sent only when the server does not have them.
+- The same picture under the same name again changes nothing. Another picture under a name that is there is refused
+  without `--update`: the catalog does not know which file an item came from. A picture that another item shows is
+  refused too, naming that item, unless `--allow-duplicate` is given. A number is never added to a name.
+- With `--update`, the `--title`, `--alt` and `--tag` given replace those of the item, also when the picture is the same.
+- `push --images` refuses the files whose paths give one name, with all their paths, and goes on with the others.
+- A change whose answer was lost is sent again with the same request id, so it is applied once.
+- `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`). **Pages cannot use it yet**: it
+  comes with a later version of the server.
+- The server needs a Foliwake engine with a media catalog, and your role must allow it (admin, developer or author; no
+  CI key).
+
+With `--json`, `add` answers `{ added: [{ file, id, path, version, sha256, bytes, created, outcome, sent, reference }],
+failed? }`, `ls` `{ items }`, `show` the item with its `reference`, `mv` and `tag` the item, and `push --images` adds
+`pictures: { added, failed, problems }` to the answer of `push`.
+
 ## Large files
 
 `foliwake asset` puts large data files into the site's store and small pointer files into your repository:
@@ -485,9 +517,15 @@ Revoke a key at once: a CI key of an organisation you administer (ci_…), or on
 
 ### `foliwake asset add`
 
-Upload files to the site and put a pointer (&lt;file&gt;.ptr) beside each
+Put pictures into the media catalog; upload data files and put a pointer (&lt;file&gt;.ptr) beside each
 
+- `--allow-duplicate`: a second item over a picture that is in the catalog already
+- `--alt <value>`: what the picture shows, for people who do not see it
+- `--as <value>`: the name of the picture in the catalog, for example signs/left-arm
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+- `--tag <value>`: a tag (may be given several times)
+- `--title <value>`: its title (default: the last part of its name)
+- `--update`: where the name shows another picture: add this one as its new version
 
 ### `foliwake asset fetch [folder]`
 
@@ -497,18 +535,50 @@ Download the files a folder's pointers stand for into the local cache
 - `--file <value>`: only the pointer of this file (the path without .ptr)
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
+### `foliwake asset ls`
+
+The pictures in the site's media catalog
+
+- `--folder <value>`: only items below this folder, subfolders included
+- `--query <value>`: only items with this text in their name, title, alt text or tags
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+- `--tag <value>`: only items with this tag (several: with all of them)
+- `--type <value>`: only items of this kind
+
+### `foliwake asset mv [name] [to]`
+
+Rename or move an item of the media catalog; its old name still finds it
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
 ### `foliwake asset push [folder]`
 
 Upload the large files and the missing pointed files of a folder; write their pointers
 
+- `--allow-duplicate`: with --images: a picture that another item shows gets an item of its own
 - `--assets-over <value>`: files larger than this many bytes go by pointer
+- `--images`: also put the pictures of the folder into the media catalog
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+- `--update`: with --images: a changed picture becomes the new version of its item
 - `--verify`: read and hash every file; trust no cached hash
+
+### `foliwake asset show [name]`
+
+One item of the media catalog: its texts, former names and versions
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake asset status [folder]`
 
 The pointers of a folder: stored, missing or refused; cached locally; unused
 
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset tag [name]`
+
+Add tags to an item of the media catalog, or remove them
+
+- `--remove <value>`: a tag to remove (may be given several times)
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake branch bootstrap`

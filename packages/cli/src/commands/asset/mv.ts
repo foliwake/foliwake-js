@@ -1,0 +1,27 @@
+import { Args } from '@oclif/core';
+
+import { AssetCommand } from '../../asset-command.js';
+
+export default class AssetMv extends AssetCommand {
+  static summary = 'Rename or move an item of the media catalog; its old name still finds it';
+
+  static examples = ['<%= config.bin %> asset mv signs/left-arm maneuvers/left-arm'];
+
+  static args = {
+    name: Args.string({ description: "the item's name, a former name, or ~<id>", required: true }),
+    to: Args.string({ description: 'its new name', required: true }),
+  };
+
+  static flags = { ...AssetCommand.targetFlags };
+
+  async run(): Promise<unknown> {
+    const { args, flags } = await this.parse(AssetMv);
+    const { core, site } = await this.catalog(flags);
+    const { changeOnce } = await import('../../media/requests.js');
+    const { id, rev, path } = await core.media.get({ site, item: args.name });
+    const move = (request: string) => core.media.move({ site, request, item: `~${id}`, rev, to: args.to });
+    const { item } = await changeOnce(move);
+    this.log(`${path} is ${item.path} now; the old name still finds it.`);
+    return item;
+  }
+}

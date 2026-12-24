@@ -282,8 +282,8 @@ async function waitForRate(refusal: FilesApiError, asked: string | null, retries
 
 async function waitToRetry(client: FilesClient, refusal: FilesApiError, asked: string | null, retries: Retries) {
   if (refusal.status === 429 && refusal.code === 'RATE_LIMITED') return waitForRate(refusal, asked, retries);
-  // The server checks other files and took nothing of this request.
-  if (refusal.code !== 'FILE_CHECK_BUSY') throw refusal;
+  // The server receives or checks other files and took nothing of this request.
+  if (refusal.code !== 'FILE_CHECK_BUSY' && refusal.code !== 'FILE_UPLOADS_BUSY') throw refusal;
   if (!(await retries.busy.pause(askAgainMs(client, refusal.retryAfter)))) throw refusal;
 }
 

@@ -1,5 +1,6 @@
-// Base class of the `foliwake asset` commands (file-layer §6.3). They talk to the files API of a server, not to core,
-// so they are no core commands; flags, output and exit codes are those of the engine's own `asset` commands.
+// Base class of the `foliwake asset` commands (file-layer §6.3). They talk to the files API of a server, and to core
+// for the items of its media catalog, always on the site of the folder's link: they are no core commands. Flags, output
+// and exit codes of the ones the engine has too are those of its own `asset` commands.
 // The server: --server, then the folder's link, then FOLIWAKE_SERVER, then the default server. The site: --site, else
 // the folder's link. The key is this computer's sign-in to that server.
 import { realpath } from 'node:fs/promises';
@@ -8,6 +9,7 @@ import path from 'node:path';
 import { Command, Errors, Flags } from '@oclif/core';
 
 import type { FilesClient } from './files/files-http.js';
+import type { Catalog } from './media/add-picture.js';
 import { TransferDisplay } from './files/transfer-display.js';
 import type { Target } from './remote/servers.js';
 import { COMMAND } from './settings.js';
@@ -57,6 +59,17 @@ export abstract class AssetCommand extends Command {
     const fetch = notingFetch(target.origin);
     this.client = { origin: target.origin, site, token, fetch, onTransfer: this.display.show };
     return this.client;
+  }
+
+  /** The media catalog of the site this command line names. */
+  protected async catalog(flags: AssetTargetFlags): Promise<Catalog> {
+    return this.catalogOf(await this.filesClient(flags));
+  }
+
+  /** The media catalog of the site of `files`. */
+  protected async catalogOf(files: FilesClient): Promise<Catalog> {
+    const { remoteCallerFor } = await import('./remote/session.js');
+    return { site: files.site, core: remoteCallerFor(files.origin), files };
   }
 
   /** All transfers of the command are over: the sum of several files. */
