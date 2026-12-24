@@ -33,6 +33,7 @@
       "code": { "description": "Code releases: prepare, release and roll back the site's JS/CSS" },
       "credential": { "description": "Credential values the content sources name (stored on the server, never shown)" },
       "docker": { "description": "Foliwake instances in Docker on this computer: install, list, start, update, remove" },
+      "inspect": { "description": "What pages use in storage, read only" },
       "next": { "description": "Next.js apps that show Foliwake pages" },
       "migration": { "description": "Whole-site rebuilds against new code, released as one" },
       "operation": { "description": "Long operations: their state, cancellation and recovery" },
