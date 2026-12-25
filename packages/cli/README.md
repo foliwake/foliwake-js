@@ -933,6 +933,20 @@ Pull the instance's image; when it changed, back up the data volume (`docker bac
 - `--pull <value>`: always (default): pull, a failed pull stops the update; missing: use the image if it is on this
   engine already (e.g. the id of a local build to roll back to)
 
+### `foliwake inspect page [pages]`
+
+Show what pages use in storage, whether each file is there and what keeps it; reads names, sizes and records only
+(admins; core sites.storageGraph)
+
+- `--at <value>`: an earlier live release (sr_…, as `site status` and --json show it)
+- `--diff`: compare with the release before
+- `--input <value>`: raw JSON for the full operation input; overrides the other input flags
+- `--max-checks <value>`: check at most this many files (default 300); on the server itself only, refused with --server
+- `--preview`: the current preview instead of live
+- `--refresh`: read the storage again, past the answer the server keeps for 30 seconds
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
+- `--timeout <30s>`: answer after at most this time (default 10s); on the server itself only, refused with --server
+
 ### `foliwake login [server]`
 
 Sign this computer in to a Foliwake server through the browser (device code)
