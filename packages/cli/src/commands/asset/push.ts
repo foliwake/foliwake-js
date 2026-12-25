@@ -5,11 +5,17 @@
 import { Args, Flags } from '@oclif/core';
 
 import { AssetCommand } from '../../asset-command.js';
+import type { FileReport } from '../../asset-report.js';
 import type { AssetPush as Pushed } from '../../files/asset-push.js';
 import type { AssetOutcome } from '../../files/ensure-blobs.js';
 import type { FilesClient } from '../../files/files-http.js';
-import type { AddOptions } from '../../media/add-picture.js';
-import { addedLine } from '../../render/media.js';
+import type { AddOptions, AddedPicture } from '../../media/add-picture.js';
+
+/** The answer of --json, filled as the command works. */
+interface PushReport extends Pushed {
+  hashed: number;
+  pictures?: FileReport<AddedPicture> & { problems: string[] };
+}
 
 export default class AssetPush extends AssetCommand {
   static summary = 'Upload the large files and the missing pointed files of a folder; write their pointers';
@@ -47,59 +53,85 @@ export default class AssetPush extends AssetCommand {
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(AssetPush);
     const { hashCacheTrusted, openHashCache } = await import('../../files/local/hash-cache.js');
-    const { pushAssets } = await import('../../files/asset-push.js');
+    const { emptyPush, pushAssets } = await import('../../files/asset-push.js');
     const { isStored } = await import('../../files/ensure-blobs.js');
     const folder = await this.assetPath(args.folder);
     const client = await this.filesClient(flags);
     const cache = await openHashCache({ trust: hashCacheTrusted(process.env, flags.verify ?? false) });
     const options = { cache, thresholdBytes: flags['assets-over'] };
-    const pushed = await pushAssets(client, folder, options).finally(() => cache.save());
-    this.transfersDone();
-    const stored = pushed.outcomes.filter(isStored);
-    await this.sayProblems(client, pushed);
-    for (const written of pushed.written) this.log(`wrote ${written}`);
-    const counts = `${stored.length} of ${pushed.outcomes.length} file(s) stored`;
-    const reads = `${cache.bytesRead()} bytes hashed, ${pushed.reread} read again before writing pointers`;
-    this.log(`${counts}; ${pushed.sent} bytes uploaded (read to send them); ${reads}.`);
-    if (stored.length < pushed.outcomes.length || pushed.problems.length > 0) process.exitCode = 1;
-    const answer = { ...pushed, hashed: cache.bytesRead() };
-    if (!flags.images) return answer;
-    const picked = { update: flags.update, allowDuplicate: flags['allow-duplicate'] };
-    return { ...answer, pictures: await this.pushPictures(client, folder, picked) };
-  }
-
-  private async pushPictures(client: FilesClient, folder: string, options: AddOptions) {
-    const { endsCommand } = await import('../../files/file-end.js');
-    const { folderFiles } = await import('../../files/local/folder.js');
-    const { planPictures, pushPictures } = await import('../../media/push-pictures.js');
-    const plan = planPictures(await folderFiles(folder));
-    for (const problem of plan.problems) this.say(problem);
-    const failed: { file: string; problem: string }[] = [];
-    const added = await pushPictures(await this.catalogOf(client), plan, options, async (file, error) => {
-      if (endsCommand(error)) throw error;
-      failed.push({ file, problem: await this.sayFailure(error, file) });
+    const report: PushReport = { ...emptyPush(), hashed: 0 };
+    this.report = report;
+    const settled = () => {
+      report.hashed = cache.bytesRead();
+      this.transfersDone();
+      return cache.save();
+    };
+    try {
+      await pushAssets(client, folder, options, report).finally(settled);
+    } catch (error) {
+      await this.sayEnded(report, flags.images ?? false);
+      throw error;
+    }
+    await this.sayProblems(report);
+    for (const hint of await hintsOf(client, report.outcomes)) this.say(hint);
+    this.sayPushed(report);
+    const isWhole = report.outcomes.every(isStored) && report.problems.length === 0;
+    if (!isWhole) process.exitCode = 1;
+    if (!flags.images) return report;
+    await this.pushPictures(client, folder, report, {
+      update: flags.update,
+      allowDuplicate: flags['allow-duplicate'],
     });
-    this.transfersDone();
-    for (const one of added) if (one.outcome !== 'unchanged') this.log(addedLine(one));
-    const count = plan.pictures.length;
-    this.log(`${added.length} of ${count} picture(s) in the media catalog.`);
-    if (failed.length + plan.problems.length > 0) process.exitCode = 1;
-    return { added, failed, problems: plan.problems };
+    return report;
   }
 
-  private async sayProblems(client: FilesClient, pushed: Pushed): Promise<void> {
+  /** What was done before an error that ends the command; the reason follows. */
+  private async sayEnded(report: PushReport, wantsImages: boolean): Promise<void> {
+    if (report.outcomes.length > 0) {
+      await this.sayProblems(report);
+      this.sayPushed(report);
+    }
+    this.sayNotTried(report);
+    if (wantsImages) this.say('No picture was tried.');
+  }
+
+  private sayPushed({ outcomes, written, sent, hashed, reread }: PushReport): void {
+    for (const pointer of written) this.log(`wrote ${pointer}`);
+    const stored = outcomes.filter(({ state }) => state === 'present' || state === 'uploaded');
+    const counts = `${stored.length} of ${outcomes.length} file(s) stored`;
+    const reads = `${hashed} bytes hashed, ${reread} read again before writing pointers`;
+    this.log(`${counts}; ${sent} bytes uploaded (read to send them); ${reads}.`);
+  }
+
+  private async pushPictures(client: FilesClient, folder: string, push: PushReport, options: AddOptions) {
+    const { folderFiles } = await import('../../files/local/folder.js');
+    const { planPictures } = await import('../../media/push-pictures.js');
+    const { pictures, problems } = planPictures(await folderFiles(folder));
+    const report: NonNullable<PushReport['pictures']> = { added: [], failed: [], problems };
+    push.pictures = report;
+    for (const problem of problems) this.say(problem);
+    const byPath = new Map(pictures.map((picture) => [picture.file.path, picture]));
+    await this.eachFile([...byPath.keys()], report, async (path, progress) => {
+      const { file, format, name } = byPath.get(path)!;
+      const how = { name, options, progress, quiet: true };
+      return this.addPicture(client, { file: path, source: file.absolute, format }, how);
+    }).finally(() => this.log(`${report.added.length} of ${pictures.length} picture(s) in the media catalog.`));
+    this.transfersDone();
+    if (report.failed!.length + problems.length > 0) process.exitCode = 1;
+  }
+
+  private async sayProblems(pushed: Pushed): Promise<void> {
     const { isStored, outcomeLine } = await import('../../files/ensure-blobs.js');
     const failed = pushed.outcomes.filter((outcome) => !isStored(outcome));
     for (const line of [...failed.map(outcomeLine), ...pushed.problems]) this.say(line);
-    for (const hint of await hintsOf(client, failed)) this.say(hint);
   }
 }
 
 /** The next steps for the refused files, each once. */
-async function hintsOf(client: FilesClient, failed: readonly AssetOutcome[]): Promise<Set<string>> {
+async function hintsOf(client: FilesClient, outcomes: readonly AssetOutcome[]): Promise<Set<string>> {
   const { refusalHint } = await import('../../asset-refusal.js');
   const hints = new Set<string>();
-  for (const { blob, code } of failed) {
+  for (const { blob, code } of outcomes) {
     const hint = code === undefined ? null : await refusalHint(client, code, blob.path);
     if (hint !== null) hints.add(hint);
   }

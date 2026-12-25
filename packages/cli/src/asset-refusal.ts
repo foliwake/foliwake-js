@@ -4,6 +4,7 @@ import { DATA_KINDS, type DataKind } from './files/data-kinds.js';
 import { isOlderEngineAnswer, FilesApiMissing } from './files/ensure-blobs.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FILES_GRANT } from './project-files.js';
+import { UnknownOutcome } from './media/requests.js';
 import { type CoreError, CoreFailure } from './remote/core-failure.js';
 import { COMMAND } from './settings.js';
 
@@ -113,9 +114,20 @@ function catalogHint(client: FilesClient, { code, category }: CoreError): Promis
   return refusalHint(client, code);
 }
 
+/** What follows from a change without a verdict: how to learn what became of it. */
+function openLines({ origin, site }: FilesClient, request: string): string[] {
+  return [
+    `The change may have been saved all the same (request ${request}). Running the same command again is safe.`,
+    `To check: \`${C} asset request ${request} --site ${site} --server ${origin}\`.`,
+  ];
+}
+
 /** The lines for a failed `asset` command; `file`: the one it worked on, where it is known. */
 export async function failureLines(client: FilesClient | null, error: unknown, file?: string): Promise<string[]> {
   if (client === null) return [failureOf(error, file)];
+  if (error instanceof UnknownOutcome) {
+    return [...(await failureLines(client, error.cause, file)), ...openLines(client, error.request)];
+  }
   if (error instanceof FilesApiMissing || isOlderEngineAnswer(error)) return [olderServer(client.origin)];
   if (error instanceof CoreFailure) return catalogLines(client, error.coreError, file);
   if (isFetchFailure(error)) return [unreachable(client, error)];

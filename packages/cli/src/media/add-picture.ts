@@ -7,6 +7,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
 import { type FilesClient, call, filesUrl, unexpectedAnswer } from '../files/files-http.js';
+import { type Tally, countedPut } from '../files/upload.js';
 import { changeOnce, codeOf } from './requests.js';
 
 export type MediaItem = CoreOutput<'media.get'>;
@@ -20,7 +21,10 @@ export interface Catalog {
 
 /** A picture on this computer. */
 export interface Picture {
+  /** Its path as the report names it. */
   file: string;
+  /** Where it is read, when that is another path. */
+  source?: string;
   format: string;
 }
 
@@ -62,18 +66,18 @@ interface Bytes {
   id: { sha256: string; bytes: number; ext: string };
 }
 
-async function bytesOf({ file, format }: Picture): Promise<Bytes> {
-  const found = await lstat(file).catch(() => null);
+async function bytesOf({ file, source = file, format }: Picture): Promise<Bytes> {
+  const found = await lstat(source).catch(() => null);
   if (found === null || !found.isFile()) throw new PictureError(`${file} is not a regular file.`);
   if (found.size === 0) throw new PictureError(`${file} is empty.`);
-  const body = await readFile(file);
+  const body = await readFile(source);
   return { body, id: { sha256: createHash('sha256').update(body).digest('hex'), bytes: body.length, ext: format } };
 }
 
-async function send(files: FilesClient, file: string, { body, id }: Bytes): Promise<void> {
-  const onSent = (done: number) => files.onTransfer?.({ state: 'sending', file, done, total: id.bytes });
-  const outgoing = { method: 'PUT', file: { bytes: body, onSent } };
-  const answer = await call(files, `${filesUrl(files)}/${id.sha256}.${id.ext}`, outgoing);
+async function send(files: FilesClient, file: string, { body, id }: Bytes, tally: Tally): Promise<void> {
+  const onProgress = (done: number) => files.onTransfer?.({ state: 'sending', file, done, total: id.bytes });
+  const url = `${filesUrl(files)}/${id.sha256}.${id.ext}`;
+  const answer = await countedPut({ tally, bytes: body, onProgress }, (outgoing) => call(files, url, outgoing));
   if (answer.status !== 'present') throw unexpectedAnswer(200, 'without saying the picture is stored');
 }
 
@@ -121,19 +125,19 @@ async function applied(
   picture: Picture,
   bytes: Bytes,
   change: NonNullable<ReturnType<typeof changeFor>>,
+  tally: Tally,
 ) {
-  let sent = 0;
-  const answer = await changeOnce(async (request) => {
+  let isSent = false;
+  return changeOnce(async (request) => {
     try {
       return await change(request);
     } catch (error) {
-      if (codeOf(error) !== 'MEDIA_FILE_NOT_STORED' || sent > 0) throw error;
-      await send(catalog.files, picture.file, bytes);
-      sent = bytes.id.bytes;
+      if (codeOf(error) !== 'MEDIA_FILE_NOT_STORED' || isSent) throw error;
+      await send(catalog.files, picture.file, bytes, tally);
+      isSent = true;
       return change(request);
     }
   });
-  return { answer, sent };
 }
 
 /** The texts given with --update, where the item has others. */
@@ -151,28 +155,38 @@ export function referenceOf({ alt, path }: Pick<MediaItem, 'alt' | 'path'>): str
   return `![${text}](asset:${path})`;
 }
 
-/** Adds a picture under `name`: a new item, a new version with `update`, or nothing when it is there already. */
-export async function addPicture(catalog: Catalog, picture: Picture, name: string, options: AddOptions = {}) {
+/** What is told of a picture that is in the catalog as `item`. */
+function addedAs(
+  picture: Picture,
+  { id }: Bytes,
+  item: MediaItem,
+  done: Pick<AddedPicture, 'outcome' | 'sent'>,
+): AddedPicture {
+  const { sha256, bytes } = id;
+  const added = { file: picture.file, id: item.id, path: item.path, version: item.current, sha256, bytes };
+  return { ...added, created: done.outcome === 'created', ...done, reference: referenceOf(item) };
+}
+
+/**
+ * Adds a picture under `name`: a new item, a new version with `update`, or nothing when it is there already. An update
+ * is two changes, the version and then the texts: `progress` has the first one while the second is made.
+ */
+export async function addPicture(
+  catalog: Catalog,
+  picture: Picture,
+  name: string,
+  options: AddOptions,
+  progress: Tally & { changed?: AddedPicture },
+): Promise<AddedPicture> {
   const bytes = await bytesOf(picture);
   const there = await findItem(catalog, name);
   const change = changeFor(catalog, name, there, bytes, options);
-  const done = change === null ? null : await applied(catalog, picture, bytes, change);
-  const isNew = done?.answer.outcome === 'created';
-  let item = done?.answer.item ?? there!;
-  let outcome: AddedPicture['outcome'] = done?.answer.outcome ?? 'unchanged';
-  const texts = !isNew && options.update ? await withTexts(catalog, item, options) : null;
-  if (texts !== null) {
-    item = texts.item;
-    outcome = 'changed';
-  }
-  const { sha256, bytes: size } = bytes.id;
-  const added = { file: picture.file, id: item.id, path: item.path, version: item.current, sha256, bytes: size };
-  const answer: AddedPicture = {
-    ...added,
-    created: isNew,
-    outcome,
-    sent: done?.sent ?? 0,
-    reference: referenceOf(item),
-  };
-  return answer;
+  const done = change === null ? null : await applied(catalog, picture, bytes, change, progress);
+  const item = done?.item ?? there!;
+  const outcome = done?.outcome ?? 'unchanged';
+  const added = addedAs(picture, bytes, item, { outcome, sent: progress.sent });
+  if (outcome === 'created' || !options.update) return added;
+  if (outcome === 'changed') progress.changed = added;
+  const texts = await withTexts(catalog, item, options);
+  return texts === null ? added : addedAs(picture, bytes, texts.item, { outcome: 'changed', sent: progress.sent });
 }

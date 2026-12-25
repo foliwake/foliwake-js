@@ -7,7 +7,7 @@ import path from 'node:path';
 import { Transform, type Readable, pipeline } from 'node:stream';
 
 import { AssetError, type FolderPointer, blobOf, listPointers } from './assets.js';
-import { endsCommand } from './file-end.js';
+import { afterDone, endsCommand } from './file-end.js';
 import { downloadBlob } from './files-api.js';
 import type { FilesClient } from './files-http.js';
 import { fileDigest } from './folder-scan.js';
@@ -82,7 +82,7 @@ async function placeBeside(cached: string, each: FolderPointer): Promise<{ besid
   const existing = await lstat(each.absolute).catch(() => null);
   if (existing === null) {
     await installBeside(cached, each);
-    await ignoreInGit(each.absolute);
+    await afterDone('the file is written beside its pointer', () => ignoreInGit(each.absolute));
     return { beside: true };
   }
   const isSame = existing.isFile() && (await isPointedFile(each));
@@ -102,35 +102,53 @@ export interface AssetFetch {
   fetched: FetchedAsset[];
   problems: string[];
   failed: FailedFetch[];
+  /** The files whose turn did not come, when a failure ended the command. */
+  notTried?: string[];
 }
+
+export const emptyFetch = (): AssetFetch => ({ fetched: [], problems: [], failed: [] });
+
+const NOT_PLACED: { beside: boolean; problem?: string } = { beside: false };
 
 async function fetchOne(client: FilesClient, cache: BlobCache, each: FolderPointer, beside: boolean) {
   const { sha256, bytes } = each.pointer;
   const isKnown = await cache.verified(sha256, bytes);
   if (!isKnown) await download(client, cache, each);
-  const placed = beside ? await placeBeside(cache.pathOf(sha256), each) : { beside: false };
+  const place = () => placeBeside(cache.pathOf(sha256), each);
+  const placed = beside ? await (isKnown ? place() : afterDone('the file is in the cache now', place)) : NOT_PLACED;
   return { one: { path: each.path, downloaded: !isKnown, beside: placed.beside }, problem: placed.problem };
 }
 
-/** Downloads every pointer's bytes of the folder (or of `only`) into the user's cache; `beside`: also beside it. */
-export async function fetchAssets(client: FilesClient, root: string, options: FetchOptions): Promise<AssetFetch> {
+/**
+ * Downloads every pointer's bytes of the folder (or of `only`) into the user's cache; `beside`: also beside it.
+ * `report` is filled as the work goes, so it is true also when this throws.
+ */
+export async function fetchAssets(
+  client: FilesClient,
+  root: string,
+  options: FetchOptions,
+  report: AssetFetch = emptyFetch(),
+): Promise<AssetFetch> {
   const { beside, only, onFile } = options;
   const { pointers, problems } = await listPointers(root);
+  report.problems.push(...problems);
   const isWanted = (each: FolderPointer) => only === undefined || path.resolve(each.absolute) === path.resolve(only);
   const wanted = pointers.filter(isWanted);
   const cache = openBlobCache();
-  const report: AssetFetch = { fetched: [], problems, failed: [] };
-  for (const each of wanted) {
+  for (const [index, each] of wanted.entries()) {
     onFile?.(each.path);
     try {
       const { one, problem } = await fetchOne(client, cache, each, beside);
-      if (problem) problems.push(problem);
+      if (problem) report.problems.push(problem);
       report.fetched.push(one);
     } catch (error) {
-      if (endsCommand(error)) throw error;
+      if (endsCommand(error)) {
+        report.notTried = wanted.slice(index + 1).map(({ path: left }) => left);
+        throw error;
+      }
       report.failed.push({ path: each.path, error });
     }
   }
-  if (only !== undefined && wanted.length === 0) problems.push(`${only}: no pointer stands for it`);
+  if (only !== undefined && wanted.length === 0) report.problems.push(`${only}: no pointer stands for it`);
   return report;
 }

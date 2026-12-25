@@ -21,7 +21,11 @@ export default class AssetLs extends AssetCommand {
     ...AssetCommand.targetFlags,
     folder: Flags.string({ description: 'only items below this folder, subfolders included' }),
     type: Flags.string({ description: 'only items of this kind', options: ['image'] }),
-    tag: Flags.string({ description: 'only items with this tag (several: with all of them)', multiple: true }),
+    tag: Flags.string({
+      description: 'only items with this tag (several: with all of them)',
+      multiple: true,
+      multipleNonGreedy: true,
+    }),
     query: Flags.string({ description: 'only items with this text in their name, title, alt text or tags' }),
   };
 

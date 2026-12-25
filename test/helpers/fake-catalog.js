@@ -102,6 +102,9 @@ export function fakeCatalog(stored) {
   function answer(name, input) {
     if (name === 'media.list') return list(input);
     if (name === 'media.get') return required(input.item);
+    if (name === 'media.request') {
+      return { request: input.request, state: answers.has(input.request) ? 'applied' : 'unknown', reason: null };
+    }
     return change(name, input);
   }
 

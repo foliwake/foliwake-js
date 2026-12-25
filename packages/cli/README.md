@@ -217,18 +217,25 @@ foliwake asset push --images                              # every picture of con
 - Nothing is written in the project. The bytes are sent only when the server does not have them.
 - The same picture under the same name again changes nothing. Another picture under a name that is there is refused
   without `--update`: the catalog does not know which file an item came from. A picture that another item shows is
-  refused too, naming that item, unless `--allow-duplicate` is given. A number is never added to a name.
+  not made a second item, but refused with the name of that item, unless `--allow-duplicate` is given. That holds for new
+  items only: with `--update` a version may show the same picture as another item. A number is never added to a name.
 - With `--update`, the `--title`, `--alt` and `--tag` given replace those of the item, also when the picture is the same.
 - `push --images` refuses the files whose paths give one name, with all their paths, and goes on with the others.
-- A change whose answer was lost is sent again with the same request id, so it is applied once.
+- A change whose answer was lost is sent again with the same request id, so it is applied once. When no answer comes at
+  all, the command says that the change may have been saved and prints the request id: `foliwake asset request <id>` tells
+  what became of it. Running the same command again is safe.
+- `--update` with texts is two changes, the version and then the texts. When the second fails, the command says that the
+  first is saved.
 - `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`). **Pages cannot use it yet**: it
   comes with a later version of the server.
 - The server needs a Foliwake engine with a media catalog, and your role must allow it (admin, developer or author; no
   CI key).
 
 With `--json`, `add` answers `{ added: [{ file, id, path, version, sha256, bytes, created, outcome, sent, reference }],
-failed? }`, `ls` `{ items }`, `show` the item with its `reference`, `mv` and `tag` the item, and `push --images` adds
-`pictures: { added, failed, problems }` to the answer of `push`.
+failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the item with its `reference`, `mv` and `tag` the item, and `push --images` adds
+`pictures: { added, failed, problems }` to the answer of `push`. A row of `failed` has `file`, `problem`, `code` and `sent`;
+`changed` is what a first step saved before a second one failed, and `outcome: "unknown"` with `request` a change that may
+have been saved.
 
 ## Large files
 
@@ -247,15 +254,18 @@ the same output on stdout.
 
 | Command | Exit 0 | Exit 1 | The answer of `--json` |
 | --- | --- | --- | --- |
-| `add` | every file is stored and has its pointer | a file was refused, or changed while it was sent | `{ added: [{ file, pointer, sha256, bytes, sent, ignored }], failed?: [{ file, problem, sent }] }` |
+| `add` | every file is stored and has its pointer | a file was refused, or changed while it was sent | `{ added: [{ file, pointer, sha256, bytes, sent, ignored }], failed?: [{ file, problem, code?, sent }] }` |
 | `push` | every large and pointed file is stored | a file is missing or not stored, or a pointer cannot be used | `{ outcomes: [{ blob, state, code?, message?, sent? }], problems, written, sent, reread, hashed }` |
 | `status` | the report was made, also when files are missing or refused | a pointer cannot be read, or the server does not answer | `{ states: [{ path, sha256, bytes, store, code?, cached, unused }], problems }` |
 | `fetch` | every pointer's file is in the cache | a file is not stored, or another file is in its place | `{ fetched: [{ path, downloaded, beside }], problems }` |
 
 All exit 2 when the command line names too little (a file, a site, a server) or a path that does not exist or is
 outside this folder, and when this computer is not signed in. `status`
-reports and does not judge: a script that needs every file stored reads `store` in its JSON, or runs `push`. A command
-that fails as a whole prints its reason on stderr and no JSON.
+reports and does not judge: a script that needs every file stored reads `store` in its JSON, or runs `push`.
+
+When an error ends an `asset` command before its work is over, the command exits 1 and prints what it had done and the
+reason. `--json` then answers the same object as far as it is filled, with `error: { problem, code?, outcome?, request? }`
+and, where files were left, `notTried`. A command line that is refused (exit 2) has no JSON.
 
 - The server is `--server`, else the one of the folder's link, `FOLIWAKE_SERVER` or the default server; the site is
   `--site`, else the folder's link. Both are named on stderr. In a project folder that is not linked, the default server
@@ -561,6 +571,12 @@ Upload the large files and the missing pointed files of a folder; write their po
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 - `--update`: with --images: a changed picture becomes the new version of its item
 - `--verify`: read and hash every file; trust no cached hash
+
+### `foliwake asset request [id]`
+
+What became of a change of the media catalog whose answer was lost
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake asset show [name]`
 

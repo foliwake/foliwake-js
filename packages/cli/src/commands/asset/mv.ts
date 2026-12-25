@@ -18,7 +18,12 @@ export default class AssetMv extends AssetCommand {
     const { args, flags } = await this.parse(AssetMv);
     const { core, site } = await this.catalog(flags);
     const { changeOnce } = await import('../../media/requests.js');
-    const { id, rev, path } = await core.media.get({ site, item: args.name });
+    const found = await core.media.get({ site, item: args.name });
+    const { id, rev, path } = found;
+    if (path === args.to) {
+      this.log(`${path} has this name already.`); // so a second run, after a lost answer, is no error
+      return found;
+    }
     const move = (request: string) => core.media.move({ site, request, item: `~${id}`, rev, to: args.to });
     const { item } = await changeOnce(move);
     this.log(`${path} is ${item.path} now; the old name still finds it.`);

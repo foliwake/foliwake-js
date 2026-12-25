@@ -44,7 +44,11 @@ export default class AssetTag extends AssetCommand {
 
   static flags = {
     ...AssetCommand.targetFlags,
-    remove: Flags.string({ description: 'a tag to remove (may be given several times)', multiple: true }),
+    remove: Flags.string({
+      description: 'a tag to remove (may be given several times)',
+      multiple: true,
+      multipleNonGreedy: true,
+    }),
   };
 
   async run(): Promise<unknown> {

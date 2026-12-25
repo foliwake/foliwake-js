@@ -7,20 +7,12 @@ import path from 'node:path';
 import { Flags } from '@oclif/core';
 
 import { AssetCommand, UsageError } from '../../asset-command.js';
+import type { FileReport } from '../../asset-report.js';
 import type { AddedAsset } from '../../files/assets.js';
 import type { FilesClient } from '../../files/files-http.js';
 import type { Tally } from '../../files/upload.js';
-import type { AddOptions, AddedPicture } from '../../media/add-picture.js';
+import type { AddedPicture } from '../../media/add-picture.js';
 import { itemPathOf, pictureFormatOf } from '../../media/names.js';
-import { addedLine } from '../../render/media.js';
-
-/** A file that was not added; the others go on. */
-interface FailedAdd {
-  file: string;
-  problem: string;
-  /** The bytes sent before it failed. */
-  sent: number;
-}
 
 const CONTENT = 'content';
 
@@ -61,7 +53,7 @@ export default class AssetAdd extends AssetCommand {
     as: Flags.string({ description: 'the name of the picture in the catalog, for example signs/left-arm' }),
     title: Flags.string({ description: 'its title (default: the last part of its name)' }),
     alt: Flags.string({ description: 'what the picture shows, for people who do not see it' }),
-    tag: Flags.string({ description: 'a tag (may be given several times)', multiple: true }),
+    tag: Flags.string({ description: 'a tag (may be given several times)', multiple: true, multipleNonGreedy: true }),
     update: Flags.boolean({ description: 'where the name shows another picture: add this one as its new version' }),
     'allow-duplicate': Flags.boolean({ description: 'a second item over a picture that is in the catalog already' }),
   };
@@ -80,51 +72,23 @@ export default class AssetAdd extends AssetCommand {
     for (const file of files) paths.push(await this.assetPath(file));
     const client = await this.filesClient(flags);
     const { title, alt, tag: tags, update, 'allow-duplicate': allowDuplicate } = flags;
-    const picture = { as: flags.as, options: { title, alt, tags, update, allowDuplicate } };
-    const added: (AddedAsset | AddedPicture)[] = [];
-    const failed: FailedAdd[] = [];
-    for (const file of paths) {
-      const tally = { sent: 0 };
-      try {
-        const format = pictureFormatOf(file);
-        if (format === null) added.push(await this.add(client, file, tally));
-        else added.push(await this.addPicture(client, { file, format }, picture));
-      } catch (error) {
-        failed.push(await this.failedAdd(error, file, tally));
-      }
-    }
+    const options = { title, alt, tags, update, allowDuplicate };
+    const report: FileReport<AddedAsset | AddedPicture> = { added: [] };
+    this.report = report;
+    await this.eachFile(paths, report, async (file, progress) => {
+      const format = pictureFormatOf(file);
+      if (format === null) return this.add(client, file, progress);
+      return this.addPicture(client, { file, format }, { name: nameOf(file, flags.as), options, progress });
+    });
     this.transfersDone();
-    if (failed.length === 0) return { added };
+    if (report.failed === undefined) return report;
     this.sayDebugHint();
     process.exitCode = 1;
-    return { added, failed };
-  }
-
-  /** One file failed and the others go on; throws what ends the command. */
-  private async failedAdd(error: unknown, file: string, { sent }: Tally): Promise<FailedAdd> {
-    const { endsCommand } = await import('../../files/file-end.js');
-    if (endsCommand(error)) throw error;
-    const problem = await this.sayFailure(error, file);
-    if (sent > 0) this.say(`${file}: ${sent} bytes sent.`);
-    return { file, problem, sent };
-  }
-
-  private async addPicture(
-    client: FilesClient,
-    picture: { file: string; format: string },
-    { as, options }: { as: string | undefined; options: AddOptions },
-  ): Promise<AddedPicture> {
-    const { addPicture } = await import('../../media/add-picture.js');
-    this.currentFile = picture.file;
-    const one = await addPicture(await this.catalogOf(client), picture, nameOf(picture.file, as), options);
-    this.log(addedLine(one));
-    this.log(`  ${one.reference}`);
-    return one;
+    return report;
   }
 
   private async add(client: FilesClient, file: string, tally: Tally): Promise<AddedAsset> {
     const { addAsset, addableFormat } = await import('../../files/assets.js');
-    this.currentFile = file;
     const isCheckedWhole = addableFormat(file).validate === 'stream';
     if (isCheckedWhole) this.say(`${file}: not checked on this computer; the server checks the whole file.`);
     const one = await addAsset(client, file, tally);

@@ -9,7 +9,7 @@ import { lstat } from 'node:fs/promises';
 
 import type { DataFormat } from './data-kinds.js';
 import { isPointerPath, pointedFormatOf, pointedPathOf } from './data-paths.js';
-import { fileProblem } from './file-end.js';
+import { afterDone, fileProblem } from './file-end.js';
 import { type BlobId, type CheckAnswer, checkBlobs } from './files-api.js';
 import type { FilesClient } from './files-http.js';
 import { type FolderFile, fileDigest } from './folder-scan.js';
@@ -56,6 +56,14 @@ async function requireUnchanged(client: FilesClient, file: string, hashed: { sha
   throw new AssetError(`${file} changed while it was uploaded; no pointer written, run \`asset add\` again.`);
 }
 
+/** Ignores the file in git, then writes its pointer: a refused .gitignore leaves no pointer. */
+export async function installPointer(file: string, blob: Pointer): Promise<{ ignored: boolean; pointer: string }> {
+  const ignored = await ignoreInGit(file);
+  const write = () => writePointerFile(file, blob);
+  const pointer = await (ignored ? afterDone('its line in .gitignore is written already', write) : write());
+  return { ignored, pointer };
+}
+
 /**
  * Adds one file: hash, upload unless stored, then the pointer. Nothing is written when the upload fails; `tally` has
  * the bytes it sent all the same.
@@ -67,8 +75,7 @@ export async function addAsset(client: FilesClient, file: string, tally: Tally):
   const { sha256, size } = await fileDigest(file);
   await uploadFile(client, { path: file, sha256, bytes: size, ext: format.ext.slice(1) }, { tally });
   await requireUnchanged(client, file, { sha256, size });
-  const ignored = await ignoreInGit(file); // before the pointer: a refused .gitignore leaves no pointer
-  const pointer = await writePointerFile(file, { sha256, bytes: size, type: format.contentType });
+  const { ignored, pointer } = await installPointer(file, { sha256, bytes: size, type: format.contentType });
   return { file, pointer, sha256, bytes: size, sent: tally.sent, ignored };
 }
 

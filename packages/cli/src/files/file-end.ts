@@ -1,6 +1,7 @@
 // How far a failure reaches: an error of the files API or of this computer that says something about one file ends the
 // work on that file only; a server that cannot be used ends the command. `asset add`, `push`, `fetch` and `preview` go
 // on with their other files after the first kind. The codes are those of the engine's files API.
+import { failureBehind } from '../media/requests.js';
 import { CoreFailure } from '../remote/core-failure.js';
 import { FilesApiError } from './files-http.js';
 
@@ -55,7 +56,8 @@ function isAboutItem({ coreError: { code, category } }: CoreFailure): boolean {
  * Whether a failure ends the whole command: no sign-in, no grant, a site without its store, a server that fails or
  * cannot be reached (a TypeError of fetch). Any other failure is the end of one file.
  */
-export function endsCommand(error: unknown): boolean {
+export function endsCommand(thrown: unknown): boolean {
+  const error = failureBehind(thrown);
   if (error instanceof FilesApiError) return !isAboutFile(error);
   if (error instanceof CoreFailure) return !isAboutItem(error);
   return error instanceof TypeError || !(error instanceof Error);
@@ -65,4 +67,14 @@ export function endsCommand(error: unknown): boolean {
 export function fileProblem(file: string, error: unknown): string {
   if (endsCommand(error)) throw error;
   return `${file}: ${(error as Error).message}`;
+}
+
+/** Runs the next step of the work on a file; when it fails, the error also says what is `done` already. */
+export async function afterDone<T>(done: string, next: () => Promise<T>): Promise<T> {
+  try {
+    return await next();
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    throw new Error(`${error.message.replace(/\.$/, '')}; ${done}.`, { cause: error });
+  }
 }

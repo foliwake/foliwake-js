@@ -44,6 +44,8 @@ export class FilesApiMissing extends Error {
 export interface EnsuredBlobs {
   outcomes: AssetOutcome[];
   sent: number;
+  /** The files after the one whose failure ended the command. */
+  notTried?: string[];
 }
 
 /** The answers that say the server has no files API, or no `check` (slice 4c): an older engine. */
@@ -94,9 +96,8 @@ function stateOf(error: FilesApiError): AssetOutcome['state'] {
   return isNotAccepted(error) ? 'unverified' : 'failed';
 }
 
-/** The outcome of a blob whose upload or check failed; a failure that is not its own is the command's. */
+/** The outcome of a blob whose upload or check failed. */
 function failedOutcome(error: unknown, { sent }: Tally): Outcome {
-  if (endsCommand(error)) throw error;
   const told = sent > 0 ? { sent } : {};
   if (!(error instanceof FilesApiError)) return { state: 'failed', message: (error as Error).message, ...told };
   return { state: stateOf(error), code: error.code, message: error.detail, ...told };
@@ -129,24 +130,33 @@ async function settle(client: FilesClient, id: AssetBlob, answer: CheckAnswer, t
 
 /**
  * Asks which blobs are stored (one `check` batch, one entry per distinct blob) and uploads the missing ones that have
- * a local copy; every path of a blob shares its outcome.
+ * a local copy; every path of a blob shares its outcome. `ensured` is filled as the work goes: when a failure that is
+ * not the blob's own ends it, what was done before is there.
  */
-export async function ensureBlobs(client: FilesClient, blobs: readonly AssetBlob[]): Promise<EnsuredBlobs> {
+export async function ensureBlobs(
+  client: FilesClient,
+  blobs: readonly AssetBlob[],
+  ensured: EnsuredBlobs = { outcomes: [], sent: 0 },
+): Promise<EnsuredBlobs> {
   const groups = groupBlobs(blobs);
   const answers = await checkOrMissing(
     client,
     groups.map((group) => group.id),
   );
-  const outcomes: AssetOutcome[] = [];
-  let sent = 0;
   for (const [index, group] of groups.entries()) {
     const tally: Tally = { sent: 0 };
-    const settled = settle(client, group.id, answers[index]!, tally);
-    const outcome = await settled.catch((error: unknown) => failedOutcome(error, tally));
-    sent += tally.sent;
-    for (const blob of group.blobs) outcomes.push({ blob, ...outcome });
+    const settled = settle(client, group.id, answers[index]!, tally).then((outcome) => ({ outcome, end: null }));
+    const { outcome, end } = await settled.catch((error: unknown) => ({
+      outcome: failedOutcome(error, tally),
+      end: endsCommand(error) ? { error } : null,
+    }));
+    ensured.sent += tally.sent;
+    for (const blob of group.blobs) ensured.outcomes.push({ blob, ...outcome });
+    if (end === null) continue;
+    ensured.notTried = groups.slice(index + 1).flatMap((left) => left.blobs.map((blob) => blob.path));
+    throw end.error;
   }
-  return { outcomes, sent };
+  return ensured;
 }
 
 export const isStored = (outcome: AssetOutcome): boolean => outcome.state === 'present' || outcome.state === 'uploaded';
