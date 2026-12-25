@@ -1,0 +1,135 @@
+// The media catalog of the fake files server (fake-files-api.js), as far as the `foliwake asset` commands use it: items
+// in memory with versions, revisions, former names and answers kept by request id. The rules themselves are the
+// engine's, whose own tests hold them; a test here overrides `intercept` to play a failure.
+const refusal = (code, category, message, retryable = false) => ({ code, category, message, retryable });
+
+class Refused extends Error {
+  constructor(status, coreError) {
+    super(coreError.message);
+    this.status = status;
+    this.coreError = coreError;
+  }
+}
+
+const unknown = () => new Refused(404, refusal('MEDIA_ITEM_UNKNOWN', 'not_found', 'No such item.'));
+
+export function fakeCatalog(stored) {
+  const items = [];
+  const answers = new Map();
+  const requests = [];
+  let lastId = 0;
+
+  const find = (name) =>
+    items.find((item) => `~${item.id}` === name || item.path === name || item.aliases.includes(name));
+
+  function required(name, rev) {
+    const item = find(name);
+    if (!item) throw unknown();
+    if (rev !== undefined && rev !== item.rev) {
+      throw new Refused(409, refusal('CATALOG_ITEM_CHANGED', 'conflict', 'The item changed.'));
+    }
+    return item;
+  }
+
+  function requireStored({ sha256, ext }) {
+    if (stored().has(`${sha256}.${ext}`)) return;
+    throw new Refused(404, refusal('MEDIA_FILE_NOT_STORED', 'not_found', 'Upload it first.'));
+  }
+
+  const version = (n, file) => ({ n, ...file, at: '2026-01-05T09:00:00Z', by: 'acct_1', width: 4, height: 3 });
+  const currentOf = (item) => item.versions.find(({ n }) => n === item.current);
+
+  function create({ path, file, title = path.split('/').at(-1), alt = null, tags = [], allowDuplicate }) {
+    requireStored(file);
+    const same = items.find((item) => currentOf(item).sha256 === file.sha256);
+    if (same && !allowDuplicate) {
+      throw new Refused(409, refusal('MEDIA_DUPLICATE', 'conflict', `This file is there already, as "${same.path}".`));
+    }
+    const id = `as_${String((lastId += 1)).padStart(20, '0')}`;
+    const created = { at: '2026-01-05T09:00:00Z', by: 'acct_1' };
+    const texts = { title, alt, tags: [...tags].sort() };
+    const item = { id, path, kind: 'image', ...texts, rev: 1, aliases: [], created, current: 1 };
+    items.push({ ...item, versions: [version(1, file)] });
+    return { outcome: 'created', item: items.at(-1) };
+  }
+
+  const CHANGES = {
+    'media.create': create,
+    'media.addVersion': ({ item: name, rev, file }) => {
+      requireStored(file);
+      const item = required(name, rev);
+      item.versions.push(version(item.versions.length + 1, file));
+      item.current = item.versions.length;
+      return { outcome: 'changed', item };
+    },
+    'media.edit': ({ item: name, rev, title, alt, tags }) => {
+      const item = required(name, rev);
+      Object.assign(item, JSON.parse(JSON.stringify({ title, alt, tags })));
+      return { outcome: 'changed', item };
+    },
+    'media.move': ({ item: name, rev, to }) => {
+      const item = required(name, rev);
+      if (find(to)) throw new Refused(409, refusal('CATALOG_NAME_TAKEN', 'conflict', 'Another item has this path.'));
+      item.aliases.push(item.path);
+      item.path = to;
+      return { outcome: 'changed', item };
+    },
+  };
+
+  const fits = (item, { folder, query, tags = [] }) =>
+    (folder === undefined || item.path.startsWith(`${folder}/`)) &&
+    (query === undefined || JSON.stringify([item.path, item.title, item.alt, item.tags]).includes(query)) &&
+    tags.every((tag) => item.tags.includes(tag));
+
+  // One item an answer, so that a client that stops at the first page is seen.
+  function list(input) {
+    const all = items.filter((item) => fits(item, input)).sort((a, b) => (a.path < b.path ? -1 : 1));
+    const at = Number(input.cursor ?? 0);
+    const page = all.slice(at, at + 1).map((item) => ({ ...item, current: currentOf(item) }));
+    return { items: page, total: all.length, cursor: at + 1 < all.length ? String(at + 1) : null };
+  }
+
+  function change(name, input) {
+    const known = answers.get(input.request);
+    if (known) return known;
+    const { outcome, item } = CHANGES[name](input);
+    if (outcome === 'changed') item.rev += 1;
+    // The first answer of a request is kept: a retry gets it, whatever changed the item since.
+    const answer = structuredClone({ request: input.request, outcome, item });
+    answers.set(input.request, answer);
+    return answer;
+  }
+
+  function answer(name, input) {
+    if (name === 'media.list') return list(input);
+    if (name === 'media.get') return required(input.item);
+    if (name === 'media.request') {
+      return { request: input.request, state: answers.has(input.request) ? 'applied' : 'unknown', reason: null };
+    }
+    return change(name, input);
+  }
+
+  return {
+    items,
+    requests,
+    find,
+    /** (name, input, answered) → `lost` to cut the connection once the call is done, a core error, or undefined. */
+    intercept: () => undefined,
+    /** The HTTP answer of one call: { status, body }, or `lost`. */
+    call(name, input) {
+      requests.push({ name, input });
+      try {
+        const planned = this.intercept(name, input);
+        // Saved, as the server says when only the answer could not be read; any other failure comes before the work.
+        if (planned?.code === 'MEDIA_ANSWER_UNAVAILABLE') answer(name, input);
+        if (planned?.code) throw new Refused(503, planned);
+        const data = answer(name, input);
+        return planned === 'lost' ? 'lost' : { status: 200, body: { result: { data } } };
+      } catch (error) {
+        if (!(error instanceof Refused)) throw error;
+        const data = { code: 'X', httpStatus: error.status, path: name, coreError: error.coreError };
+        return { status: error.status, body: { error: { message: error.message, code: -32000, data } } };
+      }
+    },
+  };
+}
