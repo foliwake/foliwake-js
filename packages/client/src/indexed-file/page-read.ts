@@ -4,13 +4,17 @@ import { type FileReads, lastAtOrBelow, type Span } from './file-reads.js';
 import { compareBytes } from './format/keys.js';
 import type { FileRecord } from './format/records.js';
 import { isPast, type KeyRange } from './key-range.js';
+import { Budget, type ReadPlan, unlimited } from './read-plan.js';
 import type { ReadBudget } from './types.js';
 
 export interface PageRequest {
   range: KeyRange;
   limit: number;
   budget: Required<ReadBudget>;
-  /** Ends the page with the block that gave its first record, also when the next one is in memory. */
+  /**
+   * A step of an iteration: ends with the block that gave its first record, also when the next one is in memory. It
+   * reads only what that record needs, so `budget` does not count.
+   */
   isOneBlock: boolean;
   signal: AbortSignal | undefined;
 }
@@ -23,28 +27,29 @@ export interface RecordPage {
 /** What a page has taken and spent. */
 class PageState {
   readonly records: FileRecord[] = [];
-  private requests = 0;
-  private bytes = 0;
+  private readonly budget: Budget;
 
   constructor(
     private readonly reads: FileReads,
     private readonly request: PageRequest,
-  ) {}
+  ) {
+    this.budget = request.isOneBlock ? unlimited() : new Budget(request.budget);
+  }
 
   get isFull(): boolean {
     return this.records.length >= this.request.limit;
   }
 
-  /** Whether the page may go on to `span`; counts the read. Until it has its first record, a page always may. */
-  admits(span: Span): boolean {
-    if (this.isFull || (this.request.isOneBlock && this.records.length > 0)) return false;
-    if (this.reads.isAtHand(span)) return true;
-    const { budget } = this.request;
-    const fits = this.requests + 1 <= budget.requests && this.bytes + span.size <= budget.bytes;
-    if (!fits && this.records.length > 0) return false;
-    this.requests += 1;
-    this.bytes += span.size;
-    return true;
+  /**
+   * How the page may read `span`; null ends it. Until it has its first record, a page always goes on, whatever its
+   * budget. So that it passes the budget by no more than that record needs, it reads exact ranges until then: slices
+   * that had to be replaced would be paid for twice. Lookups and iterations have no budget, and no such rule.
+   */
+  plan(span: Span): ReadPlan | null {
+    const hasRecords = this.records.length > 0;
+    if (this.isFull || (this.request.isOneBlock && hasRecords)) return null;
+    if (!hasRecords && !this.request.isOneBlock) return this.reads.rangePlan(span, this.budget);
+    return this.reads.plan(span, this.budget);
   }
 
   end(complete: boolean): RecordPage {
@@ -77,8 +82,9 @@ async function takeBlocks(
 ): Promise<RecordPage | null> {
   for (const block of blocks.slice(firstIndex(blocks, range))) {
     if (isPast(range, block.key)) return state.end(true);
-    if (!state.admits(block)) return state.end(false);
-    const end = takeRecords(state, await reads.records(block, signal), range);
+    const plan = state.plan(block);
+    if (plan === null) return state.end(false);
+    const end = takeRecords(state, await reads.records(block, signal, plan), range);
     if (end !== null) return end;
   }
   return null;
@@ -91,8 +97,10 @@ export async function readPage(reads: FileReads, request: PageRequest): Promise<
   if (isPast(range, range.low)) return state.end(true);
   for (const list of reads.lists.slice(firstIndex(reads.lists, range))) {
     if (isPast(range, list.key)) return state.end(true);
-    if (state.isFull || (list.page !== null && !state.admits(list.page.span))) return state.end(false);
-    const end = await takeBlocks(reads, state, await reads.blocks(list, signal), request);
+    if (state.isFull) return state.end(false);
+    const plan = list.page === null ? undefined : state.plan(list.page.span);
+    if (plan === null) return state.end(false);
+    const end = await takeBlocks(reads, state, await reads.blocks(list, signal, plan), request);
     if (end !== null) return end;
   }
   return state.end(true);
