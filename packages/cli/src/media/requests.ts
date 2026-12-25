@@ -1,0 +1,135 @@
+// One change of the media catalog, sent until the server says what became of it. The request id is made once and goes
+// with every try, so a change whose answer was lost is applied at most once. When the tries end without an answer, the
+// failure says whether the change is saved or may be, and carries the id: nobody is told that a change failed which was
+// saved.
+import { randomBytes } from 'node:crypto';
+
+import { FilesApiError } from '../files/files-http.js';
+import { CoreFailure } from '../remote/core-failure.js';
+
+const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz';
+const TRIES = 4;
+const FIRST_PAUSE_MS = 500;
+
+/** `rq_<time>_<12 random characters>`, as the server's contract has it. */
+export function newRequestId(now = new Date()): string {
+  const time = `${now.toISOString().slice(0, 19)}Z`.replace(/[-:]/g, '');
+  const random = Array.from(randomBytes(12), (byte) => ALPHABET[byte & 31]).join('');
+  return `rq_${time}_${random}`;
+}
+
+/**
+ * A change that ended without its answer. `saved`: the server said that it is saved, and could not say what it left;
+ * `unknown`: it may have been saved. `cause` is the failure of the last try.
+ */
+export class Unanswered extends Error {
+  constructor(
+    readonly outcome: 'saved' | 'unknown',
+    readonly request: string,
+    override readonly cause: Error,
+  ) {
+    super(cause.message, { cause });
+  }
+}
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The site's storage moved, or the server had old settings: nothing was done; the new storage takes the request. */
+const MOVED = 'STORAGE_MOVED';
+/** The change is saved; only what it left could not be read. */
+export const ANSWER_UNAVAILABLE = 'MEDIA_ANSWER_UNAVAILABLE';
+
+/** Whether the same request may be sent again: the server says so, or its answer never came. */
+function mayRepeat(error: unknown): boolean {
+  if (codeOf(error) === MOVED) return true; // also said of the bytes, by the files API
+  return error instanceof CoreFailure && error.coreError.retryable;
+}
+
+/** The categories of a failure that says nothing of the change: no answer, a busy server, one that failed under way. */
+const WITHOUT_VERDICT: readonly string[] = ['busy', 'unavailable', 'internal'];
+/** Of those, the codes a server gives only before it writes anything. */
+const NOTHING_WRITTEN: readonly string[] = ['STATE_LOCKED', MOVED];
+
+/** Whether a try that failed so may have saved the change. */
+function mayBeSaved(error: unknown): boolean {
+  if (!(error instanceof CoreFailure)) return false;
+  const { code, category } = error.coreError;
+  return WITHOUT_VERDICT.includes(category) && !NOTHING_WRITTEN.includes(code);
+}
+
+/** Whether the catalog itself refused the request: that also answers for its earlier tries. */
+function isVerdict(error: unknown): boolean {
+  if (!(error instanceof CoreFailure)) return false;
+  const { code, category } = error.coreError;
+  return /^(MEDIA|CATALOG)_/.test(code) && !WITHOUT_VERDICT.includes(category);
+}
+
+/** What the tries of one request said so far. A save that was confirmed stays confirmed, whatever a later try says. */
+class Tries {
+  private isSaved = false;
+  private isOpen = false;
+
+  heard(error: unknown): void {
+    this.isSaved ||= codeOf(error) === ANSWER_UNAVAILABLE;
+    this.isOpen = !isVerdict(error) && (this.isOpen || mayBeSaved(error));
+  }
+
+  failure(request: string, last: unknown): unknown {
+    if (this.isSaved) return new Unanswered('saved', request, last as Error);
+    return this.isOpen ? new Unanswered('unknown', request, last as Error) : last;
+  }
+}
+
+/** Runs `send` until it answers, again after a pause while its failure may be repeated. */
+async function repeated<T>(send: () => Promise<T>, onFailure: (error: unknown) => void): Promise<T> {
+  for (let tried = 1; ; tried += 1) {
+    try {
+      return await send();
+    } catch (error) {
+      onFailure(error);
+      if (tried >= TRIES || !mayRepeat(error)) throw error;
+      await pause(FIRST_PAUSE_MS * 2 ** (tried - 1));
+    }
+  }
+}
+
+/**
+ * Runs `send` with one new request id, again with the same id while its outcome is open. Throws Unanswered when the
+ * change is saved without an answer, or when a try may have saved it and no later one says otherwise.
+ */
+export async function changeOnce<T>(send: (request: string) => Promise<T>): Promise<T> {
+  const request = newRequestId();
+  const tries = new Tries();
+  const sending = repeated(
+    () => send(request),
+    (error) => tries.heard(error),
+  );
+  return sending.catch((error: unknown) => {
+    throw tries.failure(request, error);
+  });
+}
+
+/** A read of the catalog, asked again when the server had old settings of the site's storage. */
+export async function readOnce<T>(ask: () => Promise<T>): Promise<T> {
+  try {
+    return await ask();
+  } catch (error) {
+    if (codeOf(error) !== MOVED) throw error;
+    await pause(FIRST_PAUSE_MS);
+    return ask();
+  }
+}
+
+/** The failure itself: that of the last try, for a change without an answer. */
+export const failureBehind = (error: unknown): unknown => (error instanceof Unanswered ? error.cause : error);
+
+/** Whether a change was refused, and surely not saved, since the item is at another revision than the one named. */
+export const isOutdated = (error: unknown): boolean =>
+  !(error instanceof Unanswered) && codeOf(error) === 'CATALOG_ITEM_CHANGED';
+
+/** The code of the server's refusal; null for any other failure. */
+export function codeOf(error: unknown): string | null {
+  const failure = failureBehind(error);
+  if (failure instanceof FilesApiError) return failure.code;
+  return failure instanceof CoreFailure ? failure.coreError.code : null;
+}

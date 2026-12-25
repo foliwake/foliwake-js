@@ -1,5 +1,6 @@
-// Base class of the `foliwake asset` commands (file-layer §6.3). They talk to the files API of a server, not to core,
-// so they are no core commands; flags, output and exit codes are those of the engine's own `asset` commands.
+// Base class of the `foliwake asset` commands (file-layer §6.3). They talk to the files API of a server, and to core
+// for the items of its media catalog, always on the site of the folder's link: they are no core commands. Flags, output
+// and exit codes of the ones the engine has too are those of its own `asset` commands.
 // The server: --server, then the folder's link, then FOLIWAKE_SERVER, then the default server. The site: --site, else
 // the folder's link. The key is this computer's sign-in to that server.
 import { realpath } from 'node:fs/promises';
@@ -7,7 +8,9 @@ import path from 'node:path';
 
 import { Command, Errors, Flags } from '@oclif/core';
 
+import { EndedCommand, type FailedFile, type FileReport, type Progress, problemOf } from './asset-report.js';
 import type { FilesClient } from './files/files-http.js';
+import type { AddOptions, AddedPicture, Catalog, Picture } from './media/add-picture.js';
 import { TransferDisplay } from './files/transfer-display.js';
 import type { Target } from './remote/servers.js';
 import { COMMAND } from './settings.js';
@@ -41,6 +44,8 @@ export abstract class AssetCommand extends Command {
 
   /** The file a command works on now, for the text of a refusal. */
   protected currentFile: string | undefined;
+  /** What the command did so far, filled as it goes: --json prints it also when an error ends the command. */
+  protected report: object = {};
   private client: FilesClient | null = null;
   private display: TransferDisplay | null = null;
 
@@ -59,6 +64,32 @@ export abstract class AssetCommand extends Command {
     return this.client;
   }
 
+  /** The media catalog of the site this command line names. */
+  protected async catalog(flags: AssetTargetFlags): Promise<Catalog> {
+    return this.catalogOf(await this.filesClient(flags));
+  }
+
+  /** The media catalog of the site of `files`. */
+  protected async catalogOf(files: FilesClient): Promise<Catalog> {
+    const { remoteCallerFor } = await import('./remote/session.js');
+    return { site: files.site, core: remoteCallerFor(files.origin), files };
+  }
+
+  /** Adds one picture to the catalog and says so; `quiet`: nothing is said of one that is there already. */
+  protected async addPicture(
+    files: FilesClient,
+    picture: Picture,
+    how: { name: string; options: AddOptions; progress: Progress; quiet?: boolean },
+  ): Promise<AddedPicture> {
+    const { addPicture } = await import('./media/add-picture.js');
+    const { addedLine } = await import('./render/media.js');
+    const added = await addPicture(await this.catalogOf(files), picture, how.name, how.options, how.progress);
+    if (how.quiet && added.outcome === 'unchanged') return added;
+    this.log(addedLine(added));
+    if (!how.quiet) this.log(`  ${added.reference}`);
+    return added;
+  }
+
   /** All transfers of the command are over: the sum of several files. */
   protected transfersDone(): void {
     this.display?.finish();
@@ -75,6 +106,53 @@ export abstract class AssetCommand extends Command {
       throw error instanceof FolderError ? new UsageError(error.message) : error;
     });
     return path.relative(await realpath(cwd), place) || '.';
+  }
+
+  /**
+   * The work on several files, one after the other. What is done is in `report` at once. A file that fails is told and
+   * the others go on; a failure that is not the file's own ends the command, after it is told what was not tried.
+   */
+  protected async eachFile<T>(
+    files: readonly string[],
+    report: FileReport<T>,
+    work: (file: string, progress: Progress) => Promise<T>,
+  ): Promise<void> {
+    const { endsCommand } = await import('./files/file-end.js');
+    for (const [index, file] of files.entries()) {
+      const progress: Progress = { sent: 0 };
+      this.currentFile = file;
+      try {
+        report.added.push(await work(file, progress));
+      } catch (error) {
+        const failed = await this.failedFile(error, file, progress);
+        report.failed = [...(report.failed ?? []), failed];
+        if (!endsCommand(error)) continue;
+        const { file: _file, sent: _sent, changed: _changed, notSet: _notSet, ...problem } = failed;
+        report.notTried = files.slice(index + 1);
+        this.sayNotTried(report);
+        throw new EndedCommand(problem);
+      }
+    }
+  }
+
+  protected sayNotTried({ notTried = [] }: { notTried?: string[] }): void {
+    if (notTried.length > 0) this.say(`${notTried.length} more file(s) not tried.`);
+  }
+
+  /** Says why a file failed, and what was done of it all the same. */
+  private async failedFile(error: unknown, file: string, progress: Progress): Promise<FailedFile> {
+    const { sent, changed, notSet = [] } = progress;
+    const problem = await this.sayFailure(error, file);
+    if (sent > 0) this.say(`${file}: ${sent} bytes sent.`);
+    if (changed !== undefined) {
+      const { addedLine } = await import('./render/media.js');
+      this.say(`This much is saved: ${addedLine(changed)}.`);
+    }
+    const failed: FailedFile = { file, ...problemOf(problem, error), sent };
+    const isPartial = changed !== undefined || failed.outcome !== undefined;
+    if (!isPartial || notSet.length === 0) return { ...failed, ...(changed === undefined ? {} : { changed }) };
+    this.say(`Not set, or not known to be: ${notSet.join(', ')}.`);
+    return { ...failed, ...(changed === undefined ? {} : { changed }), notSet };
   }
 
   private async namedTarget(server: string | undefined): Promise<Target> {
@@ -113,8 +191,10 @@ export abstract class AssetCommand extends Command {
       this.say(error.message);
       return this.exit(2);
     }
-    await this.sayFailure(error, this.currentFile);
+    const isSaid = error instanceof EndedCommand;
+    const problem = isSaid ? error.problem : problemOf(await this.sayFailure(error, this.currentFile), error);
     this.sayDebugHint();
+    if (this.jsonEnabled()) this.logJson({ ...this.report, error: problem });
     return this.exit(1);
   }
 

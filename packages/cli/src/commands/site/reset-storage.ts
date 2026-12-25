@@ -1,7 +1,8 @@
 import { Flags } from '@oclif/core';
 
 import { CoreCommand } from '../../core-command.js';
-import { resetPlanLines, resetResultLines } from '../../render/reset-storage.js';
+import { CoreFailure } from '../../remote/core-failure.js';
+import { resetPlanLines, resetRefusal, resetResultLines } from '../../render/reset-storage.js';
 
 export default class SiteResetStorage extends CoreCommand {
   static description =
@@ -33,6 +34,8 @@ export default class SiteResetStorage extends CoreCommand {
     const plan = await this.core.sites.resetStoragePlan({ site });
     if (!this.jsonEnabled()) for (const line of resetPlanLines(plan)) this.log(line);
     if (flags['dry-run']) return plan;
+    const refused = resetRefusal(plan);
+    if (refused) throw new CoreFailure(refused); // before anybody is asked to confirm it
     const confirm = flags.confirm ?? (await this.askSiteId(site));
     // Working-folder sources are synced as `source sync` syncs them.
     const accepted = await this.core.sites.resetStorage({

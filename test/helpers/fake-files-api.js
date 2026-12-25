@@ -1,8 +1,11 @@
 // A fake server for the `foliwake asset` commands: the files API of one site (batch, whole-file PUT, upload sessions in
 // parts that are resumed, download), and `sites.status` of core, which a refusal asks. Parts are taken in order and by
-// their SHA-256 only, and a file by its own, as the engine does. Every request is recorded.
+// their SHA-256 only, and a file by its own, as the engine does. Every request is recorded. `api.state.catalog` is its
+// media catalog (fake-catalog.js); null plays a server without one.
 import { createHash } from 'node:crypto';
 import http from 'node:http';
+
+import { fakeCatalog } from './fake-catalog.js';
 
 export const SITE = 'docs';
 export const TOKEN = 'fwk_fake-files-token-0123456789';
@@ -50,10 +53,17 @@ const freshState = () => ({
   /** The answer of a completion when the file is not accepted at once. */
   completion: null,
   live: { site_release: 'sr_1' },
+  catalog: null,
 });
 
+function stateWithCatalog() {
+  const state = freshState();
+  state.catalog = fakeCatalog(() => state.stored);
+  return state;
+}
+
 export async function startFilesApi() {
-  const api = { state: freshState(), origin: '', reset: () => (api.state = freshState()) };
+  const api = { state: stateWithCatalog(), origin: '', reset: () => (api.state = stateWithCatalog()) };
   const base = `/api/sites/${SITE}/files`;
 
   function sessionOf(object, key) {
@@ -134,8 +144,19 @@ export async function startFilesApi() {
     return sendJson(res, 200, { status: 'present', created: true });
   }
 
+  /** One call of core's `media.*`. */
+  function answerCatalog(req, res, { pathname, searchParams }, body) {
+    const name = pathname.split('/').at(-1);
+    const input = JSON.parse(req.method === 'GET' ? searchParams.get('input') : body.toString('utf8'));
+    const coreError = { code: 'PROCEDURE_UNKNOWN', category: 'not_found', retryable: false, message: `No ${name}.` };
+    const missing = { error: { message: coreError.message, code: -32004, data: { path: name, coreError } } };
+    const { status, body: answer } = api.state.catalog?.call(name, input) ?? { status: 404, body: missing };
+    return answer === undefined ? req.socket.destroy() : sendJson(res, status, answer);
+  }
+
   async function handle(req, res) {
-    const { pathname } = new URL(req.url, api.origin);
+    const url = new URL(req.url, api.origin);
+    const { pathname } = url;
     const body = await bodyOf(req);
     const request = `${req.method} ${pathname.replace(base, '')}`;
     api.state.requests.push(request);
@@ -148,6 +169,7 @@ export async function startFilesApi() {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
       return sendJson(res, 401, refusal('TOKEN_INVALID', 'The sign-in token is not valid.'));
     }
+    if (pathname.startsWith('/api/rpc/media.')) return answerCatalog(req, res, url, body);
     return answerFiles(req, res, pathname, body);
   }
 

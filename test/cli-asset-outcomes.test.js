@@ -477,7 +477,8 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
       assert.equal(run.code, 1);
       assert.deepEqual(run.json.added.map(({ file }) => file), ['content/a.mp3', 'content/c.mp3']);
       const problem = 'content/b.mp3: CONTENT_DATA_INVALID: Said CONTENT_DATA_INVALID.';
-      assert.deepEqual(run.json.failed, [{ file: 'content/b.mp3', problem, sent: size }]);
+      const code = 'CONTENT_DATA_INVALID';
+      assert.deepEqual(run.json.failed, [{ file: 'content/b.mp3', problem, code, sent: size }]);
       assert.ok(run.stderr.includes(`Error: ${problem}\ncontent/b.mp3: ${size} bytes sent.\n`), run.stderr);
       assert.equal(await project.has('content/b.mp3.ptr'), false);
       assert.equal(await project.has('content/c.mp3.ptr'), true);

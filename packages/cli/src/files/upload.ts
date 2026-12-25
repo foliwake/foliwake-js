@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 
 import { type Pending, type Settled, awaitAcceptance, reasonOf, waitForCheck } from './acceptance.js';
-import { isRefusal, isWithoutVerdict } from './file-end.js';
+import { isRefusal } from './file-end.js';
 import type { BlobId } from './files-api.js';
 import {
   type FilesClient,
@@ -105,28 +105,37 @@ async function readRange(file: string, offset: number, length: number): Promise<
 
 const CHANGED = 'changed since it was hashed; run the command again';
 
-/** Whether the server had the bytes of a whole file before it answered: a refusal, or a check without a verdict. */
-const isAnswerToBytes = (error: unknown): boolean =>
-  isRefusal(error) || (error instanceof FilesApiError && isWithoutVerdict(error.code));
-
-async function putWhole(upload: Upload, href: string): Promise<Stored> {
-  const { file } = upload;
-  const bytes = await readRange(file.path, 0, file.bytes);
-  if (sha256Of(bytes) !== file.sha256) throw new Error(CHANGED);
+/**
+ * The PUT of a whole file, a data file's and a picture's alike, its bytes counted in `tally`: all of them once the
+ * server took the file, else those that had left when the request failed, whatever the reason: they were sent.
+ * The parts of a session are counted when the server took them (sendParts): one it did not take is sent again.
+ */
+export async function countedPut<T>(
+  { tally, bytes, onProgress }: { tally: Tally; bytes: Uint8Array; onProgress: (sent: number) => void },
+  put: (outgoing: Outgoing) => Promise<T>,
+): Promise<T> {
   let sentNow = 0;
   const onSent = (done: number) => {
     sentNow = done;
-    reportSent(upload, done);
+    onProgress(done);
   };
   onSent(0);
   try {
-    const stored = await callStored(upload, href, { method: 'PUT', file: { bytes, onSent } });
-    upload.tally.sent += file.bytes;
-    return stored;
+    const answer = await put({ method: 'PUT', file: { bytes, onSent } });
+    tally.sent += bytes.byteLength;
+    return answer;
   } catch (error) {
-    if (isAnswerToBytes(error)) upload.tally.sent += sentNow;
+    tally.sent += sentNow;
     throw error;
   }
+}
+
+async function putWhole(upload: Upload, href: string): Promise<Stored> {
+  const { file, tally } = upload;
+  const bytes = await readRange(file.path, 0, file.bytes);
+  if (sha256Of(bytes) !== file.sha256) throw new Error(CHANGED);
+  const counted = { tally, bytes, onProgress: (done: number) => reportSent(upload, done) };
+  return countedPut(counted, (outgoing) => callStored(upload, href, outgoing));
 }
 
 function nextPartIn(answer: Record<string, unknown>): number {

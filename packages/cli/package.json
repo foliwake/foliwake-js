@@ -28,7 +28,7 @@
     "topicSeparator": " ",
     "topics": {
       "account": { "description": "Accounts of this server: CI keys" },
-      "asset": { "description": "Large files behind pointers: add, push, status, fetch" },
+      "asset": { "description": "The media catalog (add, ls, show, mv, tag, request) and large files behind pointers" },
       "branch": { "description": "Branch previews" },
       "code": { "description": "Code releases: prepare, release and roll back the site's JS/CSS" },
       "credential": { "description": "Credential values the content sources name (stored on the server, never shown)" },
