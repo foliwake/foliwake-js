@@ -7,4 +7,4 @@
 stored image copies and data files, with keys, sizes, whether each file is there, and what changed since the release
 before (`--diff`). It reads names, sizes and records only and changes nothing; the site's admins may run it. `--at`
 opens an earlier live release, `--preview` the preview, `--json` prints the whole document. A missing file or a partial
-answer is an answer: the exit code is 0. Needs a server with `sites.storageGraph`.
+answer is an answer: the exit code is 0, and what could not be read is said to be unreadable, never missing. Needs a server with `sites.storageGraph`.

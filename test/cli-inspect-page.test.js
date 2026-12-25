@@ -89,6 +89,29 @@ describe('inspect page', () => {
     assert.match(stdout, /^Checked {4}2 of 40 files checked, 1 missing \(stopped by: checks\)$/m);
   });
 
+  test('what could not be read is said where it matters, and never as missing', async () => {
+    const [page, ...rest] = GRAPH.nodes;
+    const nodes = [{ ...page, problems: [{ code: 'RECORD_INVALID' }] }, ...rest];
+    const records = { total: 2, present: 0, missing: 0, failed: 1, unchecked: 1 };
+    const presence = { ...GRAPH.coverage.presence, state: 'partial', failed: 1, records, stoppedBy: 'store-failed' };
+    const stoppedBy = { live: null, preview: null, operations: 'database' };
+    const retention = { ...GRAPH.coverage.retention, operations: 'incomplete', stoppedBy };
+    const graph = { ...GRAPH.coverage.graph, state: 'incomplete', stoppedBy: null };
+    const selectors = [
+      { given: { id: 'guide-start' }, pageId: 'guide-start', status: 'unknown' },
+      { given: { path: '/old' }, pageId: null, status: 'unknown' }
+    ];
+    answer = () => ({ ...GRAPH, nodes, selectors, coverage: { ...GRAPH.coverage, graph, presence, retention } });
+    const { stdout } = await inspect('guide-start', '/old');
+    answer = () => GRAPH;
+    assert.match(stdout, /^guide-start {2}\/guide\/start\n {2}what the release says about this page cannot be read$/m);
+    assert.match(stdout, /^\/old\n {2}the record of this page could not be read$/m);
+    assert.equal(stdout.match(/could not be read|cannot be read/g).length, 3, 'each said once');
+    assert.match(stdout, /^Graph {6}incomplete: a record cannot be read$/m);
+    assert.match(stdout, /, 1 could not be checked, 2 of 2 uses records not read \(stopped by: store-failed\)$/m);
+    assert.match(stdout, /operations incomplete \(stopped by: database\), 1 release looked at/);
+  });
+
   test('refusals: a wrong time is exit 2, what the server refuses is exit 1', async () => {
     assert.equal((await inspect('/', '--timeout', 'soon')).code, 2);
     assert.equal((await inspect()).code, 2);

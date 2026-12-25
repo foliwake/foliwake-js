@@ -58,12 +58,18 @@ function usesOf(graph: StorageGraph): Uses {
   return { nodes, byPage, users };
 }
 
+/** The source names of a data file; the server gives the first ones and how many there are. */
+function namesOf({ names = [], nameCount = names.length }: Node): string {
+  if (names.length === 0) return '';
+  const more = nameCount - names.length;
+  return `  ${names.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
 function objectLine(node: Node, users: number): string {
   const kind = nameOf(node).padEnd(16);
   const state = PRESENCE[node.presence].padEnd(12);
   const shared = users > 1 ? `  (${users} of these pages)` : '';
-  const names = node.names?.length ? `  ${node.names.join(', ')}` : '';
-  return `  ${kind}${state}  ${sizeText(node.size).padStart(9)}  ${node.key}${names}${shared}`;
+  return `  ${kind}${state}  ${sizeText(node.size).padStart(9)}  ${node.key}${namesOf(node)}${shared}`;
 }
 
 function problemsOf(node: Node | undefined): string {
@@ -76,13 +82,16 @@ function pageLines(page: Node, uses: Uses): string[] {
   if (page.inRelease === false) return ['', `${id}  ${page.path ?? ''}`.trimEnd(), '  not in this release'];
   const entry = uses.nodes.get(`entry:${id}`);
   const objects = (uses.byPage.get(id) ?? []).map((node) => objectLine(node, uses.users.get(node.id) ?? 1));
-  return ['', `${id}  ${page.path ?? ''}${problemsOf(entry)}`, ...objects];
+  const unreadable = problemsOf(page) === '' ? [] : ['  what the release says about this page cannot be read'];
+  return ['', `${id}  ${page.path ?? ''}${problemsOf(entry)}`.trimEnd(), ...unreadable, ...objects];
 }
 
 function selectorLines(graph: StorageGraph): string[] {
-  const texts = { unresolved: 'no page has this address', unknown: 'the release could not be read' };
-  return graph.selectors.flatMap(({ given, status }) => {
+  const texts = { unresolved: 'no page has this address', unknown: 'the record of this page could not be read' };
+  const drawn = new Set(graph.nodes.map((node) => node.id));
+  return graph.selectors.flatMap(({ given, pageId, status }) => {
     if (status !== 'unresolved' && status !== 'unknown') return [];
+    if (drawn.has(`page:${pageId}`)) return []; // the page says it itself
     return ['', 'path' in given ? given.path : given.id, `  ${texts[status]}`];
   });
 }
@@ -124,20 +133,38 @@ function diffLines({ diff }: StorageGraph): string[] {
 
 const stopText = (stop: string | null): string => (stop === null ? '' : ` (stopped by: ${stop})`);
 
+type Coverage = StorageGraph['coverage'];
+
+function presenceLine({ presence }: Coverage): string {
+  const { completed, checkable, missing, failed, records } = presence;
+  const unread = records.failed + records.unchecked;
+  const parts = [
+    `${completed} of ${plural(checkable, 'file')} checked`,
+    `${missing} missing`,
+    ...(failed > 0 ? [`${failed} could not be checked`] : []),
+    ...(unread > 0 ? [`${unread} of ${plural(records.total, 'uses record')} not read`] : [])
+  ];
+  return `Checked    ${parts.join(', ')}${stopText(presence.stoppedBy)}`;
+}
+
+function retentionLine({ retention }: Coverage): string {
+  const { history, stoppedBy } = retention;
+  const part = (name: 'live' | 'preview' | 'operations') => `${name} ${retention[name]}${stopText(stoppedBy[name])}`;
+  const releases = `${plural(history.releasesScanned, 'release')} looked at${stopText(history.stoppedBy)}`;
+  return `Kept by    ${part('live')}, ${part('preview')}, ${part('operations')}, ${releases}`;
+}
+
 function coverageLines({ coverage, budget, cached }: StorageGraph): string[] {
-  const { graph, presence, retention } = coverage;
-  const checked = `${presence.completed} of ${plural(presence.checkable, 'file')} checked`;
-  const { history } = retention;
-  const lines = [
+  const { graph } = coverage;
+  const unreadable = graph.state === 'incomplete' && graph.stoppedBy === null ? ': a record cannot be read' : '';
+  return [
     '',
-    `Checked    ${checked}, ${presence.missing} missing${stopText(presence.stoppedBy)}`,
-    `Kept by    live ${retention.live}, preview ${retention.preview}, operations ${retention.operations}, ` +
-      `${plural(history.releasesScanned, 'release')} looked at${stopText(history.stoppedBy)}`,
+    ...(graph.state === 'complete' ? [] : [`Graph      ${graph.state}${unreadable}${stopText(graph.stoppedBy)}`]),
+    presenceLine(coverage),
+    retentionLine(coverage),
     `Read       ${plural(budget.used.records, 'record')} in ${(budget.used.timeMs / 1000).toFixed(1)} s` +
       (cached ? ' (an answer of the last 30 seconds; --refresh reads again)' : '')
   ];
-  if (graph.state !== 'complete') lines.splice(1, 0, `Graph      ${graph.state}${stopText(graph.stoppedBy)}`);
-  return lines;
 }
 
 const HISTORY_NOTES: Partial<Record<StorageGraph['coverage']['release'], string>> = {
