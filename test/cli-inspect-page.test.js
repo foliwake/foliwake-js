@@ -52,8 +52,8 @@ describe('inspect page', () => {
     assert.equal(run.code, 0, run.stderr);
     assert.match(run.stdout, /^Release {4}sr_0+2 · live now · 2026-01-02T00:00:00\.000Z$/m);
     assert.match(run.stdout, /^guide-start {2}\/guide\/start$/m);
-    assert.match(run.stdout, /^ {2}body +present +9\.1 kB {2}blobs\/sha256\/3+$/m);
-    assert.match(run.stdout, /^ {2}image copy +MISSING +- {2}media\/5+\.webp$/m);
+    assert.match(run.stdout, /^ {2}body +present +9\.1 kB {2}blobs\/sha256\/3+ {2}kept by live$/m);
+    assert.match(run.stdout, /^ {2}image copy +MISSING +- {2}media\/5+\.webp {2}needed by live$/m);
     assert.match(run.stdout, /^Checked {4}2 of 2 files checked, 1 missing$/m);
     assert.match(run.stdout, /1 release looked at \(stopped by: time\)$/m);
   });
@@ -110,6 +110,58 @@ describe('inspect page', () => {
     assert.match(stdout, /^Graph {6}incomplete: a record cannot be read$/m);
     assert.match(stdout, /, 1 could not be checked, 2 of 2 uses records not read \(stopped by: store-failed\)$/m);
     assert.match(stdout, /operations incomplete \(stopped by: database\), 1 release looked at/);
+  });
+
+  test('what keeps each file, and how far the search went, are said apart', async () => {
+    const [page, entry, ...objects] = GRAPH.nodes;
+    const at = objects.findIndex((node) => node.roles?.includes('body'));
+    const kept = { reasons: [], reasonCount: 3, counts: { history: 3 } };
+    const nodes = [page, entry, ...objects.with(at, { ...objects[at], referencedBy: kept })];
+    answer = () => ({ ...GRAPH, nodes });
+    const { stdout } = await inspect('/guide/start');
+    answer = () => GRAPH;
+    assert.match(stdout, /^ {2}body .* kept by 3 earlier releases$/m, 'history alone, though live was looked at too');
+    assert.match(stdout, /^Looked at {2}live covered, /m);
+    assert.doesNotMatch(stdout, /^Kept by/m);
+  });
+
+  test('a uses record that is there and cannot be used is not simply present', async () => {
+    const problems = [{ code: 'RECORD_INVALID' }];
+    const uses = { kind: 'object', presence: 'present', size: 9, roles: ['uses'], problems };
+    const nodes = [...GRAPH.nodes, { ...uses, id: 'object:u', key: 'uses/u.json' }];
+    const edges = [...GRAPH.edges, { id: 'e', from: 'entry:guide-start', to: 'object:u' }];
+    answer = () => ({ ...GRAPH, nodes, edges });
+    const { stdout } = await inspect('/guide/start');
+    answer = () => GRAPH;
+    assert.match(stdout, /^ {2}uses record +present .*uses\/u\.json {2}\[RECORD_INVALID\]$/m);
+    assert.match(stdout, /^Checked .*, 1 uses record cannot be used$/m);
+  });
+
+  test('only a release found in the history is called an earlier live one', async () => {
+    const TEXTS = {
+      proven: /· an earlier live release/,
+      unverified: /· not known whether it was live: the history could not be read/,
+      'beyond-capacity': /· not known whether it was live: not found/,
+      broken: /· not known whether it was live: the history is broken/
+    };
+    for (const [membership, text] of Object.entries(TEXTS)) {
+      answer = () => ({ ...GRAPH, release: { ...GRAPH.release, current: false, membership } });
+      const { stdout } = await inspect('/guide/start', '--at', SR);
+      assert.match(stdout.split('\n')[0], text, membership);
+    }
+    answer = () => GRAPH;
+  });
+
+  test('a control character in a name is shown, never sent to the terminal; --json keeps it', async () => {
+    const name = 'a\u001b[31m\u202eb\nc.csv';
+    const nodes = GRAPH.nodes.map((node) => (node.roles?.includes('body') ? { ...node, names: [name] } : node));
+    answer = () => ({ ...GRAPH, nodes });
+    const { stdout } = await inspect('/guide/start');
+    const { json } = await inspect('/guide/start', '--json');
+    answer = () => GRAPH;
+    assert.ok(stdout.includes('a\\u001b[31m\\u202eb\\u000ac.csv'), stdout);
+    assert.doesNotMatch(stdout, /[\u001b\u202e]/);
+    assert.deepEqual(json.nodes, nodes);
   });
 
   test('refusals: a wrong time is exit 2, what the server refuses is exit 1', async () => {
