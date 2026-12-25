@@ -31,15 +31,19 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export type PullPolicy = 'always' | 'missing';
 
 /**
- * `docker compose pull` of the server image. A failed pull always fails the command (an expired
- * registry sign-in must not pass for "up to date"); an image already on the engine is used
- * without pulling only with the `missing` policy, chosen explicitly (`install --pull missing`).
+ * The server image on this engine, by `pull` (default: `docker compose pull` with the instance's files). A failed pull
+ * always fails the command (an expired registry sign-in must not pass for "up to date"); an image already on the
+ * engine is used without pulling only with the `missing` policy, chosen explicitly (`install --pull missing`).
  */
 export async function pullImage(
   ctx: DockerContext,
   name: string,
   image: string,
   policy: PullPolicy = 'always',
+  pull = () => {
+    const args = composeArgs(ctx.env, name, ['pull', '--quiet', 'foliwake']);
+    return ctx.docker.run(args, { env: composeEnv(ctx.env) });
+  },
 ): Promise<void> {
   if (policy === 'missing') {
     const local = await ctx.docker.run(['image', 'inspect', '--format', '{{.Id}}', image]);
@@ -48,9 +52,7 @@ export async function pullImage(
       return;
     }
   }
-  const pulled = await ctx.docker.run(composeArgs(ctx.env, name, ['pull', '--quiet', 'foliwake']), {
-    env: composeEnv(ctx.env),
-  });
+  const pulled = await pull();
   if (pulled.code === 0) return;
   const denied = /denied|unauthorized|authentication required/i.test(pulled.stderr);
   let hint = '';

@@ -28,6 +28,10 @@ export const ENV_KEYS = [
   'FOLIWAKE_CACHE_URL',
   'FOLIWAKE_CACHE_BACKEND',
   'VARNISH_PORT',
+  // `--cache-slices` and `--offer-slices` (slice-storage.ts): Varnish's storage for slices, and the offer to readers.
+  'VARNISH_SLICES_SIZE',
+  'FOLIWAKE_CACHE_SLICE_STORAGE',
+  'FOLIWAKE_SLICES',
   // Not read by Compose: the image before the last `update`, for the rollback hint of `status`.
   'FOLIWAKE_PREVIOUS_IMAGE',
 ] as const;

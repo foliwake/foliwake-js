@@ -157,6 +157,36 @@ owner's one-time sign-in link. The `docker` commands drive this computer's own `
 `exec` in the server container, `backup` and `restore` in a helper container on the data volume. The engine's
 Docker guide describes every command.
 
+### Slices of large indexed files
+
+An indexed file over 8 MiB is sent by ranges, which no cache keeps. An engine that knows slices can also send it in
+pieces of 16 KiB that browsers and Varnish keep. This is off by default and is switched on in two steps:
+
+```sh
+foliwake docker configure --cache-slices 256M   # Varnish gets a second storage, for slices alone
+foliwake docker configure --offer-slices        # readers are told that slices exist
+```
+
+- **The first step** needs `--cache varnish` (it may be in the same command) and an engine image that knows slices; an
+  older one is refused before anything changes. The memory is in addition to that of the pages (`VARNISH_SIZE`, 256M by
+  default) and is shared by all sites of the server. Varnish is started again: the live sites do not answer for 10 to 20
+  seconds, and its cache is empty afterwards. The command then asks Varnish and says whether its rules keep slices apart
+  from pages.
+- **The second step** is refused until they do, and no other setting can be changed with it. It is also refused while
+  the settings ask for another Varnish than the one that runs, for example after an interrupted command, a changed
+  `VARNISH_SIZE` or a new version of this package; the message names the command to run first. The offer holds for every
+  site. The server is started again; Varnish keeps running with what it has cached.
+- **Off, in one step from any state:** `--cache-slices none` takes the storage and the offer away, `--no-offer-slices`
+  the offer alone, `--cache none` the whole Varnish with both. Readers go back to ranges.
+- `foliwake docker update` to an image that does not know slices takes both away in the same step and prints the
+  commands that bring them back. When an image gives no clear answer, the command stops and changes nothing.
+- `foliwake docker status` shows the sizes of both storages, whether slices are offered, and what Varnish answers now.
+  That answer tells which rules run, not that the last reload worked: when Varnish refuses new rules, the ones before
+  go on, and `docker logs <name>-varnish-1` says why.
+- Without a Varnish slices may be offered too. Then only browsers keep them.
+- After the first step, a version of this package before this one refuses the instance's settings. Switch slices off
+  before going back to it.
+
 ## dev
 
 Without the engine on this computer, `foliwake dev` runs the engine's own `dev` in a throwaway container of the
@@ -801,11 +831,16 @@ its .env are kept.
 - `--bind <value>`: address the port is published on (127.0.0.1 or 0.0.0.0)
 - `--cache <value>`: a Varnish in front of the live sites, on a port of its own (none: remove it)
 - `--cache-port <value>`: with --cache varnish: its port (default: the first free one from 8090)
+- `--cache-slices <value>`: with Varnish: a storage of this size for slices of large indexed files, such as 256M, in
+  addition to the memory of the pages; none removes it and the offer. Varnish starts again: the live sites do not answer
+  for 10 to 20 seconds, and its cache is empty
 - `--domain <value>`: sites at &lt;site&gt;.live.&lt;domain&gt; and &lt;site&gt;.preview.&lt;domain&gt;
 - `--image <value>`: the image (tag or digest)
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--jaeger-port <value>`: with --traces jaeger: the UI port on 127.0.0.1
 - `--jaeger-store <value>`: with --traces jaeger: in memory (default) or on disk for a week
+- `--offer-slices` / --no-offer-slices: tell readers of large indexed files that slices exist, for every site; a step of
+  its own, refused until Varnish keeps slices in the storage of --cache-slices
 - `--otlp-endpoint <value>`: with --traces external: the OTLP/HTTP endpoint (headers from $OTEL_EXPORTER_OTLP_HEADERS or
   asked hidden)
 - `--port <value>`: port on this computer (the public address follows when it was the default
