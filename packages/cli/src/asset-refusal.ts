@@ -4,7 +4,7 @@ import { DATA_KINDS, type DataKind } from './files/data-kinds.js';
 import { isOlderEngineAnswer, FilesApiMissing } from './files/ensure-blobs.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FILES_GRANT } from './project-files.js';
-import { UnknownOutcome } from './media/requests.js';
+import { ANSWER_UNAVAILABLE, Unanswered, codeOf } from './media/requests.js';
 import { type CoreError, CoreFailure } from './remote/core-failure.js';
 import { COMMAND } from './settings.js';
 
@@ -110,24 +110,31 @@ async function catalogLines(client: FilesClient, error: CoreError, file: string 
 
 function catalogHint(client: FilesClient, { code, category }: CoreError): Promise<string | null> | string | null {
   if (category === 'unauthorized') return `Sign in with \`${C} login ${client.origin}\`.`;
-  if (code === 'MEDIA_DUPLICATE') return 'Use that item, or add --allow-duplicate to make a second one on purpose.';
+  if (code === 'MEDIA_DUPLICATE')
+    return 'Use the item that has it, or add --allow-duplicate to make a second one on purpose.';
   return refusalHint(client, code);
 }
 
-/** What follows from a change without a verdict: how to learn what became of it. */
-function openLines({ origin, site }: FilesClient, request: string): string[] {
+/** A change without its answer: what is known of it, and how to learn the rest before anything is done again. */
+async function unansweredLines(client: FilesClient, error: Unanswered, file: string | undefined): Promise<string[]> {
+  const { origin, site } = client;
+  const { outcome, request, cause } = error;
+  const where = file === undefined ? '' : `${file}: `;
+  const saved = `${where}The change is saved (request ${request}), but the server could not say what it left.`;
+  const reason = codeOf(cause) === ANSWER_UNAVAILABLE ? [] : await failureLines(client, cause);
+  if (outcome === 'saved') return [saved, ...reason, 'Do not run the command again for it.'];
   return [
-    `The change may have been saved all the same (request ${request}). Running the same command again is safe.`,
-    `To check: \`${C} asset request ${request} --site ${site} --server ${origin}\`.`,
+    ...(await failureLines(client, cause, file)),
+    `The change may have been saved all the same (request ${request}). Ask what became of it first:`,
+    `\`${C} asset request ${request} --site ${site} --server ${origin}\``,
+    'Run the command again only when it is not saved: a second run is a new request.',
   ];
 }
 
 /** The lines for a failed `asset` command; `file`: the one it worked on, where it is known. */
 export async function failureLines(client: FilesClient | null, error: unknown, file?: string): Promise<string[]> {
   if (client === null) return [failureOf(error, file)];
-  if (error instanceof UnknownOutcome) {
-    return [...(await failureLines(client, error.cause, file)), ...openLines(client, error.request)];
-  }
+  if (error instanceof Unanswered) return unansweredLines(client, error, file);
   if (error instanceof FilesApiMissing || isOlderEngineAnswer(error)) return [olderServer(client.origin)];
   if (error instanceof CoreFailure) return catalogLines(client, error.coreError, file);
   if (isFetchFailure(error)) return [unreachable(client, error)];

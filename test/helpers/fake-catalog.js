@@ -94,6 +94,7 @@ export function fakeCatalog(stored) {
     if (known) return known;
     const { outcome, item } = CHANGES[name](input);
     if (outcome === 'changed') item.rev += 1;
+    // The first answer of a request is kept: a retry gets it, whatever changed the item since.
     const answer = structuredClone({ request: input.request, outcome, item });
     answers.set(input.request, answer);
     return answer;
@@ -119,6 +120,8 @@ export function fakeCatalog(stored) {
       requests.push({ name, input });
       try {
         const planned = this.intercept(name, input);
+        // Saved, as the server says when only the answer could not be read; any other failure comes before the work.
+        if (planned?.code === 'MEDIA_ANSWER_UNAVAILABLE') answer(name, input);
         if (planned?.code) throw new Refused(503, planned);
         const data = answer(name, input);
         return planned === 'lost' ? 'lost' : { status: 200, body: { result: { data } } };

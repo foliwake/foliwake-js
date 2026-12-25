@@ -16,7 +16,8 @@ export default class AssetShow extends AssetCommand {
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(AssetShow);
     const { core, site } = await this.catalog(flags);
-    const item = await core.media.get({ site, item: args.name });
+    const { readOnce } = await import('../../media/requests.js');
+    const item = await readOnce(() => core.media.get({ site, item: args.name }));
     for (const line of itemLines(item)) this.log(line);
     return { ...item, reference: referenceOf(item) };
   }

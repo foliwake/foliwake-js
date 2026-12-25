@@ -220,12 +220,14 @@ foliwake asset push --images                              # every picture of con
   not made a second item, but refused with the name of that item, unless `--allow-duplicate` is given. That holds for new
   items only: with `--update` a version may show the same picture as another item. A number is never added to a name.
 - With `--update`, the `--title`, `--alt` and `--tag` given replace those of the item, also when the picture is the same.
-- `push --images` refuses the files whose paths give one name, with all their paths, and goes on with the others.
+- Files whose paths give one name are never made versions of one item: `push --images` refuses them with all their paths
+  and goes on with the others, `add` refuses the command.
 - A change whose answer was lost is sent again with the same request id, so it is applied once. When no answer comes at
-  all, the command says that the change may have been saved and prints the request id: `foliwake asset request <id>` tells
-  what became of it. Running the same command again is safe.
+  all, the command says that the change may have been saved and prints the request id. Ask `foliwake asset request <id>`
+  first, and run the command again only when the change is not saved: a second run is a new request. When the server
+  confirmed the change and could not say what it left, the command says that it is saved.
 - `--update` with texts is two changes, the version and then the texts. When the second fails, the command says that the
-  first is saved.
+  first is saved, and names the texts that are not set.
 - `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`). **Pages cannot use it yet**: it
   comes with a later version of the server.
 - The server needs a Foliwake engine with a media catalog, and your role must allow it (admin, developer or author; no
@@ -234,8 +236,8 @@ foliwake asset push --images                              # every picture of con
 With `--json`, `add` answers `{ added: [{ file, id, path, version, sha256, bytes, created, outcome, sent, reference }],
 failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the item with its `reference`, `mv` and `tag` the item, and `push --images` adds
 `pictures: { added, failed, problems }` to the answer of `push`. A row of `failed` has `file`, `problem`, `code` and `sent`;
-`changed` is what a first step saved before a second one failed, and `outcome: "unknown"` with `request` a change that may
-have been saved.
+`changed` is what a first step saved before a second one failed, `notSet` the texts that are not set or not known to be,
+and `outcome` with `request` a change without its answer: `"saved"`, or `"unknown"` when it may have been saved.
 
 ## Large files
 

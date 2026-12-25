@@ -11,21 +11,22 @@ interface TagChange {
   remove: readonly string[];
 }
 
+/** The item's own tags stay as they are, one that is there twice too. */
 const tagsAfter = ({ tags }: MediaItem, { add, remove }: TagChange): string[] =>
-  [...new Set([...tags, ...add])].filter((tag) => !remove.includes(tag)).sort();
+  [...tags, ...new Set(add.filter((tag) => !tags.includes(tag)))].filter((tag) => !remove.includes(tag)).sort();
 
 /** Adds and removes the tags on the item as it is, also when it changes while this runs. */
 async function retag({ core, site }: Catalog, name: string, change: TagChange): Promise<MediaItem> {
-  const { changeOnce, codeOf } = await import('../../media/requests.js');
+  const { changeOnce, isOutdated, readOnce } = await import('../../media/requests.js');
   for (let tried = 1; ; tried += 1) {
-    const item = await core.media.get({ site, item: name });
+    const item = await readOnce(() => core.media.get({ site, item: name }));
     const tags = tagsAfter(item, change);
     if (tags.join('\n') === item.tags.join('\n')) return item;
     try {
       const edit = (request: string) => core.media.edit({ site, request, item: `~${item.id}`, rev: item.rev, tags });
       return (await changeOnce(edit)).item;
     } catch (error) {
-      if (codeOf(error) !== 'CATALOG_ITEM_CHANGED' || tried >= TRIES) throw error;
+      if (!isOutdated(error) || tried >= TRIES) throw error;
     }
   }
 }

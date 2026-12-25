@@ -30,6 +30,20 @@ function nameOf(file: string, given: string | undefined): string {
   throw new Error(`${file}: ${why}; name the picture with --as <name>.`);
 }
 
+/** Refuses pictures whose paths give one name: each would become a version of the same item. */
+function refuseOneName(files: readonly string[]): void {
+  const byName = new Map<string, string>();
+  for (const file of new Set(files)) {
+    const name = pictureFormatOf(file) === null ? null : itemPathOf(path.relative(CONTENT, file));
+    if (name === null) continue;
+    const other = byName.get(name);
+    if (other !== undefined) {
+      throw new UsageError(`${other} and ${file} would both be "${name}"; add them one by one with --as <name>.`);
+    }
+    byName.set(name, file);
+  }
+}
+
 export default class AssetAdd extends AssetCommand {
   static summary = 'Put pictures into the media catalog; upload data files and put a pointer (<file>.ptr) beside each';
 
@@ -70,6 +84,7 @@ export default class AssetAdd extends AssetCommand {
       throw new UsageError('--as names one picture; add them one by one.');
     const paths: string[] = [];
     for (const file of files) paths.push(await this.assetPath(file));
+    if (flags.as === undefined) refuseOneName(paths);
     const client = await this.filesClient(flags);
     const { title, alt, tag: tags, update, 'allow-duplicate': allowDuplicate } = flags;
     const options = { title, alt, tags, update, allowDuplicate };

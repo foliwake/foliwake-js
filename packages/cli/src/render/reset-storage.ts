@@ -15,6 +15,10 @@ function head(name: string, value: ResetStoragePlan['live']): string {
   return `  ${name}: ${value.siteRelease}${generation}${code}`;
 }
 
+/** Why the storage, which could be counted, is not reset: it has a media catalog. */
+export const resetRefusal = ({ storage, storageProblem }: ResetStoragePlan): ResetStoragePlan['storageProblem'] =>
+  storage === null ? null : storageProblem;
+
 export function resetPlanLines(plan: ResetStoragePlan): string[] {
   const lines = [
     `Reset storage of site ${plan.site}: what is lost`,
@@ -33,7 +37,8 @@ export function resetPlanLines(plan: ResetStoragePlan): string[] {
     lines.push(
       `  Storage (${plan.storage.kind}): ${plan.storage.truncated ? 'at least ' : ''}${plan.storage.objects} ` +
         `object(s), ${size(plan.storage.bytes)}, ` +
-        `${plan.storage.prefix ? `under ${plan.storage.prefix}` : 'the whole bucket of this site'}: DELETED.`,
+        `${plan.storage.prefix ? `under ${plan.storage.prefix}` : 'the whole bucket of this site'}` +
+        `${resetRefusal(plan) ? '; the reset is refused, see below' : ': DELETED'}.`,
     );
   else
     lines.push(
@@ -69,6 +74,8 @@ export function resetPlanLines(plan: ResetStoragePlan): string[] {
     '  Stop the integration worker of this site first, and restart origin, admin and integration afterwards: a ' +
       'process that keeps the old state open writes into the archive.',
   );
+  const refused = resetRefusal(plan);
+  if (refused) lines.push(`This reset is refused (${refused.code}): ${refused.message}`);
   return lines;
 }
 

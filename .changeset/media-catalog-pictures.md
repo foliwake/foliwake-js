@@ -11,3 +11,6 @@ engine has the core procedures `media.*`; an older one is named as such.
 
 An `asset` command that an error ends now tells what it had done before: in its text, and with `--json` in the answer,
 which has an `error`. Before, `--json` printed nothing then.
+
+`site reset-storage` of a site with a media catalog, which the server refuses, says so in its plan and asks for no
+confirmation.

@@ -19,6 +19,8 @@ const COMMANDS = new URL('../packages/cli/dist/commands/asset/', import.meta.url
 const refusal = (code, category, retryable = false) => ({ code, category, retryable, message: `Said ${code}.` });
 const LOCKED = refusal('STATE_LOCKED', 'busy', true);
 const NOT_BOUND = refusal('SITE_NOT_ADOPTED', 'conflict');
+const MOVED = refusal('STORAGE_MOVED', 'unavailable', true);
+const NO_ANSWER = refusal('MEDIA_ANSWER_UNAVAILABLE', 'unavailable', true);
 const TOO_LONG = refusal('INVALID_INPUT', 'invalid');
 
 /** Plans for the calls of one procedure: the answers in turn, the last one for every later call. */
@@ -43,8 +45,13 @@ const refusePut = (bytes, status, code) => (request) =>
     : undefined;
 
 const UNKNOWN = { error: { outcome: 'unknown', request: REQUEST } };
-const MAY_BE_SAVED = [/may have been saved all the same \(request rq_/, /`foliwake asset request rq_\S+ --site docs/];
-const NOT_UNKNOWN = /may have been saved/;
+const MAY_BE_SAVED = [
+  /may have been saved all the same \(request rq_[\s\S]*first:\n`foliwake asset request rq_\S+ --site docs/,
+  /Run the command again only when it is not saved/,
+];
+const SAVED = { error: { outcome: 'saved', request: REQUEST } };
+const IS_SAVED = [/The change is saved \(request rq_\S+\)/, /Do not run the command again/];
+const NOT_UNKNOWN = /may have been saved|change is saved/;
 
 /**
  * `args` the command; `project` its files; `arrange` what the server has and how it fails; `stderr`, `stdout` what a
@@ -85,6 +92,89 @@ const ROWS = [
     never: NOT_UNKNOWN,
     json: { added: [], failed: [{ code: 'CATALOG_NAME_TAKEN', outcome: undefined }], error: undefined },
   },
+  ...[
+    ['the answer cannot be read each time', [NO_ANSWER], 'MEDIA_ANSWER_UNAVAILABLE'],
+    ['then no try is answered', [NO_ANSWER, 'lost'], 'SERVER_UNREACHABLE'],
+    ['then the role is taken away', [NO_ANSWER, refusal('ROLE_FORBIDS', 'forbidden')], 'ROLE_FORBIDS'],
+  ].flatMap(([how, plans, code]) => [
+    {
+      name: `add: the item is saved, ${how}`,
+      args: ['add', 'content/a.png'],
+      arrange: (api) => (api.state.catalog.intercept = calls('media.create', undefined, ...plans)),
+      stderr: IS_SAVED,
+      never: /may have been saved/,
+      json: { added: [], failed: [{ outcome: 'saved', code, sent: ONE.length }], ...SAVED },
+      saved: { a: 1 },
+    },
+    {
+      name: `add --update: the version is saved, ${how}; its texts are not tried`,
+      args: ['add', 'content/a.png', '--update', '--alt', 'New', '--tag', 'x'],
+      arrange: (api) => {
+        seed(api, 'a', TWO);
+        api.state.catalog.intercept = calls('media.addVersion', undefined, ...plans);
+      },
+      stderr: [...IS_SAVED, /Not set, or not known to be: alt, tags\./],
+      never: /may have been saved/,
+      json: { failed: [{ outcome: 'saved', notSet: ['alt', 'tags'] }], ...SAVED },
+      saved: { a: 2 },
+    },
+    {
+      name: `mv: saved, ${how}`,
+      args: ['mv', 'a', 'b'],
+      arrange: (api) => {
+        seed(api, 'a', ONE);
+        api.state.catalog.intercept = calls('media.move', ...plans);
+      },
+      stderr: IS_SAVED,
+      never: /may have been saved/,
+      json: SAVED,
+      saved: { b: 1 },
+    },
+    {
+      name: `tag: saved, ${how}`,
+      args: ['tag', 'a', 'road'],
+      arrange: (api) => {
+        seed(api, 'a', ONE);
+        api.state.catalog.intercept = calls('media.edit', ...plans);
+      },
+      stderr: IS_SAVED,
+      never: /may have been saved/,
+      json: SAVED,
+      saved: { a: 1 },
+    },
+  ]),
+  ...[
+    ['the connection breaks', 'destroy', 'cannot be reached'],
+    ['the server fails', { status: 500, body: { error: { code: 'INTERNAL', message: 'Said INTERNAL.' } } }, 'INTERNAL'],
+  ].flatMap(([how, answer, said]) =>
+    [
+      ['a.png', ONE],
+      ['s.mp3', SOUND],
+    ].map(([name, bytes]) => ({
+      name: `add ${name}: its bytes arrive, then ${how}`,
+      args: ['add', `content/${name}`],
+      project: { 'content/s.mp3': SOUND },
+      arrange: (api) => (api.state.intercept = (request) => (request.startsWith('PUT ') ? answer : undefined)),
+      stderr: [new RegExp(said), new RegExp(`${name}: \\d+ bytes sent`)],
+      never: NOT_UNKNOWN,
+      json: { added: [], failed: [{ sent: (sent) => sent >= bytes.length && sent % bytes.length === 0 }] },
+    })),
+  ),
+  {
+    name: 'add: a server whose settings of the storage stay old',
+    args: ['add', 'content/a.png'],
+    arrange: (api) => (api.state.catalog.intercept = calls('media.create', MOVED)),
+    stderr: [/STORAGE_MOVED/],
+    never: NOT_UNKNOWN,
+    json: { added: [], error: { code: 'STORAGE_MOVED', outcome: undefined } },
+  },
+  {
+    name: 'add: a picture that is there, where the server names no item',
+    args: ['add', 'content/a.png'],
+    arrange: (api) => (api.state.catalog.intercept = calls('media.create', refusal('MEDIA_DUPLICATE', 'conflict'))),
+    stderr: [/Use the item that has it, or add --allow-duplicate/],
+    json: { failed: [{ code: 'MEDIA_DUPLICATE' }] },
+  },
   {
     name: 'add --update: no answer to the new version',
     args: ['add', 'content/a.png', '--update'],
@@ -103,9 +193,13 @@ const ROWS = [
       seed(api, 'a', TWO);
       api.state.catalog.intercept = calls('media.edit', TOO_LONG);
     },
-    stderr: [/INVALID_INPUT/, /This much is saved: .*a is updated, now at version 2/],
+    stderr: [/INVALID_INPUT/, /This much is saved: .*a is updated, now at version 2/, /Not set.*: alt\./],
     never: NOT_UNKNOWN,
-    json: { added: [], failed: [{ code: 'INVALID_INPUT', changed: { path: 'a', version: 2 } }], error: undefined },
+    json: {
+      added: [],
+      failed: [{ code: 'INVALID_INPUT', changed: { path: 'a', version: 2 }, notSet: ['alt'] }],
+      error: undefined,
+    },
     saved: { a: 2 },
   },
   {
@@ -174,14 +268,14 @@ const ROWS = [
     args: ['push', '--assets-over', '1'],
     project: { 'content/a.mp3': SOUND, 'content/b.mp3': OTHER_SOUND, 'content/c.mp3': Buffer.alloc(300, 10) },
     arrange: (api) => (api.state.intercept = refusePut(OTHER_SOUND, 403, 'ROLE_FORBIDS')),
-    stdout: [/1 of 2 file\(s\) stored; 300 bytes uploaded/],
+    stdout: [/1 of 2 file\(s\) stored; 600 bytes uploaded/],
     stderr: [/b\.mp3: not stored \(ROLE_FORBIDS\)/, /1 more file\(s\) not tried/, /Error: ROLE_FORBIDS/],
     json: {
       outcomes: [
         { blob: { path: 'a.mp3' }, state: 'uploaded' },
         { blob: { path: 'b.mp3' }, state: 'failed', code: 'ROLE_FORBIDS' },
       ],
-      sent: SOUND.length,
+      sent: SOUND.length + OTHER_SOUND.length,
       hashed: (bytes) => bytes === 900,
       notTried: ['c.mp3'],
       error: { code: 'ROLE_FORBIDS' },
@@ -322,8 +416,6 @@ describe('foliwake asset tells what it did', { timeout: 900_000 }, () => {
       if (request === undefined || row.saved === undefined) return;
       api.state.catalog.intercept = () => undefined;
       assert.match((await project.asset(['request', request])).stdout, /: the change is saved\./);
-      const again = await project.asset(row.args);
-      assert.equal(again.code, 0, `the same command again is safe: ${again.stderr}`);
     });
 
     test(`${row.name}, with --json`, async () => {
@@ -334,6 +426,99 @@ describe('foliwake asset tells what it did', { timeout: 900_000 }, () => {
       assertHolds(run.json, row.json);
     });
   }
+
+  describe('what a server answers and a command gets over', () => {
+    const texts = ['--update', '--alt', 'New'];
+    const others = (item) => Object.assign(item, { rev: item.rev + 1, title: 'By another' });
+
+    test('storage that moved: changes and reads are asked again, and the bytes go to the new storage', async () => {
+      const project = await arranged({});
+      let isOld = true;
+      api.state.catalog.intercept = (name) => {
+        if (name !== 'media.create' || api.state.stored.size === 0 || !isOld) return undefined;
+        isOld = false;
+        api.state.stored.clear();
+        return MOVED;
+      };
+      const run = await project.asset(['add', 'content/a.png', '--json']);
+      assert.equal(run.code, 0, run.stderr);
+      assert.equal(run.json.added[0].sent, 2 * ONE.length);
+      for (const [procedure, args] of [
+        ['media.get', ['show', 'a']],
+        ['media.list', ['ls']],
+        ['media.request', ['request', 'rq_20260105T100000Z_2c3d4e5f6a7b']],
+      ]) {
+        api.state.catalog.intercept = calls(procedure, MOVED, undefined);
+        const read = await project.asset(args);
+        assert.equal(read.code, 0, `${args}: ${read.stderr}`);
+      }
+    });
+
+    test('a first answer that is older than the item: the texts are set on the item as it is', async () => {
+      const project = await arranged({ arrange: () => seed(api, 'a', TWO) });
+      const versions = calls('media.addVersion', undefined, 'lost', undefined);
+      let isFirst = true;
+      api.state.catalog.intercept = (name) => {
+        if (name === 'media.edit' && isFirst) {
+          isFirst = false;
+          others(api.state.catalog.find('a'));
+        }
+        return versions(name);
+      };
+      const run = await project.asset(['add', 'content/a.png', ...texts, '--json']);
+      assert.equal(run.code, 0, run.stderr);
+      const { alt, title, current } = api.state.catalog.find('a');
+      assert.deepEqual([alt, title, current, run.json.added[0].version], ['New', 'By another', 2, 2]);
+    });
+
+    test('an item that shows another picture by then does not get the texts of this one', async () => {
+      const project = await arranged({ arrange: () => seed(api, 'a', TWO) });
+      api.state.catalog.intercept = (name) => {
+        const item = api.state.catalog.find('a');
+        if (name === 'media.edit' && item.current === 2) {
+          item.versions.push({ ...item.versions[0], n: 3 });
+          others(Object.assign(item, { current: 3 }));
+        }
+        return undefined;
+      };
+      const run = await project.asset(['add', 'content/a.png', ...texts, '--json']);
+      assert.equal(run.code, 1);
+      assert.match(run.stderr, /a shows another picture now; its texts are not set/);
+      assertHolds(run.json, { added: [], failed: [{ changed: { version: 2 }, notSet: ['alt'] }] });
+      assert.equal(api.state.catalog.find('a').alt, null);
+    });
+
+    test('dimensions that are not known are left out; tags that are there twice stay', async () => {
+      const project = await arranged({ arrange: () => seed(api, 'a', ONE) });
+      const item = api.state.catalog.find('a');
+      Object.assign(item, { tags: ['x', 'x'] });
+      Object.assign(item.versions[0], { width: null, height: null });
+      const shown = await project.asset(['show', 'a']);
+      assert.match(shown.stdout, /v1 \(current\): png, 504 B; /);
+      assert.equal((await project.asset(['tag', 'a', 'y', 'x'])).code, 0);
+      assert.deepEqual(api.state.catalog.find('a').tags, ['x', 'x', 'y']);
+    });
+
+    test('ls: a cursor that is not taken any more starts the list again, once', async () => {
+      const project = await arranged({
+        arrange: () => {
+          seed(api, 'a', ONE);
+          seed(api, 'b', TWO);
+        },
+      });
+      const invalid = refusal('CURSOR_INVALID', 'invalid');
+      api.state.catalog.intercept = calls('media.list', undefined, invalid, undefined);
+      const run = await project.asset(['ls', '--json']);
+      assert.deepEqual(
+        run.json.items.map((item) => item.path),
+        ['a', 'b'],
+        run.stderr,
+      );
+      api.state.catalog.intercept = calls('media.list', undefined, invalid, undefined, invalid);
+      const never = await project.asset(['ls', '--json']);
+      assert.deepEqual([never.code, never.json.error.code], [1, 'CURSOR_INVALID']);
+    });
+  });
 
   test('every command has a row', async () => {
     const names = (await readdir(COMMANDS)).filter((name) => name.endsWith('.js'));
@@ -364,6 +549,14 @@ describe('the command line of foliwake asset', { timeout: 180_000 }, () => {
       ['a', ['road', 'x']],
       ['b', ['road', 'x']],
     ]);
+  });
+
+  test('add: two files that would be one item are refused before anything is sent', async () => {
+    const project = await home.folder({ 'content/a.png': ONE, 'content/A.jpg': TWO, 'content/b.png': THREE });
+    const run = await project.asset(['add', 'content/b.png', 'content/a.png', 'content/A.jpg', '--update']);
+    assert.equal(run.code, 2);
+    assert.match(run.stderr, /content\/a\.png and content\/A\.jpg would both be "a"/);
+    assert.deepEqual(api.state.requests, []);
   });
 
   test('tag: a tag after --remove is added', async () => {

@@ -17,8 +17,8 @@ export default class AssetMv extends AssetCommand {
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(AssetMv);
     const { core, site } = await this.catalog(flags);
-    const { changeOnce } = await import('../../media/requests.js');
-    const found = await core.media.get({ site, item: args.name });
+    const { changeOnce, readOnce } = await import('../../media/requests.js');
+    const found = await readOnce(() => core.media.get({ site, item: args.name }));
     const { id, rev, path } = found;
     if (path === args.to) {
       this.log(`${path} has this name already.`); // so a second run, after a lost answer, is no error

@@ -8,7 +8,7 @@ import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
 import { type FilesClient, call, filesUrl, unexpectedAnswer } from '../files/files-http.js';
 import { type Tally, countedPut } from '../files/upload.js';
-import { changeOnce, codeOf } from './requests.js';
+import { changeOnce, codeOf, isOutdated, readOnce } from './requests.js';
 
 export type MediaItem = CoreOutput<'media.get'>;
 
@@ -84,7 +84,7 @@ async function send(files: FilesClient, file: string, { body, id }: Bytes, tally
 /** The item a name means now, or null. */
 export async function findItem({ core, site }: Catalog, name: string): Promise<MediaItem | null> {
   try {
-    return await core.media.get({ site, item: name });
+    return await readOnce(() => core.media.get({ site, item: name }));
   } catch (error) {
     if (codeOf(error) === 'MEDIA_ITEM_UNKNOWN') return null;
     throw error;
@@ -127,26 +127,48 @@ async function applied(
   change: NonNullable<ReturnType<typeof changeFor>>,
   tally: Tally,
 ) {
-  let isSent = false;
   return changeOnce(async (request) => {
     try {
       return await change(request);
     } catch (error) {
-      if (codeOf(error) !== 'MEDIA_FILE_NOT_STORED' || isSent) throw error;
+      if (codeOf(error) !== 'MEDIA_FILE_NOT_STORED') throw error;
       await send(catalog.files, picture.file, bytes, tally);
-      isSent = true;
-      return change(request);
+      return change(request); // refused for its file again: no try follows; storage that moved asks for the bytes again
     }
   });
 }
 
-/** The texts given with --update, where the item has others. */
-async function withTexts({ core, site }: Catalog, item: MediaItem, { title, alt, tags }: PictureTexts) {
-  const sorted = tags && [...new Set(tags)].sort();
-  const same = (given: unknown, has: unknown) => given === undefined || JSON.stringify(given) === JSON.stringify(has);
-  if (same(title, item.title) && same(alt, item.alt) && same(sorted, item.tags)) return null;
-  const texts = { title, alt, tags: sorted };
-  return changeOnce((request) => core.media.edit({ site, request, item: `~${item.id}`, rev: item.rev, ...texts }));
+/** How often the texts are sent again when somebody else changed the item meanwhile. */
+const TEXT_TRIES = 5;
+
+/** The names of the texts given that the item does not have; an unordered list of tags is the same in any order. */
+function textsToSet(item: MediaItem | null, { title, alt, tags }: PictureTexts): string[] {
+  const given = { title, alt, tags: tags && [...tags].sort() };
+  const has = { title: item?.title, alt: item?.alt, tags: item?.tags };
+  const names = ['title', 'alt', 'tags'] as const;
+  return names.filter((name) => given[name] !== undefined && JSON.stringify(given[name]) !== JSON.stringify(has[name]));
+}
+
+/**
+ * The texts given with --update, where the item has others. The answer of the version may be older than the item: when
+ * somebody else changed it meanwhile, it is read again, and its texts are set as long as it shows this picture.
+ */
+async function withTexts(catalog: Catalog, first: MediaItem, bytes: Bytes, { title, alt, tags }: PictureTexts) {
+  const { core, site } = catalog;
+  let item = first;
+  for (let tried = 1; textsToSet(item, { title, alt, tags }).length > 0; tried += 1) {
+    const { id, rev } = item;
+    const edit = (request: string) => core.media.edit({ site, request, item: `~${id}`, rev, title, alt, tags });
+    try {
+      return (await changeOnce(edit)).item;
+    } catch (error) {
+      if (!isOutdated(error) || tried >= TEXT_TRIES) throw error;
+      item = await readOnce(() => core.media.get({ site, item: `~${id}` }));
+      if (!isShown(item, bytes))
+        throw new PictureError(`${item.path} shows another picture now; its texts are not set.`);
+    }
+  }
+  return item === first ? null : item;
 }
 
 /** The Markdown of the item; an alt text in several languages is left to the page's language. */
@@ -176,17 +198,18 @@ export async function addPicture(
   picture: Picture,
   name: string,
   options: AddOptions,
-  progress: Tally & { changed?: AddedPicture },
+  progress: Tally & { changed?: AddedPicture; notSet?: string[] },
 ): Promise<AddedPicture> {
   const bytes = await bytesOf(picture);
   const there = await findItem(catalog, name);
   const change = changeFor(catalog, name, there, bytes, options);
+  if (there !== null && options.update) progress.notSet = textsToSet(there, options);
   const done = change === null ? null : await applied(catalog, picture, bytes, change, progress);
   const item = done?.item ?? there!;
   const outcome = done?.outcome ?? 'unchanged';
   const added = addedAs(picture, bytes, item, { outcome, sent: progress.sent });
   if (outcome === 'created' || !options.update) return added;
   if (outcome === 'changed') progress.changed = added;
-  const texts = await withTexts(catalog, item, options);
-  return texts === null ? added : addedAs(picture, bytes, texts.item, { outcome: 'changed', sent: progress.sent });
+  const texts = await withTexts(catalog, item, bytes, options);
+  return texts === null ? added : addedAs(picture, bytes, texts, { outcome: 'changed', sent: progress.sent });
 }

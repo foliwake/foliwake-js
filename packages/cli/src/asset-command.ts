@@ -127,7 +127,7 @@ export abstract class AssetCommand extends Command {
         const failed = await this.failedFile(error, file, progress);
         report.failed = [...(report.failed ?? []), failed];
         if (!endsCommand(error)) continue;
-        const { file: _file, sent: _sent, changed: _changed, ...problem } = failed;
+        const { file: _file, sent: _sent, changed: _changed, notSet: _notSet, ...problem } = failed;
         report.notTried = files.slice(index + 1);
         this.sayNotTried(report);
         throw new EndedCommand(problem);
@@ -140,14 +140,19 @@ export abstract class AssetCommand extends Command {
   }
 
   /** Says why a file failed, and what was done of it all the same. */
-  private async failedFile(error: unknown, file: string, { sent, changed }: Progress): Promise<FailedFile> {
+  private async failedFile(error: unknown, file: string, progress: Progress): Promise<FailedFile> {
+    const { sent, changed, notSet = [] } = progress;
     const problem = await this.sayFailure(error, file);
     if (sent > 0) this.say(`${file}: ${sent} bytes sent.`);
     if (changed !== undefined) {
       const { addedLine } = await import('./render/media.js');
-      this.say(`This much is saved: ${addedLine(changed)}. Its title, alt text and tags may not be.`);
+      this.say(`This much is saved: ${addedLine(changed)}.`);
     }
-    return { file, ...problemOf(problem, error), sent, ...(changed === undefined ? {} : { changed }) };
+    const failed: FailedFile = { file, ...problemOf(problem, error), sent };
+    const isPartial = changed !== undefined || failed.outcome !== undefined;
+    if (!isPartial || notSet.length === 0) return { ...failed, ...(changed === undefined ? {} : { changed }) };
+    this.say(`Not set, or not known to be: ${notSet.join(', ')}.`);
+    return { ...failed, ...(changed === undefined ? {} : { changed }), notSet };
   }
 
   private async namedTarget(server: string | undefined): Promise<Target> {
