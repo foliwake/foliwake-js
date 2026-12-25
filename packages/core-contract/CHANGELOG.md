@@ -1,5 +1,27 @@
 # @foliwake/core-contract
 
+## 0.21.0
+
+### Minor Changes
+
+- f5f0b56: `foliwake inspect page <path|id:page-id> …` shows what up to five pages use in storage: the release record, the body,
+  stored image copies and data files, with keys, sizes, whether each file is there, and what changed since the release
+  before (`--diff`). It reads names, sizes and records only and changes nothing; the site's admins may run it. `--at`
+  opens an earlier live release, `--preview` the preview, `--json` prints the whole document. A missing file or a
+  partial answer is an answer: the exit code is 0, and what could not be read is said to be unreadable, never missing.
+  Needs a server with `sites.storageGraph`.
+- 9d4c902: `foliwake asset` puts pictures into the site's media catalog: `asset add` gives a picture a name (its path below
+  `content/`, or `--as`) with a title, an alt text and tags, and `--update` makes a file the new version of an item;
+  `asset ls`, `show`, `mv` and `tag` list, show, rename and tag items, all with `--json`; `asset push --images` adds every
+  picture of the content folder. `asset request` tells what became of a change whose answer was lost. Data files keep their pointers. Pages cannot name an item yet. Needs a server whose
+  engine has the core procedures `media.*`; an older one is named as such.
+  
+  An `asset` command that an error ends now tells what it had done before: in its text, and with `--json` in the answer,
+  which has an `error`. Before, `--json` printed nothing then.
+  
+  `site reset-storage` of a site with a media catalog, which the server refuses, says so in its plan and asks for no
+  confirmation.
+
 ## 0.20.0
 
 No changes in this release.
