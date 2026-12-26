@@ -56,6 +56,8 @@ export interface AddedPicture {
   sent: number;
   /** The Markdown that names the item in a page. */
   reference: string;
+  /** The texts given that the item keeps others of: it was there already, and nothing said to update it. */
+  notSet?: TextName[];
 }
 
 /** A picture that cannot be added as asked; the message says what to do. */
@@ -141,8 +143,10 @@ async function applied(
 /** How often the texts are sent again when somebody else changed the item meanwhile. */
 const TEXT_TRIES = 5;
 
+export type TextName = 'title' | 'alt' | 'tags';
+
 /** The names of the texts given that the item does not have; an unordered list of tags is the same in any order. */
-function textsToSet(item: MediaItem | null, { title, alt, tags }: PictureTexts): string[] {
+function textsToSet(item: MediaItem | null, { title, alt, tags }: PictureTexts): TextName[] {
   const given = { title, alt, tags: tags && [...tags].sort() };
   const has = { title: item?.title, alt: item?.alt, tags: item?.tags };
   const names = ['title', 'alt', 'tags'] as const;
@@ -208,7 +212,11 @@ export async function addPicture(
   const item = done?.item ?? there!;
   const outcome = done?.outcome ?? 'unchanged';
   const added = addedAs(picture, bytes, item, { outcome, sent: progress.sent });
-  if (outcome === 'created' || !options.update) return added;
+  if (outcome === 'created') return added;
+  if (!options.update) {
+    const notSet = textsToSet(item, options);
+    return notSet.length === 0 ? added : { ...added, notSet };
+  }
   if (outcome === 'changed') progress.changed = added;
   const texts = await withTexts(catalog, item, bytes, options);
   return texts === null ? added : addedAs(picture, bytes, texts, { outcome: 'changed', sent: progress.sent });

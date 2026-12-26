@@ -220,6 +220,8 @@ foliwake asset push --images                              # every picture of con
   not made a second item, but refused with the name of that item, unless `--allow-duplicate` is given. That holds for new
   items only: with `--update` a version may show the same picture as another item. A number is never added to a name.
 - With `--update`, the `--title`, `--alt` and `--tag` given replace those of the item, also when the picture is the same.
+  Without it they are for a new item only: when the picture is there already with other words, the command says which it
+  did not change and prints the one that does (`notSet` in the row of `--json`).
 - Files whose paths give one name are never made versions of one item: `push --images` refuses them with all their paths
   and goes on with the others, `add` refuses the command.
 - A change whose answer was lost is sent again with the same request id, so it is applied once. When no answer comes at
