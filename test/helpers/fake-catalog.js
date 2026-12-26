@@ -89,6 +89,23 @@ export function fakeCatalog(stored) {
     return { items: page, total: all.length, cursor: at + 1 < all.length ? String(at + 1) : null };
   }
 
+  /** Only a server that knows drafts takes `versions`; it tells the newest `historyMax` of them. */
+  function resolve(input) {
+    const { site, names, versions, ...others } = input;
+    if (Object.keys(others).length > 0 || (versions !== undefined && !catalog.tellsVersions)) {
+      throw new Refused(400, refusal('INVALID_INPUT', 'invalid', 'Unrecognized key: "versions"'));
+    }
+    const toldOf = (item) => {
+      const { versions: all, aliases: _aliases, created: _created, ...fields } = item;
+      const told = { ...fields, current: currentOf(item), size: null };
+      if (!versions) return told;
+      const newest = all.slice(-catalog.historyMax).map(({ n, sha256, ext }) => ({ n, sha256, ext }));
+      return { ...told, versions: newest, versionsComplete: newest.length === all.length };
+    };
+    const answerTo = (name) => ({ name, item: find(name) ? toldOf(find(name)) : null, near: [] });
+    return { maxBytes: catalog.maxBytes, names: names.map(answerTo) };
+  }
+
   function change(name, input) {
     const known = answers.get(input.request);
     if (known) return known;
@@ -102,6 +119,7 @@ export function fakeCatalog(stored) {
 
   function answer(name, input) {
     if (name === 'media.list') return list(input);
+    if (name === 'media.resolve') return resolve(input);
     if (name === 'media.get') return required(input.item);
     if (name === 'media.request') {
       return { request: input.request, state: answers.has(input.request) ? 'applied' : 'unknown', reason: null };
@@ -109,10 +127,21 @@ export function fakeCatalog(stored) {
     return change(name, input);
   }
 
-  return {
+  const catalog = {
     items,
     requests,
     find,
+    /** An item with a version for each `{ sha256, ext }`, the last one current unless `current` says another. */
+    put(path, files, { current = files.length, aliases = [] } = {}) {
+      const id = `as_${String((lastId += 1)).padStart(20, '0')}`;
+      const versions = files.map((file, at) => version(at + 1, { bytes: 1, ...file }));
+      const texts = { title: path, alt: null, tags: [], created: { at: '', by: 'acct_1' } };
+      items.push({ id, path, kind: 'image', ...texts, rev: 1, aliases, current, versions });
+    },
+    /** What `media.resolve` tells: false plays a server older than the question about versions. */
+    tellsVersions: true,
+    historyMax: 50,
+    maxBytes: 10 * 1024 * 1024,
     /** (name, input, answered) → `lost` to cut the connection once the call is done, a core error, or undefined. */
     intercept: () => undefined,
     /** The HTTP answer of one call: { status, body }, or `lost`. */
@@ -132,4 +161,5 @@ export function fakeCatalog(stored) {
       }
     },
   };
+  return catalog;
 }

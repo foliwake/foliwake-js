@@ -24,6 +24,7 @@ import {
   skippedLines,
 } from './project-files.js';
 import { operationProblemLines, operationProblems } from './render/operation-problems.js';
+import { refuseUnsentDrafts } from './unsent-drafts.js';
 
 const C = COMMAND;
 const CONTENT = 'content';
@@ -269,9 +270,21 @@ function reportFailure(error: unknown, outcome: PreviewOutcome, io: ConnectIO, v
   outcome.problems.unshift(...errors);
 }
 
+export interface PreviewRequest {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  verbose?: boolean;
+  /** Go on when the pages name draft pictures that were not sent to the media catalog. */
+  ignoreDrafts?: boolean;
+}
+
+/** The texts of the pages a preview sends. */
+const pageTexts = ({ files }: FolderScan): Promise<string[]> =>
+  Promise.all(files.filter(({ path: file }) => file.endsWith('.md')).map((file) => readFile(file.absolute, 'utf8')));
+
 /** Pushes the pages and code, previews them, prints the address. Exit 0 previewed, 1 refused or failed. */
 export async function previewProject(
-  { cwd, env, verbose = false }: { cwd: string; env: NodeJS.ProcessEnv; verbose?: boolean },
+  { cwd, env, verbose = false, ignoreDrafts = false }: PreviewRequest,
   io: ConnectIO,
 ): Promise<PreviewOutcome> {
   const empty = { siteRelease: null, previewUrl: null, notSent: [], unknownKinds: [], problems: [] };
@@ -285,6 +298,10 @@ export async function previewProject(
     const { core, server } = await signedInTo({ server: connection.server, env }, io);
     const commit = await committedCode(cwd, env);
     const scan = await localContent(cwd, io, outcome);
+    if (!ignoreDrafts) {
+      const pages = () => pageTexts(scan);
+      await refuseUnsentDrafts({ cwd, core, site: connection.site, pages, undone: 'Nothing was sent.' });
+    }
     const source = (await core.sources.list({ site: connection.site })).sources.find(
       (candidate) => candidate.plugin === 'cli-push',
     );

@@ -34,9 +34,11 @@ import {
   refusalAdvice,
   waitingLine,
 } from './publish-code.js';
+import { FolderRootError, scanFolder } from './files/folder-scan.js';
 import { followPublication } from './follow-publication.js';
 import { publishOneRelease } from './publish-one-release.js';
 import { OutcomeUnknown } from './step-answer.js';
+import { refuseUnsentDrafts } from './unsent-drafts.js';
 
 const C = COMMAND;
 
@@ -48,6 +50,8 @@ export interface PublishRequest {
   yes: boolean;
   /** With `yes`: also release the new site code the preview was built with (never without it). */
   withCode?: boolean;
+  /** Go on when the pages name draft pictures that were not sent to the media catalog. */
+  ignoreDrafts?: boolean;
   /** Asks the question in a terminal; null: no terminal. */
   confirm: ((question: string) => Promise<boolean>) | null;
 }
@@ -249,6 +253,33 @@ interface Publication {
   changed: ChangedPages;
 }
 
+/** The texts of the pages of content/, or of those with one of `ids`; a page whose id cannot be read counts too. */
+async function textsOf(cwd: string, ids: ReadonlySet<string> | null): Promise<string[]> {
+  const scan = await scanFolder(path.join(cwd, 'content'), 'content/').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return { files: [] }; // the pages of the preview came from somewhere else
+    if (error instanceof FolderRootError) throw new ConnectRefused(error.message);
+    throw error;
+  });
+  const texts: string[] = [];
+  for (const file of scan.files.filter((each) => each.path.endsWith('.md'))) {
+    const bytes = await readFile(file.absolute);
+    const id = frontMatterId(bytes);
+    if (ids === null || id === null || ids.has(id)) texts.push(bytes.toString('utf8'));
+  }
+  return texts;
+}
+
+/** Stops before pages with an unsent draft go live: the chosen ones, or every page when new code rebuilds them all. */
+async function checkDrafts(
+  { cwd, ignoreDrafts }: PublishRequest,
+  { core, site }: Publication,
+  chosen: readonly string[] | null,
+): Promise<void> {
+  if (ignoreDrafts) return;
+  const pages = () => textsOf(cwd, chosen && new Set(chosen));
+  await refuseUnsentDrafts({ cwd, core, site, pages, undone: 'Nothing was published.' });
+}
+
 const newPagesOf = (changed: ChangedPages): string[] =>
   [...changed.values()].filter((page) => page.change === 'new').map((page) => page.id);
 
@@ -279,6 +310,7 @@ async function publishWithCode(
     io.out(waitingLine(newCode));
     return publishPages(request, publication, io);
   }
+  await checkDrafts(request, publication, null);
   listPages(io, preview, pages, changed);
   io.out(codeLine(newCode));
   const newPages = newPagesOf(changed);
@@ -300,6 +332,7 @@ async function publishPages(request: PublishRequest, publication: Publication, i
     io.out('Nothing to publish: the preview changes no page on live.');
     return nothingDone(0);
   }
+  await checkDrafts(request, publication, pages);
   listPages(io, preview, pages, changed);
   if (!(await confirmed(request, `Publish these ${pageCount(pages.length)} to live?`))) {
     io.out('Nothing was published.');
