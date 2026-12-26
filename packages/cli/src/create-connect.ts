@@ -19,6 +19,7 @@ import {
 } from './connect.js';
 import { terminalQuestions } from './connect-prompts.js';
 import { type PromptStreams, askConnect, askNewSiteId, askServer } from './lib/prompts.js';
+import { shellWord } from './lib/shell-word.js';
 import { cloudConfigured, serverOrigin } from './remote/servers.js';
 import { COMMAND, setting } from './settings.js';
 
@@ -165,11 +166,6 @@ async function linkWith(step: ConnectStep, io: ConnectIO, site: string, server: 
   const linked = await linkSite(request, io);
   if (linked.exit === 0) step.onLinked?.({ server: linked.server, site, created: false });
   return linked.exit;
-}
-
-/** A word for a POSIX shell: as it is when that is safe, else in single quotes. */
-function shellWord(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
 export interface LaterConnect {

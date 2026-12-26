@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "digest": "970df9452d838538",
+  "digest": "0a1c128c1b5975ce",
   "procedures": {
     "account.keys.ci": "query",
     "account.keys.create": "mutation",
@@ -36,11 +36,15 @@
     "credentials.set": "mutation",
     "media.addVersion": "mutation",
     "media.create": "mutation",
+    "media.createPlan": "query",
     "media.edit": "mutation",
     "media.get": "query",
     "media.list": "query",
     "media.move": "mutation",
     "media.request": "query",
+    "media.resolve": "query",
+    "media.tags": "query",
+    "media.tree": "query",
     "migration.commit": "mutation",
     "migration.prepare": "mutation",
     "operations.cancel": "mutation",

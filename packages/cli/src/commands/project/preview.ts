@@ -33,6 +33,7 @@ export default class ProjectPreview extends Command {
       { cwd: process.cwd(), env: process.env, verbose: flags.verbose },
       commandIO((text) => this.log(text), json),
     );
+    if (outcome.exit === 0) await (await import('../../drafts-notice.js')).noticeDrafts();
     const { exit, ...answer } = outcome;
     process.exitCode = exit;
     return answer;

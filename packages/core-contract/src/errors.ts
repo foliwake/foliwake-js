@@ -19,6 +19,7 @@ export const ERROR_CATEGORIES = Object.freeze([
  */
 export const ERROR_CODES: Readonly<Record<string, string>> = Object.freeze({
   ACCOUNTS_UNAVAILABLE: 'refused',
+  BAD_REQUEST: 'invalid',
   BRANCH_CONFLICT: 'conflict',
   BRANCH_LABEL_COLLISION: 'conflict',
   BRANCH_NOT_FOUND: 'not_found',
@@ -89,6 +90,9 @@ export const ERROR_CODES: Readonly<Record<string, string>> = Object.freeze({
   MEDIA_FILE_NOT_STORED: 'not_found',
   MEDIA_ITEM_UNKNOWN: 'not_found',
   MEDIA_KIND_UNSUPPORTED: 'refused',
+  MEDIA_ORIGINAL_MISSING: 'not_found',
+  MEDIA_ORIGINAL_UNREAD: 'unavailable',
+  MEDIA_VERSION_UNKNOWN: 'not_found',
   NOTHING_SELECTED: 'refused',
   NOT_LIVE: 'refused',
   NOT_STARTED: 'internal',

@@ -220,6 +220,8 @@ foliwake asset push --images                              # every picture of con
   not made a second item, but refused with the name of that item, unless `--allow-duplicate` is given. That holds for new
   items only: with `--update` a version may show the same picture as another item. A number is never added to a name.
 - With `--update`, the `--title`, `--alt` and `--tag` given replace those of the item, also when the picture is the same.
+  Without it they are for a new item only: when the picture is there already with other words, the command says which it
+  did not change and prints the one that does (`notSet` in the row of `--json`).
 - Files whose paths give one name are never made versions of one item: `push --images` refuses them with all their paths
   and goes on with the others, `add` refuses the command.
 - A change whose answer was lost is sent again with the same request id, so it is applied once. When no answer comes at
@@ -228,8 +230,8 @@ foliwake asset push --images                              # every picture of con
   confirmed the change and could not say what it left, the command says that it is saved.
 - `--update` with texts is two changes, the version and then the texts. When the second fails, the command says that the
   first is saved, and names the texts that are not set.
-- `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`). **Pages cannot use it yet**: it
-  comes with a later version of the server.
+- `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`), for the pages of a server
+  whose engine reads `asset:`.
 - The server needs a Foliwake engine with a media catalog, and your role must allow it (admin, developer or author; no
   CI key).
 
@@ -238,6 +240,41 @@ failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the
 `pictures: { added, failed, problems }` to the answer of `push`. A row of `failed` has `file`, `problem`, `code` and `sent`;
 `changed` is what a first step saved before a second one failed, `notSet` the texts that are not set or not known to be,
 and `outcome` with `request` a change without its answer: `"saved"`, or `"unknown"` when it may have been saved.
+
+### Drafts of pictures
+
+A picture saved as `.foliwake/drafts/signs/left-arm.png` is a draft of `asset:signs/left-arm`: `foliwake dev` shows it,
+with an engine that knows drafts, before it is in the media catalog. `foliwake asset drafts` compares the folder with the
+catalog and prints the command that sends a draft:
+
+```sh
+foliwake asset drafts
+# .foliwake/drafts/signs/left-arm.png: different
+#   asset:signs/left-arm: the current version is 3
+#   foliwake asset add .foliwake/drafts/signs/left-arm.png --as signs/left-arm --update
+```
+
+| State | Meaning |
+| --- | --- |
+| `new` | the catalog has no such name |
+| `different` | the item has this picture in no version |
+| `matches` | it is the current version, or an earlier one, which is restored in the catalog and not by a draft |
+| `not-verified` | no answer, no link or no sign-in, or the server does not tell all versions of the item |
+| `invalid` | the file cannot be a draft; the text says why |
+
+- It exits 1 unless every draft matches. It sends and removes nothing. A match says that the catalog has a record of the
+  same picture; it does not check that the stored file can be read, so keep your own copy of an original.
+- The name is the path below the folder without the extension, exactly as the catalog has it. Another spelling
+  (`Left arm.png`), two files of one name, a former name of an item, a format no page shows, an empty file, one over 64 MB and a
+  link are invalid. Hidden files and files that are no pictures (`.txt`, `.psd`) are passed over.
+- Pictures are not decoded: a broken or animated one is found by `foliwake dev` and refused when it is uploaded.
+- After a preview, and before `foliwake publish` begins, one line on stderr says how many drafts are not in the catalog as
+  here, or not verified. It stops nothing, and does not look at which pages use them.
+- New projects ignore `.foliwake/` in Git. A draft that is committed all the same goes wherever the Git history goes, also
+  to the server with the code.
+
+`asset drafts --json` answers `{ drafts: [{ name, file, state, says, version?, command }], error? }`: `version` is the one
+that matches, `command` is `null` when there is nothing to send, and `error` says why the catalog gave no answer.
 
 ## Large files
 
@@ -538,6 +575,12 @@ Put pictures into the media catalog; upload data files and put a pointer (&lt;fi
 - `--tag <value>`: a tag (may be given several times)
 - `--title <value>`: its title (default: the last part of its name)
 - `--update`: where the name shows another picture: add this one as its new version
+
+### `foliwake asset drafts`
+
+The draft pictures of this project beside the media catalog, and how to send them
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake asset fetch [folder]`
 

@@ -9,6 +9,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { assetHome } from './helpers/asset-project.js';
 import { sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+import { png } from './helpers/pictures.js';
 
 const picture = (seed) => Buffer.concat([Buffer.from('\x89PNG', 'latin1'), Buffer.alloc(500, seed)]);
 const [ONE, TWO, THREE] = [1, 2, 3].map(picture);
@@ -351,6 +352,16 @@ const ROWS = [
     never: NOT_UNKNOWN,
     json: { error: { code: 'SITE_NOT_ADOPTED' } },
   })),
+  {
+    name: 'drafts: a refusal of a command that changes nothing',
+    args: ['drafts'],
+    project: { '.foliwake/drafts/a.png': png(1) },
+    arrange: (api) => (api.state.catalog.intercept = calls('media.resolve', NOT_BOUND)),
+    stdout: [/a\.png: not verified$/m],
+    stderr: [/SITE_NOT_ADOPTED/],
+    never: NOT_UNKNOWN,
+    json: { drafts: [{ name: 'a', state: 'not-verified' }], error: { code: 'SITE_NOT_ADOPTED' } },
+  },
   {
     name: 'status: a refusal of a command that changes nothing',
     args: ['status'],
