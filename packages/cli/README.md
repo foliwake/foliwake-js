@@ -578,7 +578,7 @@ Put pictures into the media catalog; upload data files and put a pointer (&lt;fi
 
 ### `foliwake asset drafts`
 
-The draft pictures of this project that are not in the media catalog yet
+The draft pictures of this project beside the media catalog, and how to send them
 
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
@@ -1132,7 +1132,6 @@ Remove pages from the live site; refused when live is not the release you expect
 
 Preview this project's pages on its site's server (a folder linked with site create / site link)
 
-- `--ignore-drafts`: go on when the pages name draft pictures that are not in the media catalog as here
 - `--verbose`: when the server does not take the pages: also the attempt and the engine's own text
 
 ### `foliwake project publish [paths]`
@@ -1140,7 +1139,6 @@ Preview this project's pages on its site's server (a folder linked with site cre
 Publish the pages your last preview changed (or the pages of the given files and folders) to live
 
 - `--expect <value>`: the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made
-- `--ignore-drafts`: go on when the pages name draft pictures that are not in the media catalog as here
 - `--with-code`: also release the preview's new site code (styles, scripts, blocks), in one release with the pages
 - `--yes`: do not ask (scripts)
 

@@ -39,7 +39,7 @@ describe('the printed command is read as it was meant', () => {
   const CASES = [
     ['a.png', {}],
     ['-photo.png', { alt: "The driver's arm", tags: ['-x', 'y z'] }],
-    ['my folder/$a.png', { title: '--update', alt: '' }],
+    ['my folder/$a.png', { title: '--new $HOME', alt: '' }],
   ];
   for (const [file, texts] of CASES) {
     test(file, async () => {
