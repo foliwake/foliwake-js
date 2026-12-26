@@ -49,12 +49,17 @@ export abstract class AssetCommand extends Command {
   private client: FilesClient | null = null;
   private display: TransferDisplay | null = null;
 
-  /** The files API of the site this command line names; says on stderr which site and server that is. */
-  protected async filesClient(flags: AssetTargetFlags): Promise<FilesClient> {
+  /** The site this command line names, its server and the sign-in there, as they are now. */
+  protected async signIn(flags: AssetTargetFlags) {
     const target = await this.namedTarget(flags.server);
     const site = flags.site ?? (await linkedSite());
     if (site === null) throw new UsageError(NO_SITE);
-    const token = await tokenOf(target.origin);
+    return { target, origin: target.origin, site, token: await tokenOf(target.origin) };
+  }
+
+  /** The files API of the site this command line names; says on stderr which site and server that is. */
+  protected async filesClient(flags: AssetTargetFlags): Promise<FilesClient> {
+    const { target, site, token } = await this.signIn(flags);
     const { siteLine } = await import('./project-folder.js');
     this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
     this.display = new TransferDisplay({ output: process.stderr, plain: this.jsonEnabled() });

@@ -9,13 +9,17 @@ export interface NamedTarget {
   site?: string | undefined;
 }
 
-const flag = (name: string, value: string | undefined): string[] =>
-  value === undefined ? [] : [`--${name}`, shellWord(value)];
+// A value or a path that begins with "-" would be read as a flag.
+function flag(name: string, value: string | undefined): string[] {
+  if (value === undefined) return [];
+  return value.startsWith('-') ? [`--${name}=${shellWord(value)}`] : [`--${name}`, shellWord(value)];
+}
 
 /** `foliwake asset add <file> --as <name> --update …`; `texts`: also set these. */
 export function addCommand(file: string, name: string, target: NamedTarget = {}, texts: PictureTexts = {}): string {
+  const path = file.startsWith('-') ? `./${file}` : file;
   const { title, alt, tags = [] } = texts;
   const words = [...flag('title', title), ...flag('alt', alt), ...tags.flatMap((tag) => flag('tag', tag))];
   const where = [...flag('site', target.site), ...flag('server', target.server)];
-  return [COMMAND, 'asset add', shellWord(file), '--as', name, '--update', ...words, ...where].join(' ');
+  return [COMMAND, 'asset add', shellWord(path), '--as', name, '--update', ...words, ...where].join(' ');
 }

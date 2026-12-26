@@ -1,14 +1,12 @@
-// What each draft picture is beside the media catalog of the site: new there, different from what it has, one of its
-// versions, not verified, or no draft at all. Pictures are compared by SHA-256 and extension. The rules are those of
-// `foliwake dev` in the engine (src/catalog/local/, foliwake/foliwake).
-import path from 'node:path';
-
-import type { CoreCaller } from '@foliwake/core-contract';
+// What each draft picture is beside the media catalog of the site, compared by SHA-256 and extension: the rules of
+// `foliwake dev` (the engine's src/catalog/local/draft-state.ts, foliwake/foliwake). Nothing is decoded here.
+import { createHash } from 'node:crypto';
 
 import { type NamedTarget, addCommand } from './add-command.js';
-import { type CatalogAnswer, type CatalogEntry, type VersionFile, askCatalog } from './ask-versions.js';
-import type { DraftFile } from './draft-files.js';
-import { DraftProblem, type PictureBytes, megabytes, readPicture } from './draft-picture.js';
+import { type CatalogAnswer, type CatalogEntry, type VersionFile, type Whom, askCatalog } from './ask-versions.js';
+import { type DraftFile, linkProblem } from './draft-files.js';
+import { DraftUnreachable, type Obstacle, readBelow } from './draft-path.js';
+import { pictureFormatOf } from './names.js';
 
 export type DraftState = 'new' | 'different' | 'matches' | 'not-verified' | 'invalid';
 
@@ -21,96 +19,93 @@ export interface JudgedDraft {
   says: string;
   /** `matches`: the number of the version with the same picture. */
   version?: number;
-  /** The version the site shows now, where the catalog told it. */
-  current?: number;
   /** The command that sends the picture; null when there is nothing to send. */
   command: string | null;
 }
 
-type Verdict = Pick<JudgedDraft, 'state' | 'says' | 'version' | 'current'>;
+type Verdict = Pick<JudgedDraft, 'state' | 'says' | 'version'>;
+type PictureBytes = Omit<VersionFile, 'n'> & { bytes: number };
 
-/** The drafts with their states; `answer`: null when nothing had to be asked. */
+export const isInCatalog = ({ state }: JudgedDraft): boolean => state === 'matches';
+
+const invalid = (says: string): Verdict => ({ state: 'invalid', says });
+const megabytes = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+function besideItem(picture: PictureBytes, { current, versions, isWhole }: CatalogEntry): Verdict {
+  const isSame = ({ sha256, ext }: VersionFile) => sha256 === picture.sha256 && ext === picture.ext;
+  // First: a version that was restored is the current one and an earlier one.
+  if (isSame(current)) return { state: 'matches', says: 'the current version', version: current.n };
+  const earlier = versions.findLast(isSame);
+  if (earlier !== undefined) {
+    const says = `an earlier version; the current one is ${current.n}. To go back, restore it in the media catalog`;
+    return { state: 'matches', says, version: earlier.n };
+  }
+  if (isWhole) return { state: 'different', says: `the current version is ${current.n}` };
+  return { state: 'not-verified', says: `not version ${current.n}; the server does not tell all earlier versions` };
+}
+
+function verdictOn(name: string, picture: PictureBytes, answer: CatalogAnswer): Verdict {
+  if (answer.kind === 'untold') return { state: 'not-verified', says: 'the media catalog gave no answer' };
+  const item = answer.items.get(name) ?? null;
+  if (item !== null && item.path !== name) {
+    return invalid(`this is a former name of ${item.path}: rename the file and the reference`);
+  }
+  const verdict: Verdict =
+    item === null ? { state: 'new', says: 'the media catalog has no such name' } : besideItem(picture, item);
+  if (verdict.state === 'matches' || picture.bytes <= answer.maxBytes) return verdict;
+  const most = megabytes(answer.maxBytes);
+  return invalid(`it has ${megabytes(picture.bytes)}, the site takes pictures of at most ${most}`);
+}
+
+/** The largest original of a picture (the engine's src/files/upload/originals.ts). */
+const ORIGINAL_MAX_BYTES = 64 * 1024 * 1024;
+
+const OBSTACLES: Readonly<Record<Exclude<Obstacle, 'link'>, string>> = {
+  gone: 'it is gone',
+  'no-file': 'it is not a regular file',
+  'too-large': `it is too large: a picture has at most ${megabytes(ORIGINAL_MAX_BYTES)}`,
+  changed: 'it changed while it was read: run the command again',
+};
+
+/** The picture in a file, or why there is none. */
+async function readDraft(root: string, { file, problem }: DraftFile): Promise<PictureBytes | string> {
+  if (problem !== null) return problem;
+  try {
+    const bytes = await readBelow(root, file, ORIGINAL_MAX_BYTES);
+    if (bytes.length === 0) return 'it is empty';
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    return { sha256, ext: pictureFormatOf(file)!, bytes: bytes.length };
+  } catch (error) {
+    if (error instanceof DraftUnreachable) return error.why === 'link' ? linkProblem(error.at) : OBSTACLES[error.why];
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === undefined) throw error;
+    return `it cannot be read (${code})`;
+  }
+}
+
 export interface DraftsReport {
   drafts: JudgedDraft[];
+  /** Null when nothing had to be asked. */
   answer: CatalogAnswer | null;
 }
 
-/** Whether the catalog is known to have the picture as it is here. */
-export const isInCatalog = ({ state }: JudgedDraft): boolean => state === 'matches';
-
-const isSame = (a: Omit<VersionFile, 'n'>, b: Omit<VersionFile, 'n'>): boolean =>
-  a.sha256 === b.sha256 && a.ext === b.ext;
-
-function besideItem(picture: PictureBytes, { current, versions, isWhole }: CatalogEntry): Verdict {
-  // First: a version that was brought back is the current one and an earlier one.
-  if (isSame(current, picture)) {
-    const says = `the same picture as version ${current.n}, the current one`;
-    return { state: 'matches', says, version: current.n, current: current.n };
-  }
-  const earlier = versions.findLast((each) => isSame(each, picture));
-  if (earlier !== undefined) {
-    const says =
-      `the same picture as version ${earlier.n}, an earlier one; the site shows version ${current.n}. ` +
-      `To show it again, restore version ${earlier.n} in the media catalog: a draft does not bring it back`;
-    return { state: 'matches', says, version: earlier.n, current: current.n };
-  }
-  if (isWhole) {
-    const says = `another picture than version ${current.n}, which the site shows, and than every earlier one`;
-    return { state: 'different', says, current: current.n };
-  }
-  const says =
-    `another picture than version ${current.n}, which the site shows; the server did not tell all earlier versions, ` +
-    'so it may be one of them';
-  return { state: 'not-verified', says, current: current.n };
-}
-
-const invalid = (says: string): Verdict => ({ state: 'invalid', says });
-
-/** The state of the draft of `name`, which holds `picture`. */
-function verdictOn(name: string, file: string, picture: PictureBytes, answer: CatalogAnswer): Verdict {
-  const item = answer.kind === 'told' ? answer.items.get(name) : undefined;
-  if (answer.kind === 'untold' || item === undefined) {
-    return { state: 'not-verified', says: 'the media catalog gave no answer about it' };
-  }
-  if (item !== null && item.path !== name) {
-    return invalid(`${name} is a former name: the picture is ${item.path} now. Rename the file and the reference`);
-  }
-  const verdict: Verdict =
-    item === null ? { state: 'new', says: 'the media catalog has no such picture' } : besideItem(picture, item);
-  if (verdict.state === 'matches' || picture.bytes <= answer.maxBytes) return verdict;
-  const [has, most] = [megabytes(picture.bytes), megabytes(answer.maxBytes)];
-  return invalid(`${file} is ${has}; the site takes pictures of at most ${most}. Export it at a smaller size`);
-}
-
-/** A draft whose file was read, or why it is none. */
-type ReadDraft = { draft: DraftFile; picture: PictureBytes } | { draft: DraftFile; problem: string };
-
-async function readDraft(cwd: string, draft: DraftFile): Promise<ReadDraft> {
-  if (draft.problem !== null) return { draft, problem: draft.problem };
-  try {
-    return { draft, picture: await readPicture(path.join(cwd, draft.file), draft.file) };
-  } catch (error) {
-    if (error instanceof DraftProblem) return { draft, problem: error.message };
-    throw error;
-  }
-}
-
-/** Judges `drafts` of the project in `cwd` for one site, with one question to its catalog for all of them. */
+/** Judges `found` of the project in `root`, with one question for all of them; `named`: how the site was named. */
 export async function judgeDrafts(
-  drafts: readonly DraftFile[],
-  { cwd, core, site, named = {} }: { cwd: string; core: CoreCaller; site: string; named?: NamedTarget },
+  root: string,
+  found: readonly DraftFile[],
+  { whom, fetch, named }: { whom: Whom; fetch?: typeof globalThis.fetch; named?: NamedTarget },
 ): Promise<DraftsReport> {
-  const read: ReadDraft[] = [];
-  for (const draft of drafts) read.push(await readDraft(cwd, draft));
-  const names = read.flatMap((each) => ('picture' in each ? [each.draft.name!] : []));
-  const answer = names.length === 0 ? null : await askCatalog(core, site, names);
-  const judged = read.map((each): JudgedDraft => {
-    const { file } = each.draft;
-    const name = each.draft.name || null;
-    if ('problem' in each) return { name, file, ...invalid(each.problem.replace(/\.$/, '')), command: null };
-    const verdict = verdictOn(name!, file, each.picture, answer!);
-    const isToSend = verdict.state !== 'invalid' && verdict.state !== 'matches';
+  const pictures = new Map<DraftFile, PictureBytes | string>();
+  for (const draft of found) pictures.set(draft, await readDraft(root, draft));
+  const names = found.filter((draft) => typeof pictures.get(draft) !== 'string').map(({ name }) => name!);
+  const answer = names.length === 0 ? null : await askCatalog(whom, names, fetch);
+  const drafts = found.map((draft): JudgedDraft => {
+    const { name, file } = draft;
+    const picture = pictures.get(draft)!;
+    if (typeof picture === 'string') return { name, file, ...invalid(picture), command: null };
+    const verdict = verdictOn(name!, picture, answer!);
+    const isToSend = !['matches', 'invalid'].includes(verdict.state);
     return { name, file, ...verdict, command: isToSend ? addCommand(file, name!, named) : null };
   });
-  return { drafts: judged, answer };
+  return { drafts, answer };
 }

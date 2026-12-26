@@ -93,7 +93,8 @@ export function fakeCatalog(stored) {
   function resolve(input) {
     const { site, names, versions, ...others } = input;
     if (Object.keys(others).length > 0 || (versions !== undefined && !catalog.tellsVersions)) {
-      throw new Refused(400, refusal('INVALID_INPUT', 'invalid', 'Unrecognized key: "versions"'));
+      const fields = [{ path: '', message: 'holds an unknown key' }];
+      throw new Refused(400, { ...refusal('INVALID_INPUT', 'invalid', 'The input is not valid.'), fields });
     }
     const toldOf = (item) => {
       const { versions: all, aliases: _aliases, created: _created, ...fields } = item;
@@ -103,7 +104,8 @@ export function fakeCatalog(stored) {
       return { ...told, versions: newest, versionsComplete: newest.length === all.length };
     };
     const answerTo = (name) => ({ name, item: find(name) ? toldOf(find(name)) : null, near: [] });
-    return { maxBytes: catalog.maxBytes, names: names.map(answerTo) };
+    // A name given twice has one answer, and no client may count on the order.
+    return { maxBytes: catalog.maxBytes, names: [...new Set(names)].reverse().map(answerTo) };
   }
 
   function change(name, input) {

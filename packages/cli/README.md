@@ -243,15 +243,14 @@ and `outcome` with `request` a change without its answer: `"saved"`, or `"unknow
 
 ### Drafts of pictures
 
-A picture saved as `.foliwake/drafts/signs/left-arm.png` is a draft of `asset:signs/left-arm`: `foliwake dev` shows it
-(with an engine that knows drafts), and nobody else sees it until it is in the media catalog. `foliwake asset drafts`
-says what is not there yet, and how to send it:
+A picture saved as `.foliwake/drafts/signs/left-arm.png` is a draft of `asset:signs/left-arm`: `foliwake dev` shows it,
+with an engine that knows drafts, before it is in the media catalog. `foliwake asset drafts` compares the folder with the
+catalog and prints the command that sends a draft:
 
 ```sh
 foliwake asset drafts
-# signs/left-arm: different
-#   .foliwake/drafts/signs/left-arm.png
-#   another picture than version 3, which the site shows, and than every earlier one.
+# .foliwake/drafts/signs/left-arm.png: different
+#   asset:signs/left-arm: the current version is 3
 #   foliwake asset add .foliwake/drafts/signs/left-arm.png --as signs/left-arm --update
 ```
 
@@ -259,28 +258,23 @@ foliwake asset drafts
 | --- | --- |
 | `new` | the catalog has no such name |
 | `different` | the item has this picture in no version |
-| `matches` | it is the current version, or an earlier one. An earlier one is brought back in the catalog, not by a draft |
-| `not-verified` | no answer, or a server that does not tell all versions of the item |
-| `invalid` | no draft can be of it: see below |
+| `matches` | it is the current version, or an earlier one, which is restored in the catalog and not by a draft |
+| `not-verified` | no answer, no link or no sign-in, or the server does not tell all versions of the item |
+| `invalid` | the file cannot be a draft; the text says why |
 
-- The command exits 1 when a draft is new, different, not verified or invalid. It sends and removes nothing: a draft that
-  is in the catalog can be deleted by hand.
-- The name is the path below the folder without the extension, exactly as the catalog has it. `Left arm.png` is invalid,
-  with the name to use; so are two files of one name (`a.png` and `a.jpg`), a former name of an item, a format no page
-  shows, a file that is empty, too large or of another format than its extension says, and a link. Other files, such as
-  `.txt` and `.psd`, and hidden ones are passed over. Pictures are not decoded here: `foliwake dev` and the server do that.
-- `foliwake preview` and `foliwake publish` stop when a page they send names a draft that is not in the catalog as it is
-  here, since the site would go on showing the old picture. `--ignore-drafts` goes on anyway. Any `asset:<name>` in the
-  text of a page counts, also in a code example; a reference by a former name or by id (`asset:~…`) does not. A preview
-  or publication from the admin or from CI cannot be stopped so: the drafts are on your computer only.
-- `publish` compares with the catalog as it is now. A preview keeps the pictures it was built with, so run
-  `foliwake preview` again after you sent one.
-- Drafts are never sent with the pages or the code. A last commit that holds them is refused: keep the folder out of Git
-  (new projects ignore `.foliwake/`).
+- It exits 1 unless every draft matches. It sends and removes nothing. A match says that the catalog has a record of the
+  same picture; it does not check that the stored file can be read, so keep your own copy of an original.
+- The name is the path below the folder without the extension, exactly as the catalog has it. Another spelling
+  (`Left arm.png`), two files of one name, a former name of an item, a format no page shows, an empty file, one over 64 MB and a
+  link are invalid. Hidden files and files that are no pictures (`.txt`, `.psd`) are passed over.
+- Pictures are not decoded: a broken or animated one is found by `foliwake dev` and refused when it is uploaded.
+- After a preview, and before `foliwake publish` begins, one line on stderr says how many drafts are not in the catalog as
+  here, or not verified. It stops nothing, and does not look at which pages use them.
+- New projects ignore `.foliwake/` in Git. A draft that is committed all the same goes wherever the Git history goes, also
+  to the server with the code.
 
-`asset drafts --json` answers `{ drafts: [{ name, file, state, says, version?, current?, command }], error? }`: `version` is
-the one that matches, `current` the one the site shows, `command` is `null` when there is nothing to send, and `error` says
-why the catalog gave no answer.
+`asset drafts --json` answers `{ drafts: [{ name, file, state, says, version?, command }], error? }`: `version` is the one
+that matches, `command` is `null` when there is nothing to send, and `error` says why the catalog gave no answer.
 
 ## Large files
 

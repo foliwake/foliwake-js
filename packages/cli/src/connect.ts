@@ -17,7 +17,6 @@ import { suggestSiteId } from 'create-foliwake';
 
 import { ConnectRefused, type OrgPicker, chooseOrg, chooseRepository } from './connect-choices.js';
 import type { TransferDisplay } from './files/transfer-display.js';
-import { DRAFTS_FOLDER } from './media/draft-files.js';
 import {
   type ProjectSettings,
   applyProjectSettings,
@@ -103,7 +102,7 @@ type ProjectHead = { commit: string; dirty: boolean } | { none: string };
 
 /**
  * The project's last commit and whether the folder has changes, read without writing anything. `codeOnly`: changes in
- * content/ do not count as dirty (pages are pushed as they are). Draft pictures never count: they are not sent.
+ * content/ do not count as dirty (pages are pushed as they are).
  */
 export async function projectHead(
   cwd: string,
@@ -129,20 +128,9 @@ export async function projectHead(
       '--untracked-files=no',
       '--',
       '.',
-      `:(exclude)${DRAFTS_FOLDER}`,
       ...(codeOnly ? [':(exclude)content'] : []),
     ])) !== '';
   return { commit, dirty };
-}
-
-/** Refuses a commit with draft pictures: a bundle would send them, and what is a draft stays on this computer. */
-async function refuseCommittedDrafts(cwd: string, commit: string): Promise<void> {
-  if ((await git(cwd, ['ls-tree', commit, '--', DRAFTS_FOLDER])) === '') return;
-  throw new ConnectRefused(
-    `Commit ${commit.slice(0, 7)} holds draft pictures (${DRAFTS_FOLDER}/), which would be sent with the code. Take ` +
-      `them out of Git, they stay in the folder: \`git rm -r --cached ${DRAFTS_FOLDER}\`, then commit and run this ` +
-      'command again.',
-  );
 }
 
 /** The commit as a Git bundle (written to a temporary folder and removed), or why it cannot be sent. */
@@ -153,7 +141,6 @@ async function bundled(
 ): Promise<{ bundle: string; commit: string; dirty: boolean } | { none: string }> {
   if ('none' in head) return head;
   const { commit, dirty } = head;
-  await refuseCommittedDrafts(cwd, commit);
   const dir = await mkdtemp(path.join(env.TMPDIR ?? os.tmpdir(), 'foliwake-connect-'));
   try {
     const file = path.join(dir, 'project.bundle');

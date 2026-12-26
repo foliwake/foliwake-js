@@ -1,11 +1,10 @@
 // `foliwake asset drafts`: the pictures of `.foliwake/drafts/`, which `foliwake dev` shows before they are in the media
 // catalog, beside what the catalog has (media/draft-states.ts). It reads only: nothing is sent, changed or removed.
-import type { Problem } from '../../asset-report.js';
-import { problemOf } from '../../asset-report.js';
-import { AssetCommand, type AssetTargetFlags } from '../../asset-command.js';
-import { DRAFTS_FOLDER, type DraftFile, listDrafts } from '../../media/draft-files.js';
+import { AssetCommand } from '../../asset-command.js';
+import { type Problem, problemOf } from '../../asset-report.js';
+import type { SignIn } from '../../media/ask-versions.js';
+import { DRAFTS_FOLDER, listDrafts } from '../../media/draft-files.js';
 import { type JudgedDraft, isInCatalog, judgeDrafts } from '../../media/draft-states.js';
-import { draftLines } from '../../render/drafts.js';
 
 /** The answer of --json; `error`: why the catalog gave no answer. */
 interface DraftsAnswer {
@@ -13,14 +12,20 @@ interface DraftsAnswer {
   error?: Problem;
 }
 
+function linesOf({ name, file, state, version, says, command }: JudgedDraft): string[] {
+  const what = state === 'matches' ? `matches version ${version}` : state.replace('-', ' ');
+  const why = name === null ? says : `asset:${name}: ${says}`;
+  return [`${file}: ${what}`, `  ${why}`, ...(command === null ? [] : [`  ${command}`])];
+}
+
 export default class AssetDrafts extends AssetCommand {
-  static summary = 'The draft pictures of this project that are not in the media catalog yet';
+  static summary = 'The draft pictures of this project beside the media catalog, and how to send them';
 
   static description =
     `A picture saved as ${DRAFTS_FOLDER}/signs/left-arm.png is a draft of asset:signs/left-arm: \`foliwake dev\` ` +
-    'shows it, and no other page does until it is sent. For each draft: its state beside the catalog of the site ' +
-    '(new, different, matches version N, not verified, invalid) and the command that sends it. Nothing is sent or ' +
-    'removed. Exits 1 when a draft is new, different, not verified or invalid.';
+    'shows it before it is in the media catalog. Each draft is new, different, matches version N, not verified or ' +
+    'invalid; one that can be sent has its command. Nothing is sent or removed. Exits 1 unless every draft matches. ' +
+    'Pictures are not decoded here: a broken or animated one is found by `foliwake dev` and refused on upload.';
 
   static examples = ['<%= config.bin %> asset drafts', '<%= config.bin %> asset drafts --json'];
 
@@ -28,22 +33,17 @@ export default class AssetDrafts extends AssetCommand {
 
   async run(): Promise<DraftsAnswer> {
     const { flags } = await this.parse(AssetDrafts);
-    const found = await listDrafts(process.cwd());
-    if (found === null || found.length === 0) {
-      this.log(found === null ? `No drafts: there is no folder ${DRAFTS_FOLDER}.` : `No drafts in ${DRAFTS_FOLDER}.`);
-      return { drafts: [] };
-    }
-    return this.reported(found, flags);
-  }
-
-  private async reported(found: readonly DraftFile[], flags: AssetTargetFlags): Promise<DraftsAnswer> {
-    const { core, site } = await this.catalog(flags);
-    const { drafts, answer } = await judgeDrafts(found, { cwd: process.cwd(), core, site, named: flags });
-    for (const draft of drafts) for (const line of draftLines(draft)) this.log(line);
-    const open = drafts.filter((draft) => !isInCatalog(draft)).length;
-    const sum = open === 0 ? 'every draft is in the media catalog' : `${open} not in the media catalog as here`;
-    this.log(`${drafts.length} draft(s): ${sum}.`);
-    if (open > 0) process.exitCode = 1;
+    const root = process.cwd();
+    let isNamed = false;
+    const whom = async (): Promise<SignIn> => {
+      if (!isNamed) await this.filesClient(flags); // says once which site is asked
+      isNamed = true;
+      return this.signIn(flags);
+    };
+    const { drafts, answer } = await judgeDrafts(root, listDrafts(root), { whom, named: flags });
+    for (const line of drafts.flatMap(linesOf)) this.log(line);
+    if (drafts.length === 0) this.log(`No draft pictures in ${DRAFTS_FOLDER}.`);
+    if (!drafts.every(isInCatalog)) process.exitCode = 1;
     if (answer?.kind !== 'untold') return { drafts };
     return { drafts, error: problemOf(await this.sayFailure(answer.error, undefined), answer.error) };
   }

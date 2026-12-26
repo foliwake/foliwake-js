@@ -1,8 +1,6 @@
 // `foliwake project publish` (project-publish.ts), and `foliwake publish` in a linked folder.
 import { Args, Command, Flags } from '@oclif/core';
 
-import { IGNORE_DRAFTS, IGNORE_DRAFTS_TEXT } from '../../unsent-drafts.js';
-
 export default class ProjectPublish extends Command {
   static summary = 'Publish the pages your last preview changed (or the pages of the given files and folders) to live';
 
@@ -15,9 +13,8 @@ export default class ProjectPublish extends Command {
     `undoes: the one question names both, and scripts pass --yes --with-code (--yes alone refuses). That release ` +
     `takes every live page as the sources have it, so it is refused when you chose some pages and another live ` +
     `page has edits too. Code that a migration prepared waits in the preview: then the pages go live alone, also ` +
-    `with --yes, unless you pass --with-code. Stops when a page that goes live names a draft picture ` +
-    `(.foliwake/drafts/) that is not in the media catalog as it is here. --json answers what happened in ` +
-    `outcome. In a linked folder, \`foliwake publish\` runs this command.`;
+    `with --yes, unless you pass --with-code. --json answers what happened in outcome. In a linked folder, ` +
+    `\`foliwake publish\` runs this command.`;
 
   static examples = [
     '<%= config.bin %> publish',
@@ -42,7 +39,6 @@ export default class ProjectPublish extends Command {
     'with-code': Flags.boolean({
       description: "also release the preview's new site code (styles, scripts, blocks), in one release with the pages",
     }),
-    [IGNORE_DRAFTS]: Flags.boolean({ description: IGNORE_DRAFTS_TEXT }),
   };
 
   async run(): Promise<unknown> {
@@ -51,6 +47,7 @@ export default class ProjectPublish extends Command {
     const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
     (await import('../../project-folder.js')).announceLinkedSite();
+    await (await import('../../drafts-notice.js')).noticeDrafts();
     const outcome = await publishProject(
       {
         cwd: process.cwd(),
@@ -59,7 +56,6 @@ export default class ProjectPublish extends Command {
         expect: flags.expect,
         yes: flags.yes,
         withCode: flags['with-code'],
-        ignoreDrafts: flags[IGNORE_DRAFTS],
         confirm: json ? null : terminalConfirm(process.stdin, process.stdout),
       },
       commandIO((text) => this.log(text), json),

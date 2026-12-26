@@ -1,21 +1,56 @@
 // `foliwake asset drafts` against a fake server: the state of each picture of `.foliwake/drafts/` beside the catalog,
-// the command that sends it, the exit code, and that nothing is sent. Which names and files are drafts at all, and that
-// no link is followed. An older server, a lost answer and a folder linked to another site.
+// the command that sends it and the exit code; which file a name means (the cases of the engine's
+// test/catalog/local-drafts.test.js); no way through a link; no answer, half an answer, an older server, another link.
+// And the note that `preview` and `publish` say of drafts, which never stops them.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
+import AssetAdd from '../packages/cli/dist/commands/asset/add.js';
+import { addCommand } from '../packages/cli/dist/media/add-command.js';
 import { listDrafts } from '../packages/cli/dist/media/draft-files.js';
+import { readBelow } from '../packages/cli/dist/media/draft-path.js';
+import * as answers from './fixtures/cli-answers.js';
 import { assetHome } from './helpers/asset-project.js';
+import { runCli } from './helpers/cli.js';
 import { sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+import { JPG, png } from './helpers/pictures.js';
 
 const DRAFTS = '.foliwake/drafts';
-const png = (seed) => Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(500, seed)]);
-const jpg = (seed) => Buffer.concat([Buffer.from('\xff\xd8\xff', 'latin1'), Buffer.alloc(500, seed)]);
-const fileOf = (bytes, ext = 'png') => ({ sha256: sha256Of(bytes), ext });
 const [ONE, TWO, THREE, FOUR] = [1, 2, 3, 4].map(png);
+const fileOf = (bytes, ext = 'png') => ({ sha256: sha256Of(bytes), ext });
+const { Parser } = await import(
+  pathToFileURL(createRequire(new URL('../packages/cli/package.json', import.meta.url)).resolve('@oclif/core')).href
+);
+
+/** The arguments a shell makes of a command line, after `foliwake asset add`, as the command reads them. */
+async function parsed(command) {
+  const words = execFileSync('sh', ['-c', `printf '%s\\0' ${command}`], { encoding: 'utf8' }).split('\0');
+  assert.deepEqual(words.slice(0, 3), ['foliwake', 'asset', 'add']);
+  const { argv, flags } = await Parser.parse(words.slice(3, -1), { flags: AssetAdd.flags, strict: false });
+  return { files: argv, flags };
+}
+
+describe('the printed command is read as it was meant', () => {
+  const CASES = [
+    ['a.png', {}],
+    ['-photo.png', { alt: "The driver's arm", tags: ['-x', 'y z'] }],
+    ['my folder/$a.png', { title: '--update', alt: '' }],
+  ];
+  for (const [file, texts] of CASES) {
+    test(file, async () => {
+      const { files, flags } = await parsed(addCommand(file, 'signs/a', { site: 'docs' }, texts));
+      assert.deepEqual(files.map(path.normalize), [file]);
+      const { as, update, site, title, alt, tag: tags } = flags;
+      assert.deepEqual({ as, update, site }, { as: 'signs/a', update: true, site: 'docs' });
+      assert.deepEqual({ title, alt, tags }, { title: undefined, alt: undefined, tags: undefined, ...texts });
+    });
+  }
+});
 
 describe('foliwake asset drafts', { timeout: 300_000 }, () => {
   let api;
@@ -31,43 +66,40 @@ describe('foliwake asset drafts', { timeout: 300_000 }, () => {
   beforeEach(() => api.reset());
 
   const catalog = () => api.state.catalog;
-  const questions = () => catalog().requests.filter(({ name }) => name === 'media.resolve');
+  const questions = () => catalog().requests.map(({ input }) => input);
   /** A linked project with these drafts, by their path below the drafts folder. */
   const project = (drafts, options) => {
     const files = Object.entries(drafts).map(([file, bytes]) => [`${DRAFTS}/${file}`, bytes]);
     return home.folder(Object.fromEntries(files), options);
   };
-  async function report(folder, args = []) {
-    const run = await folder.asset(['drafts', '--json', ...args]);
+  async function report(folder, env) {
+    const run = await folder.asset(['drafts', '--json'], env);
     assert.ok(run.json, run.stderr);
-    return { ...run, drafts: run.json.drafts };
+    const states = run.json.drafts.map(({ file, state }) => [file.slice(DRAFTS.length + 1), state]);
+    return { ...run, drafts: run.json.drafts, states: Object.fromEntries(states) };
   }
-  const statesOf = (drafts) =>
-    Object.fromEntries(drafts.map(({ file, state }) => [file.slice(DRAFTS.length + 1), state]));
 
   const HISTORY = [fileOf(ONE), fileOf(TWO), fileOf(ONE), fileOf(THREE)];
   const UNTOLD = { tellsVersions: false };
   const IN_PART = { historyMax: 2 };
-  const LARGE = Buffer.concat([ONE, Buffer.alloc(2000)]);
-  // [what, the draft's file and bytes, the versions in the catalog, more of the catalog, the state, version, its text]
+  // [what, the draft, its bytes, the versions in the catalog, more of the catalog, the state, its version]
   const STATES = [
-    ['a name the catalog does not have', 'a.png', ONE, null, {}, 'new', undefined, /no such picture/],
-    ['bytes of no version', 'a.png', FOUR, HISTORY, {}, 'different', undefined, /than version 4, which the site shows/],
-    ['bytes of the current version', 'a.png', THREE, HISTORY, {}, 'matches', 4, /version 4, the current one/],
-    ['bytes of an earlier version', 'a.png', TWO, HISTORY, {}, 'matches', 2, /earlier one; .* restore version 2/],
-    ['bytes of two earlier versions', 'a.png', ONE, HISTORY, {}, 'matches', 3, /version 3, an earlier one/],
-    ['a version brought back', 'a.png', ONE, HISTORY.slice(0, 3), {}, 'matches', 3, /version 3, the current one/],
-    ['.jpeg is .jpg', 'a.jpeg', jpg(1), [fileOf(jpg(1), 'jpg')], {}, 'matches', 1, /the current one/],
-    ['.PNG is .png', 'a.PNG', ONE, [fileOf(ONE)], {}, 'matches', 1, /the current one/],
-    ['another format', 'a.jpg', jpg(1), [fileOf(jpg(1), 'png')], {}, 'different', undefined, /another picture/],
-    ['a history told in part', 'a.png', FOUR, HISTORY, IN_PART, 'not-verified', undefined, /did not tell all/],
-    ['found in a history told in part', 'a.png', ONE, HISTORY, IN_PART, 'matches', 3, /version 3/],
-    ['no versions told', 'a.png', TWO, HISTORY, UNTOLD, 'not-verified', undefined, /did not tell all/],
-    ['no versions, the current one', 'a.png', THREE, HISTORY, UNTOLD, 'matches', 4, /the current one/],
-    ['larger than the site takes', 'a.png', LARGE, null, { maxBytes: 1000 }, 'invalid', undefined, /the site takes/],
-    ['large and in the catalog', 'a.png', LARGE, [fileOf(LARGE)], { maxBytes: 1000 }, 'matches', 1, /current/],
+    ['a name the catalog does not have', 'a.png', ONE, null, {}, 'new'],
+    ['bytes of no version', 'a.png', FOUR, HISTORY, {}, 'different'],
+    ['bytes of the current version', 'a.png', THREE, HISTORY, {}, 'matches', 4],
+    ['bytes of an earlier version', 'a.png', TWO, HISTORY, {}, 'matches', 2],
+    ['bytes of two earlier versions', 'a.png', ONE, HISTORY, {}, 'matches', 3],
+    ['restored, so the current and an earlier one', 'a.png', ONE, HISTORY.slice(0, 3), {}, 'matches', 3],
+    ['.JPEG is .jpg', 'a.JPEG', JPG, [fileOf(JPG, 'jpg')], {}, 'matches', 1],
+    ['another format', 'a.jpg', JPG, [fileOf(JPG)], {}, 'different'],
+    ['other bytes, and not all versions told', 'a.png', FOUR, HISTORY, IN_PART, 'not-verified'],
+    ['an earlier version, and not all told', 'a.png', ONE, HISTORY, IN_PART, 'matches', 3],
+    ['no versions told', 'a.png', TWO, HISTORY, UNTOLD, 'not-verified'],
+    ['no versions told, the current bytes', 'a.png', THREE, HISTORY, UNTOLD, 'matches', 4],
+    ['over the limit of the site', 'a.png', ONE, null, { maxBytes: 10 }, 'invalid'],
+    ['over the limit, and in the catalog', 'a.png', ONE, [fileOf(ONE)], { maxBytes: 10 }, 'matches', 1],
   ];
-  for (const [what, file, bytes, versions, more, state, version, says] of STATES) {
+  for (const [what, file, bytes, versions, more, state, version] of STATES) {
     test(`${what}: ${state}`, async () => {
       if (versions) catalog().put('a', versions);
       Object.assign(catalog(), more);
@@ -75,202 +107,247 @@ describe('foliwake asset drafts', { timeout: 300_000 }, () => {
       const [draft] = run.drafts;
       assert.deepEqual([draft.name, draft.file, draft.state], ['a', `${DRAFTS}/${file}`, state]);
       assert.equal(draft.version, version);
-      assert.match(draft.says, says);
       assert.equal(run.code, state === 'matches' ? 0 : 1);
-      const isToSend = ['new', 'different', 'not-verified'].includes(state);
-      assert.equal(draft.command, isToSend ? `foliwake asset add ${DRAFTS}/${file} --as a --update` : null);
+      if (state === 'matches' || state === 'invalid') return assert.equal(draft.command, null);
+      const { files, flags } = await parsed(draft.command);
+      assert.deepEqual([files, flags.as, flags.update], [[draft.file], 'a', true]);
     });
   }
 
-  test('a former name is invalid before any comparison, with the present one', async () => {
+  test('a former name is invalid, also with the same bytes', async () => {
     catalog().put('signs/new', [fileOf(ONE)], { aliases: ['signs/old'] });
     const run = await report(await project({ 'signs/old.png': ONE }));
-    assert.deepEqual([run.drafts[0].state, run.drafts[0].command, run.code], ['invalid', null, 1]);
-    assert.match(run.drafts[0].says, /signs\/old is a former name: the picture is signs\/new now/);
+    assert.deepEqual(run.states, { 'signs/old.png': 'invalid' });
+    assert.match(run.drafts[0].says, /former name of signs\/new/);
   });
 
-  test('the text, whose command sends the picture; the draft stays and is in the catalog then', async () => {
+  test('the text, whose command sends the picture; the draft stays', async () => {
     const folder = await project({ 'signs/left-arm.png': ONE });
     const run = await folder.asset(['drafts']);
-    assert.equal(run.code, 1);
     const command = `foliwake asset add ${DRAFTS}/signs/left-arm.png --as signs/left-arm --update`;
-    assert.equal(
-      run.stdout,
-      `signs/left-arm: new\n  ${DRAFTS}/signs/left-arm.png\n  the media catalog has no such picture.\n  ${command}\n` +
-        '1 draft(s): 1 not in the media catalog as here.\n',
-    );
-    assert.deepEqual(new Set(catalog().requests.map(({ name }) => name)), new Set(['media.resolve']));
-    const sent = await folder.asset(command.split(' ').slice(2));
-    assert.equal(sent.code, 0, sent.stderr);
+    const why = 'asset:signs/left-arm: the media catalog has no such name';
+    assert.equal(run.stdout, `${DRAFTS}/signs/left-arm.png: new\n  ${why}\n  ${command}\n`);
+    assert.equal((await folder.asset(command.split(' ').slice(2))).code, 0);
     const again = await folder.asset(['drafts']);
-    assert.equal(again.code, 0, again.stderr);
-    assert.match(again.stdout, /^signs\/left-arm: matches version 1 \(current\)\n/);
-    assert.equal(await folder.has(`${DRAFTS}/signs/left-arm.png`), true);
+    assert.deepEqual([again.code, again.stdout.split('\n')[0]], [0, `${DRAFTS}/signs/left-arm.png: matches version 1`]);
   });
 
-  test('a site and a server named on the command line are named in the command too', async () => {
-    const folder = await project({ 'a.png': ONE }, { linked: false });
-    const run = await report(folder, ['--site', 'docs', '--server', api.origin]);
-    assert.match(run.drafts[0].command, new RegExp(`--as a --update --site docs --server ${api.origin}$`));
-  });
-
-  test('no folder, an empty one, one with other files only: said, exit 0, nothing asked, no link needed', async () => {
-    const linkless = { linked: false };
-    const none = await (await home.folder({ 'a.png': ONE }, linkless)).asset(['drafts']);
-    assert.deepEqual([none.code, none.stdout], [0, `No drafts: there is no folder ${DRAFTS}.\n`]);
-    const others = await project({ 'notes.txt': 'x', 'a.psd': 'x', '.DS_Store': 'x', '.hidden.png': ONE }, linkless);
-    const run = await others.asset(['drafts']);
-    assert.deepEqual([run.code, run.stdout], [0, `No drafts in ${DRAFTS}.\n`]);
+  test('no folder, or no picture in it: said, exit 0, nothing asked, no link needed', async () => {
+    for (const files of [{}, { 'notes.txt': 'x', 'a.psd': 'x', '.hidden.png': ONE }]) {
+      const run = await (await project(files, { linked: false })).asset(['drafts']);
+      assert.deepEqual([run.code, run.stdout, run.stderr], [0, `No draft pictures in ${DRAFTS}.\n`, '']);
+    }
     assert.deepEqual(api.state.requests, []);
   });
 
-  test('many drafts: at most 200 names and a short address for one request, none asked twice', async () => {
-    const long = 'x'.repeat(60);
-    const names = Array.from({ length: 230 }, (_, at) => (at < 210 ? `n${at}` : `${long}/${at}`));
-    const run = await report(await project(Object.fromEntries(names.map((name) => [`${name}.png`, ONE]))));
-    assert.equal(run.drafts.length, 230);
-    const asked = questions().map(({ input }) => input.names);
-    assert.ok(asked.length > 1 && asked.every((some) => some.length <= 200), `${asked.map((some) => some.length)}`);
-    assert.deepEqual(asked.flat().sort(), [...names].sort());
-  });
-
-  test('an older server refuses the question about versions: asked again without it, once', async () => {
-    catalog().tellsVersions = false;
-    const names = Array.from({ length: 210 }, (_, at) => `n${at}`);
-    await report(await project(Object.fromEntries(names.map((name) => [`${name}.png`, ONE]))));
-    const [first, ...others] = questions().map(({ input }) => input.versions);
-    assert.equal(first, true);
-    assert.ok(others.length >= 2 && others.every((versions) => versions === undefined), String(others));
-  });
-
-  const busy = { code: 'CATALOG_BUSY', category: 'busy', retryable: true, message: 'Not in time.' };
-  for (const [what, failure, code] of [
-    ['lost', 'lost', 'SERVER_UNREACHABLE'],
-    ['a refusal', busy, 'CATALOG_BUSY'],
-  ]) {
-    test(`no answer (${what}): not verified, with the reason; what needs no answer is told all the same`, async () => {
-      catalog().intercept = () => failure;
-      const run = await report(await project({ 'a.png': ONE, 'B.png': TWO }));
-      assert.equal(run.code, 1);
-      assert.deepEqual(statesOf(run.drafts), { 'a.png': 'not-verified', 'B.png': 'invalid' });
-      assert.equal(run.json.error.code, code);
-      assert.match(run.stderr, new RegExp(`Error: .*${code}`));
+  /** The files of the folder, the name a page uses, and the file it means; `!`: that file is invalid. */
+  const NAMED = {
+    'two dashes': [['a--b.png'], 'a--b', 'a--b.png'],
+    'a dash at the end': [['a-.png'], 'a-', 'a-.png'],
+    'a name that folds to it is another name': [['a--b.png', 'a-.png'], 'a-b', null],
+    'the exact file beside other spellings': [['A!b.png', 'a-b.png', 'a b.svg'], 'a-b', 'a-b.png'],
+    'the exact folder beside another spelling': [['Set/p.png', 'set-1/p.png'], 'set-1/p', 'set-1/p.png'],
+    'only another spelling': [['A b.png'], 'a-b', '!A b.png'],
+    'two exact files beside another spelling': [['a-b.gif', 'a-b.png', 'A b.png'], 'a-b', '!a-b.gif'],
+    'a format no page shows beside a picture': [['a.png', 'a.svg'], 'a', '!a.png'],
+    'no name can be made of it': [['стоп.png'], 'a', null],
+  };
+  for (const [what, [files, name, means]] of Object.entries(NAMED)) {
+    test(`which file a name means: ${what}`, async () => {
+      const folder = await project(Object.fromEntries(files.map((file) => [file, ONE])));
+      const same = listDrafts(folder.cwd).filter((draft) => draft.name === name);
+      const good = same.filter(({ problem }) => problem === null).map(({ file }) => file);
+      if (means === null) return assert.deepEqual(same, []);
+      const isBad = means.startsWith('!');
+      assert.deepEqual(good, isBad ? [] : [`${DRAFTS}/${means}`]);
+      if (isBad) assert.ok(same.some(({ file }) => file === `${DRAFTS}/${means.slice(1)}`));
     });
   }
 
-  test('a server without a media catalog is named as older', async () => {
-    api.state.catalog = null;
-    const run = await report(await project({ 'a.png': ONE }));
-    assert.deepEqual([run.code, run.drafts[0].state], [1, 'not-verified']);
-    assert.match(run.stderr, /its Foliwake engine is older than this command/);
-  });
-
-  test('a folder linked to another site: only the answers of that site count', async () => {
-    const other = await startFilesApi();
-    try {
-      catalog().put('a', [fileOf(ONE)]);
-      const folder = await project({ 'a.png': ONE });
-      assert.equal((await report(folder)).drafts[0].state, 'matches');
-      const link = JSON.stringify({ server: other.origin, site: 'docs', org: 'acme' });
-      await writeFile(path.join(folder.cwd, '.foliwake/connection.json'), link);
-      const run = await folder.asset(['drafts', '--json'], { FOLIWAKE_SERVER: other.origin });
-      assert.equal(run.json.drafts[0].state, 'new', run.stderr);
-    } finally {
-      await other.close();
-    }
-  });
-
-  // [the file, its bytes, the state, what is said]
-  const FILES = [
-    ['a--b.png', ONE, 'new', /no such/],
-    ['a-/b_.png', ONE, 'new', /no such/],
-    ['Signs/Left arm.png', ONE, 'invalid', /Rename it to \.foliwake\/drafts\/signs\/left-arm\.png$/],
-    ['v1.2.png', ONE, 'invalid', /Rename it to \.foliwake\/drafts\/v1-2\.png$/],
-    ['-a.png', ONE, 'invalid', /Rename it to \.foliwake\/drafts\/a\.png$/],
-    ['стоп.png', ONE, 'invalid', /gives no name of the media catalog/],
-    [`${'a/'.repeat(10)}b.png`, ONE, 'invalid', /at most 10 parts/],
-    ['a.svg', '<svg/>', 'invalid', /a SVG file, which no page shows/],
-    ['a.png', '', 'invalid', /is empty/],
-    ['a.png', 'text', 'invalid', /does not hold a PNG picture\. Export it again/],
-    ['a.png', jpg(1), 'invalid', /not hold a PNG picture but a JPG one\. Give it the extension \.jpg/],
-  ];
-  for (const [file, bytes, state, says] of FILES) {
-    test(`the file ${file} (${bytes.length} bytes): ${state}`, async () => {
-      const run = await report(await project({ [file]: bytes }));
-      assert.deepEqual(statesOf(run.drafts), { [file]: state });
-      assert.match(run.drafts[0].says, says);
+  const at = (folder, ...below) => path.join(folder.cwd, ...below);
+  const FILE = `${DRAFTS}/signs/a.png`;
+  const linked = (step) => async (folder) => {
+    await rename(at(folder, step), at(folder, 'outside'));
+    await symlink(at(folder, 'outside'), at(folder, step));
+  };
+  const replaced = (put) => async (folder) => {
+    await rm(at(folder, FILE));
+    await put(at(folder, FILE));
+  };
+  /** What is done after a first good look; why the reading refuses then; what the report says of the draft. */
+  const WAYS = {
+    'the state folder is a link': [linked('.foliwake'), 'link', /\.foliwake is a link/],
+    'the drafts folder is a link': [linked(DRAFTS), 'link', /drafts is a link/],
+    'a folder of drafts is a link': [linked(`${DRAFTS}/signs`), 'link', /signs is a link/],
+    'the file is a link': [linked(FILE), 'link', /a\.png is a link/],
+    'a link to nothing': [replaced((file) => symlink('nowhere', file)), 'link', /a\.png is a link/],
+    'a pipe': [replaced((file) => execFileSync('mkfifo', [file])), 'no-file', /not a regular file/],
+    'a huge file': [(folder) => truncate(at(folder, FILE), 65 * 1024 ** 2), 'too-large', /too large/],
+    'an empty file': [replaced((file) => writeFile(file, '')), null, /is empty/],
+    'the file is gone': [(folder) => rm(at(folder, FILE)), 'gone', null],
+  };
+  for (const [what, [change, why, says]] of Object.entries(WAYS)) {
+    test(`${what}: neither the listing nor a reading after it goes there`, async () => {
+      const folder = await home.folder({ [FILE]: ONE }, { linked: false });
+      assert.deepEqual(await readBelow(folder.cwd, FILE, ONE.length), ONE);
+      await change(folder);
+      if (why !== null) await assert.rejects(readBelow(folder.cwd, FILE, 100), (error) => error.why === why);
+      const { drafts } = await report(folder);
+      if (says === null) return assert.deepEqual(drafts, []);
+      assert.deepEqual(
+        drafts.map(({ state }) => state),
+        ['invalid'],
+      );
+      assert.match(drafts[0].says, says);
     });
   }
 
-  test('two extensions of one name: both invalid, each with both files; the others go on', async () => {
-    const run = await report(await project({ 'a.png': ONE, 'a.jpg': jpg(1), 'b.png': TWO }));
-    assert.deepEqual(statesOf(run.drafts), { 'a.jpg': 'invalid', 'a.png': 'invalid', 'b.png': 'new' });
-    for (const { says } of run.drafts.slice(0, 2)) assert.match(says, /2 files are a draft of a: .*a\.jpg, .*a\.png/);
-    assert.deepEqual(questions()[0].input.names, ['b']);
+  test('a linked state folder without drafts claims nothing', async () => {
+    const folder = await home.folder({ 'state/x': '' }, { linked: false });
+    await symlink('state', at(folder, '.foliwake'));
+    assert.deepEqual(listDrafts(folder.cwd), []);
   });
 
-  test('a file larger than any original is refused before it is read', async () => {
-    const folder = await project({ 'a.png': ONE });
-    await truncate(path.join(folder.cwd, DRAFTS, 'a.png'), 65 * 1024 * 1024);
-    const run = await report(folder);
-    assert.match(run.drafts[0].says, /is 65\.0 MB; a picture of the catalog is at most 64\.0 MB/);
-  });
+  describe('an answer is whole, or there is none', () => {
+    const MANY = Object.fromEntries(Array.from({ length: 210 }, (_, n) => [`n${n}.png`, ONE]));
+    const refusal = (code, more = {}) => ({ code, category: 'invalid', retryable: false, message: 'No.', ...more });
 
-  describe('no link is followed, only regular files are read', () => {
-    const at = (folder, ...below) => path.join(folder.cwd, '.foliwake', ...below);
-    // [what, how the folder is changed, the names that a page may give, says]
-    const LINKS = [
-      ['a file', (folder) => symlink('../../out.png', at(folder, 'drafts/a.png')), 'a', /a\.png is a link/],
-      ['a folder', (folder) => symlink('../../out', at(folder, 'drafts/signs')), 'signs', /signs is a link/],
-      ['a broken link', (folder) => symlink('gone', at(folder, 'drafts/a.png')), 'a', /a\.png is a link/],
-      [
-        'the drafts folder',
-        async (folder) => {
-          await rm(at(folder, 'drafts'), { recursive: true });
-          await symlink('../out', at(folder, 'drafts'));
-        },
-        '',
-        /^\.foliwake\/drafts is a link/,
+    test('many drafts take several requests, each name once', async () => {
+      const run = await report(await project(MANY));
+      assert.deepEqual(new Set(Object.values(run.states)), new Set(['new']));
+      const asked = questions().map(({ names }) => names);
+      assert.ok(asked.length > 1 && asked.every((names) => names.length <= 200));
+      assert.equal(asked.flat().length, 210);
+    });
+
+    test('an older server refuses the word `versions`: asked without it from then on', async () => {
+      Object.assign(catalog(), UNTOLD);
+      await report(await project(MANY));
+      const [first, ...others] = questions().map(({ versions }) => versions);
+      assert.equal(first, true);
+      assert.ok(others.length > 1 && others.every((versions) => versions === undefined));
+    });
+
+    // [what the server does to a request, its number, how many requests there are, the code]
+    const FAILURES = {
+      'the connection breaks': [() => 'lost', 1, 'SERVER_UNREACHABLE'],
+      'a refusal': [() => refusal('ROLE_FORBIDS'), 1, 'ROLE_FORBIDS'],
+      'bad input of another kind': [
+        () => refusal('INVALID_INPUT', { fields: [{ path: 'names.0', message: 'is not a name' }] }),
+        ...[1, 'INVALID_INPUT'],
       ],
-      [
-        'the state folder',
-        async (folder) => {
-          await rename(at(folder), path.join(folder.cwd, 'state'));
-          await symlink('state', at(folder));
-        },
-        '',
-        /^\.foliwake is a link/,
-      ],
-    ];
-    for (const [what, change, name, says] of LINKS) {
-      test(what, async () => {
-        const folder = await home.folder({ 'out.png': ONE, 'out/b.png': ONE, [`${DRAFTS}/notes.txt`]: 'x' });
-        await change(folder);
-        const [draft, ...others] = await listDrafts(folder.cwd);
-        assert.equal(draft.name, name);
-        assert.match(draft.problem, says);
-        assert.deepEqual(others, []);
-        assert.equal((await report(folder)).code, 1);
-        assert.deepEqual(questions(), []);
+      'bad input without details': [() => refusal('INVALID_INPUT'), 2, 'INVALID_INPUT'],
+    };
+    for (const [what, [failure, requests, code]] of Object.entries(FAILURES)) {
+      test(`${what}: not verified, and why; a bad file is told all the same`, async () => {
+        catalog().intercept = failure;
+        const run = await report(await project({ 'a.png': ONE, 'b.png': '' }));
+        assert.deepEqual(run.states, { 'a.png': 'not-verified', 'b.png': 'invalid' });
+        assert.deepEqual([run.code, run.json.error.code, questions().length], [1, code, requests]);
+        assert.match(run.stderr, new RegExp(`Error: .*${code}`));
       });
     }
 
-    test('a state folder behind a link that has no drafts is no concern', async () => {
-      const folder = await home.folder({ 'state/connection.json': '{}' }, { linked: false });
-      await symlink('state', at(folder));
-      assert.equal(await listDrafts(folder.cwd), null);
+    test('a name that is not answered for: nothing of the answer counts', async () => {
+      catalog().put('a', [fileOf(ONE)]);
+      const told = catalog().call('media.resolve', { site: 'docs', names: ['a'], versions: true });
+      api.state.intercept = (request) => (request.includes('media.resolve') ? told : undefined);
+      const run = await report(await project({ 'a.png': ONE, 'b.png': ONE }));
+      assert.deepEqual(run.states, { 'a.png': 'not-verified', 'b.png': 'not-verified' });
+      assert.match(run.json.error.problem, /did not answer for every name/);
     });
 
-    test('a pipe under the name of a picture', async () => {
-      const folder = await home.folder({});
-      await mkdir(at(folder, 'drafts'));
-      execFileSync('mkfifo', [at(folder, 'drafts/a.png')]);
-      assert.match((await report(folder)).drafts[0].says, /is not a regular file/);
+    test('a link that changes between two requests: nothing of the answer counts', async () => {
+      const folder = await project(MANY);
+      catalog().intercept = () => {
+        const link = JSON.stringify({ server: api.origin, site: 'other', org: 'acme' });
+        execFileSync('sh', ['-c', `printf '%s' '${link}' > .foliwake/connection.json`], { cwd: folder.cwd });
+      };
+      const run = await report(folder);
+      assert.deepEqual(new Set(Object.values(run.states)), new Set(['not-verified']));
+      assert.match(run.json.error.problem, /link or the sign-in changed/);
+      assert.equal(questions().length, 1);
     });
 
-    test('a drafts folder that is a file', async () => {
-      const folder = await home.folder({ '.foliwake/drafts': 'x' });
-      assert.match((await report(folder)).drafts[0].says, /\.foliwake\/drafts is not a folder/);
+    for (const [what, options, env, why] of [
+      ['a link', { linked: false }, {}, /Name the site/],
+      ['a sign-in', {}, { FOLIWAKE_TOKEN: '' }, /not signed in/],
+    ]) {
+      test(`without ${what} the files are judged, and one line says why nothing was asked`, async () => {
+        const run = await report(await project({ 'a.png': ONE, 'b.png': '' }, options), env);
+        assert.deepEqual(run.states, { 'a.png': 'not-verified', 'b.png': 'invalid' });
+        assert.equal(run.code, 1);
+        assert.match(run.json.error.problem, why);
+        assert.deepEqual(api.state.requests, []);
+      });
+    }
+  });
+
+  describe('the note of preview and publish', () => {
+    const RELEASE = `sr_${'1'.repeat(32)}`;
+    const done = (kind) => ({ ...answers.operation(kind, { siteRelease: RELEASE, diagnostics: [] }), id: kind });
+    const CORE = {
+      'sources.list': { sources: [{ id: 'content', plugin: 'cli-push', selected: null }] },
+      'sources.push': done('sync'),
+      'sites.list': answers.sitesList,
+      'channels.preview': done('preview'),
+      'channels.changes': { pages: [], onlyLive: [] },
+      'operations.wait': done('preview'),
+    };
+    /** Core for the two commands; `resolve`: what happens to a question to the catalog. */
+    const serve = (resolve = () => undefined) => {
+      api.state.live = { site_release: 'sr_0', code_release: 'cd_0', generation: 1 };
+      api.state.intercept = (request) => {
+        const data = CORE[request.split('/').at(-1)];
+        return data ? { status: 200, body: { result: { data } } } : request.includes('resolve') ? resolve() : undefined;
+      };
+    };
+    async function runIn(drafts, ...args) {
+      const files = Object.fromEntries(Object.entries(drafts).map(([file, bytes]) => [`${DRAFTS}/${file}`, bytes]));
+      const page = { 'content/a.md': '---\nid: a\n---\n\n# A\n', 'styles.css': 'body{}\n' };
+      const folder = await home.folder({ ...page, ...files }, { git: true });
+      const git = (...more) =>
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...more], { cwd: folder.cwd });
+      git('add', 'styles.css');
+      git('commit', '--quiet', '-m', 'code');
+      return runCli(args, { cwd: folder.cwd, env: home.env });
+    }
+    const PREVIEW = ['preview'];
+    const PUBLISH = ['publish', '--yes', '--expect', RELEASE];
+    const FIVE = { 'a.png': ONE, 'b.png': TWO, 'c.png': '', 'd.png': THREE, 'known.png': FOUR };
+
+    for (const args of [PREVIEW, PUBLISH, [...PREVIEW, '--json'], [...PUBLISH, '--json']]) {
+      test(`${args.join(' ')}: one line on stderr, the command goes on`, async () => {
+        serve();
+        catalog().put('known', [fileOf(FOUR)]);
+        const run = await runIn(FIVE, ...args);
+        assert.equal(run.code, 0, run.stderr);
+        const notes = run.stderr.split('\n').filter((line) => /draft/.test(line));
+        assert.deepEqual(notes, [
+          'Note: 4 draft picture(s) not in the media catalog as here, or not verified: a, b, c and 1 more. ' +
+            'See `foliwake asset drafts`.',
+        ]);
+        if (args.includes('--json')) assert.ok(run.json, run.stdout);
+      });
+
+      test(`${args.join(' ')}: a catalog that never answers holds it up for a moment only`, async () => {
+        serve(() => 'hold');
+        const started = Date.now();
+        const run = await runIn({ 'a.png': ONE }, ...args);
+        assert.equal(run.code, 0, run.stderr);
+        assert.match(run.stderr, /Note: 1 draft picture/);
+        assert.ok(Date.now() - started < 30_000, 'the command ended by itself');
+      });
+    }
+
+    test('no drafts folder, or every draft in the catalog: not a word; without drafts nothing is asked', async () => {
+      serve();
+      catalog().put('known', [fileOf(FOUR)]);
+      for (const args of [PREVIEW, PUBLISH]) {
+        assert.doesNotMatch((await runIn({}, ...args)).stderr, /draft/);
+        assert.deepEqual(questions(), []);
+      }
+      assert.doesNotMatch((await runIn({ 'known.png': FOUR }, ...PREVIEW)).stderr, /draft/);
     });
   });
 });

@@ -64,10 +64,10 @@ export default class AssetAdd extends AssetCommand {
   static description =
     'A picture (jpg, png, webp, gif or avif, still) becomes an item of the media catalog, named by its path below ' +
     'content/ without the extension, or by --as; nothing is written in the project. The same picture again changes ' +
-    'nothing, its words only with --update; another one under a name that is there needs --update and becomes its new version. For a data file, a ' +
-    'pointer stands for a large file in a source: commit the pointer, not the file. The file is always read and ' +
-    'hashed again; the pointer is written only after the server said the file is stored. An interrupted upload ' +
-    'goes on from the part the server has when the command runs again.';
+    'nothing, its words only with --update; another one under a name that is there needs --update and becomes its ' +
+    'new version. For a data file, a pointer stands for a large file in a source: commit the pointer, not the file. ' +
+    'The file is always read and hashed again; the pointer is written only after the server said the file is ' +
+    'stored. An interrupted upload goes on from the part the server has when the command runs again.';
 
   static examples = [
     '<%= config.bin %> asset add left-arm.png --as signs/left-arm --alt "A driver signals a left turn"',
