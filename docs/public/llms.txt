@@ -47,7 +47,7 @@ project made by `create-foliwake` or `foliwake create` has a copy in `.agents/sk
 ## Agents
 
 - [Foliwake authoring skill](https://github.com/foliwake/foliwake/tree/main/skills/foliwake-authoring): how to write pages and blocks that pass `foliwake page check`
-- [Writing content](https://docs.foliwake.org/guide/writing-content.html): the engine's guide to pages, on docs.foliwake.org
+- [Writing content](https://docs.foliwake.org/guide/writing-content): the engine's guide to pages, on docs.foliwake.org
 
 ## Optional
 
