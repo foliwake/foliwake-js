@@ -1,5 +1,13 @@
 # foliwake
 
+## 0.22.0
+
+### Patch Changes
+
+- Updated dependencies [d2eedcd]
+- Updated dependencies [d2eedcd]
+  - @foliwake/cli@0.22.0
+
 ## 0.21.0
 
 ### Patch Changes
