@@ -12,7 +12,8 @@ const ROLE_NAMES: Record<Role, string> = {
   companion: 'prepared file',
   'reference-image': 'reference image',
   'image-copy': 'image copy',
-  uses: 'uses record'
+  uses: 'uses record',
+  original: 'original'
 };
 
 const PRESENCE: Record<Node['presence'], string> = {

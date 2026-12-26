@@ -220,6 +220,8 @@ foliwake asset push --images                              # every picture of con
   not made a second item, but refused with the name of that item, unless `--allow-duplicate` is given. That holds for new
   items only: with `--update` a version may show the same picture as another item. A number is never added to a name.
 - With `--update`, the `--title`, `--alt` and `--tag` given replace those of the item, also when the picture is the same.
+  Without it they are for a new item only: when the picture is there already with other words, the command says which it
+  did not change and prints the one that does (`notSet` in the row of `--json`).
 - Files whose paths give one name are never made versions of one item: `push --images` refuses them with all their paths
   and goes on with the others, `add` refuses the command.
 - A change whose answer was lost is sent again with the same request id, so it is applied once. When no answer comes at
@@ -228,8 +230,8 @@ foliwake asset push --images                              # every picture of con
   confirmed the change and could not say what it left, the command says that it is saved.
 - `--update` with texts is two changes, the version and then the texts. When the second fails, the command says that the
   first is saved, and names the texts that are not set.
-- `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`). **Pages cannot use it yet**: it
-  comes with a later version of the server.
+- `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`), for the pages of a server
+  whose engine reads `asset:`.
 - The server needs a Foliwake engine with a media catalog, and your role must allow it (admin, developer or author; no
   CI key).
 
@@ -238,6 +240,47 @@ failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the
 `pictures: { added, failed, problems }` to the answer of `push`. A row of `failed` has `file`, `problem`, `code` and `sent`;
 `changed` is what a first step saved before a second one failed, `notSet` the texts that are not set or not known to be,
 and `outcome` with `request` a change without its answer: `"saved"`, or `"unknown"` when it may have been saved.
+
+### Drafts of pictures
+
+A picture saved as `.foliwake/drafts/signs/left-arm.png` is a draft of `asset:signs/left-arm`: `foliwake dev` shows it
+(with an engine that knows drafts), and nobody else sees it until it is in the media catalog. `foliwake asset drafts`
+says what is not there yet, and how to send it:
+
+```sh
+foliwake asset drafts
+# signs/left-arm: different
+#   .foliwake/drafts/signs/left-arm.png
+#   another picture than version 3, which the site shows, and than every earlier one.
+#   foliwake asset add .foliwake/drafts/signs/left-arm.png --as signs/left-arm --update
+```
+
+| State | Meaning |
+| --- | --- |
+| `new` | the catalog has no such name |
+| `different` | the item has this picture in no version |
+| `matches` | it is the current version, or an earlier one. An earlier one is brought back in the catalog, not by a draft |
+| `not-verified` | no answer, or a server that does not tell all versions of the item |
+| `invalid` | no draft can be of it: see below |
+
+- The command exits 1 when a draft is new, different, not verified or invalid. It sends and removes nothing: a draft that
+  is in the catalog can be deleted by hand.
+- The name is the path below the folder without the extension, exactly as the catalog has it. `Left arm.png` is invalid,
+  with the name to use; so are two files of one name (`a.png` and `a.jpg`), a former name of an item, a format no page
+  shows, a file that is empty, too large or of another format than its extension says, and a link. Other files, such as
+  `.txt` and `.psd`, and hidden ones are passed over. Pictures are not decoded here: `foliwake dev` and the server do that.
+- `foliwake preview` and `foliwake publish` stop when a page they send names a draft that is not in the catalog as it is
+  here, since the site would go on showing the old picture. `--ignore-drafts` goes on anyway. Any `asset:<name>` in the
+  text of a page counts, also in a code example; a reference by a former name or by id (`asset:~…`) does not. A preview
+  or publication from the admin or from CI cannot be stopped so: the drafts are on your computer only.
+- `publish` compares with the catalog as it is now. A preview keeps the pictures it was built with, so run
+  `foliwake preview` again after you sent one.
+- Drafts are never sent with the pages or the code. A last commit that holds them is refused: keep the folder out of Git
+  (new projects ignore `.foliwake/`).
+
+`asset drafts --json` answers `{ drafts: [{ name, file, state, says, version?, current?, command }], error? }`: `version` is
+the one that matches, `current` the one the site shows, `command` is `null` when there is nothing to send, and `error` says
+why the catalog gave no answer.
 
 ## Large files
 
@@ -538,6 +581,12 @@ Put pictures into the media catalog; upload data files and put a pointer (&lt;fi
 - `--tag <value>`: a tag (may be given several times)
 - `--title <value>`: its title (default: the last part of its name)
 - `--update`: where the name shows another picture: add this one as its new version
+
+### `foliwake asset drafts`
+
+The draft pictures of this project that are not in the media catalog yet
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake asset fetch [folder]`
 
@@ -1089,6 +1138,7 @@ Remove pages from the live site; refused when live is not the release you expect
 
 Preview this project's pages on its site's server (a folder linked with site create / site link)
 
+- `--ignore-drafts`: go on when the pages name draft pictures that are not in the media catalog as here
 - `--verbose`: when the server does not take the pages: also the attempt and the engine's own text
 
 ### `foliwake project publish [paths]`
@@ -1096,6 +1146,7 @@ Preview this project's pages on its site's server (a folder linked with site cre
 Publish the pages your last preview changed (or the pages of the given files and folders) to live
 
 - `--expect <value>`: the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made
+- `--ignore-drafts`: go on when the pages name draft pictures that are not in the media catalog as here
 - `--with-code`: also release the preview's new site code (styles, scripts, blocks), in one release with the pages
 - `--yes`: do not ask (scripts)
 

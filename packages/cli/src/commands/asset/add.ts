@@ -11,7 +11,8 @@ import type { FileReport } from '../../asset-report.js';
 import type { AddedAsset } from '../../files/assets.js';
 import type { FilesClient } from '../../files/files-http.js';
 import type { Tally } from '../../files/upload.js';
-import type { AddedPicture } from '../../media/add-picture.js';
+import { type NamedTarget, addCommand } from '../../media/add-command.js';
+import type { AddedPicture, PictureTexts, TextName } from '../../media/add-picture.js';
 import { itemPathOf, pictureFormatOf } from '../../media/names.js';
 
 const CONTENT = 'content';
@@ -44,13 +45,26 @@ function refuseOneName(files: readonly string[]): void {
   }
 }
 
+const TEXT_NAMES: Record<TextName, string> = { title: 'title', alt: 'alt text', tags: 'tags' };
+
+/** Says which words given for a picture that is there already were not set, and the command that sets them. */
+function notSetLines({ file, path: name, notSet = [] }: AddedPicture, texts: PictureTexts, target: NamedTarget) {
+  if (notSet.length === 0) return [];
+  const words = Object.fromEntries(notSet.map((each) => [each, texts[each]]));
+  const what = notSet.map((each) => TEXT_NAMES[each]).join(', ');
+  return [
+    `${file}: not changed: ${what}. The picture is in the catalog already, and its words change only with --update:`,
+    `  ${addCommand(file, name, target, words)}`,
+  ];
+}
+
 export default class AssetAdd extends AssetCommand {
   static summary = 'Put pictures into the media catalog; upload data files and put a pointer (<file>.ptr) beside each';
 
   static description =
     'A picture (jpg, png, webp, gif or avif, still) becomes an item of the media catalog, named by its path below ' +
     'content/ without the extension, or by --as; nothing is written in the project. The same picture again changes ' +
-    'nothing; another one under a name that is there needs --update and becomes its new version. For a data file, a ' +
+    'nothing, its words only with --update; another one under a name that is there needs --update and becomes its new version. For a data file, a ' +
     'pointer stands for a large file in a source: commit the pointer, not the file. The file is always read and ' +
     'hashed again; the pointer is written only after the server said the file is stored. An interrupted upload ' +
     'goes on from the part the server has when the command runs again.';
@@ -93,7 +107,10 @@ export default class AssetAdd extends AssetCommand {
     await this.eachFile(paths, report, async (file, progress) => {
       const format = pictureFormatOf(file);
       if (format === null) return this.add(client, file, progress);
-      return this.addPicture(client, { file, format }, { name: nameOf(file, flags.as), options, progress });
+      const how = { name: nameOf(file, flags.as), options, progress };
+      const added = await this.addPicture(client, { file, format }, how);
+      for (const line of notSetLines(added, options, flags)) this.say(line);
+      return added;
     });
     this.transfersDone();
     if (report.failed === undefined) return report;

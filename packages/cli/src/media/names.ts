@@ -35,3 +35,13 @@ export function itemPathOf(relative: string): string | null {
   const segments = [...dir.split('/').filter((segment) => segment !== ''), name].map(foldedSegment);
   return segments.includes('') ? null : segments.join('/');
 }
+
+const SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
+const PATH_MAX = 200;
+const SEGMENTS_MAX = 10;
+
+/** Whether the catalog takes `name` as an item path as it is (the engine's src/catalog/rules/values.ts `isPath`). */
+export function isItemPath(name: string): boolean {
+  const segments = name.split('/');
+  return name.length <= PATH_MAX && segments.length <= SEGMENTS_MAX && segments.every((each) => SEGMENT.test(each));
+}

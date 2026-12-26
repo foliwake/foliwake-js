@@ -72,6 +72,25 @@ describe('foliwake asset, pictures', { timeout: 300_000 }, () => {
     assert.deepEqual([sent(), catalog().items.length], [1, 1]);
   });
 
+  test('add: words for a picture that is there already are not set, and that is said with the command', async () => {
+    const project = await folder({ 'content/a.png': ONE });
+    await done(project, ['add', 'content/a.png', '--alt', 'Old', '--tag', 'x']);
+    const words = ['--alt', "The driver's arm", '--title', 'a', '--tag', 'x', '--tag', 'y'];
+    const run = await done(project, ['add', 'content/a.png', ...words]);
+    const command = `foliwake asset add content/a.png --as a --update --alt 'The driver'\\''s arm' --tag x --tag y`;
+    assert.match(run.stderr, /content\/a\.png: not changed: alt text, tags\. .* only with --update:/);
+    assert.ok(run.stderr.includes(`\n  ${command}\n`), run.stderr);
+    assert.deepEqual([catalog().items[0].alt, catalog().items[0].tags], ['Old', ['x']]);
+    const told = await done(project, ['add', 'content/a.png', ...words, '--json']);
+    assert.deepEqual([told.json.added[0].outcome, told.json.added[0].notSet], ['unchanged', ['alt', 'tags']]);
+
+    await done(project, ['add', 'content/a.png', '--update', ...words]);
+    assert.deepEqual([catalog().items[0].alt, catalog().items[0].tags], ["The driver's arm", ['x', 'y']]);
+    const same = await done(project, ['add', 'content/a.png', ...words, '--json']);
+    assert.equal(same.json.added[0].notSet, undefined);
+    assert.doesNotMatch(same.stderr, /not changed/);
+  });
+
   test('add: another picture under the name is refused; --update makes it the new version', async () => {
     const project = await folder({ 'content/a.png': ONE, 'new.png': TWO });
     await done(project, ['add', 'content/a.png']);
