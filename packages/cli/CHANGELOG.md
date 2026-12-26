@@ -1,5 +1,33 @@
 # @foliwake/cli
 
+## 0.22.0
+
+### Minor Changes
+
+- d2eedcd: `foliwake asset drafts` compares the draft pictures of a project (`.foliwake/drafts/signs/left-arm.png` is a draft of
+  `asset:signs/left-arm`) with the site's media catalog: new, different, matches version N, not verified or invalid. A new,
+  different or not verified draft has the command that sends it. The command sends and removes nothing, and exits 1 unless
+  every draft matches.
+  
+  `foliwake preview` and `foliwake publish` of a linked folder say in one line on stderr how many drafts are not in the
+  catalog as they are here. They go on as before, and say nothing in a project without drafts.
+  
+  The core contract follows the engine: `media.resolve`, `media.createPlan`, `media.tags` and `media.tree`, and pictures of
+  the media catalog in the storage graph.
+
+### Patch Changes
+
+- d2eedcd: `foliwake asset add` with `--alt`, `--title` or `--tag` for a picture that is in the media catalog already changed nothing
+  and did not say so. It now names what it did not change and prints the command that does (`--update`); `--json` has the
+  names in `notSet`.
+- Updated dependencies [d2eedcd]
+  - @foliwake/core-contract@0.22.0
+  - create-foliwake@0.22.0
+  - @foliwake/block-kit@0.22.0
+  - @foliwake/blocks-contract@0.22.0
+  - @foliwake/server@0.22.0
+  - @foliwake/site-check@0.22.0
+
 ## 0.21.0
 
 ### Minor Changes
