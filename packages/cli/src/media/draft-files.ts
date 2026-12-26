@@ -1,7 +1,7 @@
 // The drafts folder of a project: pictures that `foliwake dev` shows before they are in the media catalog.
 // `.foliwake/drafts/signs/left-arm.png` is a draft of `asset:signs/left-arm`: its path without the extension is the
 // name, exactly. Only names are read here, no file, and no link is followed from the project folder on. The rules are
-// those of the engine's docs/contracts/media-catalog.md §6.3 (foliwake/foliwake).
+// those of `foliwake dev` in the engine (src/catalog/local/, foliwake/foliwake).
 import type { Dirent } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';

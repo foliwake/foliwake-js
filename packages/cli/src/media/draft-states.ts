@@ -1,6 +1,6 @@
 // What each draft picture is beside the media catalog of the site: new there, different from what it has, one of its
 // versions, not verified, or no draft at all. Pictures are compared by SHA-256 and extension. The rules are those of
-// `foliwake dev` (the engine's docs/contracts/media-catalog.md §6.3).
+// `foliwake dev` in the engine (src/catalog/local/, foliwake/foliwake).
 import path from 'node:path';
 
 import type { CoreCaller } from '@foliwake/core-contract';
