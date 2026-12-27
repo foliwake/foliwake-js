@@ -48,6 +48,16 @@ export function fakeCatalog(stored) {
     throw new Refused(404, refusal('MEDIA_FILE_NOT_STORED', 'not_found', 'Upload it first.'));
   }
 
+  const refuse409 = (code, message) => new Refused(409, refusal(code, 'conflict', message));
+  /** An item for a change that one in the trash does not take. */
+  function active(name, rev) {
+    if (find(name)?.state === 'trashed') throw refuse409('CATALOG_ITEM_TRASHED', 'The item is in the trash.');
+    return required(name, rev);
+  }
+  /** What the server tells of an item: one older than the trash (`catalog.hasTrash` false) says nothing of a state. */
+  const told = ({ state, trashed, ...item }) => (catalog.hasTrash ? { ...item, state, trashed } : item);
+  const NOT_TRASHED = { state: 'active', trashed: null };
+
   const version = (n, file) => ({ n, ...file, at: '2026-01-05T09:00:00Z', by: 'acct_1', width: 4, height: 3 });
   const currentOf = (item) => item.versions.find(({ n }) => n === item.current);
 
@@ -57,9 +67,10 @@ export function fakeCatalog(stored) {
     const { alt = null, tags = [] } = words;
     requireStored(file);
     const there = find(path);
+    if (there?.state === 'trashed') throw refuse409('MEDIA_NAME_TRASHED', 'The name is of a picture in the trash.');
     if (there && shows(there, file)) return { outcome: 'unchanged', item: there };
     if (there) throw new Refused(409, refusal('CATALOG_NAME_TAKEN', 'conflict', 'Another item has this path.'));
-    const same = items.find((item) => currentOf(item).sha256 === file.sha256);
+    const same = items.find((item) => item.state === 'active' && currentOf(item).sha256 === file.sha256);
     if (same && !allowDuplicate) {
       throw new Refused(409, refusal('MEDIA_DUPLICATE', 'conflict', `This file is there already, as "${same.path}".`));
     }
@@ -67,7 +78,7 @@ export function fakeCatalog(stored) {
     const created = { at: '2026-01-05T09:00:00Z', by: 'acct_1' };
     const texts = { title, alt, tags: [...tags].sort() };
     const rev = Object.values(words).some((word) => word !== undefined) ? 2 : 1; // the words are a change of their own
-    const item = { id, path, kind: 'image', ...texts, rev, aliases: [], created, current: 1 };
+    const item = { id, path, kind: 'image', ...texts, rev, aliases: [], created, current: 1, ...NOT_TRASHED };
     items.push({ ...item, versions: [version(1, file)] });
     return { outcome: 'created', item: items.at(-1) };
   }
@@ -76,19 +87,31 @@ export function fakeCatalog(stored) {
     'media.create': create,
     'media.addVersion': ({ item: name, rev, file }) => {
       requireStored(file);
-      const item = required(name, rev);
+      const item = active(name, rev);
       if (shows(item, file)) return { outcome: 'unchanged', item };
       item.versions.push(version(item.versions.length + 1, file));
       item.current = item.versions.length;
       return { outcome: 'changed', item };
     },
     'media.edit': ({ item: name, rev, title, alt, tags }) => {
-      const item = required(name, rev);
+      const item = active(name, rev);
       Object.assign(item, JSON.parse(JSON.stringify({ title, alt, tags })));
       return { outcome: 'changed', item };
     },
-    'media.move': ({ item: name, rev, to }) => {
+    'media.trash': ({ item: name, rev }) => {
       const item = required(name, rev);
+      const pages = catalog.shown[item.path] ?? [];
+      if (pages.length > 0)
+        throw refuse409('MEDIA_ITEM_IN_USE', `A page shows it: ${pages.map(({ id }) => `/${id}`)}.`);
+      Object.assign(item, { state: 'trashed', trashed: { at: '2026-01-06T09:00:00Z', by: 'acct_1' } });
+      return { outcome: 'changed', item };
+    },
+    'media.restore': ({ item: name, rev }) => {
+      const item = Object.assign(required(name, rev), NOT_TRASHED);
+      return { outcome: 'changed', item };
+    },
+    'media.move': ({ item: name, rev, to }) => {
+      const item = active(name, rev);
       if (find(to) && find(to) !== item)
         throw new Refused(409, refusal('CATALOG_NAME_TAKEN', 'conflict', 'Another item has this path.'));
       item.aliases = [...item.aliases.filter((alias) => alias !== to), item.path];
@@ -97,7 +120,8 @@ export function fakeCatalog(stored) {
     },
   };
 
-  const fits = (item, { folder, query, tags = [] }) =>
+  const fits = (item, { folder, query, trashed = false, tags = [] }) =>
+    (item.state === 'trashed') === trashed &&
     (folder === undefined || item.path.startsWith(`${folder}/`)) &&
     (query === undefined || JSON.stringify([item.path, item.title, item.alt, item.tags]).includes(query)) &&
     tags.every((tag) => item.tags.includes(tag));
@@ -105,6 +129,7 @@ export function fakeCatalog(stored) {
   // The cursor is the last path, as the engine's: an item that is renamed meanwhile can be missed. One item an answer
   // unless a test says more, so that a client that stops at the first page is seen.
   function list(input) {
+    if (input.trashed !== undefined && !catalog.hasTrash) throw unknownWord();
     const all = items.filter((item) => fits(item, input)).sort((a, b) => (a.path < b.path ? -1 : 1));
     const rest = all.filter(({ path }) => input.cursor === undefined || path > input.cursor);
     const page = rest.slice(0, Math.min(catalog.pageMax, input.limit ?? 50));
@@ -112,12 +137,16 @@ export function fakeCatalog(stored) {
     return { items: page.map((item) => ({ ...item, current: currentOf(item) })), total: all.length, cursor };
   }
 
+  function unknownWord() {
+    const fields = [{ path: '', message: 'holds an unknown key' }];
+    return new Refused(400, { ...refusal('INVALID_INPUT', 'invalid', 'The input is not valid.'), fields });
+  }
+
   /** Only a server that knows drafts takes `versions`; it tells the newest `historyMax` of them. */
   function resolve(input) {
     const { site, names, versions, ...others } = input;
     if (Object.keys(others).length > 0 || (versions !== undefined && !catalog.tellsVersions)) {
-      const fields = [{ path: '', message: 'holds an unknown key' }];
-      throw new Refused(400, { ...refusal('INVALID_INPUT', 'invalid', 'The input is not valid.'), fields });
+      throw unknownWord();
     }
     const toldOf = (item) => {
       const { versions: all, aliases: _aliases, created: _created, ...fields } = item;
@@ -137,7 +166,9 @@ export function fakeCatalog(stored) {
       const problem = catalog.refuses(path, file);
       if (problem) return { outcome: 'refused', item: null, problem };
       const there = find(path);
-      const same = items.find((item) => currentOf(item).sha256 === file.sha256);
+      const same = items.find((item) => item.state === 'active' && currentOf(item).sha256 === file.sha256);
+      if (there?.state === 'trashed')
+        return { outcome: 'trashed', item: { id: there.id, path: there.path }, problem: null };
       const met = there ?? same ?? null;
       const outcome = there ? (shows(there, file) ? 'unchanged' : 'taken') : same && 'duplicate';
       return { outcome: outcome ?? 'new', item: met && { id: met.id, path: met.path }, problem: null };
@@ -183,7 +214,7 @@ export function fakeCatalog(stored) {
     if (name === 'media.resolve') return resolve(input);
     if (name === 'media.createPlan') return createPlan(input);
     if (name === 'media.uses') return uses(input);
-    if (name === 'media.get') return required(input.item);
+    if (name === 'media.get') return told(required(input.item));
     if (name === 'media.request') {
       return { request: input.request, state: answers.has(input.request) ? 'applied' : 'unknown', reason: null };
     }
@@ -199,10 +230,12 @@ export function fakeCatalog(stored) {
       const id = `as_${String((lastId += 1)).padStart(20, '0')}`;
       const versions = files.map((file, at) => version(at + 1, { bytes: 1, ...file }));
       const texts = { title: path, alt: null, tags: [], created: { at: '', by: 'acct_1' } };
-      items.push({ id, path, kind: 'image', ...texts, rev: 1, aliases, current, versions });
+      items.push({ id, path, kind: 'image', ...texts, rev: 1, aliases, current, versions, ...NOT_TRASHED });
     },
     /** What `media.resolve` tells: false plays a server older than the question about versions. */
     tellsVersions: true,
+    /** False plays a server older than the trash. */
+    hasTrash: true,
     /** The items of one page of `media.list`, however many a client asks for. */
     pageMax: 1,
     /** The path of an item → the pages that show it: `[{ id, live: true | [1], preview, … }]`. */

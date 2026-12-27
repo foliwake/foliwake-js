@@ -16,7 +16,7 @@ export type SiteUses =
   | { state: 'unknown-name' }
   | { state: 'untold'; problem: string; code?: string };
 
-export type UsedItem = Pick<MediaItem, 'id' | 'path' | 'aliases' | 'current'>;
+export type UsedItem = Pick<MediaItem, 'id' | 'path' | 'aliases' | 'current' | 'state'>;
 
 export interface PictureUsage {
   /** The name asked for. */
@@ -81,7 +81,7 @@ function countOf(site: SiteUses, working: WorkingUses): number {
 export function usageOf(name: string, item: UsedItem | null, site: SiteUses, names: WorkingNames): PictureUsage {
   const working = workingUses(names, item === null ? [name] : namesOf(item));
   const isSiteWhole = site.state === 'unknown-name' || isListedWhole(site);
-  const told = item && { id: item.id, path: item.path, aliases: item.aliases, current: item.current };
+  const told = item && { id: item.id, path: item.path, aliases: item.aliases, current: item.current, state: item.state };
   const complete = isSiteWhole && isReadWhole(working);
   return { name, item: told, pages: countOf(site, working), complete, site, working };
 }

@@ -86,7 +86,7 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       });
       const { site, working, ...answer } = run.json;
       const { id } = item();
-      const told = { id, path: 'signs/arm', aliases: ['signs/old'], current: 1 };
+      const told = { id, path: 'signs/arm', aliases: ['signs/old'], current: 1, state: 'active' };
       assert.deepEqual(answer, { name: 'signs/arm', item: told, pages: 2, complete: false });
       assert.deepEqual(Object.keys(site), ['state', 'live', 'preview', 'total', 'pages']);
       assert.deepEqual([site.state, site.total, site.pages[0].path], ['told', 1, '/a']);

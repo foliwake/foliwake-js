@@ -125,6 +125,20 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       assert.deepEqual(Object.keys(contentOf(to)).sort(), ['line-copy', 'photos/bread', 'signs/stop']);
     });
 
+    test('a name of a picture in the trash is refused and stays there; its file is no copy of it', async () => {
+      from.put('signs/arm', [ONE]);
+      from.put('signs/other', [TWO], { aliases: ['signs/gone'] });
+      await exportAll();
+      to.put('signs/arm', [ONE]);
+      to.put('signs/gone', [TWO]);
+      for (const { path } of to.catalog.items) to.catalog.find(path).state = 'trashed';
+      const { items } = (await failed()).json;
+      assert.deepEqual([items[0].state, items[1].state], ['refused', 'new']);
+      assert.match(items[0].why, /belongs to signs\/arm, which is in the trash of the site: `foliwake asset restore/);
+      assert.match(items[1].notes[0], /^its former name signs\/gone finds another item/);
+      assert.equal(to.catalog.find('signs/arm').state, 'trashed');
+    });
+
     test('without a terminal and without --yes nothing is asked of the server', async () => {
       const run = await imported();
       assert.equal(run.code, 2);

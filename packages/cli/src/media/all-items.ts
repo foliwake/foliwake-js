@@ -14,7 +14,7 @@ export interface ItemRows {
   isWhole: boolean;
 }
 
-type Filters = Omit<CoreInput<'media.list'>, 'site' | 'cursor' | 'limit'>;
+export type Filters = Omit<CoreInput<'media.list'>, 'site' | 'cursor' | 'limit'>;
 
 const isWholeList = (items: readonly ItemRow[], total: number): boolean =>
   items.length === total && new Set(items.map(({ id }) => id)).size === total;

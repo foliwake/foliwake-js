@@ -112,6 +112,8 @@ function catalogHint(client: FilesClient, { code, category }: CoreError): Promis
   if (category === 'unauthorized') return `Sign in with \`${C} login ${client.origin}\`.`;
   if (code === 'MEDIA_DUPLICATE')
     return 'Use the item that has it, or add --allow-duplicate to make a second one on purpose.';
+  if (code === 'MEDIA_ITEM_IN_USE') return `\`${C} asset usage <name>\` lists all pages that show it.`;
+  if (code === 'CATALOG_ITEM_TRASHED') return `\`${C} asset restore <name>\` takes it out of the trash.`;
   return refusalHint(client, code);
 }
 

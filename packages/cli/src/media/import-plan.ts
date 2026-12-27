@@ -72,6 +72,12 @@ function wordsNote(item: ListedItem, there: SiteItem): string[] {
 const showsPicture = ({ sha256, ext }: ListedItem, { current }: SiteItem): boolean =>
   current.sha256 === sha256 && current.ext === ext;
 
+const trashedName = ({ path }: { path: string }): string =>
+  `the name belongs to ${path}, which is in the trash of the site: \`foliwake asset restore ${path}\` takes it out`;
+
+/** One in the trash has the picture for nobody. */
+const isThere = (there: SiteItem, item: ListedItem): boolean => there.state !== 'trashed' && showsPicture(item, there);
+
 function decideTaken(item: ListedItem, there: SiteItem, names: SiteNames): Decision {
   if (!showsPicture(item, there)) return { item, state: 'different', work: null, notes: [] };
   const lacking = item.formerNames.filter((name) => names.get(name)?.id !== there.id);
@@ -82,13 +88,14 @@ function decideTaken(item: ListedItem, there: SiteItem, names: SiteNames): Decis
 function decide(item: ListedItem, names: SiteNames, known: Known | null, damage: string | null): Decision {
   const refused = (why: string): Decision => ({ item, state: 'refused', work: null, why, notes: [] });
   const own = names.get(item.name);
+  if (own?.state === 'trashed') return refused(trashedName(own));
   if (own !== undefined) return decideTaken(item, own, names);
   if (known !== null && 'why' in known) return refused(known.why);
   const { left, again } = known ?? { left: null, again: null };
   const ownId = left?.id ?? again?.leaves.id;
   if (left === null && damage !== null) return refused(damage);
   const others = item.formerNames.filter((name) => names.has(name) && names.get(name)!.id !== ownId);
-  const same = others.map((name) => names.get(name)!).find((there) => showsPicture(item, there));
+  const same = others.map((name) => names.get(name)!).find((there) => isThere(there, item));
   if (same) return refused(`the site has this picture as ${same.path}; it is left alone`);
   const isFirst = (name: string): boolean => name === again?.leaves.path;
   const free = item.formerNames.slice(0, FORMER_MAX).filter((name) => !names.has(name) && !isFirst(name));
@@ -125,10 +132,17 @@ async function askPlan({ core, site }: Catalog, decisions: readonly Decision[]):
   }
 }
 
-function judge(decision: Decision, { outcome, problem }: CoreOutput<'media.createPlan'>['files'][number]): void {
+type Planned = CoreOutput<'media.createPlan'>['files'][number];
+
+function whyNot({ outcome, item, problem }: Planned): string {
+  if (problem !== null) return `${problem.code}: ${problem.message}`;
+  return outcome === 'trashed' && item !== null ? trashedName(item) : 'another item has the name now';
+}
+
+function judge(decision: Decision, planned: Planned): void {
+  const { outcome } = planned;
   if (outcome === 'new' || outcome === 'duplicate') return; // another item may show the picture: the list names both
-  const why = problem === null ? 'another item has the name now' : `${problem.code}: ${problem.message}`;
-  Object.assign(decision, { state: 'refused', work: null, why });
+  Object.assign(decision, { state: 'refused', work: null, why: whyNot(planned) });
 }
 
 /** The former names an item gets with this import. */

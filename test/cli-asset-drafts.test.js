@@ -126,6 +126,16 @@ describe('foliwake asset drafts', { timeout: 300_000 }, () => {
     assert.match(run.drafts[0].says, /former name of signs\/new/);
   });
 
+  test('the name of a picture in the trash is invalid, also with the same bytes', async () => {
+    catalog().put('signs/arm', [fileOf(ONE)]);
+    catalog().find('signs/arm').state = 'trashed';
+    for (const bytes of [ONE, TWO]) {
+      const run = await report(await project({ 'signs/arm.png': bytes }));
+      assert.deepEqual(run.states, { 'signs/arm.png': 'invalid' });
+      assert.match(run.drafts[0].says, /in the trash: take it out with `foliwake asset restore signs\/arm`/);
+    }
+  });
+
   test('the text, whose command sends the picture; the draft stays', async () => {
     const folder = await project({ 'signs/left-arm.png': ONE });
     const run = await folder.asset(['drafts']);

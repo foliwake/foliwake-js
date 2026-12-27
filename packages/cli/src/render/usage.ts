@@ -99,5 +99,6 @@ function workingLines(usage: PictureUsage): string[] {
 export function usageLines(usage: PictureUsage, where: string): string[] {
   const aliases = usage.item?.aliases ?? [];
   const former = aliases.length === 0 ? [] : [`Former names, which count too: ${aliases.join(', ')}`];
-  return [summary(usage), ...former, '', ...siteLines(usage, where), '', ...workingLines(usage)];
+  const trash = usage.item?.state === 'trashed' ? ['It is in the trash: no page can newly show it.'] : [];
+  return [summary(usage), ...trash, ...former, '', ...siteLines(usage, where), '', ...workingLines(usage)];
 }

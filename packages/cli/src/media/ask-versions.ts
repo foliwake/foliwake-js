@@ -16,6 +16,7 @@ export interface VersionFile {
 export interface CatalogEntry {
   /** Its name now; another one than was asked for when that is a former name. */
   path: string;
+  isTrashed: boolean;
   current: VersionFile;
   /** The versions the server told, the oldest first. */
   versions: readonly VersionFile[];
@@ -41,8 +42,15 @@ type Resolved = CoreOutput<'media.resolve'>;
 type ResolvedItem = NonNullable<Resolved['names'][number]['item']>;
 
 function entryOf(item: ResolvedItem): CatalogEntry {
-  const { path, current, versions, versionsComplete } = item;
-  return { path, current, versions: versions ?? [], isWhole: versions !== undefined && versionsComplete !== false };
+  const { path, state, current, versions, versionsComplete } = item;
+  const isTrashed = state === 'trashed';
+  return {
+    path,
+    isTrashed,
+    current,
+    versions: versions ?? [],
+    isWhole: versions !== undefined && versionsComplete !== false,
+  };
 }
 
 /** The most names of one request, and of their characters: a query is sent in the address. */
@@ -59,8 +67,8 @@ export function firstRequest(names: readonly string[]): string[] {
   return names.slice(0, end === -1 ? names.length : end);
 }
 
-/** Whether a server refused the question for a word it does not know: `versions` is the one that older servers lack. */
-function isUnknownWord(error: unknown): boolean {
+/** Whether a server refused a question for a word it does not know: an older one lacks the newest words. */
+export function isUnknownWord(error: unknown): boolean {
   if (!(error instanceof CoreFailure) || error.coreError.code !== 'INVALID_INPUT') return false;
   const { fields } = error.coreError;
   return fields?.some(({ path, message }) => path === '' && message === 'holds an unknown key') ?? true;

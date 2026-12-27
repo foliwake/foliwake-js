@@ -110,6 +110,14 @@ const nameTaken = (name: string, item: MediaItem): PictureError => {
   );
 };
 
+const nameTrashed = (name: string, { path }: MediaItem): PictureError => {
+  const now = path === name ? '' : ` ("${path}")`;
+  return new PictureError(
+    `"${name}" is the name of a picture in the trash${now}. Take it out with \`foliwake asset restore ${path}\`, or ` +
+      'name this one --as <name>.',
+  );
+};
+
 /** The change that makes the catalog as asked, given what the name shows now; null when it is so already. */
 function changeFor(catalog: Catalog, name: string, there: MediaItem | null, bytes: Bytes, options: AddOptions) {
   const { core, site } = catalog;
@@ -119,6 +127,7 @@ function changeFor(catalog: Catalog, name: string, there: MediaItem | null, byte
     const texts = { title, alt, tags, allowDuplicate };
     return (request: string) => core.media.create({ site, request, path: name, file, ...texts });
   }
+  if (there.state === 'trashed') throw nameTrashed(name, there);
   if (isShown(there, bytes)) return null;
   if (!update) throw nameTaken(name, there);
   return (request: string) => core.media.addVersion({ site, request, item: `~${there.id}`, rev: there.rev, file });
