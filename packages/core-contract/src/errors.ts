@@ -92,6 +92,7 @@ export const ERROR_CODES: Readonly<Record<string, string>> = Object.freeze({
   MEDIA_KIND_UNSUPPORTED: 'refused',
   MEDIA_ORIGINAL_MISSING: 'not_found',
   MEDIA_ORIGINAL_UNREAD: 'unavailable',
+  MEDIA_SITE_CHANGING: 'busy',
   MEDIA_VERSION_UNKNOWN: 'not_found',
   NOTHING_SELECTED: 'refused',
   NOT_LIVE: 'refused',

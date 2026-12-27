@@ -12,6 +12,7 @@ import { EndedCommand, type FailedFile, type FileReport, type Progress, problemO
 import type { FilesClient } from './files/files-http.js';
 import type { AddOptions, AddedPicture, Catalog, Picture } from './media/add-picture.js';
 import { TransferDisplay } from './files/transfer-display.js';
+import { harmless } from './lib/plain-text.js';
 import type { Target } from './remote/servers.js';
 import { COMMAND } from './settings.js';
 
@@ -176,12 +177,12 @@ export abstract class AssetCommand extends Command {
   /** On stderr as it is (a wrap would break paths and flags), also with --json, whose answer is on stdout. */
   protected say(line: string): void {
     this.display?.clear();
-    process.stderr.write(`${line}\n`);
+    process.stderr.write(`${harmless(line)}\n`);
   }
 
   log(message?: string, ...args: unknown[]): void {
     this.display?.clear();
-    super.log(message, ...args);
+    super.log(message === undefined ? message : harmless(message), ...args);
   }
 
   // oclif prints the answer of --json after this.

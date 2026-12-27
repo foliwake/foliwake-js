@@ -274,7 +274,54 @@ foliwake asset drafts
   to the server with the code.
 
 `asset drafts --json` answers `{ drafts: [{ name, file, state, says, version?, command }], error? }`: `version` is the one
-that matches, `command` is `null` when there is nothing to send, and `error` says why the catalog gave no answer.
+that matches, `command` is `null` when there is nothing to send or it has characters a terminal is not given, and `error` says why the catalog gave no answer.
+
+### Export and import
+
+`foliwake asset export` copies the pictures of the media catalog into a new folder: a backup outside the server, or the way
+to another site. `foliwake asset import` adds them to a site under the same names, which its pages use
+(`asset:photos/bread`).
+
+```sh
+foliwake asset export ../pictures-2026-12-27
+foliwake asset import ../pictures-2026-12-27 --site new-site --dry-run   # what would happen
+foliwake asset import ../pictures-2026-12-27 --site new-site
+```
+
+**Export** takes the current version of every item.
+
+- The folder must not exist. The work is done in `<folder>.unfinished`, which this command makes and marks as its own; a
+  folder of that name without the mark is not touched. When everything is there, all files and the list are read once more
+  from the disk, each picture is compared with the SHA-256 of the catalog, and the folder gets its name.
+- After a stop, the same command goes on in the unfinished folder. It stops at a file there that it did not write or that was
+  changed since, and says which.
+- The export is the catalog at one moment (`takenAt`). When somebody changes it meanwhile, the change is fetched too; when
+  that goes on, the command stops and says so.
+- When the server does not have a picture any more, or a damaged one, the export stays unfinished and the command exits 1.
+  `--accept-missing` finishes without such pictures, and the list marks them with `"file": null`.
+- The folder has each picture as `<name>.<ext>` and the list `_media.json` (`foliwake-media-export/1`): `name`, `title`,
+  `alt` (one text or one for each language; `""` is decorative, `null` none given), `tags`, `formerNames`, `version`,
+  `sha256`, `bytes`, `ext`, `file` and the old `id`. A part of a name that Windows keeps for itself (`con`) gets a `_` in
+  front in the file name.
+
+**Import** only adds. It checks the folder and the site, shows a plan and asks; scripts pass `--yes`.
+
+- A name that the site has is left alone, with the same picture or another one. So is an item that has the picture under
+  one of its former names: the plan says which.
+- New items get title, alt texts, tags and former names, at most 50 for one picture; the plan tells them. A former name that
+  finds another item of the site is left out.
+- Versions before the current one, version numbers, times, authors and ids do not come along. A page that names
+  `asset:~as_…` must name the picture by its path; the list has the old ids to look them up.
+- What an import has made and not finished is written down in the settings folder of the CLI. The same command on the same
+  computer, with an unchanged list, goes on with such items as long as nobody changed them. Without that record they count
+  as items of the site.
+- An item that somebody else changes while the import works on it is left as they made it, and named.
+- It exits 1 when a picture of the list is not in the site under its name.
+
+`asset export --json` answers `{ server, site, folder, finished, takenAt?, pictures, fetched, bytes, missing }`, `asset import
+--json` `{ site, from, dryRun, items }`: an item has `name`, `state` (`new`, `unfinished`, `there`, `different`, `refused`),
+`why?`, `notes`, `formerNames` (those it gets now), and when there was work `outcome` (`done`, `failed`, `not-tried`),
+`changes`, `sent` and `error?`.
 
 ## Large files
 
@@ -582,6 +629,13 @@ The draft pictures of this project beside the media catalog, and how to send the
 
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
+### `foliwake asset export [folder]`
+
+Copy the pictures of the media catalog into a new folder, with a list of their names and texts
+
+- `--accept-missing`: finish without the pictures the server does not have any more; the list marks them
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
 ### `foliwake asset fetch [folder]`
 
 Download the files a folder's pointers stand for into the local cache
@@ -589,6 +643,14 @@ Download the files a folder's pointers stand for into the local cache
 - `--beside`: also write each file beside its pointer (never over an existing file)
 - `--file <value>`: only the pointer of this file (the path without .ptr)
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset import [folder]`
+
+Add the pictures of an export to the media catalog of a site, under the same names
+
+- `--dry-run`: only show the plan
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+- `--yes`: do not ask (scripts)
 
 ### `foliwake asset ls`
 

@@ -40,6 +40,8 @@ const freshState = () => ({
   requests: [],
   /** `<sha256>.<ext>` → bytes. */
   stored: new Map(),
+  /** `<sha256>.<ext>` → other bytes sent as the original of a picture. */
+  originals: new Map(),
   /** session id → { key, bytes, parts } */
   sessions: new Map(),
   sessionsBegun: 0,
@@ -144,6 +146,17 @@ export async function startFilesApi() {
     return sendJson(res, 200, { status: 'present', created: true });
   }
 
+  /** The original of a version of an item; `state.originals` plays what the storage has instead. */
+  function original(res, id, n) {
+    const version = api.state.catalog?.find(`~${id}`)?.versions.find((each) => each.n === Number(n));
+    if (!version) return sendJson(res, 404, refusal('MEDIA_VERSION_UNKNOWN', 'No such version.'));
+    const key = `${version.sha256}.${version.ext}`;
+    const bytes = api.state.originals.get(key) ?? api.state.stored.get(key);
+    if (!bytes) return sendJson(res, 404, refusal('MEDIA_ORIGINAL_MISSING', 'The picture cannot be read: it is gone.'));
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': bytes.length });
+    return res.end(bytes);
+  }
+
   /** One call of core's `media.*`. */
   function answerCatalog(req, res, { pathname, searchParams }, body) {
     const name = pathname.split('/').at(-1);
@@ -170,6 +183,8 @@ export async function startFilesApi() {
       return sendJson(res, 401, refusal('TOKEN_INVALID', 'The sign-in token is not valid.'));
     }
     if (pathname.startsWith('/api/rpc/media.')) return answerCatalog(req, res, url, body);
+    const asked = /\/media\/items\/(\w+)\/versions\/(\d+)$/.exec(pathname);
+    if (asked) return original(res, asked[1], asked[2]);
     return answerFiles(req, res, pathname, body);
   }
 

@@ -8,6 +8,8 @@ import { type DraftFile, linkProblem } from './draft-files.js';
 import { DraftUnreachable, type Obstacle, readBelow } from './draft-path.js';
 import { pictureFormatOf } from './names.js';
 
+const UNPRINTED = 'send it with `asset add`: its path has characters that cannot be printed in a command';
+
 export type DraftState = 'new' | 'different' | 'matches' | 'not-verified' | 'invalid';
 
 export interface JudgedDraft {
@@ -19,7 +21,7 @@ export interface JudgedDraft {
   says: string;
   /** `matches`: the number of the version with the same picture. */
   version?: number;
-  /** The command that sends the picture; null when there is nothing to send. */
+  /** The command that sends the picture; null when there is nothing to send, or it cannot be printed. */
   command: string | null;
 }
 
@@ -105,7 +107,9 @@ export async function judgeDrafts(
     if (typeof picture === 'string') return { name, file, ...invalid(picture), command: null };
     const verdict = verdictOn(name!, picture, answer!);
     const isToSend = !['matches', 'invalid'].includes(verdict.state);
-    return { name, file, ...verdict, command: isToSend ? addCommand(file, name!, named) : null };
+    const command = isToSend ? addCommand(file, name!, named) : null;
+    const says = isToSend && command === null ? `${verdict.says}; ${UNPRINTED}` : verdict.says;
+    return { name, file, ...verdict, says, command };
   });
   return { drafts, answer };
 }

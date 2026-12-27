@@ -24,6 +24,22 @@ const MOVED = refusal('STORAGE_MOVED', 'unavailable', true);
 const NO_ANSWER = refusal('MEDIA_ANSWER_UNAVAILABLE', 'unavailable', true);
 const TOO_LONG = refusal('INVALID_INPUT', 'invalid');
 
+let lists = 0;
+/** The list of an export of one picture, `pictures/a.png`; another export each time. */
+const exportList = () =>
+  JSON.stringify({
+    schema: 'foliwake-media-export/1',
+    server: 'https://foliwake.example',
+    site: 'other',
+    takenAt: `2026-01-05T10:00:0${(lists += 1)}.000Z`,
+    items: [
+      {
+        ...{ name: 'a', id: 'as_1', title: 'a', alt: null, tags: [], formerNames: [] },
+        ...{ version: 1, sha256: sha256Of(ONE), bytes: ONE.length, ext: 'png', file: 'a.png' },
+      },
+    ],
+  });
+
 /** Plans for the calls of one procedure: the answers in turn, the last one for every later call. */
 const calls = (name, ...plans) => {
   let at = 0;
@@ -327,6 +343,36 @@ const ROWS = [
     },
     stderr: MAY_BE_SAVED,
     json: UNKNOWN,
+  },
+  {
+    name: 'import: no answer to the new item, nor to the question about it',
+    args: ['import', 'pictures', '--yes'],
+    get project() {
+      return { 'pictures/_media.json': exportList(), 'pictures/a.png': ONE };
+    },
+    arrange: (api) => {
+      const plan = calls('media.create', undefined, 'lost');
+      api.state.catalog.intercept = (name) => (name === 'media.request' ? 'lost' : plan(name));
+    },
+    stdout: [/^0 picture\(s\) imported\.$/m],
+    stderr: [/a: the last change may be saved, and no answer said what it left \(request rq_/, /Not imported: a\./],
+    never: /Run the command again only when/,
+    json: { items: [{ name: 'a', outcome: 'failed', sent: ONE.length, error: { outcome: 'unknown' } }], ...UNKNOWN },
+    saved: { a: 1 },
+  },
+  {
+    name: 'export: an error ends the work at the second of two pictures',
+    args: ['export', 'pictures'],
+    arrange: (api) => {
+      seed(api, 'a', ONE);
+      seed(api, 'b', TWO);
+      const second = `/items/${api.state.catalog.find('b').id}/`;
+      const forbidden = { status: 403, body: { error: { code: 'ROLE_FORBIDS', message: 'Said ROLE_FORBIDS.' } } };
+      api.state.intercept = (request) => (request.includes(second) ? forbidden : undefined);
+    },
+    stderr: [/2 pictures to fetch/, /ROLE_FORBIDS/],
+    written: ['pictures.unfinished/a.png'],
+    json: { finished: false, fetched: 1, missing: [], error: { code: 'ROLE_FORBIDS' } },
   },
   {
     name: 'fetch: an error ends the work at the second of three files',

@@ -94,11 +94,14 @@ async function repeated<T>(send: () => Promise<T>, onFailure: (error: unknown) =
 }
 
 /**
- * Runs `send` with one new request id, again with the same id while its outcome is open. Throws Unanswered when the
- * change is saved without an answer, or when a try may have saved it and no later one says otherwise.
+ * Runs `send` with one request id (a new one unless one is given), again with the same id while its outcome is open.
+ * Throws Unanswered when the change is saved without an answer, or when a try may have saved it and no later one says
+ * otherwise.
  */
-export async function changeOnce<T>(send: (request: string) => Promise<T>): Promise<T> {
-  const request = newRequestId();
+export async function changeOnce<T>(
+  send: (request: string) => Promise<T>,
+  request: string = newRequestId(),
+): Promise<T> {
   const tries = new Tries();
   const sending = repeated(
     () => send(request),
@@ -119,6 +122,9 @@ export async function readOnce<T>(ask: () => Promise<T>): Promise<T> {
     return ask();
   }
 }
+
+/** A read among many, asked again while its failure may pass: one lost answer does not end the reading of a catalog. */
+export const readPatiently = <T>(ask: () => Promise<T>): Promise<T> => repeated(ask, () => undefined);
 
 /** The failure itself: that of the last try, for a change without an answer. */
 export const failureBehind = (error: unknown): unknown => (error instanceof Unanswered ? error.cause : error);

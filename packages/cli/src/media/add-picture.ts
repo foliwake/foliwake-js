@@ -63,7 +63,8 @@ export interface AddedPicture {
 /** A picture that cannot be added as asked; the message says what to do. */
 export class PictureError extends Error {}
 
-interface Bytes {
+/** A picture as it was read, and its name in the store. */
+export interface Bytes {
   body: Buffer;
   id: { sha256: string; bytes: number; ext: string };
 }
@@ -121,23 +122,27 @@ function changeFor(catalog: Catalog, name: string, there: MediaItem | null, byte
   return (request: string) => core.media.addVersion({ site, request, item: `~${there.id}`, rev: there.rev, file });
 }
 
+/** A change of the catalog, sent with the request id it is given. */
+type MediaChange = (request: string) => Promise<CoreOutput<'media.create'>>;
+
 /** Sends the change, and before it the bytes when the server says it does not hold them. */
-async function applied(
+export async function applied(
   catalog: Catalog,
   picture: Picture,
   bytes: Bytes,
-  change: NonNullable<ReturnType<typeof changeFor>>,
+  change: MediaChange,
   tally: Tally,
-) {
-  return changeOnce(async (request) => {
+  request?: string,
+): Promise<CoreOutput<'media.create'>> {
+  return changeOnce(async (id) => {
     try {
-      return await change(request);
+      return await change(id);
     } catch (error) {
       if (codeOf(error) !== 'MEDIA_FILE_NOT_STORED') throw error;
       await send(catalog.files, picture.file, bytes, tally);
-      return change(request); // refused for its file again: no try follows; storage that moved asks for the bytes again
+      return change(id); // refused for its file again: no try follows; storage that moved asks for the bytes again
     }
-  });
+  }, request);
 }
 
 /** How often the texts are sent again when somebody else changed the item meanwhile. */
