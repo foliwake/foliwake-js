@@ -63,12 +63,13 @@ export interface AddedPicture {
 /** A picture that cannot be added as asked; the message says what to do. */
 export class PictureError extends Error {}
 
-interface Bytes {
+/** A picture as it was read, and its name in the store. */
+export interface Bytes {
   body: Buffer;
   id: { sha256: string; bytes: number; ext: string };
 }
 
-async function bytesOf({ file, source = file, format }: Picture): Promise<Bytes> {
+export async function bytesOf({ file, source = file, format }: Picture): Promise<Bytes> {
   const found = await lstat(source).catch(() => null);
   if (found === null || !found.isFile()) throw new PictureError(`${file} is not a regular file.`);
   if (found.size === 0) throw new PictureError(`${file} is empty.`);
@@ -121,14 +122,17 @@ function changeFor(catalog: Catalog, name: string, there: MediaItem | null, byte
   return (request: string) => core.media.addVersion({ site, request, item: `~${there.id}`, rev: there.rev, file });
 }
 
+/** A change of the catalog, sent with the request id it is given. */
+type MediaChange = (request: string) => Promise<CoreOutput<'media.create'>>;
+
 /** Sends the change, and before it the bytes when the server says it does not hold them. */
-async function applied(
+export async function applied(
   catalog: Catalog,
   picture: Picture,
   bytes: Bytes,
-  change: NonNullable<ReturnType<typeof changeFor>>,
+  change: MediaChange,
   tally: Tally,
-) {
+): Promise<CoreOutput<'media.create'>> {
   return changeOnce(async (request) => {
     try {
       return await change(request);

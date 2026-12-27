@@ -38,17 +38,9 @@ export interface SignIn {
 export type Whom = () => Promise<SignIn>;
 
 type Resolved = CoreOutput<'media.resolve'>;
-type ResolvedItem = NonNullable<Resolved['names'][number]['item']>;
+export type ResolvedItem = NonNullable<Resolved['names'][number]['item']>;
 
-/** What a server newer than the contract of this package adds to an item when it is asked for versions. */
-interface History {
-  /** The newest versions, the oldest of them first. */
-  versions?: readonly VersionFile[];
-  /** False: the item has earlier ones too. */
-  versionsComplete?: boolean;
-}
-
-function entryOf(item: ResolvedItem & History): CatalogEntry {
+function entryOf(item: ResolvedItem): CatalogEntry {
   const { path, current, versions, versionsComplete } = item;
   return { path, current, versions: versions ?? [], isWhole: versions !== undefined && versionsComplete !== false };
 }
@@ -58,7 +50,7 @@ const NAMES_AT_ONCE = 200;
 const ADDRESS_CHARS = 6_000;
 
 /** The first of `names`, at least one: as many as one request takes. */
-function firstRequest(names: readonly string[]): string[] {
+export function firstRequest(names: readonly string[]): string[] {
   let left = ADDRESS_CHARS;
   const end = names.findIndex((name, at) => {
     left -= encodeURIComponent(`${JSON.stringify(name)},`).length;
@@ -68,7 +60,7 @@ function firstRequest(names: readonly string[]): string[] {
 }
 
 /** Whether a server refused the question for a word it does not know: `versions` is the one that older servers lack. */
-function isUnknownWord(error: unknown): boolean {
+export function isUnknownWord(error: unknown): boolean {
   if (!(error instanceof CoreFailure) || error.coreError.code !== 'INVALID_INPUT') return false;
   const { fields } = error.coreError;
   return fields?.some(({ path, message }) => path === '' && message === 'holds an unknown key') ?? true;

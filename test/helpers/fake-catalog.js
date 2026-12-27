@@ -46,7 +46,7 @@ export function fakeCatalog(stored) {
       throw new Refused(409, refusal('MEDIA_DUPLICATE', 'conflict', `This file is there already, as "${same.path}".`));
     }
     const id = `as_${String((lastId += 1)).padStart(20, '0')}`;
-    const created = { at: '2026-01-05T09:00:00Z', by: 'acct_1' };
+    const created = { at: `${new Date().toISOString().slice(0, 19)}Z`, by: 'acct_1' };
     const texts = { title, alt, tags: [...tags].sort() };
     const item = { id, path, kind: 'image', ...texts, rev: 1, aliases: [], created, current: 1 };
     items.push({ ...item, versions: [version(1, file)] });
@@ -58,6 +58,7 @@ export function fakeCatalog(stored) {
     'media.addVersion': ({ item: name, rev, file }) => {
       requireStored(file);
       const item = required(name, rev);
+      if (currentOf(item).sha256 === file.sha256) return { outcome: 'unchanged', item };
       item.versions.push(version(item.versions.length + 1, file));
       item.current = item.versions.length;
       return { outcome: 'changed', item };
@@ -81,12 +82,13 @@ export function fakeCatalog(stored) {
     (query === undefined || JSON.stringify([item.path, item.title, item.alt, item.tags]).includes(query)) &&
     tags.every((tag) => item.tags.includes(tag));
 
-  // One item an answer, so that a client that stops at the first page is seen.
+  // One item an answer unless a test says more, so that a client that stops at the first page is seen.
   function list(input) {
     const all = items.filter((item) => fits(item, input)).sort((a, b) => (a.path < b.path ? -1 : 1));
     const at = Number(input.cursor ?? 0);
-    const page = all.slice(at, at + 1).map((item) => ({ ...item, current: currentOf(item) }));
-    return { items: page, total: all.length, cursor: at + 1 < all.length ? String(at + 1) : null };
+    const size = Math.min(catalog.pageMax, input.limit ?? 50);
+    const page = all.slice(at, at + size).map((item) => ({ ...item, current: currentOf(item) }));
+    return { items: page, total: all.length, cursor: at + size < all.length ? String(at + size) : null };
   }
 
   /** Only a server that knows drafts takes `versions`; it tells the newest `historyMax` of them. */
@@ -108,6 +110,20 @@ export function fakeCatalog(stored) {
     return { maxBytes: catalog.maxBytes, names: [...new Set(names)].reverse().map(answerTo) };
   }
 
+  /** What `create` would meet, without looking at what is stored; `catalog.refuses` plays a rule of the server. */
+  function createPlan({ files }) {
+    const judged = ({ path, file }) => {
+      const problem = catalog.refuses(path, file);
+      if (problem) return { outcome: 'refused', item: null, problem };
+      const there = find(path);
+      const same = items.find((item) => currentOf(item).sha256 === file.sha256);
+      const met = there ?? same ?? null;
+      const outcome = there ? (currentOf(there).sha256 === file.sha256 ? 'unchanged' : 'taken') : same && 'duplicate';
+      return { outcome: outcome ?? 'new', item: met && { id: met.id, path: met.path }, problem: null };
+    };
+    return { files: files.map(judged) };
+  }
+
   function change(name, input) {
     const known = answers.get(input.request);
     if (known) return known;
@@ -122,6 +138,7 @@ export function fakeCatalog(stored) {
   function answer(name, input) {
     if (name === 'media.list') return list(input);
     if (name === 'media.resolve') return resolve(input);
+    if (name === 'media.createPlan') return createPlan(input);
     if (name === 'media.get') return required(input.item);
     if (name === 'media.request') {
       return { request: input.request, state: answers.has(input.request) ? 'applied' : 'unknown', reason: null };
@@ -142,6 +159,10 @@ export function fakeCatalog(stored) {
     },
     /** What `media.resolve` tells: false plays a server older than the question about versions. */
     tellsVersions: true,
+    /** The items of one page of `media.list`, however many a client asks for. */
+    pageMax: 1,
+    /** (path, file) → `{ code, message }` for a picture `media.createPlan` refuses, or undefined. */
+    refuses: () => undefined,
     historyMax: 50,
     maxBytes: 10 * 1024 * 1024,
     /** (name, input, answered) → `lost` to cut the connection once the call is done, a core error, or undefined. */

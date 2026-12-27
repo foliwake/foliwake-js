@@ -120,6 +120,9 @@ export async function readOnce<T>(ask: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A read among many, asked again while its failure may pass: one lost answer does not end the reading of a catalog. */
+export const readPatiently = <T>(ask: () => Promise<T>): Promise<T> => repeated(ask, () => undefined);
+
 /** The failure itself: that of the last try, for a change without an answer. */
 export const failureBehind = (error: unknown): unknown => (error instanceof Unanswered ? error.cause : error);
 

@@ -1,34 +1,7 @@
 import { Flags } from '@oclif/core';
 
-import type { CoreOutput } from '@foliwake/core-contract';
-
 import { AssetCommand } from '../../asset-command.js';
 import { itemRowLines } from '../../render/media.js';
-
-const PAGE = 200;
-
-type Page = CoreOutput<'media.list'>;
-
-/** Every page of the list. A cursor the server does not take, as after its update, starts the list again, once. */
-async function allPages(ask: (cursor: string | undefined) => Promise<Page>): Promise<Page['items']> {
-  const { codeOf, readOnce } = await import('../../media/requests.js');
-  let mayRestart = true;
-  let items: Page['items'] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    try {
-      const page = await readOnce(() => ask(cursor));
-      items.push(...page.items);
-      if (page.cursor === null) return items;
-      cursor = page.cursor;
-    } catch (error) {
-      if (cursor === undefined || !mayRestart || codeOf(error) !== 'CURSOR_INVALID') throw error;
-      mayRestart = false;
-      items = [];
-      cursor = undefined;
-    }
-  }
-}
 
 export default class AssetLs extends AssetCommand {
   static summary = "The pictures in the site's media catalog";
@@ -56,10 +29,10 @@ export default class AssetLs extends AssetCommand {
 
   async run(): Promise<unknown> {
     const { flags } = await this.parse(AssetLs);
-    const { core, site } = await this.catalog(flags);
+    const catalog = await this.catalog(flags);
+    const { allItems } = await import('../../media/all-items.js');
     const { folder, query, tag: tags } = flags;
-    const asked = { site, folder, query, tags, kind: flags.type as 'image' | undefined, limit: PAGE };
-    const items = await allPages((cursor) => core.media.list({ ...asked, cursor }));
+    const { items } = await allItems(catalog, { folder, query, tags, kind: flags.type as 'image' | undefined });
     for (const line of itemRowLines(items)) this.log(line);
     if (items.length === 0) this.log('No items.');
     return { items };
