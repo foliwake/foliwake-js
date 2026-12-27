@@ -56,7 +56,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
   const isThere = (place) =>
     readdir(place).then(
       () => true,
-      () => false
+      () => false,
     );
   async function done(...more) {
     const run = await exported('--json', ...more);
@@ -255,7 +255,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
   describe('a picture the server cannot give', () => {
     const cases = [
       ['gone', (key) => site.api.state.stored.delete(key), 1],
-      ['damaged', (key) => site.api.state.originals.set(key, ONE), 3]
+      ['damaged', (key) => site.api.state.originals.set(key, ONE), 3],
     ];
     for (const [title, damage, tries] of cases) {
       test(`${title}: not finished, exit 1; the next run gets it`, async () => {
@@ -263,7 +263,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
         const key = `${sha256Of(THREE)}.png`;
         damage(key);
         const run = await refused(
-          /line: the server does not have this picture[^]*Not finished: 1 picture of 2 missing/
+          /line: the server does not have this picture[^]*Not finished: 1 picture of 2 missing/,
         );
         assert.deepEqual(run.json.missing, ['line']);
         assert.equal(originals(), 1 + tries);
@@ -306,8 +306,8 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
         [
           ['line', 'Later'],
           ['new', 'new'],
-          ['photos/bread', 'Bread']
-        ]
+          ['photos/bread', 'Bread'],
+        ],
       );
       assert.deepEqual(await filesIn(folder), ['_media.json', 'line.png', 'new.png', 'photos/bread.png']);
     });
@@ -338,7 +338,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       await done();
       assert.deepEqual(
         (await listOf(folder)).items.map(({ name }) => name),
-        ['a', 'b', 'c']
+        ['a', 'b', 'c'],
       );
     });
 
@@ -385,7 +385,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       alt: null,
       tags: [],
       formerNames: [],
-      ...file
+      ...file,
     };
     const list = { schema: 'foliwake-media-export/1', ...scope, takenAt: new Date().toISOString(), items: [item] };
     await assert.rejects(copy.finish(list), /an import reads at most 33554432/);
