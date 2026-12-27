@@ -16,7 +16,8 @@ const tagsAfter = ({ tags }: MediaItem, { add, remove }: TagChange): string[] =>
   [...tags, ...new Set(add.filter((tag) => !tags.includes(tag)))].filter((tag) => !remove.includes(tag)).sort();
 
 /** Adds and removes the tags on the item as it is, also when it changes while this runs. */
-async function retag({ core, site }: Catalog, name: string, change: TagChange): Promise<MediaItem> {
+async function retag(catalog: Catalog, name: string, change: TagChange): Promise<MediaItem> {
+  const { core, site } = catalog;
   const { changeOnce, isOutdated, readOnce } = await import('../../media/requests.js');
   for (let tried = 1; ; tried += 1) {
     const item = await readOnce(() => core.media.get({ site, item: name }));
@@ -24,7 +25,7 @@ async function retag({ core, site }: Catalog, name: string, change: TagChange): 
     if (tags.join('\n') === item.tags.join('\n')) return item;
     try {
       const edit = (request: string) => core.media.edit({ site, request, item: `~${item.id}`, rev: item.rev, tags });
-      return (await changeOnce(edit)).item;
+      return (await changeOnce(catalog, edit)).item;
     } catch (error) {
       if (!isOutdated(error) || tried >= TRIES) throw error;
     }

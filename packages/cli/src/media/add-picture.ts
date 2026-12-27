@@ -8,6 +8,7 @@ import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
 import { type FilesClient, call, filesUrl, unexpectedAnswer } from '../files/files-http.js';
 import { type Tally, countedPut } from '../files/upload.js';
+import { restoreCommand } from './restore-command.js';
 import { changeOnce, codeOf, isOutdated, readOnce } from './requests.js';
 
 export type MediaItem = CoreOutput<'media.get'>;
@@ -110,11 +111,11 @@ const nameTaken = (name: string, item: MediaItem): PictureError => {
   );
 };
 
-const nameTrashed = (name: string, { path }: MediaItem): PictureError => {
+const nameTrashed = ({ files }: Catalog, name: string, { path }: MediaItem): PictureError => {
   const now = path === name ? '' : ` ("${path}")`;
   return new PictureError(
-    `"${name}" is the name of a picture in the trash${now}. Take it out with \`foliwake asset restore ${path}\`, or ` +
-      'name this one --as <name>.',
+    `"${name}" is the name of a picture in the trash${now}. Take it out with ` +
+      `\`${restoreCommand(path, files)}\`, or name this one --as <name>.`,
   );
 };
 
@@ -127,7 +128,7 @@ function changeFor(catalog: Catalog, name: string, there: MediaItem | null, byte
     const texts = { title, alt, tags, allowDuplicate };
     return (request: string) => core.media.create({ site, request, path: name, file, ...texts });
   }
-  if (there.state === 'trashed') throw nameTrashed(name, there);
+  if (there.state === 'trashed') throw nameTrashed(catalog, name, there);
   if (isShown(there, bytes)) return null;
   if (!update) throw nameTaken(name, there);
   return (request: string) => core.media.addVersion({ site, request, item: `~${there.id}`, rev: there.rev, file });
@@ -145,15 +146,19 @@ export async function applied(
   tally: Tally,
   request?: string,
 ): Promise<CoreOutput<'media.create'>> {
-  return changeOnce(async (id) => {
-    try {
-      return await change(id);
-    } catch (error) {
-      if (codeOf(error) !== 'MEDIA_FILE_NOT_STORED') throw error;
-      await send(catalog.files, picture.file, bytes, tally);
-      return change(id); // refused for its file again: no try follows; storage that moved asks for the bytes again
-    }
-  }, request);
+  return changeOnce(
+    catalog,
+    async (id) => {
+      try {
+        return await change(id);
+      } catch (error) {
+        if (codeOf(error) !== 'MEDIA_FILE_NOT_STORED') throw error;
+        await send(catalog.files, picture.file, bytes, tally);
+        return change(id); // refused for its file again: no try follows; storage that moved asks for the bytes again
+      }
+    },
+    request,
+  );
 }
 
 /** How often the texts are sent again when somebody else changed the item meanwhile. */
@@ -180,7 +185,7 @@ async function withTexts(catalog: Catalog, first: MediaItem, bytes: Bytes, { tit
     const { id, rev } = item;
     const edit = (request: string) => core.media.edit({ site, request, item: `~${id}`, rev, title, alt, tags });
     try {
-      return (await changeOnce(edit)).item;
+      return (await changeOnce(catalog, edit)).item;
     } catch (error) {
       if (!isOutdated(error) || tried >= TEXT_TRIES) throw error;
       item = await readOnce(() => core.media.get({ site, item: `~${id}` }));

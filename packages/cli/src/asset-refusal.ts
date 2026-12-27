@@ -4,6 +4,7 @@ import { DATA_KINDS, type DataKind } from './files/data-kinds.js';
 import { isOlderEngineAnswer, FilesApiMissing } from './files/ensure-blobs.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FILES_GRANT } from './project-files.js';
+import { targetFlagsOf } from './media/restore-command.js';
 import { ANSWER_UNAVAILABLE, Unanswered, codeOf } from './media/requests.js';
 import { type CoreError, CoreFailure } from './remote/core-failure.js';
 import { COMMAND } from './settings.js';
@@ -112,8 +113,13 @@ function catalogHint(client: FilesClient, { code, category }: CoreError): Promis
   if (category === 'unauthorized') return `Sign in with \`${C} login ${client.origin}\`.`;
   if (code === 'MEDIA_DUPLICATE')
     return 'Use the item that has it, or add --allow-duplicate to make a second one on purpose.';
-  if (code === 'MEDIA_ITEM_IN_USE') return `\`${C} asset usage <name>\` lists all pages that show it.`;
-  if (code === 'CATALOG_ITEM_TRASHED') return `\`${C} asset restore <name>\` takes it out of the trash.`;
+  if (code === 'MEDIA_ITEM_IN_USE') {
+    const usage = `\`${C} asset usage <name> ${targetFlagsOf(client)}\``;
+    return `${usage} counts all pages that show it, and names up to 200 of them.`;
+  }
+  if (code === 'CATALOG_ITEM_TRASHED') {
+    return `\`${C} asset restore <name> ${targetFlagsOf(client)}\` takes it out of the trash.`;
+  }
   return refusalHint(client, code);
 }
 

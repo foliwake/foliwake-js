@@ -81,7 +81,13 @@ function countOf(site: SiteUses, working: WorkingUses): number {
 export function usageOf(name: string, item: UsedItem | null, site: SiteUses, names: WorkingNames): PictureUsage {
   const working = workingUses(names, item === null ? [name] : namesOf(item));
   const isSiteWhole = site.state === 'unknown-name' || isListedWhole(site);
-  const told = item && { id: item.id, path: item.path, aliases: item.aliases, current: item.current, state: item.state };
+  const told = item && {
+    id: item.id,
+    path: item.path,
+    aliases: item.aliases,
+    current: item.current,
+    state: item.state,
+  };
   const complete = isSiteWhole && isReadWhole(working);
   return { name, item: told, pages: countOf(site, working), complete, site, working };
 }

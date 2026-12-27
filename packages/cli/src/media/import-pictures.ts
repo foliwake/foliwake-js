@@ -109,7 +109,7 @@ class Work {
   private async move({ id, rev }: Left, to: string, request: string): Promise<void> {
     const { core, site } = this.catalog;
     const move = () => core.media.move({ site, request, item: `~${id}`, rev, to });
-    await this.change(request, { id, rev: rev + 1, path: to }, () => changeOnce(move, request));
+    await this.change(request, { id, rev: rev + 1, path: to }, () => changeOnce(this.catalog, move, request));
   }
 }
 

@@ -329,6 +329,24 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
     });
   });
 
+  for (const [when, trashAt] of [
+    ['after it was read', /items\/|originals|versions/],
+    ['between the list and its reading', /media\.get/],
+  ]) {
+    test(`a picture put in the trash ${when} is left out, and the export is finished`, async () => {
+      site.put('a', [ONE]);
+      const gone = site.put('b', [TWO]);
+      site.api.state.intercept = (request) => {
+        if (!trashAt.test(request) || gone.state === 'trashed') return;
+        Object.assign(gone, { state: 'trashed', trashed: { at: '2026-01-06T09:00:00Z', by: 'x' }, rev: gone.rev + 1 });
+      };
+      const { json } = await exported('--json');
+      assert.equal(gone.state, 'trashed', 'it happened while the export ran');
+      assert.deepEqual([json.finished, json.pictures], [true, 1]);
+      assert.deepEqual(await filesIn(folder), ['_media.json', 'a.png']);
+    });
+  }
+
   test('a name that is no name of an item is refused before a picture is asked for', async () => {
     for (const name of ['../../out', 'photos/Bread', '_media', 'a//b']) {
       sites.reset();

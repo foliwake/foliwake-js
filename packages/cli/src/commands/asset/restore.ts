@@ -24,8 +24,9 @@ export default class AssetRestore extends AssetCommand {
       this.log(`${found.path} is not in the trash.`); // so a second run, after a lost answer, is no error
       return found;
     }
-    const { item } = await changeOnce((request) => core.media.restore({ site, request, item: `~${id}`, rev }));
-    this.log(`${item.path} is back, at version ${item.current}.`);
+    const restore = (request: string) => core.media.restore({ site, request, item: `~${id}`, rev });
+    const { item } = await changeOnce(catalog, restore);
+    this.log(`Took ${item.path} out of the trash, at version ${item.current}.`);
     this.log(`  ${referenceOf(item)}`);
     return item;
   }

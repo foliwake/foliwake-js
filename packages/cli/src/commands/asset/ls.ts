@@ -5,6 +5,8 @@ import type { Catalog } from '../../media/add-picture.js';
 import type { Filters, ItemRows } from '../../media/all-items.js';
 import { itemRowLines } from '../../render/media.js';
 
+const NO_MATCH = 'No matching pictures.';
+
 export default class AssetLs extends AssetCommand {
   static summary = "The pictures in the site's media catalog";
 
@@ -39,7 +41,8 @@ export default class AssetLs extends AssetCommand {
     const filters = { folder, query, tags, kind: flags.type as 'image' | undefined };
     const { items } = flags.trash ? await this.trash(catalog, filters) : await allItems(catalog, filters);
     for (const line of itemRowLines(items)) this.log(line);
-    if (items.length === 0) this.log(flags.trash ? 'The trash is empty.' : 'No items.');
+    const isWhole = Object.values(filters).every((value) => value === undefined);
+    if (items.length === 0) this.log(isWhole ? (flags.trash ? 'The trash is empty.' : 'No items.') : NO_MATCH);
     return { items };
   }
 

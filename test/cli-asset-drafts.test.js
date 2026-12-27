@@ -132,7 +132,10 @@ describe('foliwake asset drafts', { timeout: 300_000 }, () => {
     for (const bytes of [ONE, TWO]) {
       const run = await report(await project({ 'signs/arm.png': bytes }));
       assert.deepEqual(run.states, { 'signs/arm.png': 'invalid' });
-      assert.match(run.drafts[0].says, /in the trash: take it out with `foliwake asset restore signs\/arm`/);
+      assert.match(
+        run.drafts[0].says,
+        /in the trash: take it out with `foliwake asset restore signs\/arm --site \S+ --server \S+`/,
+      );
     }
   });
 

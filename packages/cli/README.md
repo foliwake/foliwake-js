@@ -234,7 +234,9 @@ foliwake asset push --images                              # every picture of con
 - A change whose answer was lost is sent again with the same request id, so it is applied once. When no answer comes at
   all, the command says that the change may have been saved and prints the request id. Ask `foliwake asset request <id>`
   first, and run the command again only when the change is not saved: a second run is a new request. When the server
-  confirmed the change and could not say what it left, the command says that it is saved.
+  confirmed the change and could not say what it left, the command says that it is saved. When a later try is refused for a
+  reason that may be true only since, for example that a page shows the picture now, the earlier one may still be saved: the
+  command asks the catalog for the request, and says that it is not known when the catalog has no record of it.
 - `--update` with texts is two changes, the version and then the texts. When the second fails, the command says that the
   first is saved, and names the texts that are not set.
 - `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`), for the pages of a server
@@ -245,7 +247,7 @@ foliwake asset push --images                              # every picture of con
 `foliwake asset trash <name>` puts a picture in the trash, and `foliwake asset restore <name>` takes it out.
 
 - The server refuses while a page of the live site or the preview shows the picture, and names the pages. Take it off
-  them, preview and publish, then run the command again.
+  them, preview and publish, then run the command again. `asset usage` counts all pages and names up to 200.
 - Nothing is removed: the picture keeps its names, texts and versions, and pages that went live earlier go on working, also
   after a rollback. The trash is not emptied, by hand or by time.
 - A page that names a picture in the trash is an error of a sync, a preview and `page check`, which gives the command that
@@ -254,6 +256,7 @@ foliwake asset push --images                              # every picture of con
 - Its names stay taken: `add`, `push --images`, `mv` and `import` refuse them and say why. `mv`, `tag` and `add --update` of the
   picture itself are refused until it is restored.
 - `asset ls` and `asset export` leave the trash out. `asset ls --trash` lists it, the last picture put there first.
+- The command that restores is printed with the site and the server it is for, so it can be run in any folder.
 - A second run of either command says that it is done already. The server needs a Foliwake engine with a trash; an older
   one is named as such.
 

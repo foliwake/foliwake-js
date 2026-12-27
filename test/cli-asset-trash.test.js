@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { assetHome } from './helpers/asset-project.js';
 import { runCli } from './helpers/cli.js';
-import { sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+import { SITE, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 import { png } from './helpers/pictures.js';
 
 const ENGINE_BIN = fileURLToPath(new URL('./fixtures/engine-cli.mjs', import.meta.url));
@@ -35,6 +35,8 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
   const catalog = () => api.state.catalog;
   const item = () => catalog().find('signs/arm');
   const changes = () => catalog().requests.filter(({ name }) => /trash|restore/.test(name));
+  /** The site and server every command that is told has to name. */
+  const here = () => `--site ${SITE} --server ${api.origin}`;
   const uploads = () => api.state.requests.filter((request) => /^PUT /.test(request)).length;
   const asset = (...args) => project.asset(args);
   async function done(...args) {
@@ -50,11 +52,12 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
 
   test('there and back, by any name; a second run is no error and sends nothing', async () => {
     const run = await done('trash', 'signs/old');
-    assert.equal(run.stdout, 'signs/arm is in the trash. To take it out: foliwake asset restore signs/arm\n');
+    const command = `foliwake asset restore signs/arm ${here()}`;
+    assert.equal(run.stdout, `Put signs/arm in the trash. To take it out: ${command}\n`);
     assert.equal(item().state, 'trashed');
     assert.equal((await done('trash', 'signs/arm')).stdout, 'signs/arm is in the trash already.\n');
     const back = await done('restore', `~${item().id}`);
-    assert.equal(back.stdout, 'signs/arm is back, at version 1.\n  ![](asset:signs/arm)\n');
+    assert.equal(back.stdout, 'Took signs/arm out of the trash, at version 1.\n  ![](asset:signs/arm)\n');
     assert.equal((await done('restore', 'signs/arm')).stdout, 'signs/arm is not in the trash.\n');
     assert.deepEqual([item().state, item().trashed, changes().length], ['active', null, 2]);
     assert.ok(changes().every(({ input }) => input.item === `~${item().id}` && Number.isInteger(input.rev)));
@@ -70,7 +73,8 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
     catalog().shown['signs/arm'] = [{ id: 'one', live: true }];
     const run = await refused('trash', 'signs/arm');
     assert.match(run.stderr, /MEDIA_ITEM_IN_USE: A page shows it: \/one\./);
-    assert.match(run.stderr, /`foliwake asset usage <name>` lists all pages/);
+    assert.ok(run.stderr.includes(`\`foliwake asset usage <name> ${here()}\` counts all pages that show it, and`));
+    assert.match(run.stderr, /names up to 200 of them/);
     assert.equal(item().state, 'active');
   });
 
@@ -96,7 +100,7 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
       (await done('ls', '--trash')).stdout,
       /^signs\/arm +image +png 1 B +v1 +in the trash since 2026-01-06/,
     );
-    assert.deepEqual((await done('ls', '--trash', '--folder', 'other')).stdout, 'The trash is empty.\n');
+    assert.deepEqual((await done('ls', '--trash', '--folder', 'other')).stdout, 'No matching pictures.\n');
     const list = catalog().requests.find(({ input }) => input.trashed);
     assert.equal(list.input.order, 'newest');
     assert.match(
@@ -112,7 +116,8 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
     for (const [name, file] of Object.entries({ 'signs/arm': 'one.png', 'signs/old': 'two.png' })) {
       const run = await refused('add', file, '--as', name, '--update', '--all-pages');
       assert.match(run.stderr, new RegExp(`"${name}" is the name of a picture in the trash`));
-      assert.match(run.stderr, /`foliwake asset restore signs\/arm`, or name this one --as <name>/);
+      const command = `foliwake asset restore signs/arm ${here()}`;
+      assert.ok(run.stderr.includes(`\`${command}\`, or name this one --as <name>`), run.stderr);
     }
     assert.equal(uploads(), 0);
     assert.equal((await done('add', 'one.png', '--as', 'signs/new', '--json')).json.added[0].outcome, 'created');
@@ -125,7 +130,8 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
       ['tag', 'signs/arm', 'x'],
     ]) {
       const run = await refused(...args);
-      assert.match(run.stderr, /CATALOG_ITEM_TRASHED.*\n.*`foliwake asset restore <name>` takes it out/);
+      assert.match(run.stderr, /CATALOG_ITEM_TRASHED/);
+      assert.ok(run.stderr.includes(`\`foliwake asset restore <name> ${here()}\` takes it out`), run.stderr);
     }
   });
 
@@ -140,6 +146,59 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
     assert.doesNotMatch(run.stderr, /a\.md:5/);
     const alone = await asset('trash', 'signs/leg');
     assert.match(alone.stderr, /Working files were not looked at/);
+  });
+
+  test('the trash is called empty only when all of it was asked for', async () => {
+    assert.equal((await done('ls', '--trash')).stdout, 'The trash is empty.\n');
+    assert.equal((await done('ls', '--query', 'nowhere')).stdout, 'No matching pictures.\n');
+    catalog().items.length = 0;
+    assert.equal((await done('ls')).stdout, 'No items.\n');
+  });
+
+  test('the command that restores names the site that was asked, not the one of the folder', async () => {
+    const run = await done('trash', 'signs/arm', '--site', 'other');
+    assert.ok(run.stdout.includes(`foliwake asset restore signs/arm --site other --server ${api.origin}`), run.stdout);
+  });
+
+  const inUse = { code: 'MEDIA_ITEM_IN_USE', category: 'conflict', message: 'A page shows it.', retryable: false };
+  const busy = { code: 'CATALOG_BUSY', category: 'busy', message: 'Busy.', retryable: true };
+  /** The first try has no verdict, every later one finds a page that shows the picture; `meanwhile` runs before it. */
+  const doubted = (meanwhile = () => {}) => {
+    let tries = 0;
+    catalog().intercept = (name, input) => {
+      if (name !== 'media.trash') return undefined;
+      tries += 1;
+      if (tries === 1) return busy;
+      if (tries === 2) meanwhile(input);
+      return tries === 2 ? inUse : undefined;
+    };
+  };
+
+  test('refused for a page after a try without a verdict: not known, with the request and how to ask', async () => {
+    doubted();
+    const run = await refused('trash', 'signs/arm', '--json');
+    const [{ input }] = changes();
+    const { code, outcome, request } = run.json.error;
+    assert.deepEqual([code, outcome, request], ['MEDIA_ITEM_IN_USE', 'unknown', input.request]);
+    assert.match(run.stderr, /may have been saved all the same/);
+    assert.ok(run.stderr.includes(`foliwake asset request ${input.request}`), run.stderr);
+    assert.ok(
+      catalog().requests.some(({ name }) => name === 'media.request'),
+      'the catalog is asked',
+    );
+  });
+
+  test('refused for a page after a try that is saved late: the request is found, and its answer told', async () => {
+    doubted((input) => catalog().saveLate('media.trash', input));
+    const { json } = await done('trash', 'signs/arm', '--json');
+    assert.deepEqual([json.path, json.state], ['signs/arm', 'trashed']);
+    assert.equal(new Set(changes().map(({ input }) => input.request)).size, 1);
+  });
+
+  test('a first refusal for a page is a refusal', async () => {
+    catalog().intercept = (name) => (name === 'media.trash' ? inUse : undefined);
+    const { json } = await refused('trash', 'signs/arm', '--json');
+    assert.deepEqual([json.error.code, json.error.outcome], ['MEDIA_ITEM_IN_USE', undefined]);
   });
 
   test('a server older than the trash is named as one, and nothing is sent', async () => {

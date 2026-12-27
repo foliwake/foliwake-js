@@ -8,10 +8,10 @@ export default class AssetTrash extends AssetCommand {
   static summary = 'Put a picture of the media catalog in the trash; asset restore takes it out again';
 
   static description =
-    'A picture in the trash is in no list and no page can newly show it. Nothing of it is removed: it keeps its names ' +
-    'and versions, and no other picture can have them. The server refuses while a page of the live site or the preview ' +
-    'shows it, and names the pages. Afterwards the working files here that still name it are listed, when the Foliwake ' +
-    'engine is on this computer. `asset ls --trash` lists the trash.';
+    'A picture in the trash is in no list and no page can newly show it. Nothing of it is removed: it keeps its ' +
+    'names and versions, and no other picture can have them. The server refuses while a page of the live site or ' +
+    'the preview shows it, and names pages. Afterwards the working files here that still name it are listed, when ' +
+    'the Foliwake engine is on this computer. `asset ls --trash` lists the trash.';
 
   static examples = ['<%= config.bin %> asset trash signs/left-arm', '<%= config.bin %> asset ls --trash'];
 
@@ -24,6 +24,7 @@ export default class AssetTrash extends AssetCommand {
     const catalog = await this.catalog(flags);
     const { core, site } = catalog;
     const { changeOnce, readOnce } = await import('../../media/requests.js');
+    const { restoreCommand } = await import('../../media/restore-command.js');
     const { isTrashed } = await import('../../media/trash.js');
     const found = await readOnce(() => core.media.get({ site, item: args.name }));
     const { id, rev } = found;
@@ -31,8 +32,10 @@ export default class AssetTrash extends AssetCommand {
       this.log(`${found.path} is in the trash already.`); // so a second run, after a lost answer, is no error
       return found;
     }
-    const { item } = await changeOnce((request) => core.media.trash({ site, request, item: `~${id}`, rev }));
-    this.log(`${item.path} is in the trash. To take it out: foliwake asset restore ${item.path}`);
+    const trash = (request: string) => core.media.trash({ site, request, item: `~${id}`, rev });
+    const { item } = await changeOnce(catalog, trash);
+    // What was done, not what is so: the answer of a repeated request is of the moment it was applied.
+    this.log(`Put ${item.path} in the trash. To take it out: ${restoreCommand(item.path, catalog.files)}`);
     await this.sayWorkingUses(catalog, item);
     return item;
   }

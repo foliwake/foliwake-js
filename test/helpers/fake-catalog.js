@@ -234,6 +234,8 @@ export function fakeCatalog(stored) {
     },
     /** What `media.resolve` tells: false plays a server older than the question about versions. */
     tellsVersions: true,
+    /** Saves a change whose own answer said nothing of it, as an entry that lands after its caller gave up. */
+    saveLate: (name, input) => void change(name, input),
     /** False plays a server older than the trash. */
     hasTrash: true,
     /** The items of one page of `media.list`, however many a client asks for. */

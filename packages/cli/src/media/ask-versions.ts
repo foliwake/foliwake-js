@@ -26,7 +26,13 @@ export interface CatalogEntry {
 
 /** `told`: every name asked for has its item, or null. */
 export type CatalogAnswer =
-  | { kind: 'told'; items: ReadonlyMap<string, CatalogEntry | null>; maxBytes: number }
+  | {
+      kind: 'told';
+      items: ReadonlyMap<string, CatalogEntry | null>;
+      maxBytes: number;
+      /** Whose answer it is. */
+      asked: Pick<SignIn, 'origin' | 'site'>;
+    }
   | { kind: 'untold'; error: unknown };
 
 export interface SignIn {
@@ -79,10 +85,12 @@ async function askAll(whom: Whom, names: readonly string[], fetch: typeof global
   let maxBytes = 0;
   let versions: { versions?: true } = { versions: true };
   let first: string | null = null;
+  let asked = { origin: '', site: '' };
   while (items.size < names.length) {
     const { origin, site, token } = await whom();
     first ??= JSON.stringify([origin, site, token]);
     if (first !== JSON.stringify([origin, site, token])) throw new Error('The link or the sign-in changed meanwhile.');
+    asked = { origin, site };
     const core = createRemoteCaller({ origin, token, fetch });
     const some = firstRequest(names.slice(items.size));
     const ask = () => readOnce(() => core.media.resolve({ site, names: some, ...versions }));
@@ -102,7 +110,7 @@ async function askAll(whom: Whom, names: readonly string[], fetch: typeof global
     }
     maxBytes = answer.maxBytes;
   }
-  return { kind: 'told', items, maxBytes };
+  return { kind: 'told', items, maxBytes, asked };
 }
 
 /** The items `names` (each given once) mean now, or why nobody can tell. */

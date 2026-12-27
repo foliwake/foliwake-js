@@ -16,7 +16,8 @@ export default class AssetMv extends AssetCommand {
 
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(AssetMv);
-    const { core, site } = await this.catalog(flags);
+    const catalog = await this.catalog(flags);
+    const { core, site } = catalog;
     const { changeOnce, readOnce } = await import('../../media/requests.js');
     const found = await readOnce(() => core.media.get({ site, item: args.name }));
     const { id, rev, path } = found;
@@ -25,8 +26,8 @@ export default class AssetMv extends AssetCommand {
       return found;
     }
     const move = (request: string) => core.media.move({ site, request, item: `~${id}`, rev, to: args.to });
-    const { item } = await changeOnce(move);
-    this.log(`${path} is ${item.path} now; the old name still finds it.`);
+    const { item } = await changeOnce(catalog, move);
+    this.log(`Renamed ${path} to ${args.to}; the old name still finds it.`);
     return item;
   }
 }
