@@ -198,7 +198,10 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
         const run = await exported('--json');
         assert.equal(run.code, 1);
         assert.match(run.stderr, /line, version 1: not exported/);
-        assert.deepEqual(run.json.missing.map((each) => [each.name, each.code]), [['line', code]]);
+        assert.deepEqual(
+          run.json.missing.map((each) => [each.name, each.code]),
+          [['line', code]],
+        );
         assert.equal(originals(), 1 + tries);
         const [version] = (await listOf(folder)).items[0].versions;
         assert.equal(version.file, null);
@@ -254,7 +257,10 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       const run = await exported();
       assert.equal(run.code, 0, run.stderr);
       assert.match(run.stdout, /The catalog changed during the export \(2 items\)/);
-      assert.deepEqual((await listOf(folder)).items.map(({ title }) => title), ['line', 'Bread']);
+      assert.deepEqual(
+        (await listOf(folder)).items.map(({ title }) => title),
+        ['line', 'Bread'],
+      );
     });
 
     test('all the time: it says so and writes nothing', async () => {

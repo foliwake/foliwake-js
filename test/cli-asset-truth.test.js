@@ -24,6 +24,22 @@ const MOVED = refusal('STORAGE_MOVED', 'unavailable', true);
 const NO_ANSWER = refusal('MEDIA_ANSWER_UNAVAILABLE', 'unavailable', true);
 const TOO_LONG = refusal('INVALID_INPUT', 'invalid');
 
+/** The list of an export of one picture, `pictures/a.png`. */
+const LIST = JSON.stringify({
+  schema: 'foliwake-media-export/1',
+  server: 'https://foliwake.example',
+  site: 'other',
+  under: null,
+  allVersions: false,
+  takenAt: '2026-01-05T10:00:00.000Z',
+  items: [
+    {
+      ...{ name: 'a', id: 'as_1', title: 'a', alt: null, tags: [], formerNames: [], current: 1 },
+      versions: [{ n: 1, sha256: sha256Of(ONE), bytes: ONE.length, ext: 'png', at: '', file: 'a.png' }],
+    },
+  ],
+});
+
 /** Plans for the calls of one procedure: the answers in turn, the last one for every later call. */
 const calls = (name, ...plans) => {
   let at = 0;
@@ -327,6 +343,31 @@ const ROWS = [
     },
     stderr: MAY_BE_SAVED,
     json: UNKNOWN,
+  },
+  {
+    name: 'import: no answer to the new item; a second run is safe, and it is said',
+    args: ['import', 'pictures', '--yes'],
+    project: { 'pictures/_media.json': LIST, 'pictures/a.png': ONE },
+    arrange: (api) => (api.state.catalog.intercept = calls('media.create', undefined, 'lost')),
+    stdout: [/^0 item\(s\) imported\.$/m],
+    stderr: [/a: the last change may be saved all the same \(request rq_/, /Failed: a\./, /does what is left/],
+    never: /Run the command again only when/,
+    json: { items: [{ name: 'a', outcome: 'failed', sent: ONE.length, error: { outcome: 'unknown' } }], ...UNKNOWN },
+    saved: { a: 1 },
+  },
+  {
+    name: 'export: an error ends the work at the second of two pictures',
+    args: ['export', 'pictures'],
+    arrange: (api) => {
+      seed(api, 'a', ONE);
+      seed(api, 'b', TWO);
+      const second = `/items/${api.state.catalog.find('b').id}/`;
+      const forbidden = { status: 403, body: { error: { code: 'ROLE_FORBIDS', message: 'Said ROLE_FORBIDS.' } } };
+      api.state.intercept = (request) => (request.includes(second) ? forbidden : undefined);
+    },
+    stderr: [/2 pictures: 2 to fetch/, /ROLE_FORBIDS/],
+    written: ['pictures/a.png'],
+    json: { files: 2, fetched: 1, missing: [], error: { code: 'ROLE_FORBIDS' } },
   },
   {
     name: 'fetch: an error ends the work at the second of three files',

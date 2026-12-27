@@ -192,7 +192,7 @@ function decideTaken(item: ListedItem, own: SiteItem, found: Found, takenAt: str
     if (set.length === 0) return decision('there', item, { notes, differs });
     return decision('words', item, { work: { from: own, versions: [], names: [], words: set }, notes });
   }
-  if (!options.newVersions) return decision('different', item, { differs, why: 'the name shows another picture' });
+  if (!options.newVersions) return decision('different', item, { differs });
   const versions = isBegun ? wanted.slice(own.versions.length) : wanted.slice(-1);
   return decision('new-version', item, { work: { from: own, versions, names: [], words: set }, differs });
 }

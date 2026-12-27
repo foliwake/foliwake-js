@@ -16,7 +16,7 @@ import { doneLine, planLines } from '../../render/media-copy.js';
 interface ItemReport extends Partial<Omit<ImportedItem, 'name'>> {
   name: string;
   state: State;
-  /** Of an item that is different or refused, with the server's code where it has one. */
+  /** Of an item that is refused, with the server's code where it has one. */
   why?: string;
   code?: string;
   /** Why it failed. */
@@ -135,7 +135,9 @@ export default class AssetImport extends AssetCommand {
   private async sayUndone({ name, changes }: ImportedItem, error: unknown): Promise<Problem> {
     const problem = await this.sayFailure(failureBehind(error), name);
     if (changes > 0) this.say(`${name}: begun and not finished (${changes} change(s) saved).`);
-    if (error instanceof Unanswered) this.say(`${name}: the last change may be saved all the same.`);
+    if (error instanceof Unanswered) {
+      this.say(`${name}: the last change may be saved all the same (request ${error.request}).`);
+    }
     return problemOf(problem, error);
   }
 
@@ -147,6 +149,8 @@ export default class AssetImport extends AssetCommand {
     const undone = items.filter(({ outcome }) => outcome === 'failed').map(({ name }) => name);
     if (failed > 0) this.say(`Failed: ${undone.join(', ')}.`);
     if (left > 0) this.say(`${left} more item(s) not tried.`);
+    const alone = items.filter(({ state }) => state === 'different' || state === 'refused').length;
+    if (alone > 0) this.say(`${alone} item(s) left out, as the plan says.`);
     if (failed + left > 0) this.say('Run the same command again: it looks at the site first and does what is left.');
   }
 }
