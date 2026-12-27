@@ -39,6 +39,8 @@ export interface AddOptions extends PictureTexts {
   update?: boolean | undefined;
   /** A second item over a picture another item already shows. */
   allowDuplicate?: boolean | undefined;
+  /** Called before an item gets another picture, and before a byte is sent; throws when it must not. */
+  beforeReplace?: ((item: MediaItem) => Promise<void>) | undefined;
 }
 
 /** What became of one picture. */
@@ -212,6 +214,7 @@ export async function addPicture(
   const bytes = await bytesOf(picture);
   const there = await findItem(catalog, name);
   const change = changeFor(catalog, name, there, bytes, options);
+  if (there !== null && change !== null) await options.beforeReplace?.(there);
   if (there !== null && options.update) progress.notSet = textsToSet(there, options);
   const done = change === null ? null : await applied(catalog, picture, bytes, change, progress);
   const item = done?.item ?? there!;

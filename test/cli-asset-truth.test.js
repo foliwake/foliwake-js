@@ -409,6 +409,15 @@ const ROWS = [
     json: { drafts: [{ name: 'a', state: 'not-verified' }], error: { code: 'SITE_NOT_ADOPTED' } },
   },
   {
+    name: 'usage: a refusal of a command that changes nothing',
+    args: ['usage', 'a'],
+    arrange: (api) => (api.state.catalog.intercept = calls('media.get', NOT_BOUND)),
+    stdout: [/^No page .* was found, but not everything was looked at\.$/m, /pages of the site are not known: SITE_NOT/],
+    stderr: [/SITE_NOT_ADOPTED/],
+    never: NOT_UNKNOWN,
+    json: { item: null, complete: false, site: { state: 'untold', code: 'SITE_NOT_ADOPTED' } },
+  },
+  {
     name: 'status: a refusal of a command that changes nothing',
     args: ['status'],
     pointers: { 'content/a.mp3': SOUND },

@@ -39,7 +39,16 @@ const caller = (prefix = []) =>
     },
   });
 
+/** `FAKE_NAMED`: what the working files name, as JSON; `{ "refuses": <code> }` fails so; unset: an older engine. */
+const named = process.env.FAKE_NAMED === undefined ? null : JSON.parse(process.env.FAKE_NAMED);
+const readNamed = async (options) => {
+  trace(`namedPictures ${JSON.stringify(options)}`);
+  if (named.refuses) throw Object.assign(new FakeLocalFailure('the project was refused'), { code: named.refuses });
+  return { pages: 5, named: [], unread: [], elsewhere: [], ...named };
+};
+
 registerLocalRuntime({
+  ...(named === null ? {} : { namedPictures: readNamed }),
   folderConfig: (cwd) => existsSync(path.join(cwd, 'foliwake.config.json')),
   open: (options) => {
     trace(`open ${JSON.stringify(options)}`);
@@ -53,7 +62,7 @@ registerLocalRuntime({
   },
   failure: async (error) => {
     const known = error instanceof FakeLocalFailure;
-    const code = known ? 'FAKE_LOCAL' : 'INTERNAL';
+    const code = known ? (error.code ?? 'FAKE_LOCAL') : 'INTERNAL';
     return { coreError: { code, category: 'internal', retryable: false, message: error.message }, cause: error };
   },
   timed: (name, options, fn) => {

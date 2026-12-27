@@ -60,6 +60,36 @@ export interface TimedOptions {
   json: boolean;
 }
 
+/** Which working files `namedPictures` reads. */
+export interface NamedPicturesOptions {
+  /** `--config`; undefined: the project the engine chooses for this folder. */
+  config: string | undefined;
+  /** The site on the server; the only site of a project is meant whatever its id is. */
+  site: string | undefined;
+  /** `--content`: this folder instead of the site's content sources. */
+  content: string | undefined;
+}
+
+/** One place of a page that names an item of the media catalog. */
+export interface NamedPicture {
+  /** As it is written after `asset:`: a path, a former path or `~<id>`. */
+  name: string;
+  /** From the folder the command runs in. */
+  file: string;
+  line: number;
+  page: { id: string | null; path: string | null };
+}
+
+export interface NamedPictures {
+  /** How many pages were read. */
+  pages: number;
+  named: NamedPicture[];
+  /** What could not be read, and so may name any item; `line` null: the whole file or folder. */
+  unread: { file: string; line: number | null; why: string }[];
+  /** Sources whose pages are not files on this computer. */
+  elsewhere: { source: string; plugin: string }[];
+}
+
 /** What the engine gives this CLI. */
 export interface LocalRuntime {
   /** True when this folder has a local configuration (./foliwake.config.json). */
@@ -81,6 +111,8 @@ export interface LocalRuntime {
    * commands run there at once. Resolves to a line to print when that failed, else null.
    */
   created(folder: string): Promise<string | null>;
+  /** Where the working files of a project name items of the media catalog; absent: the engine is older. */
+  namedPictures?(options: NamedPicturesOptions): Promise<NamedPictures>;
 }
 
 // One registration per process, also when two copies of this module are loaded (a symlinked plugin).

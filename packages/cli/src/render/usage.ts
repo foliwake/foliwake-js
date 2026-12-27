@@ -1,0 +1,103 @@
+// The text about where a picture of the media catalog is used: `foliwake asset usage`, and what is said before a
+// picture that several pages show is replaced.
+import { type PictureUsage, type UsingPage, newUses } from '../media/usage.js';
+import type { WorkingNames, WorkingUse, WorkingUses } from '../media/working-uses.js';
+
+const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+/** `used on 3 pages`; `at least` when something was not looked at. */
+export const usageCount = ({ pages, complete }: PictureUsage): string =>
+  `used on ${complete ? '' : 'at least '}${count(pages, 'page')}`;
+
+/** What the picture is called now, else what it was asked for as. */
+const nameOf = ({ item, name }: PictureUsage): string => item?.path ?? name;
+
+type Shown = UsingPage['live'];
+
+const versionsIn = (channel: string, shown: Shown): string[] =>
+  shown === null ? [] : [`${channel} v${shown.versions.join(', v')}`];
+
+function pageLine({ path, title, shared, live, preview }: UsingPage): string {
+  const where = [...versionsIn('live', live), ...versionsIn('preview', preview)].join('; ');
+  const name = shared === null ? (title ?? '') : `the site's ${shared}, which other pages show`;
+  return `  ${path}${name === '' ? '' : `  ${name}`}  (${where})`;
+}
+
+/** `path`: what the picture is called, so that another name is shown. */
+const placeOf = ({ file, line, page, as }: WorkingUse, path: string): string => {
+  const at = page.path ?? page.id;
+  const name = as === path ? '' : `, as asset:${as}`;
+  return `  ${file}:${line}${at === null ? '' : `  ${at}`}${name}`;
+};
+
+/** So many pages are named where they are not what was asked for. */
+const NAMED_MAX = 10;
+
+function firstOf(lines: readonly string[]): string[] {
+  const left = lines.length - NAMED_MAX;
+  return left <= 0 ? [...lines] : [...lines.slice(0, NAMED_MAX), `  and ${left} more`];
+}
+
+/** The pages of the site, then the files here whose pages are not among them. */
+export function usedLines(usage: PictureUsage): string[] {
+  const { site } = usage;
+  const pages = site.state === 'told' ? site.pages.map(pageLine) : [];
+  const files = newUses(usage).map((use) => placeOf(use, nameOf(usage)));
+  return firstOf([...pages, ...files]);
+}
+
+const unreadLine = ({ file, line, why }: { file: string; line: number | null; why: string }): string =>
+  `  ${file}${line === null ? '' : `:${line}`}  ${why}`;
+
+/** What of the working files was not read; nothing when all of it was. */
+export function notReadLines(working: WorkingNames | WorkingUses): string[] {
+  if (working.state === 'unread') return [`Working files were not looked at: ${working.why.replace(/\.$/, '')}.`];
+  const { unread, elsewhere } = 'found' in working ? working.found : working;
+  const others = elsewhere.map(({ source, plugin }) => `${source} (${plugin})`).join(', ');
+  return [
+    ...(elsewhere.length === 0 ? [] : [`Not looked at, since its pages are not files here: source ${others}.`]),
+    ...(unread.length === 0 ? [] : ['Could not be read, and may use the picture too:', ...unread.map(unreadLine)]),
+  ];
+}
+
+function summary(usage: PictureUsage): string {
+  const { pages, complete } = usage;
+  const picture = `asset:${nameOf(usage)}`;
+  if (pages > 0) return `${picture} is ${usageCount(usage)}.`;
+  if (complete) return `No page uses ${picture}.`;
+  return `No page that uses ${picture} was found, but not everything was looked at.`;
+}
+
+function siteLines({ site, name, item }: PictureUsage, where: string): string[] {
+  if (site.state === 'unknown-name') return [`The media catalog of ${where} has no picture named ${name}.`];
+  if (site.state === 'untold') {
+    const names = 'Its other names are not known either, so the working files were searched for this one only.';
+    return [`The pages of the site are not known: ${site.problem}`, ...(item === null ? [names] : [])];
+  }
+  const missing = [
+    ...(site.live === null ? ['The site has no live release yet.'] : []),
+    ...(site.preview === null ? ['The site has no preview yet.'] : []),
+  ];
+  if (site.total === 0) return [`No page of ${where} shows it, live or in the preview.`, ...missing];
+  const counts = `live ${count(site.live?.pages ?? 0, 'page')}, preview ${count(site.preview?.pages ?? 0, 'page')}`;
+  const left = site.total - site.pages.length;
+  const more = left > 0 ? [`  and ${left} more, which the server does not name`] : [];
+  return [`On ${where}: ${counts}`, ...site.pages.map(pageLine), ...more, ...missing];
+}
+
+function workingLines(usage: PictureUsage): string[] {
+  const { working } = usage;
+  if (working.state === 'unread') return notReadLines(working);
+  const { looked, uses } = working;
+  const read = `${count(looked, 'page')} read`;
+  const found = uses.map((use) => placeOf(use, nameOf(usage)));
+  const head = found.length === 0 ? `No working file here names it (${read}).` : `In the working files here (${read}):`;
+  return [head, ...found, ...notReadLines(working)];
+}
+
+/** The whole answer; `where`: how the site is called. */
+export function usageLines(usage: PictureUsage, where: string): string[] {
+  const aliases = usage.item?.aliases ?? [];
+  const former = aliases.length === 0 ? [] : [`Former names, which count too: ${aliases.join(', ')}`];
+  return [summary(usage), ...former, '', ...siteLines(usage, where), '', ...workingLines(usage)];
+}
