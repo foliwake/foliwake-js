@@ -383,7 +383,7 @@ const ROWS = [
       const plan = calls('media.create', undefined, 'lost');
       api.state.catalog.intercept = (name) => (name === 'media.request' ? 'lost' : plan(name));
     },
-    stdout: [/^0 picture\(s\) imported\.$/m],
+    stdout: [/^0 picture\(s\) confirmed imported\.$/m],
     stderr: [/a: the last change may be saved, and no answer said what it left \(request rq_/, /Import not confirmed complete: a\./],
     never: /Run the command again only when|Not imported/,
     json: { items: [{ name: 'a', outcome: 'failed', sent: ONE.length, error: { outcome: 'unknown' } }], ...UNKNOWN },

@@ -14,8 +14,10 @@ const nameOf = ({ item, name }: PictureUsage): string => item?.path ?? name;
 
 const versionsIn = ({ channel, versions }: ShownIn): string => `${channel} v${versions.join(', v')}`;
 
+/** `title` is that of the preview when it has the page, so a place that is only live is told by its path. */
 function placeLine({ path, shared }: ShownIn, title: string | null, where: readonly ShownIn[]): string {
-  const name = shared === null ? (title ?? '') : `the site's ${shared}, which other pages show`;
+  const own = where.some(({ channel }) => channel === 'preview') ? title : null;
+  const name = shared === null ? (own ?? '') : `the site's ${shared}, which other pages show`;
   return `${path}${name === '' ? '' : `  ${name}`}  (${where.map(versionsIn).join('; ')})`;
 }
 
