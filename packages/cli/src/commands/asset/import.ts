@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { Args, Flags } from '@oclif/core';
 
-import { AssetCommand, UsageError } from '../../asset-command.js';
+import { AssetCommand, type Confirm } from '../../asset-command.js';
 import { EndedCommand, type Problem, problemOf } from '../../asset-report.js';
 import { endsCommand } from '../../files/file-end.js';
 import type { Catalog } from '../../media/add-picture.js';
@@ -40,8 +40,6 @@ const willBe = ({ state }: ItemReport): boolean => ['there', 'new', 'unfinished'
 
 const NOT_ASKED = 'Not a terminal: pass --yes to import without being asked, or --dry-run to see the plan.';
 
-type Confirm = ((message: string) => Promise<boolean>) | null;
-
 export default class AssetImport extends AssetCommand {
   static summary = 'Add the pictures of an export to the media catalog of a site, under the same names';
 
@@ -67,7 +65,7 @@ export default class AssetImport extends AssetCommand {
   async run(): Promise<ImportReport> {
     const { args, flags } = await this.parse(AssetImport);
     const dryRun = flags['dry-run'] ?? false;
-    const confirm = await this.question(dryRun || (flags.yes ?? false));
+    const confirm = await this.question(dryRun || (flags.yes ?? false), NOT_ASKED);
     const root = path.resolve(args.folder);
     const bytes = await bytesIn(root, LIST_FILE, LIST_MAX_BYTES);
     if (bytes === null) throw new ExportError(`${root} is no finished export: it has no ${LIST_FILE}.`);
@@ -90,15 +88,6 @@ export default class AssetImport extends AssetCommand {
     }
     if (!report.items.every(dryRun ? willBe : isInSite)) process.exitCode = 1;
     return report;
-  }
-
-  /** How to ask before the import; null: not at all. */
-  private async question(isAnswered: boolean): Promise<Confirm> {
-    if (isAnswered) return null;
-    const { terminalConfirm } = await import('../../project-publish.js');
-    const confirm = this.jsonEnabled() ? null : terminalConfirm(process.stdin, process.stdout);
-    if (!confirm) throw new UsageError(NOT_ASKED);
-    return confirm;
   }
 
   private async importAll(

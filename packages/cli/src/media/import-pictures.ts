@@ -12,7 +12,7 @@ import { type ImportRecord, type Left, itemIdOf } from './import-record.js';
 import { bytesIn } from './plain-file.js';
 import { type MadeRequest, Unanswered, changeOnce, codeOf, newRequestId } from './requests.js';
 import { eachOf } from './several.js';
-import { toldAsOne } from './transfer-sum.js';
+import { sendingAsOne } from './transfer-sum.js';
 
 const ITEMS_AT_ONCE = 3;
 
@@ -137,11 +137,7 @@ export async function importPictures(
   onImported: OnImported,
 ): Promise<void> {
   const withWork = decisions.filter(({ work }) => work !== null);
-  const progressOf = toldAsOne(catalog.files, 'sending', bytesToSend(decisions));
-  const onTransfer: Catalog['files']['onTransfer'] = (event) => {
-    if (event.state === 'sending') progressOf(event.file)(event.done);
-  };
-  const told = { ...catalog, files: { ...catalog.files, onTransfer } };
+  const told = { ...catalog, files: sendingAsOne(catalog.files, bytesToSend(decisions)) };
   await eachOf(withWork, ITEMS_AT_ONCE, async (decision) => {
     const { item } = decision;
     const work = new Work(told, root, record, decision);

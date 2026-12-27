@@ -28,9 +28,13 @@ export interface JudgedDraft {
 }
 
 type Verdict = Pick<JudgedDraft, 'state' | 'says' | 'version'>;
-type PictureBytes = Omit<VersionFile, 'n'> & { bytes: number };
+/** What a file is to the catalog. */
+export type PictureBytes = Omit<VersionFile, 'n'> & { bytes: number };
 
 export const isInCatalog = ({ state }: JudgedDraft): boolean => state === 'matches';
+
+/** Whether the catalog told that the picture is none it has. */
+export const isToSend = ({ state }: JudgedDraft): boolean => state === 'new' || state === 'different';
 
 const invalid = (says: string): Verdict => ({ state: 'invalid', says });
 const megabytes = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -75,14 +79,17 @@ const OBSTACLES: Readonly<Record<Exclude<Obstacle, 'link'>, string>> = {
   changed: 'it changed while it was read: run the command again',
 };
 
-/** The picture in a file, or why there is none. */
-async function readDraft(drafts: DraftsFolder, { file, problem }: DraftFile): Promise<PictureBytes | string> {
+/** The picture in a file and its bytes, or why there is none. */
+export async function openDraft(
+  drafts: DraftsFolder,
+  { file, problem }: DraftFile,
+): Promise<{ picture: PictureBytes; body: Buffer } | string> {
   if (problem !== null) return problem;
   try {
-    const bytes = await readBelow(drafts, file, ORIGINAL_MAX_BYTES);
-    if (bytes.length === 0) return 'it is empty';
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
-    return { sha256, ext: pictureFormatOf(file)!, bytes: bytes.length };
+    const body = await readBelow(drafts, file, ORIGINAL_MAX_BYTES);
+    if (body.length === 0) return 'it is empty';
+    const sha256 = createHash('sha256').update(body).digest('hex');
+    return { picture: { sha256, ext: pictureFormatOf(file)!, bytes: body.length }, body };
   } catch (error) {
     if (error instanceof DraftUnreachable) return error.why === 'link' ? linkProblem(error.at) : OBSTACLES[error.why];
     const { code } = error as NodeJS.ErrnoException;
@@ -91,8 +98,16 @@ async function readDraft(drafts: DraftsFolder, { file, problem }: DraftFile): Pr
   }
 }
 
+/** The same without the bytes, for many files. */
+export async function readDraft(drafts: DraftsFolder, draft: DraftFile): Promise<PictureBytes | string> {
+  const opened = await openDraft(drafts, draft);
+  return typeof opened === 'string' ? opened : opened.picture;
+}
+
 export interface DraftsReport {
   drafts: JudgedDraft[];
+  /** By file, what was read of each draft that is a picture. */
+  pictures: ReadonlyMap<string, PictureBytes>;
   /** Null when nothing had to be asked. */
   answer: CatalogAnswer | null;
 }
@@ -112,10 +127,13 @@ export async function judgeDrafts(
     const picture = pictures.get(draft)!;
     if (typeof picture === 'string') return { name, file, ...invalid(picture), command: null };
     const verdict = verdictOn(name!, picture, answer!);
-    const isToSend = !['matches', 'invalid'].includes(verdict.state);
-    const command = isToSend ? addCommand(file, name!, named) : null;
-    const says = isToSend && command === null ? `${verdict.says}; ${UNPRINTED}` : verdict.says;
+    const maySend = !['matches', 'invalid'].includes(verdict.state);
+    const command = maySend ? addCommand(file, name!, named) : null;
+    const says = maySend && command === null ? `${verdict.says}; ${UNPRINTED}` : verdict.says;
     return { name, file, ...verdict, says, command };
   });
-  return { drafts, answer };
+  const read = [...pictures].flatMap(([{ file }, picture]) =>
+    typeof picture === 'string' ? [] : [[file, picture] as const],
+  );
+  return { drafts, pictures: new Map(read), answer };
 }

@@ -47,6 +47,16 @@ export async function askUses({ core, site, files }: Catalog, { id }: UsedItem):
   }
 }
 
+/** The same, with an older server as an answer that tells nothing; any other failure is thrown. */
+export async function askUsesOrNot(catalog: Catalog, item: UsedItem): Promise<SiteUses> {
+  try {
+    return await askUses(catalog, item);
+  } catch (error) {
+    if (!(error instanceof UsesUnknown)) throw error;
+    return { state: 'untold', problem: error.message };
+  }
+}
+
 /** Every name a page can use for the item. */
 const namesOf = ({ path, aliases, id }: UsedItem): string[] => [path, ...aliases, `~${id}`];
 

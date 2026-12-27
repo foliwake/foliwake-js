@@ -16,3 +16,12 @@ export function toldAsOne(
     onTransfer?.({ state, file: 'pictures', done: sum, total });
   };
 }
+
+/** The files API whose uploads are told as one transfer of `total` bytes. */
+export function sendingAsOne(files: FilesClient, total: number): FilesClient {
+  const progressOf = toldAsOne(files, 'sending', total);
+  const onTransfer: FilesClient['onTransfer'] = (event) => {
+    if (event.state === 'sending') progressOf(event.file)(event.done);
+  };
+  return { ...files, onTransfer };
+}

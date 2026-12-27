@@ -1,25 +1,17 @@
 // What an import does with each item of a list: `new` ones are made, `unfinished` ones of an earlier run are finished,
 // and every item of the site itself is left alone. Everything is looked at here, the files, the site and what the
 // server would refuse; nothing is sent.
-import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
-
 import type { Catalog } from './add-picture.js';
-import { firstRequest } from './ask-versions.js';
+import { askCreatePlan, whyNotNew } from './create-plan.js';
 import type { ListedItem } from './export-list.js';
 import type { ImportRecord, Known, Left, Sent } from './import-record.js';
 import { digestIn } from './plain-file.js';
-import { readPatiently } from './requests.js';
-import { restoreCommand } from './restore-command.js';
 import { eachOf } from './several.js';
+import { type SiteItem, type SiteNames, askNames, otherWords, showsPicture, trashedName } from './site-names.js';
 
 const FILES_AT_ONCE = 4;
 /** So many former names one picture brings: each is a change of the catalog that stays. */
 const FORMER_MAX = 50;
-
-type SiteItem = NonNullable<CoreOutput<'media.resolve'>['names'][number]['item']>;
-
-/** What the names of the list find in the site. */
-type SiteNames = ReadonlyMap<string, SiteItem>;
 
 /** `there` and `different`: the name finds an item with the same or another picture. */
 export type State = 'new' | 'unfinished' | 'there' | 'different' | 'refused';
@@ -46,35 +38,10 @@ async function damageOf(root: string, { file, bytes, sha256 }: ListedItem): Prom
   return found.sha256 === sha256 ? null : `${file} is not the picture of the list`;
 }
 
-async function siteNames({ core, site }: Catalog, items: readonly ListedItem[]): Promise<SiteNames> {
-  const names = items.flatMap(({ name, formerNames }) => [name, ...formerNames]);
-  const found = new Map<string, SiteItem>();
-  for (let at = 0; at < names.length;) {
-    const some = firstRequest(names.slice(at));
-    const answer = await readPatiently(() => core.media.resolve({ site, names: some }));
-    for (const { name, item } of answer.names) if (item !== null) found.set(name, item);
-    at += some.length;
-  }
-  return found;
-}
-
-const altForm = (alt: ListedItem['alt']): string =>
-  JSON.stringify(alt === null || typeof alt === 'string' ? alt : Object.entries(alt).sort());
-
 function wordsNote(item: ListedItem, there: SiteItem): string[] {
-  const differs = [
-    ...(item.title === there.title ? [] : ['title']),
-    ...(altForm(item.alt) === altForm(there.alt) ? [] : ['alt text']),
-    ...(JSON.stringify([...item.tags].sort()) === JSON.stringify([...there.tags].sort()) ? [] : ['tags']),
-  ];
+  const differs = otherWords(item, there);
   return differs.length === 0 ? [] : [`other ${differs.join(', ')} in the site`];
 }
-
-const showsPicture = ({ sha256, ext }: ListedItem, { current }: SiteItem): boolean =>
-  current.sha256 === sha256 && current.ext === ext;
-
-const trashedName = ({ files }: Catalog, { path }: { path: string }): string =>
-  `the name belongs to ${path}, which is in the trash of the site: \`${restoreCommand(path, files)}\` takes it out`;
 
 /** One in the trash has the picture for nobody. */
 const isThere = (there: SiteItem, item: ListedItem): boolean => there.state !== 'trashed' && showsPicture(item, there);
@@ -114,43 +81,17 @@ function decide(
   return { item, state: known === null ? 'new' : 'unfinished', work: { left, again, names: all }, notes };
 }
 
-type PlanFile = CoreInput<'media.createPlan'>['files'][number];
-
-const PLAN_FILES = 20;
-/** The characters of one question: it is sent in the address. */
-const PLAN_CHARS = 6_000;
-
-/** What the server says of each new picture: its size, its kind, the right to put it there. */
+/** What the server says of each new picture; another item may show it: the list names both. */
 async function askPlan(catalog: Catalog, decisions: readonly Decision[]): Promise<void> {
-  const { core, site } = catalog;
-  const fileOf = ({ item: { name, sha256, bytes, ext } }: Decision): PlanFile => ({
-    path: name,
-    file: { sha256, bytes, ext },
-  });
-  for (let at = 0; at < decisions.length;) {
-    let chars = 0;
-    const isFull = (each: Decision): boolean =>
-      (chars += encodeURIComponent(`${JSON.stringify(fileOf(each))},`).length) > PLAN_CHARS;
-    const fitting = decisions.slice(at, at + PLAN_FILES);
-    const end = fitting.findIndex((each, index) => isFull(each) && index > 0);
-    const some = end === -1 ? fitting : fitting.slice(0, end);
-    const { files } = await readPatiently(() => core.media.createPlan({ site, files: some.map(fileOf) }));
-    for (const [index, decision] of some.entries()) judge(catalog, decision, files[index]!);
-    at += some.length;
+  const answers = await askCreatePlan(
+    catalog,
+    decisions.map(({ item }) => item),
+  );
+  for (const [index, decision] of decisions.entries()) {
+    const planned = answers[index]!;
+    if (planned.outcome === 'new' || planned.outcome === 'duplicate') continue;
+    Object.assign(decision, { state: 'refused', work: null, why: whyNotNew(catalog, planned) });
   }
-}
-
-type Planned = CoreOutput<'media.createPlan'>['files'][number];
-
-function whyNot(catalog: Catalog, { outcome, item, problem }: Planned): string {
-  if (problem !== null) return `${problem.code}: ${problem.message}`;
-  return outcome === 'trashed' && item !== null ? trashedName(catalog, item) : 'another item has the name now';
-}
-
-function judge(catalog: Catalog, decision: Decision, planned: Planned): void {
-  const { outcome } = planned;
-  if (outcome === 'new' || outcome === 'duplicate') return; // another item may show the picture: the list names both
-  Object.assign(decision, { state: 'refused', work: null, why: whyNot(catalog, planned) });
 }
 
 /** The former names an item gets with this import. */
@@ -168,7 +109,8 @@ export async function planImport(
   await eachOf(items, FILES_AT_ONCE, async (item) => void damage.set(item, await damageOf(root, item)));
   const known = new Map<ListedItem, Known | null>();
   await eachOf(items, FILES_AT_ONCE, async (item) => void known.set(item, await record.recall(item.name)));
-  const names = await siteNames(catalog, items);
+  const asked = items.flatMap(({ name, formerNames }) => [name, ...formerNames]);
+  const { names } = await askNames(catalog, asked);
   const decisions = items.map((item) => decide(catalog, item, names, known.get(item)!, damage.get(item)!));
   await askPlan(
     catalog,
