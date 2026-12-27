@@ -4,7 +4,7 @@
 export const CORE_API = 1;
 
 /** The digest of the contract; `GET /api/version` of a server with the same contract answers it too. */
-export const CONTRACT_DIGEST = "6f6216475c788647";
+export const CONTRACT_DIGEST = "63c3132cf995994a";
 
 /** Every procedure of core over HTTP and its kind. */
 export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object.freeze({

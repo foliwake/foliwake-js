@@ -212,6 +212,31 @@ describe('page check on a site whose source was never read', () => {
   });
 });
 
+describe('page check of another site than the one the folder is linked to', () => {
+  test('the command that restores a picture names the site and the server that were asked', async () => {
+    const diagnostic = (name) => ({
+      ...{ code: 'CONTENT_ASSET_TRASHED', severity: 'error', file: 'a.md', line: 1, column: 1 },
+      ...{ component: null, field: null, message: 'It is in the trash.' },
+      fix: `Restore it: \`foliwake asset restore ${name}\`. Or name another picture.`,
+    });
+    const answer = { diagnostics: ['logo', "'~as_1'"].map(diagnostic), pages: 1, errors: 2, warnings: 0 };
+    const handlers = { ...HANDLERS, 'content.validate': () => ({ ...answer, provisional: false }) };
+    const fake = await startFakeCoreServer({ handlers });
+    const home = await cliHome();
+    try {
+      const env = { ...home.env, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
+      const run = await runCli(['page', 'check', '--site', 'other'], { env, cwd: home.cwd });
+      for (const name of ['logo', "'~as_1'"]) {
+        const command = `\`foliwake asset restore ${name} --site other --server ${fake.origin}\``;
+        assert.ok(run.stdout.includes(command), run.stdout);
+      }
+    } finally {
+      await fake.close();
+      await home.cleanup();
+    }
+  });
+});
+
 describe('a server older than the CLI', () => {
   let fake;
   let home;

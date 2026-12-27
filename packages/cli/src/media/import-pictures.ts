@@ -10,7 +10,7 @@ import type { ListedItem } from './export-list.js';
 import type { Decision } from './import-plan.js';
 import { type ImportRecord, type Left, itemIdOf } from './import-record.js';
 import { bytesIn } from './plain-file.js';
-import { Unanswered, changeOnce, codeOf, newRequestId } from './requests.js';
+import { type MadeRequest, Unanswered, changeOnce, codeOf, newRequestId } from './requests.js';
 import { eachOf } from './several.js';
 import { toldAsOne } from './transfer-sum.js';
 
@@ -56,7 +56,8 @@ class Work {
   async run(): Promise<void> {
     const { names, again } = this.decision.work!;
     for (const name of names) {
-      const request = name === again?.leaves.path ? again.request : newRequestId();
+      const isAgain = name === again?.leaves.path;
+      const request = { id: isAgain ? again!.request : newRequestId(), mayBeSaved: isAgain };
       await (this.left === null ? this.create(name, request) : this.move(this.left, name, request));
     }
   }
@@ -65,7 +66,11 @@ class Work {
    * Sends one change that leaves the item as `leaves`. An answer with anything else is about an item that is not ours,
    * or not ours alone any more. After a lost answer the site is asked for the request and the item.
    */
-  private async change(request: string, leaves: Left, send: () => Promise<{ item: MediaItem }>): Promise<void> {
+  private async change(
+    { id: request }: MadeRequest,
+    leaves: Left,
+    send: () => Promise<{ item: MediaItem }>,
+  ): Promise<void> {
     const { name } = this.decision.item;
     this.record.sending(name, request, leaves);
     try {
@@ -91,7 +96,7 @@ class Work {
     if (said === 'touched') throw touched(leaves.path);
   }
 
-  private async create(path: string, request: string): Promise<void> {
+  private async create(path: string, request: MadeRequest): Promise<void> {
     const { core, site, files } = this.catalog;
     const { file, sha256, bytes, ext, title, alt, tags } = this.decision.item;
     const body = await bytesIn(this.root, file!, bytes);
@@ -100,15 +105,16 @@ class Work {
     const picture = { file: file!, format: ext };
     const words = { ...(alt === null ? {} : { alt }), ...(tags.length === 0 ? {} : { tags }) };
     const id = { sha256, bytes, ext };
-    const create = () => core.media.create({ site, request, path, file: id, title, ...words, allowDuplicate: true });
+    const create = () =>
+      core.media.create({ site, request: request.id, path, file: id, title, ...words, allowDuplicate: true });
     const rev = Object.keys(words).length === 0 ? 1 : 2; // the words are a second change of the same request
     const send = () => applied({ core, site, files }, picture, { body, id }, create, this.tally, request);
-    await this.change(request, { id: itemIdOf(site, request), rev, path }, send);
+    await this.change(request, { id: itemIdOf(site, request.id), rev, path }, send);
   }
 
-  private async move({ id, rev }: Left, to: string, request: string): Promise<void> {
+  private async move({ id, rev }: Left, to: string, request: MadeRequest): Promise<void> {
     const { core, site } = this.catalog;
-    const move = () => core.media.move({ site, request, item: `~${id}`, rev, to });
+    const move = () => core.media.move({ site, request: request.id, item: `~${id}`, rev, to });
     await this.change(request, { id, rev: rev + 1, path: to }, () => changeOnce(this.catalog, move, request));
   }
 }

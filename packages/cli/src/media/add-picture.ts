@@ -9,7 +9,7 @@ import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 import { type FilesClient, call, filesUrl, unexpectedAnswer } from '../files/files-http.js';
 import { type Tally, countedPut } from '../files/upload.js';
 import { restoreCommand } from './restore-command.js';
-import { changeOnce, codeOf, isOutdated, readOnce } from './requests.js';
+import { type MadeRequest, changeOnce, codeOf, isOutdated, readOnce } from './requests.js';
 
 export type MediaItem = CoreOutput<'media.get'>;
 
@@ -144,7 +144,7 @@ export async function applied(
   bytes: Bytes,
   change: MediaChange,
   tally: Tally,
-  request?: string,
+  request?: MadeRequest,
 ): Promise<CoreOutput<'media.create'>> {
   return changeOnce(
     catalog,

@@ -17,7 +17,12 @@ type Shown = UsingPage['live'];
 const versionsIn = (channel: string, shown: Shown): string[] =>
   shown === null ? [] : [`${channel} v${shown.versions.join(', v')}`];
 
-function pageLine({ path, title, shared, live, preview }: UsingPage): string {
+function pageLine(page: UsingPage): string {
+  const { title, live, preview } = page;
+  // As the channel has it that shows the picture; a server older than this tells it of the page alone.
+  const at = preview ?? live;
+  const path = at?.path ?? page.path;
+  const shared = at?.shared === undefined ? page.shared : at.shared;
   const where = [...versionsIn('live', live), ...versionsIn('preview', preview)].join('; ');
   const name = shared === null ? (title ?? '') : `the site's ${shared}, which other pages show`;
   return `  ${path}${name === '' ? '' : `  ${name}`}  (${where})`;

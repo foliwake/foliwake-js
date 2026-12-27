@@ -4,7 +4,7 @@ import { failureLines } from '../asset-refusal.js';
 import { notReadLines, usageCount, usedLines } from '../render/usage.js';
 import type { Catalog, MediaItem } from './add-picture.js';
 import { codeOf } from './requests.js';
-import { type PictureUsage, type SiteUses, askUses, usageOf } from './usage.js';
+import { type PictureUsage, type SiteUses, type UsingPage, askUses, usageOf } from './usage.js';
 import { type WorkingNames, workingNames } from './working-uses.js';
 
 export const ALL_PAGES = '--all-pages';
@@ -28,9 +28,13 @@ interface GuardOptions {
   say: (line: string) => void;
 }
 
+/** A header or footer in the preview or on the live site. */
+const isSharedPart = ({ shared, live, preview }: UsingPage): boolean =>
+  [shared, live?.shared, preview?.shared].some((slot) => slot !== null && slot !== undefined);
+
 /** Whether replacing the picture changes more than one page; a header or footer is on many. */
 function isShared({ pages, site }: PictureUsage): boolean {
-  return pages > 1 || (site.state === 'told' && site.pages.some(({ shared }) => shared !== null));
+  return pages > 1 || (site.state === 'told' && site.pages.some(isSharedPart));
 }
 
 const ONE_ONLY =

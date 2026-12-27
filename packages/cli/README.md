@@ -374,6 +374,8 @@ foliwake asset import ../pictures-2026-12-27 --site new-site
 - What an import has made and not finished is written down in the settings folder of the CLI. The same command on the same
   computer, with an unchanged list, goes on with such items as long as nobody changed them. Without that record they count
   as items of the site.
+- A change that nobody answered for is taken as not made after 25 hours, and the import makes it anew. If the first one was
+  saved after all, the picture is then left as it is and named as somebody else's.
 - An item that somebody else changes while the import works on it is left as they made it, and named.
 - It exits 1 when a picture of the list is not in the site under its name.
 

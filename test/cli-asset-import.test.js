@@ -268,6 +268,26 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       });
     }
 
+    test('a resumed import whose request is refused now still does not know the outcome of the first try', async () => {
+      from.put('photos/bread', [ONE]);
+      await exportAll();
+      to.api.state.stored.set(`${sha256Of(ONE)}.png`, ONE);
+      const [{ request }] = await (async () => {
+        const lost = loseAll('media.create');
+        await failed();
+        return lost;
+      })();
+      const tooLarge = { code: 'CONTENT_DATA_TOO_LARGE', category: 'refused', retryable: false, message: 'Too large.' };
+      to.catalog.intercept = (name) => (name === 'media.create' ? tooLarge : undefined);
+      to.api.state.intercept = () => undefined;
+      const { json } = await failed();
+      const { error } = json.items[0];
+      assert.deepEqual([error.code, error.outcome, error.request], [tooLarge.code, 'unknown', request]);
+      to.catalog.intercept = () => undefined;
+      assert.equal((await done()).items[0].outcome, 'done', 'and it is gone on with');
+      assert.equal(to.catalog.items.length, 1);
+    });
+
     const saved = { code: 'MEDIA_ANSWER_UNAVAILABLE', category: 'unavailable', retryable: false, message: 'Saved.' };
     for (const lost of ['lost', saved]) {
       const how = lost === saved ? 'cannot be made' : 'is lost';

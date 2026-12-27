@@ -96,11 +96,19 @@ const isRefusal = (error: unknown): boolean =>
 /** What the tries of one request said so far. A save that was confirmed stays confirmed, whatever a later try says. */
 class Tries {
   private isSaved = false;
-  private isOpen = false;
+
+  /** `isOpen`: an earlier try may have saved the change. */
+  constructor(private isOpen: boolean) {}
 
   heard(error: unknown): void {
     this.isSaved ||= codeOf(error) === ANSWER_UNAVAILABLE;
     this.isOpen = !isVerdict(error) && (this.isOpen || mayBeSaved(error));
+  }
+
+  /** What the catalog says of the request: that it is saved is never forgotten, whatever is lost after. */
+  told(state: 'applied' | 'void' | 'pending' | 'unknown'): void {
+    this.isSaved ||= state === 'applied';
+    this.isOpen &&= state !== 'void';
   }
 
   /** Whether an earlier try may be saved although the last one was refused. */
@@ -127,14 +135,22 @@ async function repeated<T>(send: () => Promise<T>, onFailure: (error: unknown) =
   }
 }
 
-/** Whether the catalog has a record of the request, or an entry that waits to be one. */
-async function isKnown({ core, site }: AskedCatalog, request: string): Promise<boolean> {
+/** What the catalog has of the request: a record, an entry that waits to be one, or nothing it knows of. */
+async function stateOf({ core, site }: AskedCatalog, request: string) {
   try {
-    return (await core.media.request({ site, request })).state !== 'unknown';
+    return (await core.media.request({ site, request })).state;
   } catch {
-    return false; // then nobody can say, as before
+    return 'unknown'; // then nobody can say, as before
   }
 }
+
+/** A request that is made already. `mayBeSaved`: an earlier run sent it, and nobody knows what became of it. */
+export interface MadeRequest {
+  id: string;
+  mayBeSaved: boolean;
+}
+
+const newRequest = (): MadeRequest => ({ id: newRequestId(), mayBeSaved: false });
 
 /**
  * Runs `send` with one request id (a new one unless one is given), again with the same id while its outcome is open.
@@ -145,9 +161,9 @@ async function isKnown({ core, site }: AskedCatalog, request: string): Promise<b
 export async function changeOnce<T>(
   catalog: AskedCatalog,
   send: (request: string) => Promise<T>,
-  request: string = newRequestId(),
+  { id: request, mayBeSaved }: MadeRequest = newRequest(),
 ): Promise<T> {
-  const tries = new Tries();
+  const tries = new Tries(mayBeSaved);
   const once = () =>
     repeated(
       () => send(request),
@@ -156,7 +172,10 @@ export async function changeOnce<T>(
   try {
     return await once();
   } catch (error) {
-    if (!tries.isDoubted(error) || !(await isKnown(catalog, request))) throw tries.failure(request, error);
+    if (!tries.isDoubted(error)) throw tries.failure(request, error);
+    const state = await stateOf(catalog, request);
+    tries.told(state);
+    if (state === 'unknown') throw tries.failure(request, error);
   }
   return once().catch((error: unknown) => {
     throw tries.failure(request, error);

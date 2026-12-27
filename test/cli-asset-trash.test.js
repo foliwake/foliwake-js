@@ -195,6 +195,21 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
     assert.equal(new Set(changes().map(({ input }) => input.request)).size, 1);
   });
 
+  test('a request that was once told to be saved stays saved, though no answer comes after', async () => {
+    let tries = 0;
+    catalog().intercept = (name, input) => {
+      if (name !== 'media.trash') return undefined;
+      tries += 1;
+      if (tries === 1) return busy;
+      if (tries > 2) return 'lost';
+      catalog().saveLate('media.trash', input);
+      return inUse;
+    };
+    const run = await refused('trash', 'signs/arm', '--json');
+    assert.equal(run.json.error.outcome, 'saved');
+    assert.match(run.stderr, /The change is saved/);
+  });
+
   test('a first refusal for a page is a refusal', async () => {
     catalog().intercept = (name) => (name === 'media.trash' ? inUse : undefined);
     const { json } = await refused('trash', 'signs/arm', '--json');

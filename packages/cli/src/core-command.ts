@@ -8,6 +8,7 @@ import type { CoreCaller } from '@foliwake/core-contract';
 import { type LocalCore, localRuntime } from './local-runtime.js';
 import { debugStack, errorText, failureOf } from './command-error.js';
 import { ENGINE, NEEDS_ENGINE, SERVER_FLAG, SITE_FLAG, localFlag } from './core-flags.js';
+import { type CommandTarget, withTarget } from './media/restore-command.js';
 import type { CoreError } from './remote/core-failure.js';
 import type { SiteFrom } from './project-folder.js';
 import type { Target } from './remote/servers.js';
@@ -122,6 +123,8 @@ export abstract class CoreCommand extends Command {
   protected onProject = false;
   /** The site line is printed once, whatever asks for the site. */
   private saidSite = false;
+  /** The site of a server that the command is about. */
+  private asked: CommandTarget | null = null;
 
   protected core!: CoreCaller;
   /** The server this command's calls go to; unset when it runs locally (`local`). */
@@ -194,7 +197,20 @@ export abstract class CoreCommand extends Command {
 
   /** On stderr, also with `--json`: see `announce`. */
   protected say(line: string): void {
-    process.stderr.write(`${line}\n`);
+    process.stderr.write(`${this.targeted(line)}\n`);
+  }
+
+  log(message?: string, ...args: unknown[]): void {
+    super.log(message === undefined ? message : this.targeted(message), ...args);
+  }
+
+  logToStderr(message?: string, ...args: unknown[]): void {
+    super.logToStderr(message === undefined ? message : this.targeted(message), ...args);
+  }
+
+  /** What is told of a site names it in the commands to run: the folder may be linked to another one. */
+  private targeted(text: string): string {
+    return this.asked === null ? text : withTarget(text, this.asked);
   }
 
   /** Before the first request: a command for one site says the server with the site, as soon as that is known. */
@@ -204,7 +220,9 @@ export abstract class CoreCommand extends Command {
   }
 
   private async saySite(site: string, from: SiteFrom): Promise<void> {
-    if (this.local || this.saidSite) return;
+    if (this.local) return;
+    this.asked = { origin: this.target.origin, site };
+    if (this.saidSite) return;
     this.saidSite = true;
     const { siteLine } = await import('./project-folder.js');
     this.say(siteLine(site, from, this.target));
