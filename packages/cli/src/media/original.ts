@@ -1,5 +1,5 @@
-// The original of one version of an item, as the server's contract has it (docs/contracts/media-catalog.md §8 of
-// foliwake/foliwake): asked for by item and version, sent whole; the caller checks its SHA-256.
+// The original of one version of an item, as the engine's media catalog contract has it: asked for by item and version,
+// sent whole; the caller checks its SHA-256.
 import { Readable } from 'node:stream';
 
 import { type FilesClient, FilesApiError, request, unexpectedAnswer } from '../files/files-http.js';
