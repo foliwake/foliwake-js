@@ -9,7 +9,7 @@ import { EndedCommand, type Problem, problemOf } from '../../asset-report.js';
 import { endsCommand } from '../../files/file-end.js';
 import type { Catalog } from '../../media/add-picture.js';
 import { ExportError, type ExportList, LIST_FILE, LIST_MAX_BYTES, parseList } from '../../media/export-list.js';
-import { type Decision, type State, planImport } from '../../media/import-plan.js';
+import { type Decision, type State, formerNamesOf, planImport } from '../../media/import-plan.js';
 import { type ImportedItem, importPictures } from '../../media/import-pictures.js';
 import { ImportRecord } from '../../media/import-record.js';
 import { bytesIn } from '../../media/plain-file.js';
@@ -22,6 +22,8 @@ interface ItemReport extends Partial<Omit<ImportedItem, 'name'>> {
   state: State;
   why?: string;
   notes: string[];
+  /** The former names it gets with this import. */
+  formerNames: string[];
   error?: Problem;
 }
 
@@ -46,8 +48,8 @@ export default class AssetImport extends AssetCommand {
   static description =
     'Reads a folder of `foliwake asset export`, checks it and shows a plan before anything is sent. It only adds: an ' +
     'item of the site that has one of the names is left as it is. New items get title, alt texts, tags and former ' +
-    'names. After a stop the same command on this computer goes on. Exits 1 when a picture of the list is not in the ' +
-    'site under its name.';
+    'names. After a stop the same command on this computer goes on with what nobody changed since. Exits 1 when a ' +
+    'picture of the list is not in the site under its name.';
 
   static examples = [
     '<%= config.bin %> asset import ../pictures-2026-12-27 --site new-site --dry-run',
@@ -74,14 +76,17 @@ export default class AssetImport extends AssetCommand {
     const { server, site, takenAt } = list;
     const report: ImportReport = { site: catalog.site, from: { server, site, takenAt }, dryRun, items: [] };
     this.report = report;
-    const record = await ImportRecord.open(catalog, bytes);
+    const record = await ImportRecord.open(catalog, bytes, dryRun);
     try {
       const decisions = await planImport(catalog, root, list.items, record);
-      report.items = decisions.map(({ item, work: _work, ...said }) => ({ name: item.name, ...said }));
+      report.items = decisions.map((decision) => {
+        const { item, work: _work, ...said } = decision;
+        return { name: item.name, ...said, formerNames: formerNamesOf(decision) };
+      });
       for (const line of planLines(list, decisions)) this.log(line);
       if (!dryRun) await this.importAll(catalog, root, decisions, record, report.items, confirm);
     } finally {
-      await record.close();
+      record.close();
     }
     if (!report.items.every(dryRun ? willBe : isInSite)) process.exitCode = 1;
     return report;

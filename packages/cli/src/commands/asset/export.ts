@@ -12,8 +12,8 @@ export default class AssetExport extends AssetCommand {
   static description =
     'The folder gets the original of the current version of each item as `<name>.<ext>`, and `_media.json` with ' +
     'name, title, alt texts, tags, former names and SHA-256 of each. It must not exist yet: the work is done in ' +
-    '`<folder>.unfinished`, which gets the name when every picture is there and checked. After a stop the same ' +
-    'command goes on in it. Exits 1 when the export is not finished.';
+    '`<folder>.unfinished`, which gets the name when every picture is there and checked, or, with --accept-missing, all but ' +
+    'those the server lost. After a stop the same command goes on in it. Exits 1 when the export is not finished.';
 
   static examples = ['<%= config.bin %> asset export ../pictures-2026-12-27'];
 

@@ -10,7 +10,7 @@ import type { ListedItem } from './export-list.js';
 import type { Decision } from './import-plan.js';
 import { type ImportRecord, type Left, itemIdOf } from './import-record.js';
 import { bytesIn } from './plain-file.js';
-import { Unanswered, changeOnce, newRequestId } from './requests.js';
+import { Unanswered, changeOnce, codeOf, newRequestId } from './requests.js';
 import { eachOf } from './several.js';
 import { toldAsOne } from './transfer-sum.js';
 
@@ -26,8 +26,15 @@ export interface ImportedItem {
   sent: number;
 }
 
+class SomebodyElses extends PictureError {}
+
 const meanwhile = (name: string): PictureError =>
-  new PictureError(`somebody else added this picture as ${name} meanwhile; that item is left alone.`);
+  new SomebodyElses(`somebody else added this picture as ${name} meanwhile; that item is left alone.`);
+
+/** Whether the name belongs to another item: then the change is not saved, and never will be. */
+const isTaken = (error: unknown): boolean =>
+  error instanceof SomebodyElses || (!(error instanceof Unanswered) && codeOf(error) === 'CATALOG_NAME_TAKEN');
+
 const touched = (path: string): PictureError =>
   new PictureError(`it is saved as ${path}, and somebody changed it since; it is left as it is.`);
 
@@ -47,8 +54,11 @@ class Work {
   }
 
   async run(): Promise<void> {
-    const { names } = this.decision.work!;
-    for (const name of names) await (this.left === null ? this.create(name) : this.move(this.left, name));
+    const { names, again } = this.decision.work!;
+    for (const name of names) {
+      const request = name === again?.leaves.path ? again.request : newRequestId();
+      await (this.left === null ? this.create(name, request) : this.move(this.left, name, request));
+    }
   }
 
   /**
@@ -64,6 +74,7 @@ class Work {
       this.changes += 1;
       if (item.rev !== leaves.rev || item.path !== leaves.path) throw touched(item.path);
     } catch (error) {
+      if (isTaken(error)) this.record.refused(name);
       if (!(error instanceof Unanswered)) throw error;
       await this.confirm(error, leaves);
     }
@@ -80,7 +91,7 @@ class Work {
     if (said === 'touched') throw touched(leaves.path);
   }
 
-  private async create(path: string): Promise<void> {
+  private async create(path: string, request: string): Promise<void> {
     const { core, site, files } = this.catalog;
     const { file, sha256, bytes, ext, title, alt, tags } = this.decision.item;
     const body = await bytesIn(this.root, file!, bytes);
@@ -89,24 +100,21 @@ class Work {
     const picture = { file: file!, format: ext };
     const words = { ...(alt === null ? {} : { alt }), ...(tags.length === 0 ? {} : { tags }) };
     const id = { sha256, bytes, ext };
-    const create = (request: string) =>
-      core.media.create({ site, request, path, file: id, title, ...words, allowDuplicate: true });
-    const request = newRequestId();
+    const create = () => core.media.create({ site, request, path, file: id, title, ...words, allowDuplicate: true });
     const rev = Object.keys(words).length === 0 ? 1 : 2; // the words are a second change of the same request
     const send = () => applied({ core, site, files }, picture, { body, id }, create, this.tally, request);
     await this.change(request, { id: itemIdOf(site, request), rev, path }, send);
   }
 
-  private async move({ id, rev }: Left, to: string): Promise<void> {
+  private async move({ id, rev }: Left, to: string, request: string): Promise<void> {
     const { core, site } = this.catalog;
-    const request = newRequestId();
     const move = () => core.media.move({ site, request, item: `~${id}`, rev, to });
     await this.change(request, { id, rev: rev + 1, path: to }, () => changeOnce(move, request));
   }
 }
 
 export const bytesToSend = (decisions: readonly Decision[]): number =>
-  decisions.filter(({ state }) => state === 'new').reduce((sum, { item }) => sum + item.bytes, 0);
+  decisions.filter(({ work }) => work !== null && work.left === null).reduce((sum, { item }) => sum + item.bytes, 0);
 
 /** Told of each item when its work is over, with the failure that ended it. */
 export type OnImported = (done: ImportedItem, item: ListedItem, error?: unknown) => Promise<void> | void;

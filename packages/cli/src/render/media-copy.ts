@@ -2,7 +2,7 @@
 import { sizeText } from '../files/transfer-text.js';
 import type { ExportReport } from '../media/export-pictures.js';
 import { type ExportList, LIST_FILE } from '../media/export-list.js';
-import type { Decision, State } from '../media/import-plan.js';
+import { type Decision, type State, formerNamesOf } from '../media/import-plan.js';
 import { type ImportedItem, bytesToSend } from '../media/import-pictures.js';
 
 const pictures = (count: number): string => `${count} picture${count === 1 ? '' : 's'}`;
@@ -34,14 +34,26 @@ const STATE_TEXT: Readonly<Record<State, string>> = {
 /** So many new items are named in a plan; --json has all. */
 const NEW_NAMED = 20;
 
-function detailLines({ item, state, why, notes }: Decision): string[] {
-  const said = [...(why === undefined ? [] : [why]), ...notes];
+/** So many former names are written out for one picture; --json has all. */
+const FORMER_NAMED = 5;
+
+function formerLines(decision: Decision): string[] {
+  const names = formerNamesOf(decision);
+  if (names.length === 0) return [];
+  const more = names.length > FORMER_NAMED ? ` and ${names.length - FORMER_NAMED} more (all with --json)` : '';
+  return [`also found as ${names.slice(0, FORMER_NAMED).join(', ')}${more}`];
+}
+
+function detailLines(decision: Decision): string[] {
+  const { item, state, why, notes } = decision;
+  const said = [...(why === undefined ? [] : [why]), ...formerLines(decision), ...notes];
   const isPlain = (state === 'new' || state === 'there') && said.length === 0;
   return isPlain ? [] : [`  ${item.name}: ${STATE_TEXT[state]}`, ...said.map((line) => `    ${line}`)];
 }
 
 function newLines(decisions: readonly Decision[]): string[] {
-  const plain = decisions.filter(({ state, notes }) => state === 'new' && notes.length === 0);
+  const isPlain = (each: Decision) => each.state === 'new' && each.notes.length + formerNamesOf(each).length === 0;
+  const plain = decisions.filter(isPlain);
   const more = plain.length > NEW_NAMED ? [`  … and ${plain.length - NEW_NAMED} more new ones`] : [];
   return [...plain.slice(0, NEW_NAMED).map(({ item }) => `  ${item.name}: ${STATE_TEXT.new}`), ...more];
 }
@@ -60,7 +72,9 @@ export function planLines({ items, site, server, takenAt }: ExportList, decision
     ...newLines(decisions),
     ...decisions.flatMap(detailLines),
     ...countLines(decisions),
-    ...(bytes === 0 ? [] : [`At most ${sizeText(bytes)} to send. The server notes its own times and authors.`]),
+    ...(bytes === 0
+      ? []
+      : [`The pictures to add have ${sizeText(bytes)}. The server notes its own times and authors.`]),
   ];
 }
 

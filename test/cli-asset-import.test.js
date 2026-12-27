@@ -75,7 +75,6 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
     const report = await done();
     assert.deepEqual(contentOf(to), expected());
     assert.ok(report.items.every(({ state, outcome }) => state === 'new' && outcome === 'done'));
-    assert.deepEqual(await readdir(records()), []);
     to.api.state.requests.length = 0;
     const again = await imported('--yes');
     assert.equal(again.code, 0);
@@ -93,6 +92,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       const before = contentOf(to);
       const run = await imported('--dry-run', '--json');
       assert.equal(run.code, 1);
+      await assert.rejects(readdir(records()), /ENOENT/); // a dry run leaves nothing on this computer either
       const [line, copy, bread, stop] = run.json.items;
       assert.deepEqual([line.state, line.notes], ['there', ['other alt text in the site']]);
       assert.deepEqual([copy.state, copy.why], ['refused', 'line-copy.png is not in the folder']);
@@ -101,6 +101,19 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       await failed();
       const { 'photos/bread': _made, ...others } = contentOf(to);
       assert.deepEqual(others, before);
+    });
+
+    test('names the former names that come along, and brings no more than fifty for one picture', async () => {
+      from.put('few', [ONE], { aliases: ['b', 'a'] });
+      from.put('many', [TWO], { aliases: Array.from({ length: 60 }, (_, n) => `old/${n + 10}`) });
+      await exportAll();
+      const { stdout } = await imported('--dry-run');
+      assert.match(stdout, /few: new\n {4}also found as [ab], [ab]\n/);
+      assert.match(stdout, /many: new\n {4}also found as (old\/\d+, ){4}old\/\d+ and 45 more \(all with --json\)\n/);
+      assert.match(stdout, /10 of its former names are left out: an import brings 50/);
+      const { items } = await done();
+      assert.deepEqual([items[0].formerNames.sort(), items[1].formerNames.length], [['a', 'b'], 50]);
+      assert.equal(to.catalog.find('many').aliases.length, 50);
     });
 
     test('what the server would refuse is refused before anything is sent', async () => {
@@ -212,6 +225,34 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       assert.match(items[0].why, /somebody changed it since/);
       assert.deepEqual([to.catalog.find('bread').path, to.catalog.find('bread').rev], ['bread', 2]);
     });
+
+    /** Loses every request for a procedure before the server hears it, and answers the inputs it lost. */
+    function loseAll(procedure) {
+      const inputs = [];
+      to.api.state.intercept = (request, body) => {
+        if (!request.endsWith(procedure)) return undefined;
+        inputs.push(JSON.parse(body));
+        return 'destroy';
+      };
+      return inputs;
+    }
+
+    for (const procedure of ['media.create', 'media.move']) {
+      test(`a ${procedure} nobody knows of may be saved late: the next run sends the same request`, async () => {
+        from.put('photos/bread', [ONE], { alt: 'A loaf', aliases: ['bread', 'food/bread'] });
+        await exportAll();
+        to.api.state.stored.set(`${sha256Of(ONE)}.png`, ONE);
+        const lost = loseAll(procedure);
+        const run = await failed();
+        assert.equal(run.json.items[0].error.outcome, 'unknown');
+        assert.equal(new Set(lost.map(({ request }) => request)).size, 1);
+        to.api.state.intercept = () => undefined;
+        at('media.resolve', 1, () => void to.catalog.call(procedure, lost[0])); // it is saved while the next run looks
+        assert.equal((await done()).items[0].state, 'unfinished');
+        assert.deepEqual(contentOf(to), expected());
+        assert.deepEqual([to.catalog.items.length, to.catalog.items[0].rev], [1, 4]);
+      });
+    }
 
     const saved = { code: 'MEDIA_ANSWER_UNAVAILABLE', category: 'unavailable', retryable: false, message: 'Saved.' };
     for (const lost of ['lost', saved]) {

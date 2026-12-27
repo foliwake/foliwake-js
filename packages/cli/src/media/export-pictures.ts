@@ -119,8 +119,8 @@ const isLost = (error: unknown): boolean =>
 /** One export under way. */
 class Export {
   private readonly known: Known = new Map();
-  /** The pictures that are in the folder, by file and SHA-256: each was read there or written there in this run. */
-  private readonly held = new Set<string>();
+  /** The SHA-256 of each file as this run read or wrote it last. */
+  private readonly held = new Map<string, string>();
   private readonly lost = new Set<string>();
 
   constructor(
@@ -135,10 +135,12 @@ class Export {
   }
 
   private async toFetch() {
-    const open = this.pictures().filter((item) => !this.held.has(keyOf(item)) && !this.lost.has(keyOf(item)));
+    const open = this.pictures().filter(
+      (item) => this.held.get(item.file) !== item.sha256 && !this.lost.has(keyOf(item)),
+    );
     const absent: typeof open = [];
     await eachOf(open, READS_AT_ONCE, async (item) => {
-      if (await this.copy.has(item)) this.held.add(keyOf(item));
+      if (await this.copy.has(item)) this.held.set(item.file, item.sha256);
       else absent.push(item);
     });
     return absent;
@@ -153,7 +155,7 @@ class Export {
     await eachOf(absent, FETCHES_AT_ONCE, async (item) => {
       try {
         await fetchPicture(files, this.copy, item, this.options, progressOf(item.file));
-        this.held.add(keyOf(item));
+        this.held.set(item.file, item.sha256);
         this.report.fetched += 1;
         this.report.bytes += item.bytes;
       } catch (error) {
@@ -187,10 +189,8 @@ class Export {
     report.missing = items.filter((item) => this.lost.has(keyOf(item))).map(({ name }) => name);
     if (report.missing.length > 0 && !options.acceptMissing) return;
     const written = items.map((item) => (this.lost.has(keyOf(item)) ? { ...item, file: null } : item));
-    const versions = [...this.known.values()].flatMap((item) => item.versions);
     const { origin: server, site } = catalog.files;
-    const list = { schema: LIST_SCHEMA, server, site, takenAt, items: written } as const;
-    await this.copy.finish({ ...list }, new Set(versions.map(({ sha256 }) => sha256)));
+    await this.copy.finish({ schema: LIST_SCHEMA, server, site, takenAt, items: written });
     Object.assign(report, { takenAt, finished: true });
   }
 }
@@ -211,7 +211,7 @@ export const emptyExport = ({ origin: server, site }: FilesClient, folder: strin
 /** Exports into `report.folder`, which must not be there yet. */
 export async function exportPictures(catalog: Catalog, report: ExportReport, options: ExportOptions): Promise<void> {
   await refuseExisting(report.folder);
-  const copy = await UnfinishedExport.open(report.folder, `site ${report.site} on ${report.server}`);
+  const copy = await UnfinishedExport.open(report.folder, report);
   try {
     await new Export(catalog, copy, options, report).run();
   } finally {

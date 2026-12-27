@@ -12,6 +12,7 @@ import { EndedCommand, type FailedFile, type FileReport, type Progress, problemO
 import type { FilesClient } from './files/files-http.js';
 import type { AddOptions, AddedPicture, Catalog, Picture } from './media/add-picture.js';
 import { TransferDisplay } from './files/transfer-display.js';
+import { harmless } from './lib/plain-text.js';
 import type { Target } from './remote/servers.js';
 import { COMMAND } from './settings.js';
 
@@ -27,12 +28,6 @@ export interface AssetTargetFlags {
   server?: string | undefined;
   site?: string | undefined;
 }
-
-/** What moves the cursor of a terminal, hides text or turns its direction; a line end and a tab stay. */
-const CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
-
-/** A text for a terminal: names, titles and messages of a server or a file cannot steer it. */
-const harmless = (text: string): string => text.replace(CONTROLS, '\ufffd');
 
 export abstract class AssetCommand extends Command {
   static enableJsonFlag = true;

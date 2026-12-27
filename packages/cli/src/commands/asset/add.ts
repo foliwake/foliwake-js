@@ -52,10 +52,10 @@ function notSetLines({ file, path: name, notSet = [] }: AddedPicture, texts: Pic
   if (notSet.length === 0) return [];
   const words = Object.fromEntries(notSet.map((each) => [each, texts[each]]));
   const what = notSet.map((each) => TEXT_NAMES[each]).join(', ');
-  return [
-    `${file}: not changed: ${what}. The picture is in the catalog already, and its words change only with --update:`,
-    `  ${addCommand(file, name, target, words)}`,
-  ];
+  const told = `${file}: not changed: ${what}. The picture is in the catalog already, and its words change only with`;
+  const command = addCommand(file, name, target, words);
+  if (command === null) return [`${told} --update. Run the same command again with it.`];
+  return [`${told} --update:`, `  ${command}`];
 }
 
 export default class AssetAdd extends AssetCommand {

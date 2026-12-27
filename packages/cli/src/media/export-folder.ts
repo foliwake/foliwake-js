@@ -1,20 +1,20 @@
 // The folder of an export while it is made. All work is done in `<folder>.unfinished`, which this command makes and
 // holds a lock in; one rename at the end makes it `<folder>`. So a folder of that name is a finished export, and
 // nothing that was there before is ever written to.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { type FileHandle, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 
-import { ExportError, type ExportList, LIST_FILE } from './export-list.js';
+import { ExportError, type ExportList, LIST_FILE, LIST_MAX_BYTES, LIST_SCHEMA, parseList } from './export-list.js';
 import { LockedFile, tableFiles } from './locked-file.js';
-import { digestIn, infoOf } from './plain-file.js';
+import { bytesIn, digestIn, infoOf } from './plain-file.js';
 
-/** The lock, and the mark that says whose export this is. */
+/** The lock, and the mark: whose export this is, and every file this command wrote. */
 const MARK_FILE = '_unfinished.sqlite';
-/** Downloads under way; its content is nobody's. */
-const PARTS = '_parts';
-const OWN = [LIST_FILE, PARTS, ...tableFiles(MARK_FILE)];
+const MARK = 'export';
+/** The list is written from memory; this ends nothing in practice. */
+const LIST_STALL_MS = 60_000;
 
 /** The bytes that came are not those of the catalog. */
 export class DamagedPicture extends Error {}
@@ -33,27 +33,38 @@ export async function refuseExisting(folder: string): Promise<void> {
   throw new ExportError(`${folder} exists. An export is a new folder: give it a name that is not taken.`);
 }
 
-/** Makes the unfinished folder, or finds one this command made: one with other files and no mark is not touched. */
-async function requireOwn(root: string): Promise<void> {
-  await mkdir(path.dirname(root), { recursive: true });
-  await mkdir(root).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'EEXIST') throw error;
-  });
-  const isFolder = (await infoOf(root))?.isDirectory() ?? false;
-  const names = isFolder ? await readdir(root) : [];
-  const mark = await infoOf(path.join(root, MARK_FILE));
-  if (isFolder && (names.length === 0 || mark?.isFile())) return;
-  throw new ExportError(`${root} is there and was not made by this command. Move it away, or name another folder.`);
-}
+/** What an export is of. */
+export type Scope = Pick<ExportList, 'server' | 'site'>;
 
-async function lockedMark(root: string, scope: string): Promise<LockedFile> {
-  const mark = await LockedFile.open(path.join(root, MARK_FILE));
-  if (mark === null) throw new ExportError(`Another export is working in ${root}.`);
-  const there = mark.get('scope') ?? scope;
-  if (there === scope) mark.put('scope', scope);
-  else mark.close();
+const notOurs = (root: string): ExportError =>
+  new ExportError(
+    `${root} is there, and nothing in it says that this command made it. Move it away, or name another folder.`,
+  );
+
+/** The mark of a folder this call makes, or of one that this command made for the same site. */
+async function openMark(root: string, { server, site }: Scope): Promise<LockedFile> {
+  const scope = JSON.stringify({ schema: LIST_SCHEMA, server, site });
+  await mkdir(path.dirname(root), { recursive: true });
+  const isNew = await mkdir(root).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EEXIST') return false;
+      throw error;
+    },
+  );
+  const file = path.join(root, MARK_FILE);
+  const isThere = (await infoOf(root))?.isDirectory() && (await infoOf(file))?.isFile();
+  if (!isNew && !isThere) throw notOurs(root);
+  const mark = await LockedFile.open(file, { make: isNew });
+  if (mark === 'busy') throw new ExportError(`Another export is working in ${root}.`);
+  if (mark === 'foreign') throw notOurs(root);
+  if (isNew) mark.put(MARK, scope);
+  const there = mark.get(MARK);
   if (there === scope) return mark;
-  throw new ExportError(`${root} is the unfinished export of ${there}. Name another folder, or remove that one.`);
+  mark.close();
+  throw there === null
+    ? notOurs(root)
+    : new ExportError(`${root} is the unfinished export of another site or server. Name another folder, or remove it.`);
 }
 
 /** Writes the stream, and stops when no byte came for `stallMs` or more came than expected. */
@@ -79,8 +90,11 @@ async function writeBody(handle: FileHandle, body: Readable, bytes: number, stal
 
 export type OnBytes = (done: number) => void;
 
+const PART = 'part:';
+const FILE = 'file:';
+
 export class UnfinishedExport {
-  private parts = 0;
+  private isOpen = true;
 
   private constructor(
     readonly folder: string,
@@ -88,14 +102,14 @@ export class UnfinishedExport {
     private readonly mark: LockedFile,
   ) {}
 
-  /** `scope`: the site and its server, in words. */
-  static async open(folder: string, scope: string): Promise<UnfinishedExport> {
+  static async open(folder: string, scope: Scope): Promise<UnfinishedExport> {
     const root = `${folder}.unfinished`;
-    await requireOwn(root);
-    const mark = await lockedMark(root, scope);
-    await rm(path.join(root, PARTS), { recursive: true, force: true });
-    await mkdir(path.join(root, PARTS));
-    return new UnfinishedExport(folder, root, mark);
+    const copy = new UnfinishedExport(folder, root, await openMark(root, scope));
+    await refuseExisting(folder); // another export may have finished before the lock was free
+    for (const [key] of copy.mark.entries()) {
+      if (key.startsWith(PART)) await rm(path.join(root, key.slice(PART.length)), { force: true });
+    }
+    return copy;
   }
 
   /** Whether the picture is there already, by its bytes. */
@@ -103,56 +117,82 @@ export class UnfinishedExport {
     return (await digestIn(this.root, file, bytes))?.sha256 === sha256;
   }
 
-  /** Puts a picture at its place once all its bytes came and are those of the catalog. */
+  /** The SHA-256 this command may have written the file with. */
+  private writtenAs(file: string): string[] {
+    return JSON.parse(this.mark.get(FILE + file) ?? '[]') as string[];
+  }
+
+  /** Whether the file is there; throws unless it is as this command wrote it, so that it may be replaced or removed. */
+  private async isOwn(file: string): Promise<boolean> {
+    const found = await digestIn(this.root, file);
+    if (found === null) return false;
+    if (this.writtenAs(file).includes(found.sha256!)) return true;
+    throw new ExportError(`${file} in ${this.root} is not as this command wrote it. Move it away and run it again.`);
+  }
+
+  /** Puts a file at its place once all its bytes came and are those expected. */
   async put({ file, sha256, bytes }: PictureFile, body: Readable, stallMs: number, onBytes: OnBytes): Promise<void> {
-    const part = path.join(this.root, PARTS, String((this.parts += 1)));
+    const name = `_part-${randomBytes(12).toString('hex')}`;
+    const part = path.join(this.root, name);
+    this.mark.put(PART + name, '');
     const handle = await open(part, 'wx');
     try {
       const came = await writeBody(handle, body, bytes, stallMs, onBytes);
       if (came.size !== bytes || came.sha256 !== sha256) throw new DamagedPicture('its bytes are not those listed');
       await handle.datasync();
+      await handle.close();
+      await this.isOwn(file);
+      this.mark.put(FILE + file, JSON.stringify([...new Set([...this.writtenAs(file), sha256])]));
+      const place = path.join(this.root, file);
+      await mkdir(path.dirname(place), { recursive: true });
+      await rename(part, place);
     } finally {
       await handle.close();
+      await rm(part, { force: true });
     }
-    const place = path.join(this.root, file);
-    await mkdir(path.dirname(place), { recursive: true });
-    await rename(part, place);
   }
 
-  /**
-   * Removes the pictures of earlier runs that the catalog names otherwise now. `known`: every SHA-256 it has; a file
-   * with other bytes is not of this command, and the export does not end with it.
-   */
-  private async clear(wanted: ReadonlySet<string>, known: ReadonlySet<string>): Promise<void> {
+  /** Removes the files of this command that are not of the list; any other file ends the export unfinished. */
+  private async clear(wanted: ReadonlySet<string>): Promise<void> {
+    const marks = tableFiles(MARK_FILE);
     for (const entry of await readdir(this.root, { recursive: true, withFileTypes: true })) {
       const file = path.relative(this.root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/');
-      const isOwn = OWN.includes(file) || wanted.has(file) || entry.name.startsWith('.');
-      if (entry.isDirectory() || isOwn) continue;
-      const found = entry.isFile() ? await digestIn(this.root, file) : null;
-      const isPicture = found?.sha256 != null && known.has(found.sha256);
-      if (!isPicture) throw new ExportError(`${file} in ${this.root} is not of this export. Move it away.`);
-      await rm(path.join(this.root, file));
+      const isLeft = wanted.has(file) || marks.includes(file) || entry.name.startsWith('.');
+      if (entry.isDirectory() || isLeft) continue;
+      if (await this.isOwn(file)) await rm(path.join(this.root, file));
     }
   }
 
-  /** Writes the list and gives the folder its name. */
-  async finish(list: ExportList, known: ReadonlySet<string>): Promise<void> {
-    const wanted = new Set(list.items.flatMap(({ file }) => file ?? []));
-    await rm(path.join(this.root, PARTS), { recursive: true, force: true });
-    await this.clear(wanted, known);
-    await rm(path.join(this.root, LIST_FILE), { force: true });
-    const handle = await open(path.join(this.root, LIST_FILE), 'wx');
-    await handle.writeFile(`${JSON.stringify(list, null, 2)}\n`);
-    await handle.datasync();
-    await handle.close();
+  private async writeList(list: ExportList): Promise<void> {
+    const text = Buffer.from(`${JSON.stringify(list, null, 2)}\n`);
+    if (text.length > LIST_MAX_BYTES) {
+      throw new ExportError(`The list has ${text.length} bytes; an import reads at most ${LIST_MAX_BYTES}.`);
+    }
+    const sha256 = createHash('sha256').update(text).digest('hex');
+    const file = { file: LIST_FILE, sha256, bytes: text.length };
+    await this.put(file, Readable.from([text]), LIST_STALL_MS, () => undefined);
+  }
+
+  /** Reads all of it from the disk, as an import does: every picture of the list must be there with its bytes. */
+  private async requireWhole(): Promise<void> {
+    const { items } = parseList((await bytesIn(this.root, LIST_FILE, LIST_MAX_BYTES)) ?? Buffer.alloc(0));
+    for (const { file, sha256, bytes } of items) {
+      if (file === null || (await this.has({ file, sha256, bytes }))) continue;
+      throw new ExportError(`${file} in ${this.root} is not the picture of the catalog. Run the command again.`);
+    }
+  }
+
+  /** Writes the list, reads everything once more and gives the folder its name. */
+  async finish(list: ExportList): Promise<void> {
+    await this.clear(new Set(list.items.flatMap(({ file }) => file ?? [])));
+    await this.writeList(list);
+    await this.requireWhole();
     await refuseExisting(this.folder);
     if (process.platform === 'win32') this.close(); // it does not rename a folder with an open file
     await rename(this.root, this.folder);
     this.close();
     for (const file of tableFiles(MARK_FILE)) await rm(path.join(this.folder, file), { force: true });
   }
-
-  private isOpen = true;
 
   close(): void {
     if (this.isOpen) this.mark.close();

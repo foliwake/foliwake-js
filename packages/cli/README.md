@@ -274,7 +274,7 @@ foliwake asset drafts
   to the server with the code.
 
 `asset drafts --json` answers `{ drafts: [{ name, file, state, says, version?, command }], error? }`: `version` is the one
-that matches, `command` is `null` when there is nothing to send, and `error` says why the catalog gave no answer.
+that matches, `command` is `null` when there is nothing to send or it has characters a terminal is not given, and `error` says why the catalog gave no answer.
 
 ### Export and import
 
@@ -290,12 +290,15 @@ foliwake asset import ../pictures-2026-12-27 --site new-site
 
 **Export** takes the current version of every item.
 
-- The folder must not exist. The work is done in `<folder>.unfinished`, which gets the name when every picture is there and
-  checked against the SHA-256 of the catalog. After a stop the same command goes on in it. Put nothing into it yourself.
+- The folder must not exist. The work is done in `<folder>.unfinished`, which this command makes and marks as its own; a
+  folder of that name without the mark is not touched. When everything is there, all files and the list are read once more
+  from the disk, each picture is compared with the SHA-256 of the catalog, and the folder gets its name.
+- After a stop, the same command goes on in the unfinished folder. It stops at a file there that it did not write or that was
+  changed since, and says which.
 - The export is the catalog at one moment (`takenAt`). When somebody changes it meanwhile, the change is fetched too; when
   that goes on, the command stops and says so.
-- When the server does not have a picture any more, or a damaged one, the export is not finished and the command exits 1.
-  `--accept-missing` finishes without it, and the list marks it with `"file": null`.
+- When the server does not have a picture any more, or a damaged one, the export stays unfinished and the command exits 1.
+  `--accept-missing` finishes without such pictures, and the list marks them with `"file": null`.
 - The folder has each picture as `<name>.<ext>` and the list `_media.json` (`foliwake-media-export/1`): `name`, `title`,
   `alt` (one text or one for each language; `""` is decorative, `null` none given), `tags`, `formerNames`, `version`,
   `sha256`, `bytes`, `ext`, `file` and the old `id`. A part of a name that Windows keeps for itself (`con`) gets a `_` in
@@ -305,17 +308,20 @@ foliwake asset import ../pictures-2026-12-27 --site new-site
 
 - A name that the site has is left alone, with the same picture or another one. So is an item that has the picture under
   one of its former names: the plan says which.
-- New items get title, alt texts, tags and former names. A former name that finds another item of the site is left out.
+- New items get title, alt texts, tags and former names, at most 50 for one picture; the plan tells them. A former name that
+  finds another item of the site is left out.
 - Versions before the current one, version numbers, times, authors and ids do not come along. A page that names
   `asset:~as_…` must name the picture by its path; the list has the old ids to look them up.
-- After a stop run the same command again, on the same computer with an unchanged folder: what an import made and did not
-  finish is written down in the settings folder of the CLI. Anywhere else such an item counts as one of the site's own.
+- What an import has made and not finished is written down in the settings folder of the CLI. The same command on the same
+  computer, with an unchanged list, goes on with such items as long as nobody changed them. Without that record they count
+  as items of the site.
 - An item that somebody else changes while the import works on it is left as they made it, and named.
 - It exits 1 when a picture of the list is not in the site under its name.
 
 `asset export --json` answers `{ server, site, folder, finished, takenAt?, pictures, fetched, bytes, missing }`, `asset import
 --json` `{ site, from, dryRun, items }`: an item has `name`, `state` (`new`, `unfinished`, `there`, `different`, `refused`),
-`why?`, `notes`, and when there was work `outcome` (`done`, `failed`, `not-tried`), `changes`, `sent` and `error?`.
+`why?`, `notes`, `formerNames` (those it gets now), and when there was work `outcome` (`done`, `failed`, `not-tried`),
+`changes`, `sent` and `error?`.
 
 ## Large files
 

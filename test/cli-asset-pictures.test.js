@@ -84,6 +84,10 @@ describe('foliwake asset, pictures', { timeout: 300_000 }, () => {
     const told = await done(project, ['add', 'content/a.png', ...words, '--json']);
     assert.deepEqual([told.json.added[0].outcome, told.json.added[0].notSet], ['unchanged', ['alt', 'tags']]);
 
+    const turned = await done(project, ['add', 'content/a.png', '--alt', 'Left \u202egnis\u202c \u05e9\u05dc\u05d8']);
+    assert.match(turned.stderr, /only with --update\. Run the same command again with it\.\n/);
+    assert.doesNotMatch(turned.stderr, /foliwake asset add|\ufffd/);
+
     await done(project, ['add', 'content/a.png', '--update', ...words]);
     assert.deepEqual([catalog().items[0].alt, catalog().items[0].tags], ["The driver's arm", ['x', 'y']]);
     const same = await done(project, ['add', 'content/a.png', ...words, '--json']);

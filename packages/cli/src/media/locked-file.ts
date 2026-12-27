@@ -16,21 +16,39 @@ async function sqlite(): Promise<typeof import('node:sqlite')> {
 /** The files of a table, for whoever lists or removes them: the second is SQLite's own. */
 export const tableFiles = (file: string): string[] => [file, `${file}-journal`];
 
+/** SQLite's codes. */
+const [NO_TABLE, BUSY, NO_DATABASE] = [1, 5, 26];
+
+const LOCK = 'PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;';
+const TABLE = 'CREATE TABLE IF NOT EXISTS entry (key TEXT PRIMARY KEY, value TEXT NOT NULL);';
+
 /** Texts by key. */
 export class LockedFile {
   private constructor(private readonly db: DatabaseSync) {}
 
-  /** Null: another process has it. The file is made when it is not there. */
-  static async open(file: string): Promise<LockedFile | null> {
+  /**
+   * `make`: make the table when it is not there. Without it a file that is no such table is `foreign`, and nothing is
+   * written to it. `busy`: another process has it.
+   */
+  static async open(file: string, { make }: { make: boolean }): Promise<LockedFile | 'busy' | 'foreign'> {
     const { DatabaseSync } = await sqlite();
-    const db = new DatabaseSync(file);
+    const opened = (readOnly: boolean, sql: string): DatabaseSync => {
+      const db = new DatabaseSync(file, { readOnly });
+      try {
+        db.exec(sql);
+        return db;
+      } catch (error) {
+        db.close();
+        throw error;
+      }
+    };
     try {
-      db.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;');
-      db.exec('CREATE TABLE IF NOT EXISTS entry (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-      return new LockedFile(db);
+      if (!make) opened(true, 'SELECT key, value FROM entry LIMIT 1').close(); // the lock alone writes to an empty file
+      return new LockedFile(opened(false, make ? LOCK + TABLE : LOCK));
     } catch (error) {
-      db.close();
-      if ((error as { errcode?: number }).errcode === 5) return null; // SQLITE_BUSY
+      const { errcode } = error as { errcode?: number };
+      if (errcode === BUSY) return 'busy';
+      if (!make && (errcode === NO_TABLE || errcode === NO_DATABASE)) return 'foreign';
       throw error;
     }
   }
@@ -47,6 +65,10 @@ export class LockedFile {
 
   put(key: string, value: string): void {
     this.db.prepare('INSERT OR REPLACE INTO entry VALUES (?, ?)').run(key, value);
+  }
+
+  clear(): void {
+    this.db.exec('DELETE FROM entry');
   }
 
   close(): void {

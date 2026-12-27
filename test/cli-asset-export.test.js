@@ -6,6 +6,8 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
+import { DatabaseSync } from 'node:sqlite';
+
 import { StalledDownload, UnfinishedExport } from '../packages/cli/dist/media/export-folder.js';
 import { fileFor } from '../packages/cli/dist/media/export-list.js';
 import { SITE, sha256Of } from './helpers/fake-files-api.js';
@@ -106,14 +108,30 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       fill();
       await mkdir(unfinished());
       await writeFile(path.join(unfinished(), 'line.png'), 'my own');
-      await refused(/was not made by this command/);
+      await refused(/nothing in it says that this command made it/);
       assert.deepEqual(await filesIn(unfinished()), ['line.png']);
       await rm(unfinished(), { recursive: true });
       const outside = await sites.newFolder();
       await mkdir(outside);
       await symlink(outside, unfinished());
-      await refused(/was not made by this command/);
+      await refused(/nothing in it says that this command made it/);
       assert.deepEqual(await readdir(outside), []);
+    });
+
+    test('an unfinished folder without a mark of this command is refused: empty, or with a file of that name', async () => {
+      fill();
+      await mkdir(unfinished());
+      await refused(/nothing in it says that this command made it/);
+      assert.deepEqual(await readdir(unfinished()), []);
+      const mark = path.join(unfinished(), '_unfinished.sqlite');
+      await writeFile(mark, '');
+      await refused(/nothing in it says that this command made it/);
+      assert.equal((await readFile(mark)).length, 0);
+      const other = new DatabaseSync(mark);
+      other.exec('CREATE TABLE entry (key TEXT PRIMARY KEY, value TEXT)');
+      other.close();
+      await refused(/nothing in it says that this command made it/);
+      assert.deepEqual(await readdir(unfinished()), ['_unfinished.sqlite']);
     });
 
     test('a file of somebody in the unfinished folder is not removed, and the export does not end with it', async () => {
@@ -121,7 +139,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       site.api.state.intercept = async (request) => {
         if (/media\/items/.test(request)) await writeFile(path.join(unfinished(), 'notes.txt'), 'mine');
       };
-      await refused(/notes\.txt in .* is not of this export/);
+      await refused(/notes\.txt in .* is not as this command wrote it/);
       assert.equal(await readFile(path.join(unfinished(), 'notes.txt'), 'utf8'), 'mine');
     });
   });
@@ -161,11 +179,25 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       site.api.state.intercept = ignore;
     }
 
-    test('a damaged file in it is fetched again', async () => {
+    test('a file that somebody changed in it is not replaced', async () => {
       await stopped();
-      await writeFile(path.join(unfinished(), 'line.png'), picture(9));
+      const line = path.join(unfinished(), 'line.png');
+      await writeFile(line, picture(9));
+      await refused(/line\.png in .* is not as this command wrote it/);
+      assert.deepEqual(await readFile(line), picture(9));
+      await rm(line);
       assert.equal((await done()).fetched, 1);
-      assert.deepEqual(await readFile(path.join(folder, 'line.png')), THREE);
+    });
+
+    test('a picture somebody changed at the last moment is found: all is read again before the end', async () => {
+      fill();
+      site.api.state.intercept = async (request) => {
+        if (/media\.list$/.test(request) && site.asked('GET /api/rpc/media.list') === 2) {
+          await writeFile(path.join(unfinished(), 'line.png'), picture(9));
+        }
+      };
+      await refused(/line\.png in .* is not the picture of the catalog/);
+      assert.equal(await isThere(folder), false);
     });
 
     test('what the catalog names otherwise now does not stay in the export', async () => {
@@ -180,7 +212,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       sites.to.put('other', [ONE]);
       const run = await sites.to.run(['export', folder]);
       assert.equal(run.code, 1);
-      assert.match(run.stderr, /is the unfinished export of site docs on/);
+      assert.match(run.stderr, /is the unfinished export of another site or server/);
     });
 
     test('belongs to one process at a time', async () => {
@@ -257,6 +289,20 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       assert.deepEqual(await filesIn(folder), ['_media.json', 'line.png', 'new.png', 'photos/bread.png']);
     });
 
+    test('a picture that goes from one to another and back: the file is the one of the list', async () => {
+      const item = site.put('line', [ONE, TWO]);
+      item.current = 1;
+      const currents = [undefined, 2, 1]; // at each list
+      site.api.state.intercept = (request) => {
+        const current = /media\.list$/.test(request) ? currents.shift() : undefined;
+        if (current !== undefined) Object.assign(item, { current, rev: item.rev + 1 });
+      };
+      await done();
+      const [line] = (await listOf(folder)).items;
+      const bytes = await readFile(path.join(folder, 'line.png'));
+      assert.deepEqual([line.version, sha256Of(bytes)], [1, line.sha256]);
+    });
+
     test('an item that every list misses, since it is renamed to a place passed already, is not lost', async () => {
       site.catalog.pageMax = 1;
       for (const [at, name] of ['b', 'c', 'z'].entries()) site.put(name, [picture(at)]);
@@ -294,7 +340,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
   });
 
   test('a download that stops halfway is given up', async () => {
-    const copy = await UnfinishedExport.open(folder, 'a site');
+    const copy = await UnfinishedExport.open(folder, { server: 'https://a.example', site: 'a' });
     const file = { file: 'line.png', sha256: sha256Of(ONE), bytes: ONE.length };
     const half = new Readable({ read: ignore });
     half.push(ONE.subarray(0, 100));
@@ -303,6 +349,25 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
     await copy.put(file, Readable.from([ONE]), 50, ignore);
     assert.equal(await copy.has(file), true);
     copy.close();
+  });
+
+  test('a list that an import would not read does not finish an export', async () => {
+    const scope = { server: 'https://a.example', site: 'a' };
+    const copy = await UnfinishedExport.open(folder, scope);
+    const file = { version: 1, sha256: sha256Of(ONE), bytes: ONE.length, ext: 'png', file: null };
+    const item = {
+      name: 'line',
+      id: 'as_1',
+      title: 'x'.repeat(33 << 20),
+      alt: null,
+      tags: [],
+      formerNames: [],
+      ...file,
+    };
+    const list = { schema: 'foliwake-media-export/1', ...scope, takenAt: new Date().toISOString(), items: [item] };
+    await assert.rejects(copy.finish(list), /an import reads at most 33554432/);
+    copy.close();
+    assert.equal(await isThere(folder), false);
   });
 
   test('without the right to read pictures it ends with the reason of the server', async () => {

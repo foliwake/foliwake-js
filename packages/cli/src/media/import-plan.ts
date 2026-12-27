@@ -6,12 +6,14 @@ import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
 import type { Catalog } from './add-picture.js';
 import { firstRequest } from './ask-versions.js';
 import type { ListedItem } from './export-list.js';
-import type { ImportRecord, Known, Left } from './import-record.js';
+import type { ImportRecord, Known, Left, Sent } from './import-record.js';
 import { digestIn } from './plain-file.js';
 import { readPatiently } from './requests.js';
 import { eachOf } from './several.js';
 
 const FILES_AT_ONCE = 4;
+/** So many former names one picture brings: each is a change of the catalog that stays. */
+const FORMER_MAX = 50;
 
 type SiteItem = NonNullable<CoreOutput<'media.resolve'>['names'][number]['item']>;
 
@@ -24,8 +26,11 @@ export type State = 'new' | 'unfinished' | 'there' | 'different' | 'refused';
 export interface Decision {
   item: ListedItem;
   state: State;
-  /** What is to be done: go on with `left` (null: make the item) until it has all of `names`, the last one its own. */
-  work: { left: Left | null; names: string[] } | null;
+  /**
+   * What is to be done: go on with `left` (null: make the item) until it has all of `names`, the last one its own.
+   * `again`: the change to the first of them was sent before.
+   */
+  work: { left: Left | null; again: Sent | null; names: string[] } | null;
   why?: string;
   /** What is not as in the list. */
   notes: string[];
@@ -79,14 +84,20 @@ function decide(item: ListedItem, names: SiteNames, known: Known | null, damage:
   const own = names.get(item.name);
   if (own !== undefined) return decideTaken(item, own, names);
   if (known !== null && 'why' in known) return refused(known.why);
-  const left = known?.left ?? null;
+  const { left, again } = known ?? { left: null, again: null };
+  const ownId = left?.id ?? again?.leaves.id;
   if (left === null && damage !== null) return refused(damage);
-  const others = item.formerNames.filter((name) => names.has(name) && names.get(name)!.id !== left?.id);
+  const others = item.formerNames.filter((name) => names.has(name) && names.get(name)!.id !== ownId);
   const same = others.map((name) => names.get(name)!).find((there) => showsPicture(item, there));
   if (same) return refused(`the site has this picture as ${same.path}; it is left alone`);
-  const free = item.formerNames.filter((name) => !names.has(name));
+  const isFirst = (name: string): boolean => name === again?.leaves.path;
+  const free = item.formerNames.slice(0, FORMER_MAX).filter((name) => !names.has(name) && !isFirst(name));
   const notes = others.map((name) => `its former name ${name} finds another item of the site and is left out`);
-  return { item, state: left ? 'unfinished' : 'new', work: { left, names: [...free, item.name] }, notes };
+  const more = item.formerNames.length - FORMER_MAX;
+  if (more > 0) notes.push(`${more} of its former names are left out: an import brings ${FORMER_MAX}`);
+  const first = again === null ? [] : [again.leaves.path];
+  const all = isFirst(item.name) ? first : [...first, ...free, item.name]; // its own name is always the last
+  return { item, state: known === null ? 'new' : 'unfinished', work: { left, again, names: all }, notes };
 }
 
 type PlanFile = CoreInput<'media.createPlan'>['files'][number];
@@ -119,6 +130,10 @@ function judge(decision: Decision, { outcome, problem }: CoreOutput<'media.creat
   const why = problem === null ? 'another item has the name now' : `${problem.code}: ${problem.message}`;
   Object.assign(decision, { state: 'refused', work: null, why });
 }
+
+/** The former names an item gets with this import. */
+export const formerNamesOf = ({ item, work }: Decision): string[] =>
+  (work?.names ?? []).filter((name) => name !== item.name);
 
 /** What the import does with each item of the list, in its order. */
 export async function planImport(
