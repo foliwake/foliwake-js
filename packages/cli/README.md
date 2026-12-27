@@ -205,6 +205,7 @@ change with it.
 ```sh
 foliwake asset ls --query "left arm"                      # is it there already?
 foliwake asset add content/signs/left-arm.png --alt "A driver signals a left turn"   # signs/left-arm
+foliwake asset usage signs/left-arm                       # which pages use it
 foliwake asset add retouched.png --as signs/left-arm --update                        # its version 2
 foliwake asset mv signs/left-arm maneuvers/left-arm       # the old name still finds it
 foliwake asset tag maneuvers/left-arm signals --remove draft
@@ -219,6 +220,10 @@ foliwake asset push --images                              # every picture of con
   without `--update`: the catalog does not know which file an item came from. A picture that another item shows is
   not made a second item, but refused with the name of that item, unless `--allow-duplicate` is given. That holds for new
   items only: with `--update` a version may show the same picture as another item. A number is never added to a name.
+- A new version changes every page that uses the picture. When more than one page does, or the site's header or footer,
+  `--update` names them and asks in a terminal. Without one it is refused, before a byte is sent; `--all-pages` replaces the
+  picture all the same. To change one page only, add the file under a new name and use that name on the page. When the
+  server cannot say which pages show the picture, that is asked and refused in the same way.
 - With `--update`, the `--title`, `--alt` and `--tag` given replace those of the item, also when the picture is the same.
   Without it they are for a new item only: when the picture is there already with other words, the command says which it
   did not change and prints the one that does (`notSet` in the row of `--json`).
@@ -234,6 +239,21 @@ foliwake asset push --images                              # every picture of con
   whose engine reads `asset:`.
 - The server needs a Foliwake engine with a media catalog, and your role must allow it (admin, developer or author; no
   CI key).
+
+`foliwake asset usage <name>` tells where a picture is used, each page counted once: on the live site and in the preview, as
+the server says, and in the working files of the project here, with file and line. The working files count before they are
+previewed, also where they use a former name or `~<id>`. Only the Foliwake engine reads them, so the command must run as
+the engine's own `foliwake` in the project folder; `--config` names another project, `--content` a folder of pages. The
+answer says what was not looked at: no engine, no project, a source whose pages are not files here, a page that cannot be
+read. It exits 1 when the catalog does not have the name, the server gave no answer or the project could not be read.
+
+With `--json` it answers `{ name, item, pages, complete, site, working }`. `pages` is the count; `complete: false` means that
+there may be more. `item` is `{ id, path, aliases, current }` or null. `site` is `{ state: "told", live, preview, total, pages }`
+(at most 200 pages are named, `total` counts all), `{ state: "unknown-name" }` or `{ state: "untold", problem, code? }`.
+`working` is `{ state: "read", looked, uses: [{ file, line, as, page: { id, path } }], unread, elsewhere }` or
+`{ state: "unread", reason, why }` with the reason `no-engine`, `older-engine`, `no-project`, `other-site` or `failed`. A
+picture that `--update` did not replace is a row of `failed` with the code `PICTURE_SHARED` or `PICTURE_USE_UNKNOWN` and this
+answer as `usage`.
 
 With `--json`, `add` answers `{ added: [{ file, id, path, version, sha256, bytes, created, outcome, sent, reference }],
 failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the item with its `reference`, `mv` and `tag` the item, and `push --images` adds
@@ -615,6 +635,7 @@ Revoke a key at once: a CI key of an organisation you administer (ci_…), or on
 
 Put pictures into the media catalog; upload data files and put a pointer (&lt;file&gt;.ptr) beside each
 
+- `--all-pages`: with --update: also when several pages show the picture; all of them get the new one
 - `--allow-duplicate`: a second item over a picture that is in the catalog already
 - `--alt <value>`: what the picture shows, for people who do not see it
 - `--as <value>`: the name of the picture in the catalog, for example signs/left-arm
@@ -672,6 +693,7 @@ Rename or move an item of the media catalog; its old name still finds it
 
 Upload the large files and the missing pointed files of a folder; write their pointers
 
+- `--all-pages`: with --update: also pictures that several pages show; all of them get the new one
 - `--allow-duplicate`: with --images: a picture that another item shows gets an item of its own
 - `--assets-over <value>`: files larger than this many bytes go by pointer
 - `--images`: also put the pictures of the folder into the media catalog
@@ -702,6 +724,12 @@ The pointers of a folder: stored, missing or refused; cached locally; unused
 Add tags to an item of the media catalog, or remove them
 
 - `--remove <value>`: a tag to remove (may be given several times)
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset usage [name]`
+
+Which pages use a picture of the media catalog: live, in the preview and in the working files here
+
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake branch bootstrap`

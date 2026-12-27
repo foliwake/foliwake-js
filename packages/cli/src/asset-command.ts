@@ -10,7 +10,8 @@ import { Command, Errors, Flags } from '@oclif/core';
 
 import { EndedCommand, type FailedFile, type FileReport, type Progress, problemOf } from './asset-report.js';
 import type { FilesClient } from './files/files-http.js';
-import type { AddOptions, AddedPicture, Catalog, Picture } from './media/add-picture.js';
+import type { AddOptions, AddedPicture, Catalog, MediaItem, Picture } from './media/add-picture.js';
+import type { ReplaceGuard } from './media/replace-guard.js';
 import { TransferDisplay } from './files/transfer-display.js';
 import { harmless } from './lib/plain-text.js';
 import type { Target } from './remote/servers.js';
@@ -48,6 +49,7 @@ export abstract class AssetCommand extends Command {
   /** What the command did so far, filled as it goes: --json prints it also when an error ends the command. */
   protected report: object = {};
   private client: FilesClient | null = null;
+  private guard: ReplaceGuard | null = null;
   private display: TransferDisplay | null = null;
 
   /** The site this command line names, its server and the sign-in there, as they are now. */
@@ -81,19 +83,32 @@ export abstract class AssetCommand extends Command {
     return { site: files.site, core: remoteCallerFor(files.origin), files };
   }
 
-  /** Adds one picture to the catalog and says so; `quiet`: nothing is said of one that is there already. */
+  /**
+   * Adds one picture to the catalog and says so; `quiet`: nothing is said of one that is there already. A picture that
+   * several pages show is replaced only with `allPages`, or when a person says so (media/replace-guard.ts).
+   */
   protected async addPicture(
     files: FilesClient,
     picture: Picture,
-    how: { name: string; options: AddOptions; progress: Progress; quiet?: boolean },
+    how: { name: string; options: AddOptions; allPages: boolean; progress: Progress; quiet?: boolean },
   ): Promise<AddedPicture> {
     const { addPicture } = await import('./media/add-picture.js');
     const { addedLine } = await import('./render/media.js');
-    const added = await addPicture(await this.catalogOf(files), picture, how.name, how.options, how.progress);
+    const catalog = await this.catalogOf(files);
+    const guard = (this.guard ??= await this.replaceGuard(how.allPages));
+    const options = { ...how.options, beforeReplace: (item: MediaItem) => guard.check(catalog, item) };
+    const added = await addPicture(catalog, picture, how.name, options, how.progress);
     if (how.quiet && added.outcome === 'unchanged') return added;
     this.log(addedLine(added));
     if (!how.quiet) this.log(`  ${added.reference}`);
     return added;
+  }
+
+  private async replaceGuard(allPages: boolean): Promise<ReplaceGuard> {
+    const { ReplaceGuard } = await import('./media/replace-guard.js');
+    const { terminalConfirm } = await import('./project-publish.js');
+    const confirm = this.jsonEnabled() ? null : terminalConfirm(process.stdin, process.stdout);
+    return new ReplaceGuard({ allPages, confirm, say: (line) => this.say(line) });
   }
 
   /** All transfers of the command are over: the sum of several files. */

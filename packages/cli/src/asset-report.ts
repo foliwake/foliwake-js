@@ -3,6 +3,8 @@
 // it at the end, and after an error that ended the command together with that `error`.
 import type { AddedPicture } from './media/add-picture.js';
 import { Unanswered, codeOf } from './media/requests.js';
+import { NotReplaced } from './media/replace-guard.js';
+import type { PictureUsage } from './media/usage.js';
 import type { Tally } from './files/upload.js';
 
 /** How far the work on one file is, for the report when it fails. */
@@ -20,6 +22,8 @@ export interface Problem {
   /** `saved`: the change is saved, and no answer says what it left; `unknown`: it may be, `asset request` tells. */
   outcome?: 'saved' | 'unknown';
   request?: string;
+  /** Which pages show the picture that was not replaced, as `asset usage --json` has it. */
+  usage?: PictureUsage;
 }
 
 /** A file that is not done as asked; the others go on. */
@@ -41,6 +45,7 @@ export interface FileReport<T> {
 }
 
 export function problemOf(problem: string, error: unknown): Problem {
+  if (error instanceof NotReplaced) return { problem, code: error.code, usage: error.usage };
   const code = codeOf(error);
   const open = error instanceof Unanswered ? { outcome: error.outcome, request: error.request } : {};
   return { problem, ...(code === null ? {} : { code }), ...open };

@@ -18,7 +18,7 @@ import { itemPathOf, pictureFormatOf } from '../../media/names.js';
 const CONTENT = 'content';
 
 /** The flags that say something of a picture only. */
-const PICTURE_FLAGS = ['as', 'title', 'alt', 'tag', 'update', 'allow-duplicate'] as const;
+const PICTURE_FLAGS = ['as', 'title', 'alt', 'tag', 'update', 'all-pages', 'allow-duplicate'] as const;
 
 /** The name of a picture: the one given, else its path below content/. */
 function nameOf(file: string, given: string | undefined): string {
@@ -65,7 +65,9 @@ export default class AssetAdd extends AssetCommand {
     'A picture (jpg, png, webp, gif or avif, still) becomes an item of the media catalog, named by its path below ' +
     'content/ without the extension, or by --as; nothing is written in the project. The same picture again changes ' +
     'nothing, its words only with --update; another one under a name that is there needs --update and becomes its ' +
-    'new version. For a data file, a pointer stands for a large file in a source: commit the pointer, not the file. ' +
+    'new version. When several pages show the picture, they are named, and a terminal asks before all of them ' +
+    'change; without a terminal --all-pages is needed. For a data file, a pointer stands for a large file in a ' +
+    'source: commit the pointer, not the file. ' +
     'The file is always read and hashed again; the pointer is written only after the server said the file is ' +
     'stored. An interrupted upload goes on from the part the server has when the command runs again.';
 
@@ -83,6 +85,10 @@ export default class AssetAdd extends AssetCommand {
     alt: Flags.string({ description: 'what the picture shows, for people who do not see it' }),
     tag: Flags.string({ description: 'a tag (may be given several times)', multiple: true, multipleNonGreedy: true }),
     update: Flags.boolean({ description: 'where the name shows another picture: add this one as its new version' }),
+    'all-pages': Flags.boolean({
+      description: 'with --update: also when several pages show the picture; all of them get the new one',
+      dependsOn: ['update'],
+    }),
     'allow-duplicate': Flags.boolean({ description: 'a second item over a picture that is in the catalog already' }),
   };
 
@@ -107,7 +113,7 @@ export default class AssetAdd extends AssetCommand {
     await this.eachFile(paths, report, async (file, progress) => {
       const format = pictureFormatOf(file);
       if (format === null) return this.add(client, file, progress);
-      const how = { name: nameOf(file, flags.as), options, progress };
+      const how = { name: nameOf(file, flags.as), options, allPages: flags['all-pages'] ?? false, progress };
       const added = await this.addPicture(client, { file, format }, how);
       for (const line of notSetLines(added, options, flags)) this.say(line);
       return added;

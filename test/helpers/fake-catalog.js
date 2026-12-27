@@ -145,6 +145,28 @@ export function fakeCatalog(stored) {
     return { files: files.map(judged) };
   }
 
+  /** The pages `catalog.shown` lists for the item, each with the current version unless it says others. */
+  function uses({ item: name }) {
+    const item = required(name);
+    const all = (catalog.shown[item.path] ?? []).map((page) => usingPage(page, item.current));
+    const counted = (channel) => {
+      const on = all.map((page) => page[channel]).filter((shown) => shown !== null);
+      const numbers = [...new Set(on.flatMap(({ versions }) => versions))].sort((a, b) => b - a);
+      const pagesOf = (n) => on.filter(({ versions }) => versions.includes(n)).length;
+      return { pages: on.length, versions: numbers.map((n) => ({ n, pages: pagesOf(n) })) };
+    };
+    const { id, current, rev } = item;
+    const sources = { has: all.length, gone: 0, unknown: 0 };
+    const told = { total: all.length, pages: all.slice(0, catalog.usesMax) };
+    return { item: id, current, rev, live: counted('live'), preview: counted('preview'), sources, ...told };
+  }
+
+  /** A page of the answer from `{ id, live?, preview?, … }`: the versions of a channel, null for none. */
+  function usingPage({ id, path = `/${id}`, live = null, preview = null, title = null, shared = null }, current) {
+    const on = (versions) => versions && { path, versions: versions === true ? [current] : versions, link: null };
+    return { id, title, path, shared, source: 'has', live: on(live), preview: on(preview) };
+  }
+
   function change(name, input) {
     const known = answers.get(input.request);
     if (known) return known;
@@ -160,6 +182,7 @@ export function fakeCatalog(stored) {
     if (name === 'media.list') return list(input);
     if (name === 'media.resolve') return resolve(input);
     if (name === 'media.createPlan') return createPlan(input);
+    if (name === 'media.uses') return uses(input);
     if (name === 'media.get') return required(input.item);
     if (name === 'media.request') {
       return { request: input.request, state: answers.has(input.request) ? 'applied' : 'unknown', reason: null };
@@ -182,6 +205,10 @@ export function fakeCatalog(stored) {
     tellsVersions: true,
     /** The items of one page of `media.list`, however many a client asks for. */
     pageMax: 1,
+    /** The path of an item → the pages that show it: `[{ id, live: true | [1], preview, … }]`. */
+    shown: {},
+    /** The pages `media.uses` names at most; it counts all. */
+    usesMax: 200,
     /** (path, file) → `{ code, message }` for a picture `media.createPlan` refuses, or undefined. */
     refuses: () => undefined,
     historyMax: 50,

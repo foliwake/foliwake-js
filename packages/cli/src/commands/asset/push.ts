@@ -43,6 +43,10 @@ export default class AssetPush extends AssetCommand {
       description: 'with --images: a changed picture becomes the new version of its item',
       dependsOn: ['images'],
     }),
+    'all-pages': Flags.boolean({
+      description: 'with --update: also pictures that several pages show; all of them get the new one',
+      dependsOn: ['update'],
+    }),
     'allow-duplicate': Flags.boolean({
       description: 'with --images: a picture that another item shows gets an item of its own',
       dependsOn: ['images'],
@@ -78,10 +82,8 @@ export default class AssetPush extends AssetCommand {
     const isWhole = report.outcomes.every(isStored) && report.problems.length === 0;
     if (!isWhole) process.exitCode = 1;
     if (!flags.images) return report;
-    await this.pushPictures(client, folder, report, {
-      update: flags.update,
-      allowDuplicate: flags['allow-duplicate'],
-    });
+    const adding = { update: flags.update, allowDuplicate: flags['allow-duplicate'] };
+    await this.pushPictures(client, folder, report, adding, flags['all-pages'] ?? false);
     return report;
   }
 
@@ -103,7 +105,13 @@ export default class AssetPush extends AssetCommand {
     this.log(`${counts}; ${sent} bytes uploaded (read to send them); ${reads}.`);
   }
 
-  private async pushPictures(client: FilesClient, folder: string, push: PushReport, options: AddOptions) {
+  private async pushPictures(
+    client: FilesClient,
+    folder: string,
+    push: PushReport,
+    options: AddOptions,
+    allPages: boolean,
+  ): Promise<void> {
     const { folderFiles } = await import('../../files/local/folder.js');
     const { planPictures } = await import('../../media/push-pictures.js');
     const { pictures, problems } = planPictures(await folderFiles(folder));
@@ -113,7 +121,7 @@ export default class AssetPush extends AssetCommand {
     const byPath = new Map(pictures.map((picture) => [picture.file.path, picture]));
     await this.eachFile([...byPath.keys()], report, async (path, progress) => {
       const { file, format, name } = byPath.get(path)!;
-      const how = { name, options, progress, quiet: true };
+      const how = { name, options, allPages, progress, quiet: true };
       return this.addPicture(client, { file: path, source: file.absolute, format }, how);
     }).finally(() => this.log(`${report.added.length} of ${pictures.length} picture(s) in the media catalog.`));
     this.transfersDone();
