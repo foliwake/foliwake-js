@@ -100,7 +100,7 @@ function wordsNote(entry: BatchEntry, there: SiteItem): string[] {
 
 const NO_ALT = 'warning: no alt text, for people who do not see it ("" says that the picture is decorative)';
 
-/** The first look: the draft and the name. */
+/** The first look: what the name says. */
 function lookAt(catalog: Catalog, entry: BatchEntry, there: SiteItem | undefined, draft: DraftFile | null) {
   const checked: CheckedEntry = { entry, state: isReplacing(entry) ? 'replace' : 'new', notes: [], draft };
   if (isInPlace(entry, there)) return { ...checked, state: 'there' as const, notes: wordsNote(entry, there!) };
@@ -109,6 +109,8 @@ function lookAt(catalog: Catalog, entry: BatchEntry, there: SiteItem | undefined
   else if (!isReplacing(entry) && entry.alt === null) checked.notes.push(NO_ALT);
   return checked;
 }
+
+const SECOND_ITEM = 'To make a second item of it on purpose, use `asset add --allow-duplicate`';
 
 /** Two new items of one picture, or a new one beside a replacement: which of them the catalog takes would be chance. */
 function refuseTwice(all: readonly CheckedEntry[]): void {
@@ -119,8 +121,6 @@ function refuseTwice(all: readonly CheckedEntry[]): void {
     refuse(checked, `${other.entry.name} of this list has the same picture. ${SECOND_ITEM}`);
   }
 }
-
-const SECOND_ITEM = 'To make a second item of it on purpose, use `asset add --allow-duplicate`';
 
 function whyNotSent(catalog: Catalog, planned: Planned): string | null {
   if (planned.outcome === 'new') return null;

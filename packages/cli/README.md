@@ -360,8 +360,9 @@ refusal is named:
 - not every page is known, now or when the list was made. `--all-pages` sends it all the same. Only the Foliwake engine
   reads the working files, so without it each replacement needs the flag.
 
-A picture that the catalog shows under its name already is fine: nothing is sent for it. Run both steps in the same folder:
-the list has the paths of working files as they are from there.
+A picture that the catalog shows under its name already is fine: nothing is sent for it. Its draft must still be there as
+listed, so keep the drafts until the whole list is sent. Run both steps in the same folder: the list has the paths of
+working files as they are from there.
 
 In a script there is nobody to ask. `--dry-run` only checks and prints the SHA-256 of the list, and `--approved` takes it:
 

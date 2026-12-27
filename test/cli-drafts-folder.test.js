@@ -101,6 +101,19 @@ describe('the drafts folder a project names', { timeout: 300_000 }, () => {
     });
   }
 
+  test('a list of them is made and checked from another folder, by the command that is printed', async () => {
+    const cwd = path.join(folder, 'elsewhere');
+    await mkdir(cwd);
+    const config = '../code/foliwake.config.json';
+    const listed = await run(['asset', 'send', '--save', 'batch.json', '--config', config], { cwd });
+    assert.equal(listed.code, 0, listed.stderr);
+    const next = listed.stdout.trimEnd().split('\n').at(-1);
+    const target = `--site ${SITE} --server ${api.origin} --config ${config}`;
+    assert.equal(next, `Then: foliwake asset send --list batch.json ${target}`);
+    const checked = await run([...next.split(' ').slice(2), '--dry-run', '--json'], { cwd });
+    assert.deepEqual([checked.code, checked.json.items[0].state], [0, 'new'], checked.stderr);
+  });
+
   /** Files outside of the folder the command runs in, which it refuses. */
   const OUTSIDE = {
     'a picture beside the drafts folder': '../lessons/other.png',
