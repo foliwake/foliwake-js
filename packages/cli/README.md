@@ -293,8 +293,27 @@ foliwake asset drafts
 - New projects ignore `.foliwake/` in Git. A draft that is committed all the same goes wherever the Git history goes, also
   to the server with the code.
 
-`asset drafts --json` answers `{ drafts: [{ name, file, state, says, version?, command }], error? }`: `version` is the one
-that matches, `command` is `null` when there is nothing to send or it has characters a terminal is not given, and `error` says why the catalog gave no answer.
+`asset drafts --json` answers `{ drafts: [{ name, file, state, says, version?, command }], left?, error? }`: `version` is
+the one that matches, `command` is `null` when there is nothing to send or it has characters a terminal is not given,
+`left` has the `folder` and the `files` of pictures that are left in the usual folder (below), and `error` says why the
+catalog gave no answer.
+
+**Another folder.** A site in `foliwake.config.json` can name the folder of its drafts, relative to the file or
+absolute:
+
+```json
+{ "code": { "root": "." }, "draftPicturesDir": "../content/.foliwake/drafts", "sources": [] }
+```
+
+- Only a Foliwake engine on this computer reads the setting. Without one, or with an older one, `asset drafts` and the
+  reminders say that the folder was not looked at. `foliwake dev` in Docker sees nothing outside the folder it runs in.
+- The project is the one `foliwake dev` takes: `--config`, then `FOLIWAKE_CONFIG`, then the file in this folder. When its
+  code is in another folder and neither `--site` nor `--server` is given, the site is that of the link there. The printed
+  commands name what they need to run in the folder you are in.
+- `asset add` refuses a file outside the folder it runs in. The one exception is a picture in the drafts folder of the
+  project, reached by no link; a hidden file and a data file there are refused too.
+- Pictures left in `.foliwake/drafts` of the code are named with their paths. Nothing shows or moves them.
+- `foliwake connect` and `site create` pass over the setting: it is of the computer, not of the site on the server.
 
 ### Export and import
 

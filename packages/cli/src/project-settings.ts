@@ -24,7 +24,7 @@ const NEW_SOURCE = 'content';
 /** Settings of the site that say how its pages are made: taken as they are. */
 const SITE_TAKEN = ['media', 'sitemap', 'codeRelease', 'files', 'data', 'collections'];
 /** This computer's own settings, or ones the new site gets with its id: nothing to say. */
-const SITE_LOCAL = ['id', 'org', 'code', 'sources', 'stateDir', 'storage', 'previewTokenEnv'];
+const SITE_LOCAL = ['id', 'org', 'code', 'sources', 'stateDir', 'storage', 'previewTokenEnv', 'draftPicturesDir'];
 /** Addresses and caches: the server has its own. */
 const SITE_OF_SERVER = [
   'liveHosts',

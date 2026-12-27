@@ -228,6 +228,16 @@ describe('a new site and the settings of foliwake.config.json', () => {
     assert.deepEqual(newSite.entry.sources, [{ ...createdEntry('both').sources[0], mappings: RULES }]);
   });
 
+  test('the folder of draft pictures is of this computer: neither sent nor refused', async () => {
+    const cwd = await project('drafts', [
+      site('drafts', { sources: [contentSource()], draftPicturesDir: '../drafts' }),
+    ]);
+    const run = await connect(cwd, 'drafts');
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(updates('drafts').length, 0);
+    assert.doesNotMatch(run.stdout + run.stderr, /draftPicturesDir/);
+  });
+
   test('after --skip-settings exactly the taken settings are sent; nothing else of the file', async () => {
     const source = contentSource({
       mappings: RULES,

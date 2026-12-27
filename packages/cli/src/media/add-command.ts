@@ -4,10 +4,12 @@ import { shellWord } from '../lib/shell-word.js';
 import { COMMAND } from '../settings.js';
 import type { PictureTexts } from './add-picture.js';
 
-/** The server and the site a command line named; what it did not name comes from the folder's link again. */
+/** What a command line named; what it did not name comes from the folder it runs in again. */
 export interface NamedTarget {
   server?: string | undefined;
   site?: string | undefined;
+  /** The project configuration whose drafts folder has the picture. */
+  config?: string | undefined;
 }
 
 const flag = (name: string, value: string | undefined): string[] =>
@@ -26,7 +28,7 @@ export function addCommand(
   const path = file.startsWith('-') ? `./${file}` : file; // it would be read as a flag
   const { title, alt, tags = [] } = texts;
   const words = [...flag('title', title), ...flag('alt', alt), ...tags.flatMap((tag) => flag('tag', tag))];
-  const where = [...flag('site', target.site), ...flag('server', target.server)];
+  const where = [...flag('site', target.site), ...flag('server', target.server), ...flag('config', target.config)];
   const command = [COMMAND, 'asset add', shellWord(path), '--as', name, '--update', ...words, ...where].join(' ');
   return isPrintable(command) ? command : null;
 }

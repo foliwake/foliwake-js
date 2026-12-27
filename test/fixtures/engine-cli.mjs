@@ -47,7 +47,16 @@ const readNamed = async (options) => {
   return { pages: 5, named: [], unread: [], elsewhere: [], ...named };
 };
 
+/** `FAKE_DRAFTS`: where the drafts of the project are, as JSON, or `{ "refuses": <code> }`; unset: an older engine. */
+const drafts = process.env.FAKE_DRAFTS === undefined ? null : JSON.parse(process.env.FAKE_DRAFTS);
+const tellDrafts = async (options) => {
+  trace(`projectDrafts ${JSON.stringify(options)}`);
+  if (drafts.refuses) throw Object.assign(new FakeLocalFailure('the project was refused'), { code: drafts.refuses });
+  return drafts.none ? null : drafts;
+};
+
 registerLocalRuntime({
+  ...(drafts === null ? {} : { projectDrafts: tellDrafts }),
   ...(named === null ? {} : { namedPictures: readNamed }),
   folderConfig: (cwd) => existsSync(path.join(cwd, 'foliwake.config.json')),
   open: (options) => {

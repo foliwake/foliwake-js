@@ -2,6 +2,7 @@
 // `foliwake dev` (the engine's src/catalog/local/draft-state.ts, foliwake/foliwake). Nothing is decoded here.
 import { createHash } from 'node:crypto';
 
+import type { DraftsFolder } from '../local-runtime.js';
 import { type NamedTarget, addCommand } from './add-command.js';
 import { type CatalogAnswer, type CatalogEntry, type VersionFile, type Whom, askCatalog } from './ask-versions.js';
 import { type DraftFile, linkProblem } from './draft-files.js';
@@ -70,10 +71,10 @@ const OBSTACLES: Readonly<Record<Exclude<Obstacle, 'link'>, string>> = {
 };
 
 /** The picture in a file, or why there is none. */
-async function readDraft(root: string, { file, problem }: DraftFile): Promise<PictureBytes | string> {
+async function readDraft(drafts: DraftsFolder, { file, problem }: DraftFile): Promise<PictureBytes | string> {
   if (problem !== null) return problem;
   try {
-    const bytes = await readBelow(root, file, ORIGINAL_MAX_BYTES);
+    const bytes = await readBelow(drafts, file, ORIGINAL_MAX_BYTES);
     if (bytes.length === 0) return 'it is empty';
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     return { sha256, ext: pictureFormatOf(file)!, bytes: bytes.length };
@@ -91,14 +92,14 @@ export interface DraftsReport {
   answer: CatalogAnswer | null;
 }
 
-/** Judges `found` of the project in `root`, with one question for all of them; `named`: how the site was named. */
+/** Judges `found` of a drafts folder, with one question for all; `named`: what the command to send one has to name. */
 export async function judgeDrafts(
-  root: string,
+  folder: DraftsFolder,
   found: readonly DraftFile[],
   { whom, fetch, named }: { whom: Whom; fetch?: typeof globalThis.fetch; named?: NamedTarget },
 ): Promise<DraftsReport> {
   const pictures = new Map<DraftFile, PictureBytes | string>();
-  for (const draft of found) pictures.set(draft, await readDraft(root, draft));
+  for (const draft of found) pictures.set(draft, await readDraft(folder, draft));
   const names = found.filter((draft) => typeof pictures.get(draft) !== 'string').map(({ name }) => name!);
   const answer = names.length === 0 ? null : await askCatalog(whom, names, fetch);
   const drafts = found.map((draft): JudgedDraft => {
