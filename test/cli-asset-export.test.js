@@ -1,7 +1,8 @@
 // `foliwake asset export` against a fake server: a whole copy in a new folder or none, one state of the catalog, and
 // nothing that was there before is written to.
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { after, before, beforeEach, describe, test } from 'node:test';
@@ -15,6 +16,19 @@ import { filesIn, holdAfter, listOf, picture, twoSites } from './helpers/media-c
 
 const [ONE, TWO, THREE] = [picture(1), picture(2), picture(3)];
 const ignore = () => undefined;
+
+/** Leaves the table as a process does that is killed when a part of its change is in the file. */
+function killWhileWriting(table) {
+  const code = `
+    import { DatabaseSync } from 'node:sqlite';
+    const db = new DatabaseSync(process.argv[1]);
+    db.exec('PRAGMA cache_size = 1; BEGIN EXCLUSIVE');
+    const put = db.prepare('INSERT INTO entry VALUES (?, ?)');
+    for (let i = 0; i < 2000; i += 1) put.run('half:' + i, 'x'.repeat(500));
+    process.kill(process.pid, 'SIGKILL');`;
+  const { signal } = spawnSync(process.execPath, ['--input-type=module', '-e', code, table]);
+  assert.equal(signal, 'SIGKILL');
+}
 
 test('a name Windows keeps for itself is no file name', () => {
   assert.equal(fileFor('photos/bread', 'png'), 'photos/bread.png');
@@ -42,7 +56,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
   const isThere = (place) =>
     readdir(place).then(
       () => true,
-      () => false,
+      () => false
     );
   async function done(...more) {
     const run = await exported('--json', ...more);
@@ -207,6 +221,15 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       assert.deepEqual(await filesIn(folder), ['_media.json', 'lines/thin.png', 'photos/bread.png']);
     });
 
+    test('goes on after a kill in the middle of a write to its table', async () => {
+      await stopped();
+      const table = path.join(unfinished(), '_unfinished.sqlite');
+      killWhileWriting(table);
+      assert.ok((await stat(`${table}-journal`)).size > 0);
+      assert.equal((await done()).fetched, 0);
+      assert.deepEqual(await filesIn(folder), WHOLE);
+    });
+
     test('of another site is refused', async () => {
       await stopped();
       sites.to.put('other', [ONE]);
@@ -232,7 +255,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
   describe('a picture the server cannot give', () => {
     const cases = [
       ['gone', (key) => site.api.state.stored.delete(key), 1],
-      ['damaged', (key) => site.api.state.originals.set(key, ONE), 3],
+      ['damaged', (key) => site.api.state.originals.set(key, ONE), 3]
     ];
     for (const [title, damage, tries] of cases) {
       test(`${title}: not finished, exit 1; the next run gets it`, async () => {
@@ -240,7 +263,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
         const key = `${sha256Of(THREE)}.png`;
         damage(key);
         const run = await refused(
-          /line: the server does not have this picture[^]*Not finished: 1 picture of 2 missing/,
+          /line: the server does not have this picture[^]*Not finished: 1 picture of 2 missing/
         );
         assert.deepEqual(run.json.missing, ['line']);
         assert.equal(originals(), 1 + tries);
@@ -283,8 +306,8 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
         [
           ['line', 'Later'],
           ['new', 'new'],
-          ['photos/bread', 'Bread'],
-        ],
+          ['photos/bread', 'Bread']
+        ]
       );
       assert.deepEqual(await filesIn(folder), ['_media.json', 'line.png', 'new.png', 'photos/bread.png']);
     });
@@ -315,7 +338,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       await done();
       assert.deepEqual(
         (await listOf(folder)).items.map(({ name }) => name),
-        ['a', 'b', 'c'],
+        ['a', 'b', 'c']
       );
     });
 
@@ -362,7 +385,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       alt: null,
       tags: [],
       formerNames: [],
-      ...file,
+      ...file
     };
     const list = { schema: 'foliwake-media-export/1', ...scope, takenAt: new Date().toISOString(), items: [item] };
     await assert.rejects(copy.finish(list), /an import reads at most 33554432/);

@@ -18,8 +18,11 @@ export const tableFiles = (file: string): string[] => [file, `${file}-journal`];
 
 /** SQLite's codes. */
 const [NO_TABLE, BUSY, NO_DATABASE] = [1, 5, 26];
+/** The process that wrote last was killed: its half change has to be undone first, which reading alone may not. */
+const HALF_CHANGE = 776;
 
 const LOCK = 'PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;';
+const READ = 'SELECT key, value FROM entry LIMIT 1';
 const TABLE = 'CREATE TABLE IF NOT EXISTS entry (key TEXT PRIMARY KEY, value TEXT NOT NULL);';
 
 /** Texts by key. */
@@ -42,8 +45,16 @@ export class LockedFile {
         throw error;
       }
     };
+    const requireTable = (): void => {
+      try {
+        opened(true, READ).close();
+      } catch (error) {
+        if ((error as { errcode?: number }).errcode !== HALF_CHANGE) throw error;
+        opened(false, READ).close();
+      }
+    };
     try {
-      if (!make) opened(true, 'SELECT key, value FROM entry LIMIT 1').close(); // the lock alone writes to an empty file
+      if (!make) requireTable(); // the lock alone writes to an empty file
       return new LockedFile(opened(false, make ? LOCK + TABLE : LOCK));
     } catch (error) {
       const { errcode } = error as { errcode?: number };
