@@ -166,6 +166,9 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
         [{ alt: 'x'.repeat(2001) }, /^alt has 2001 characters/],
         [{ title: 'x'.repeat(2001) }, /^title has 2001 characters/],
         [{ tags: ['good', 'x'.repeat(101)] }, /^tag 2 has 101 characters, at most 100 are taken$/],
+        [{ title: '😀'.repeat(2001) }, /^title has 2001 characters/],
+        [{ alt: '😀'.repeat(2001) }, /^alt has 2001 characters/],
+        [{ tags: ['😀'.repeat(101)] }, /^tag 1 has 101 characters/],
         [{ tags: Array(101).fill('x') }, /^tags are 101, at most 100 are taken$/],
         [{ title: 'x'.repeat(2001), alt: { '': 'x' } }, /^title has [^]*; alt "" is no language/],
       ];
@@ -174,9 +177,12 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
         await edit((all) => Object.assign(all['signs/new'], plain, words));
         await refusedFor('signs/new', why);
       }
-      const most = { title: 'x'.repeat(2000), alt: { 'pt-BR': 'x'.repeat(2000), en: '' }, tags: ['x'.repeat(100)] };
-      await edit((all) => Object.assign(all['signs/new'], most));
-      assert.equal((await folder.check()).code, 0);
+      for (const each of ['x', '😀']) {
+        const text = each.repeat(2000);
+        const most = { title: text, alt: { 'pt-BR': text, en: '' }, tags: [each.repeat(100)] };
+        await edit((all) => Object.assign(all['signs/new'], most));
+        assert.equal((await folder.check()).code, 0);
+      }
     });
 
     test('the name belongs to another item, or to none', async () => {

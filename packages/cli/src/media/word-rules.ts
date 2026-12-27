@@ -11,8 +11,13 @@ const TAGS_MAX = 100;
 const TAG_CHARS_MAX = 100;
 const LANGUAGE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 
-const tooLong = (what: string, text: string, max: number): string[] =>
-  text.length > max ? [`${what} has ${text.length} characters, at most ${max} are taken`] : [];
+/** The engine counts whole characters (code points): an emoji is one, though JavaScript stores it as two. */
+const charactersIn = (text: string): number => [...text].length;
+
+function tooLong(what: string, text: string, max: number): string[] {
+  const count = charactersIn(text);
+  return count > max ? [`${what} has ${count} characters, at most ${max} are taken`] : [];
+}
 
 function titleProblems(title: string | null): string[] {
   if (title === null) return [];
