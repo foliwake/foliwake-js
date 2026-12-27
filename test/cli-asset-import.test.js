@@ -178,7 +178,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       await exportAll();
       at('media.create', 1, () => void to.put('bread', [ONE]));
       const run = await failed();
-      assert.match(run.stderr, /somebody else added this picture as bread meanwhile/);
+      assert.match(run.stderr, /the site has this picture as bread since, by somebody else or by an earlier run/);
       assert.deepEqual([run.json.items[0].outcome, run.json.items[0].changes], ['failed', 0]);
       assert.deepEqual([to.catalog.items.length, to.catalog.items[0].path, to.catalog.items[0].rev], [1, 'bread', 1]);
       assert.equal((await failed()).json.items[0].state, 'refused');

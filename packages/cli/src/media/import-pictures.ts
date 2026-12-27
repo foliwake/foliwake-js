@@ -29,7 +29,10 @@ export interface ImportedItem {
 class SomebodyElses extends PictureError {}
 
 const meanwhile = (name: string): PictureError =>
-  new SomebodyElses(`somebody else added this picture as ${name} meanwhile; that item is left alone.`);
+  new SomebodyElses(
+    `the site has this picture as ${name} since, by somebody else or by an earlier run that got no answer; ` +
+      'that item is left alone.',
+  );
 
 /** Whether the name belongs to another item: then the change is not saved, and never will be. */
 const isTaken = (error: unknown): boolean =>
