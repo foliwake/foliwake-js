@@ -1,17 +1,17 @@
 // The drafts folder of a project: pictures that `foliwake dev` shows before they are in the media catalog.
 // `.foliwake/drafts/signs/left-arm.png` is a draft of `asset:signs/left-arm`. Which file a name means is the rule of
-// the engine's src/catalog/local/draft-files.ts (foliwake/foliwake). Only names are read here, no file.
+// the engine's src/catalog/local/draft-files.ts (foliwake/foliwake); where the folder is: project-drafts.ts. Only names
+// are read here, no file.
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 
-import { DraftUnreachable, reach, standsAt } from './draft-path.js';
+import type { DraftsFolder } from '../local-runtime.js';
+import { DraftUnreachable, belowDrafts, placeOf, reach, standsAt } from './draft-path.js';
 import { isItemPath, itemPathOf, pictureFormatOf } from './names.js';
-
-export const DRAFTS_FOLDER = '.foliwake/drafts';
 
 /** A picture of the folder, or a place in it that cannot be looked into. */
 export interface DraftFile {
-  /** Below the project folder, `/`-separated. */
+  /** From the folder the command runs in, `/`-separated. */
   file: string;
   /** The name it is a draft of, or may have been meant for; null: none. */
   name: string | null;
@@ -26,8 +26,10 @@ const extensionOf = (file: string): string => path.posix.extname(file).toLowerCa
 const isPicture = (file: string): boolean => pictureFormatOf(file) !== null || NOT_TAKEN.has(extensionOf(file));
 
 /** The path below the drafts folder without the extension: the name, when it is written as the catalog writes it. */
-const stemOf = (file: string): string =>
-  file.slice(DRAFTS_FOLDER.length + 1, file.length - path.posix.extname(file).length);
+const stemOf = (drafts: DraftsFolder, file: string): string => {
+  const below = belowDrafts(drafts, file);
+  return below.slice(0, below.length - path.posix.extname(file).length);
+};
 
 export const linkProblem = (file: string): string => `${file} is a link, which is not followed`;
 
@@ -37,18 +39,21 @@ function problemOf(file: string, isLink: boolean): string | null {
   return isLink ? linkProblem(file) : null;
 }
 
-function misnamed(file: string): DraftFile {
-  const folded = itemPathOf(stemOf(file) + extensionOf(file));
+function misnamed(drafts: DraftsFolder, file: string): DraftFile {
+  const folded = itemPathOf(stemOf(drafts, file) + extensionOf(file));
   const name = folded !== null && isItemPath(folded) ? folded : null;
   const right =
-    name === null ? 'use a-z, 0-9, "-" and "_"' : `rename it to ${DRAFTS_FOLDER}/${name}${extensionOf(file)}`;
+    name === null ? 'use a-z, 0-9, "-" and "_"' : `rename it to ${drafts.shown}/${name}${extensionOf(file)}`;
   return { file, name, problem: `it is not named as the media catalog names pictures: ${right}` };
 }
 
 /** The files that are named exactly, each beside the others of its name; one of them alone can be a draft. */
-function namedExactly(files: ReadonlyMap<string, boolean>): DraftFile[] {
+function namedExactly(drafts: DraftsFolder, files: ReadonlyMap<string, boolean>): DraftFile[] {
   const byName = new Map<string, string[]>();
-  for (const file of files.keys()) byName.set(stemOf(file), [...(byName.get(stemOf(file)) ?? []), file]);
+  for (const file of files.keys()) {
+    const name = stemOf(drafts, file);
+    byName.set(name, [...(byName.get(name) ?? []), file]);
+  }
   return [...byName].flatMap(([name, same]) =>
     same.map((file) => {
       const twins = `${same.length} files are a draft of ${name}: ${same.join(', ')}. Keep one of them`;
@@ -63,14 +68,14 @@ interface Found {
   closed: DraftFile[];
 }
 
-function walk(root: string, folder: string, found: Found): void {
+function walk(drafts: DraftsFolder, folder: string, found: Found): void {
   const close = (file: string, problem: string) => found.closed.push({ file, name: null, problem });
   try {
-    if (!reach(root, folder).isDirectory()) return void close(folder, 'it is not a folder');
-    for (const entry of readdirSync(path.join(root, folder), { withFileTypes: true })) {
+    if (!reach(drafts, folder).isDirectory()) return void close(folder, 'it is not a folder');
+    for (const entry of readdirSync(placeOf(drafts, folder), { withFileTypes: true })) {
       const file = `${folder}/${entry.name}`;
       if (entry.name.startsWith('.')) continue;
-      if (entry.isDirectory()) walk(root, file, found);
+      if (entry.isDirectory()) walk(drafts, file, found);
       else if (isPicture(file)) found.pictures.set(file, entry.isSymbolicLink());
       else if (entry.isSymbolicLink()) close(file, linkProblem(file));
     }
@@ -81,13 +86,13 @@ function walk(root: string, folder: string, found: Found): void {
   }
 }
 
-/** What the drafts folder of the project in `root` holds, sorted by path; nothing without one. */
-export function listDrafts(root: string): DraftFile[] {
+/** What the drafts folder of a project holds, sorted by path; nothing without one. */
+export function listDrafts(drafts: DraftsFolder): DraftFile[] {
   const found: Found = { pictures: new Map(), closed: [] };
-  if (standsAt(path.join(root, DRAFTS_FOLDER)) === null) return [];
-  walk(root, DRAFTS_FOLDER, found);
+  if (standsAt(drafts.path) === null) return [];
+  walk(drafts, drafts.shown, found);
   const files = [...found.pictures].sort(([a], [b]) => (a < b ? -1 : 1));
-  const exact = new Map(files.filter(([file]) => isItemPath(stemOf(file))));
-  const others = files.filter(([file]) => !exact.has(file)).map(([file]) => misnamed(file));
-  return [...found.closed, ...namedExactly(exact), ...others].sort((a, b) => (a.file < b.file ? -1 : 1));
+  const exact = new Map(files.filter(([file]) => isItemPath(stemOf(drafts, file))));
+  const others = files.filter(([file]) => !exact.has(file)).map(([file]) => misnamed(drafts, file));
+  return [...found.closed, ...namedExactly(drafts, exact), ...others].sort((a, b) => (a.file < b.file ? -1 : 1));
 }

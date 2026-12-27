@@ -90,6 +90,38 @@ export interface NamedPictures {
   elsewhere: { source: string; plugin: string }[];
 }
 
+/** Which project `projectDrafts` tells of. */
+export interface ProjectDraftsOptions {
+  /** `--config`; undefined: the project the engine chooses for this folder. */
+  config: string | undefined;
+  /** The site on the server; the only site of a project is meant whatever its id is. */
+  site: string | undefined;
+}
+
+/** A place on the way to a draft picture. */
+export interface DraftStep {
+  /** Absolute. */
+  path: string;
+  /** From the folder the command runs in, `/`-separated. */
+  shown: string;
+}
+
+/** The folder of draft pictures of a project; it need not exist. */
+export interface DraftsFolder extends DraftStep {
+  /** The steps that may be no link, the folder itself last. */
+  guarded: DraftStep[];
+  /** Whether the project configuration names it; else it is the usual place. */
+  isNamed: boolean;
+}
+
+export interface ProjectDrafts {
+  drafts: DraftsFolder;
+  /** The usual place, when the project names another folder: pictures left there are not shown. */
+  former: DraftsFolder | null;
+  /** The folder whose link `dev` asks about the names of pictures. */
+  codeRoot: string;
+}
+
 /** What the engine gives this CLI. */
 export interface LocalRuntime {
   /** True when this folder has a local configuration (./foliwake.config.json). */
@@ -113,6 +145,8 @@ export interface LocalRuntime {
   created(folder: string): Promise<string | null>;
   /** Where the working files of a project name items of the media catalog; absent: the engine is older. */
   namedPictures?(options: NamedPicturesOptions): Promise<NamedPictures>;
+  /** Where the draft pictures of a project are; null: there is no configuration here. Absent: the engine is older. */
+  projectDrafts?(options: ProjectDraftsOptions): Promise<ProjectDrafts | null>;
 }
 
 // One registration per process, also when two copies of this module are loaded (a symlinked plugin).

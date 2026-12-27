@@ -21,6 +21,11 @@ import { sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 import { JPG, png } from './helpers/pictures.js';
 
 const DRAFTS = '.foliwake/drafts';
+/** The usual place in `cwd`, as a command there has it without an engine. */
+function usualIn(cwd) {
+  const guarded = ['.foliwake', DRAFTS].map((shown) => ({ path: path.join(cwd, shown), shown }));
+  return { ...guarded[1], guarded, isNamed: false };
+}
 const [ONE, TWO, THREE, FOUR] = [1, 2, 3, 4].map(png);
 const fileOf = (bytes, ext = 'png') => ({ sha256: sha256Of(bytes), ext });
 const { Parser } = await import(
@@ -155,7 +160,7 @@ describe('foliwake asset drafts', { timeout: 300_000 }, () => {
   for (const [what, [files, name, means]] of Object.entries(NAMED)) {
     test(`which file a name means: ${what}`, async () => {
       const folder = await project(Object.fromEntries(files.map((file) => [file, ONE])));
-      const same = listDrafts(folder.cwd).filter((draft) => draft.name === name);
+      const same = listDrafts(usualIn(folder.cwd)).filter((draft) => draft.name === name);
       const good = same.filter(({ problem }) => problem === null).map(({ file }) => file);
       if (means === null) return assert.deepEqual(same, []);
       const isBad = means.startsWith('!');
@@ -189,9 +194,9 @@ describe('foliwake asset drafts', { timeout: 300_000 }, () => {
   for (const [what, [change, why, says]] of Object.entries(WAYS)) {
     test(`${what}: neither the listing nor a reading after it goes there`, async () => {
       const folder = await home.folder({ [FILE]: ONE }, { linked: false });
-      assert.deepEqual(await readBelow(folder.cwd, FILE, ONE.length), ONE);
+      assert.deepEqual(await readBelow(usualIn(folder.cwd), FILE, ONE.length), ONE);
       await change(folder);
-      if (why !== null) await assert.rejects(readBelow(folder.cwd, FILE, 100), (error) => error.why === why);
+      if (why !== null) await assert.rejects(readBelow(usualIn(folder.cwd), FILE, 100), (error) => error.why === why);
       const { drafts } = await report(folder);
       if (says === null) return assert.deepEqual(drafts, []);
       assert.deepEqual(
@@ -205,7 +210,7 @@ describe('foliwake asset drafts', { timeout: 300_000 }, () => {
   test('a linked state folder without drafts claims nothing', async () => {
     const folder = await home.folder({ 'state/x': '' }, { linked: false });
     await symlink('state', at(folder, '.foliwake'));
-    assert.deepEqual(listDrafts(folder.cwd), []);
+    assert.deepEqual(listDrafts(usualIn(folder.cwd)), []);
   });
 
   describe('an answer is whole, or there is none', () => {
