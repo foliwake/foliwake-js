@@ -9,6 +9,7 @@ import type { ListedItem } from './export-list.js';
 import type { ImportRecord, Known, Left, Sent } from './import-record.js';
 import { digestIn } from './plain-file.js';
 import { readPatiently } from './requests.js';
+import { restoreCommand } from './restore-command.js';
 import { eachOf } from './several.js';
 
 const FILES_AT_ONCE = 4;
@@ -72,6 +73,12 @@ function wordsNote(item: ListedItem, there: SiteItem): string[] {
 const showsPicture = ({ sha256, ext }: ListedItem, { current }: SiteItem): boolean =>
   current.sha256 === sha256 && current.ext === ext;
 
+const trashedName = ({ files }: Catalog, { path }: { path: string }): string =>
+  `the name belongs to ${path}, which is in the trash of the site: \`${restoreCommand(path, files)}\` takes it out`;
+
+/** One in the trash has the picture for nobody. */
+const isThere = (there: SiteItem, item: ListedItem): boolean => there.state !== 'trashed' && showsPicture(item, there);
+
 function decideTaken(item: ListedItem, there: SiteItem, names: SiteNames): Decision {
   if (!showsPicture(item, there)) return { item, state: 'different', work: null, notes: [] };
   const lacking = item.formerNames.filter((name) => names.get(name)?.id !== there.id);
@@ -79,16 +86,23 @@ function decideTaken(item: ListedItem, there: SiteItem, names: SiteNames): Decis
   return { item, state: 'there', work: null, notes: [...wordsNote(item, there), ...former] };
 }
 
-function decide(item: ListedItem, names: SiteNames, known: Known | null, damage: string | null): Decision {
+function decide(
+  catalog: Catalog,
+  item: ListedItem,
+  names: SiteNames,
+  known: Known | null,
+  damage: string | null,
+): Decision {
   const refused = (why: string): Decision => ({ item, state: 'refused', work: null, why, notes: [] });
   const own = names.get(item.name);
+  if (own?.state === 'trashed') return refused(trashedName(catalog, own));
   if (own !== undefined) return decideTaken(item, own, names);
   if (known !== null && 'why' in known) return refused(known.why);
   const { left, again } = known ?? { left: null, again: null };
   const ownId = left?.id ?? again?.leaves.id;
   if (left === null && damage !== null) return refused(damage);
   const others = item.formerNames.filter((name) => names.has(name) && names.get(name)!.id !== ownId);
-  const same = others.map((name) => names.get(name)!).find((there) => showsPicture(item, there));
+  const same = others.map((name) => names.get(name)!).find((there) => isThere(there, item));
   if (same) return refused(`the site has this picture as ${same.path}; it is left alone`);
   const isFirst = (name: string): boolean => name === again?.leaves.path;
   const free = item.formerNames.slice(0, FORMER_MAX).filter((name) => !names.has(name) && !isFirst(name));
@@ -107,7 +121,8 @@ const PLAN_FILES = 20;
 const PLAN_CHARS = 6_000;
 
 /** What the server says of each new picture: its size, its kind, the right to put it there. */
-async function askPlan({ core, site }: Catalog, decisions: readonly Decision[]): Promise<void> {
+async function askPlan(catalog: Catalog, decisions: readonly Decision[]): Promise<void> {
+  const { core, site } = catalog;
   const fileOf = ({ item: { name, sha256, bytes, ext } }: Decision): PlanFile => ({
     path: name,
     file: { sha256, bytes, ext },
@@ -120,15 +135,22 @@ async function askPlan({ core, site }: Catalog, decisions: readonly Decision[]):
     const end = fitting.findIndex((each, index) => isFull(each) && index > 0);
     const some = end === -1 ? fitting : fitting.slice(0, end);
     const { files } = await readPatiently(() => core.media.createPlan({ site, files: some.map(fileOf) }));
-    for (const [index, decision] of some.entries()) judge(decision, files[index]!);
+    for (const [index, decision] of some.entries()) judge(catalog, decision, files[index]!);
     at += some.length;
   }
 }
 
-function judge(decision: Decision, { outcome, problem }: CoreOutput<'media.createPlan'>['files'][number]): void {
+type Planned = CoreOutput<'media.createPlan'>['files'][number];
+
+function whyNot(catalog: Catalog, { outcome, item, problem }: Planned): string {
+  if (problem !== null) return `${problem.code}: ${problem.message}`;
+  return outcome === 'trashed' && item !== null ? trashedName(catalog, item) : 'another item has the name now';
+}
+
+function judge(catalog: Catalog, decision: Decision, planned: Planned): void {
+  const { outcome } = planned;
   if (outcome === 'new' || outcome === 'duplicate') return; // another item may show the picture: the list names both
-  const why = problem === null ? 'another item has the name now' : `${problem.code}: ${problem.message}`;
-  Object.assign(decision, { state: 'refused', work: null, why });
+  Object.assign(decision, { state: 'refused', work: null, why: whyNot(catalog, planned) });
 }
 
 /** The former names an item gets with this import. */
@@ -147,7 +169,7 @@ export async function planImport(
   const known = new Map<ListedItem, Known | null>();
   await eachOf(items, FILES_AT_ONCE, async (item) => void known.set(item, await record.recall(item.name)));
   const names = await siteNames(catalog, items);
-  const decisions = items.map((item) => decide(item, names, known.get(item)!, damage.get(item)!));
+  const decisions = items.map((item) => decide(catalog, item, names, known.get(item)!, damage.get(item)!));
   await askPlan(
     catalog,
     decisions.filter(({ state }) => state === 'new'),

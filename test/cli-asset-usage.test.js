@@ -78,6 +78,22 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       assert.equal(run.stdout, expected.join('\n'));
     });
 
+    test('a page is named as each channel has it, and once when both agree', async () => {
+      const header = { path: '/h', shared: 'header' };
+      show(
+        { id: 'a', title: 'Moved', live: true, preview: true, liveAs: { path: '/old' } },
+        { id: 'b', title: 'Part', live: true, preview: true, previewAs: header },
+        { id: 'c', title: 'Same', live: true, preview: true },
+        { id: 'd', title: 'Of the preview', live: true, liveAs: { path: '/before' } },
+      );
+      const { stdout } = await withEngine(['usage', 'signs/arm'], { named: [] });
+      assert.ok(stdout.includes('\n  /old  (live v1); /a  Moved  (preview v1)\n'), stdout);
+      const part = "/h  the site's header, which other pages show  (preview v1)";
+      assert.ok(stdout.includes(`\n  /b  (live v1); ${part}\n`), stdout);
+      assert.ok(stdout.includes('\n  /c  Same  (live v1; preview v1)\n'), stdout);
+      assert.ok(stdout.includes('\n  /before  (live v1)\n'), stdout);
+    });
+
     test('--json: a stable shape', async () => {
       show({ id: 'a', live: true });
       const elsewhere = [{ source: 'drive', plugin: 'google-docs' }];
@@ -86,7 +102,7 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       });
       const { site, working, ...answer } = run.json;
       const { id } = item();
-      const told = { id, path: 'signs/arm', aliases: ['signs/old'], current: 1 };
+      const told = { id, path: 'signs/arm', aliases: ['signs/old'], current: 1, state: 'active' };
       assert.deepEqual(answer, { name: 'signs/arm', item: told, pages: 2, complete: false });
       assert.deepEqual(Object.keys(site), ['state', 'live', 'preview', 'total', 'pages']);
       assert.deepEqual([site.state, site.total, site.pages[0].path], ['told', 1, '/a']);
@@ -259,6 +275,12 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       const run = await project.asset(REPLACE);
       assert.deepEqual([run.code, versions()], [0, 2], run.stderr);
       assert.match(run.stderr, /Working files were not looked at: /);
+    });
+
+    test('a header of the preview that shows it only as a live page of its own is one page', async () => {
+      show({ id: 'a', shared: 'header', live: true, liveAs: { shared: null } });
+      const run = await withEngine(REPLACE, {});
+      assert.deepEqual([run.code, versions()], [0, 2], run.stderr);
     });
 
     test('push --images --update goes the same way, and reads the working files once', async () => {

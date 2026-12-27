@@ -8,6 +8,7 @@ import { type CatalogAnswer, type CatalogEntry, type VersionFile, type Whom, ask
 import { type DraftFile, linkProblem } from './draft-files.js';
 import { DraftUnreachable, type Obstacle, readBelow } from './draft-path.js';
 import { pictureFormatOf } from './names.js';
+import { restoreCommand } from './restore-command.js';
 
 const UNPRINTED = 'send it with `asset add`: its path has characters that cannot be printed in a command';
 
@@ -50,6 +51,10 @@ function besideItem(picture: PictureBytes, { current, versions, isWhole }: Catal
 function verdictOn(name: string, picture: PictureBytes, answer: CatalogAnswer): Verdict {
   if (answer.kind === 'untold') return { state: 'not-verified', says: 'the media catalog gave no answer' };
   const item = answer.items.get(name) ?? null;
+  if (item?.isTrashed) {
+    const restore = `\`${restoreCommand(name, answer.asked)}\``;
+    return invalid(`this is the name of a picture in the trash: take it out with ${restore}, or rename the file`);
+  }
   if (item !== null && item.path !== name) {
     return invalid(`this is a former name of ${item.path}: rename the file and the reference`);
   }

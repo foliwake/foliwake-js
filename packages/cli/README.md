@@ -210,6 +210,8 @@ foliwake asset add retouched.png --as signs/left-arm --update                   
 foliwake asset mv signs/left-arm maneuvers/left-arm       # the old name still finds it
 foliwake asset tag maneuvers/left-arm signals --remove draft
 foliwake asset show maneuvers/left-arm
+foliwake asset trash signs/old-map                        # out of the lists; nothing is removed
+foliwake asset restore signs/old-map                      # and back
 foliwake asset push --images                              # every picture of content/
 ```
 
@@ -232,13 +234,31 @@ foliwake asset push --images                              # every picture of con
 - A change whose answer was lost is sent again with the same request id, so it is applied once. When no answer comes at
   all, the command says that the change may have been saved and prints the request id. Ask `foliwake asset request <id>`
   first, and run the command again only when the change is not saved: a second run is a new request. When the server
-  confirmed the change and could not say what it left, the command says that it is saved.
+  confirmed the change and could not say what it left, the command says that it is saved. When a later try is refused for a
+  reason that may be true only since, for example that a page shows the picture now, the earlier one may still be saved: the
+  command asks the catalog for the request, and says that it is not known when the catalog has no record of it.
 - `--update` with texts is two changes, the version and then the texts. When the second fails, the command says that the
   first is saved, and names the texts that are not set.
 - `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`), for the pages of a server
   whose engine reads `asset:`.
 - The server needs a Foliwake engine with a media catalog, and your role must allow it (admin, developer or author; no
   CI key).
+
+`foliwake asset trash <name>` puts a picture in the trash, and `foliwake asset restore <name>` takes it out.
+
+- The server refuses while a page of the live site or the preview shows the picture, and names the pages. Take it off
+  them, preview and publish, then run the command again. `asset usage` counts all pages and names up to 200.
+- Nothing is removed: the picture keeps its names, texts and versions, and pages that went live earlier go on working, also
+  after a rollback. The trash is not emptied, by hand or by time.
+- A page that names a picture in the trash is an error of a sync, a preview and `page check`, which gives the command that
+  restores it. The server does not know the working files here: when the Foliwake engine is on this computer, `asset trash`
+  lists those that still name the picture.
+- Its names stay taken: `add`, `push --images`, `mv` and `import` refuse them and say why. `mv`, `tag` and `add --update` of the
+  picture itself are refused until it is restored.
+- `asset ls` and `asset export` leave the trash out. `asset ls --trash` lists it, the last picture put there first.
+- The command that restores is printed with the site and the server it is for, so it can be run in any folder.
+- A second run of either command says that it is done already. The server needs a Foliwake engine with a trash; an older
+  one is named as such.
 
 `foliwake asset usage <name>` tells where a picture is used, each page counted once: on the live site and in the preview, as
 the server says, and in the working files of the project here, with file and line. The working files count before they are
@@ -248,7 +268,7 @@ answer says what was not looked at: no engine, no project, a source whose pages 
 read. It exits 1 when the catalog does not have the name, the server gave no answer or the project could not be read.
 
 With `--json` it answers `{ name, item, pages, complete, site, working }`. `pages` is the count; `complete: false` means that
-there may be more. `item` is `{ id, path, aliases, current }` or null. `site` is `{ state: "told", live, preview, total, pages }`
+there may be more. `item` is `{ id, path, aliases, current, state }` or null. `site` is `{ state: "told", live, preview, total, pages }`
 (at most 200 pages are named, `total` counts all), `{ state: "unknown-name" }` or `{ state: "untold", problem, code? }`.
 `working` is `{ state: "read", looked, uses: [{ file, line, as, page: { id, path } }], unread, elsewhere }` or
 `{ state: "unread", reason, why }` with the reason `no-engine`, `older-engine`, `no-project`, `other-site` or `failed`. A
@@ -256,7 +276,7 @@ picture that `--update` did not replace is a row of `failed` with the code `PICT
 answer as `usage`.
 
 With `--json`, `add` answers `{ added: [{ file, id, path, version, sha256, bytes, created, outcome, sent, reference }],
-failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the item with its `reference`, `mv` and `tag` the item, and `push --images` adds
+failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the item with its `reference`, `mv`, `tag`, `trash` and `restore` the item, and `push --images` adds
 `pictures: { added, failed, problems }` to the answer of `push`. A row of `failed` has `file`, `problem`, `code` and `sent`;
 `changed` is what a first step saved before a second one failed, `notSet` the texts that are not set or not known to be,
 and `outcome` with `request` a change without its answer: `"saved"`, or `"unknown"` when it may have been saved.
@@ -327,7 +347,7 @@ foliwake asset import ../pictures-2026-12-27 --site new-site --dry-run   # what 
 foliwake asset import ../pictures-2026-12-27 --site new-site
 ```
 
-**Export** takes the current version of every item.
+**Export** takes the current version of every item that is not in the trash.
 
 - The folder must not exist. The work is done in `<folder>.unfinished`, which this command makes and marks as its own; a
   folder of that name without the mark is not touched. When everything is there, all files and the list are read once more
@@ -346,7 +366,7 @@ foliwake asset import ../pictures-2026-12-27 --site new-site
 **Import** only adds. It checks the folder and the site, shows a plan and asks; scripts pass `--yes`.
 
 - A name that the site has is left alone, with the same picture or another one. So is an item that has the picture under
-  one of its former names: the plan says which.
+  one of its former names: the plan says which. A name that a picture in the trash of the site keeps is refused.
 - New items get title, alt texts, tags and former names, at most 50 for one picture; the plan tells them. A former name that
   finds another item of the site is left out.
 - Versions before the current one, version numbers, times, authors and ids do not come along. A page that names
@@ -354,6 +374,8 @@ foliwake asset import ../pictures-2026-12-27 --site new-site
 - What an import has made and not finished is written down in the settings folder of the CLI. The same command on the same
   computer, with an unchanged list, goes on with such items as long as nobody changed them. Without that record they count
   as items of the site.
+- A change that nobody answered for is taken as not made after 25 hours, and the import makes it anew. If the first one was
+  saved after all, its item is left as it is, and the command says that it may be of an earlier run.
 - An item that somebody else changes while the import works on it is left as they made it, and named.
 - It exits 1 when a picture of the list is not in the site under its name.
 
@@ -700,6 +722,7 @@ The pictures in the site's media catalog
 - `--query <value>`: only items with this text in their name, title, alt text or tags
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 - `--tag <value>`: only items with this tag (several: with all of them)
+- `--trash`: the pictures in the trash instead, the last one put there first
 - `--type <value>`: only items of this kind
 
 ### `foliwake asset mv [name] [to]`
@@ -726,6 +749,12 @@ What became of a change of the media catalog whose answer was lost
 
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
+### `foliwake asset restore [name]`
+
+Take a picture out of the trash of the media catalog, with its names and versions
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
 ### `foliwake asset show [name]`
 
 One item of the media catalog: its texts, former names and versions
@@ -743,6 +772,12 @@ The pointers of a folder: stored, missing or refused; cached locally; unused
 Add tags to an item of the media catalog, or remove them
 
 - `--remove <value>`: a tag to remove (may be given several times)
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset trash [name]`
+
+Put a picture of the media catalog in the trash; asset restore takes it out again
+
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake asset usage [name]`

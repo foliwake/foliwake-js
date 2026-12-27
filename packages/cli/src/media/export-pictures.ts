@@ -2,9 +2,9 @@
 // copy or none.
 //
 // No answer of the server names the state of the catalog it was made from, so one state is proved: every change of an
-// item gives it another revision, and an item is never gone. When a list asked for after all items were read has as
-// many items as it counts itself, and each at the revision and the name that were read, then the catalog was so at the
-// moment that list was begun. Otherwise what changed is read again.
+// item gives it another revision, and an item leaves the list only for the trash. When a list asked for after all items
+// were read has as many items as it counts itself, and each at the revision and the name that were read, then the
+// catalog was so at the moment that list was begun. Otherwise what changed is read again.
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
@@ -72,9 +72,20 @@ const changedRows = ({ items }: ItemRows, known: Known) =>
 const isSameState = (rows: ItemRows, known: Known): boolean =>
   rows.isWhole && rows.items.length === known.size && changedRows(rows, known).length === 0;
 
+/** Forgets what a whole list does not have any more: it is in the trash. A list with a gap says nothing of the rest. */
+function forgetGone({ isWhole, items }: ItemRows, known: Known): void {
+  if (!isWhole) return;
+  const there = new Set(items.map(({ id }) => id));
+  for (const id of known.keys()) if (!there.has(id)) known.delete(id);
+}
+
 async function readChanged({ core, site }: Catalog, rows: ItemRows, known: Known): Promise<void> {
+  forgetGone(rows, known);
   await eachOf(changedRows(rows, known), READS_AT_ONCE, async ({ id }) => {
-    known.set(id, await readPatiently(() => core.media.get({ site, item: `~${id}` })));
+    const item = await readPatiently(() => core.media.get({ site, item: `~${id}` }));
+    // Put in the trash since the list: it is not exported, and the next list does not have it.
+    if (item.state === 'trashed') known.delete(id);
+    else known.set(id, item);
   });
 }
 

@@ -2,6 +2,10 @@
 // (command-words.ts routes it here; project-preview.ts).
 import { Command, Flags } from '@oclif/core';
 
+import { adviceWithTarget } from '../../media/restore-command.js';
+import { readConnection } from '../../remote/connection.js';
+import { nameOrigin } from '../../remote/servers.js';
+
 export default class ProjectPreview extends Command {
   static summary = "Preview this project's pages on its site's server (a folder linked with site create / site link)";
 
@@ -37,6 +41,12 @@ export default class ProjectPreview extends Command {
     const { exit, ...answer } = outcome;
     process.exitCode = exit;
     return answer;
+  }
+
+  protected toSuccessJson(result: unknown): unknown {
+    const link = readConnection(process.cwd());
+    const origin = link && nameOrigin(link.server);
+    return link && origin ? adviceWithTarget(result, { origin, site: link.site }) : result;
   }
 
   async init(): Promise<void> {

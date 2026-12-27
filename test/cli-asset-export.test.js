@@ -329,6 +329,45 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
     });
   });
 
+  for (const [when, trashAt] of [
+    ['after it was read', /items\/|originals|versions/],
+    ['between the list and its reading', /media\.get/],
+  ]) {
+    test(`a picture put in the trash ${when} is left out, and the export is finished`, async () => {
+      site.put('a', [ONE]);
+      const gone = site.put('b', [TWO]);
+      site.api.state.intercept = (request) => {
+        if (!trashAt.test(request) || gone.state === 'trashed') return;
+        Object.assign(gone, { state: 'trashed', trashed: { at: '2026-01-06T09:00:00Z', by: 'x' }, rev: gone.rev + 1 });
+      };
+      const { json } = await exported('--json');
+      assert.equal(gone.state, 'trashed', 'it happened while the export ran');
+      assert.deepEqual([json.finished, json.pictures], [true, 1]);
+      assert.deepEqual(await filesIn(folder), ['_media.json', 'a.png']);
+    });
+  }
+
+  test('a list whose pages count differently proves nothing: an item came and went meanwhile', async () => {
+    site.catalog.pageMax = 1;
+    const kept = site.put('a', [ONE]);
+    site.put('b', [TWO]);
+    const passing = () => site.put('z', [THREE]);
+    const [LISTS, PAGES] = [[], 2];
+    // The second list: its first page is asked with z there and `a` as it was read, its second one with z gone and `a`
+    // changed again.
+    site.api.state.intercept = (request) => {
+      if (!/media\.list$/.test(request)) return;
+      LISTS.push(request);
+      if (LISTS.length === PAGES + 1) passing();
+      if (LISTS.length !== PAGES + 2) return;
+      Object.assign(site.catalog.find('z'), { state: 'trashed' });
+      Object.assign(kept, { title: 'Later', rev: kept.rev + 1 });
+    };
+    await done();
+    const [first] = (await listOf(folder)).items;
+    assert.equal(first.title, 'Later', 'the catalog is read until it stands still');
+  });
+
   test('a name that is no name of an item is refused before a picture is asked for', async () => {
     for (const name of ['../../out', 'photos/Bread', '_media', 'a//b']) {
       sites.reset();

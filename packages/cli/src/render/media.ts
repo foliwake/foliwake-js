@@ -21,12 +21,12 @@ const altLines = (alt: Row['alt']): string[] => {
 };
 
 export function itemRowLines(rows: readonly Row[]): string[] {
-  const cells = rows.map(({ path, kind, current, alt }) => [
+  const cells = rows.map(({ path, kind, current, alt, trashed }) => [
     path,
     kind,
     `${current.ext} ${sizeOf(current.bytes)}`,
     `v${current.n}`,
-    altLines(alt).join(' | '),
+    trashed ? `in the trash since ${trashed.at}` : altLines(alt).join(' | '),
   ]);
   const width = (column: number) => Math.max(...cells.map((row) => row[column]!.length));
   const widths = [0, 1, 2, 3].map(width);
@@ -49,6 +49,7 @@ export function itemLines(item: MediaItem): string[] {
   const former = item.aliases.length > 0 ? [`Former names: ${item.aliases.join(', ')}`] : [];
   return [
     `${item.path} (${item.kind}, ${item.id})`,
+    ...(item.trashed ? [`In the trash since ${item.trashed.at}, put there by ${item.trashed.by}`] : []),
     `Title: ${item.title}`,
     ...altLines(item.alt).map((line) => `Alt: ${line}`),
     `Tags: ${item.tags.length > 0 ? item.tags.join(', ') : '(none)'}`,

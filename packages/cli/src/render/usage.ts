@@ -1,6 +1,6 @@
 // The text about where a picture of the media catalog is used: `foliwake asset usage`, and what is said before a
 // picture that several pages show is replaced.
-import { type PictureUsage, type UsingPage, newUses } from '../media/usage.js';
+import { type PictureUsage, type ShownIn, type UsingPage, newUses, shownIn } from '../media/usage.js';
 import type { WorkingNames, WorkingUse, WorkingUses } from '../media/working-uses.js';
 
 const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
@@ -12,15 +12,22 @@ export const usageCount = ({ pages, complete }: PictureUsage): string =>
 /** What the picture is called now, else what it was asked for as. */
 const nameOf = ({ item, name }: PictureUsage): string => item?.path ?? name;
 
-type Shown = UsingPage['live'];
+const versionsIn = ({ channel, versions }: ShownIn): string => `${channel} v${versions.join(', v')}`;
 
-const versionsIn = (channel: string, shown: Shown): string[] =>
-  shown === null ? [] : [`${channel} v${shown.versions.join(', v')}`];
+/** `title` is that of the preview when it has the page, so a place that is only live is told by its path. */
+function placeLine({ path, shared }: ShownIn, title: string | null, where: readonly ShownIn[]): string {
+  const own = where.some(({ channel }) => channel === 'preview') ? title : null;
+  const name = shared === null ? (own ?? '') : `the site's ${shared}, which other pages show`;
+  return `${path}${name === '' ? '' : `  ${name}`}  (${where.map(versionsIn).join('; ')})`;
+}
 
-function pageLine({ path, title, shared, live, preview }: UsingPage): string {
-  const where = [...versionsIn('live', live), ...versionsIn('preview', preview)].join('; ');
-  const name = shared === null ? (title ?? '') : `the site's ${shared}, which other pages show`;
-  return `  ${path}${name === '' ? '' : `  ${name}`}  (${where})`;
+/** A page as each channel has it that shows the picture; once when it is the same in both. */
+function pageLine(page: UsingPage): string {
+  const places = shownIn(page);
+  const [first, second] = places;
+  const isOne = second === undefined || (first?.path === second.path && first.shared === second.shared);
+  if (first !== undefined && isOne) return `  ${placeLine(first, page.title, places)}`;
+  return `  ${places.map((place) => placeLine(place, page.title, [place])).join('; ')}`;
 }
 
 /** `path`: what the picture is called, so that another name is shown. */
@@ -99,5 +106,6 @@ function workingLines(usage: PictureUsage): string[] {
 export function usageLines(usage: PictureUsage, where: string): string[] {
   const aliases = usage.item?.aliases ?? [];
   const former = aliases.length === 0 ? [] : [`Former names, which count too: ${aliases.join(', ')}`];
-  return [summary(usage), ...former, '', ...siteLines(usage, where), '', ...workingLines(usage)];
+  const trash = usage.item?.state === 'trashed' ? ['It is in the trash: no page can newly show it.'] : [];
+  return [summary(usage), ...trash, ...former, '', ...siteLines(usage, where), '', ...workingLines(usage)];
 }

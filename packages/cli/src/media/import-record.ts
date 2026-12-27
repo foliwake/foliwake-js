@@ -57,7 +57,10 @@ async function isAsLeft({ core, site }: Catalog, { id, rev, path: name }: Left):
   }
 }
 
-/** After this a server refuses a request, and an entry that was written late is void: a day, and an hour to spare. */
+/**
+ * After this a server refuses a request: a day, and an hour to spare. A new request takes its place then, though the
+ * catalog may, rarely, still take an entry that was written late (README, "Export and import").
+ */
 const REQUEST_LIFE_MS = 25 * 60 * 60 * 1000;
 
 /** The time in a request id: `rq_20260105T100000Z_…`. */

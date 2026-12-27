@@ -125,6 +125,20 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       assert.deepEqual(Object.keys(contentOf(to)).sort(), ['line-copy', 'photos/bread', 'signs/stop']);
     });
 
+    test('a name of a picture in the trash is refused and stays there; its file is no copy of it', async () => {
+      from.put('signs/arm', [ONE]);
+      from.put('signs/other', [TWO], { aliases: ['signs/gone'] });
+      await exportAll();
+      to.put('signs/arm', [ONE]);
+      to.put('signs/gone', [TWO]);
+      for (const { path } of to.catalog.items) to.catalog.find(path).state = 'trashed';
+      const { items } = (await failed()).json;
+      assert.deepEqual([items[0].state, items[1].state], ['refused', 'new']);
+      assert.match(items[0].why, /belongs to signs\/arm, which is in the trash of the site: `foliwake asset restore/);
+      assert.match(items[1].notes[0], /^its former name signs\/gone finds another item/);
+      assert.equal(to.catalog.find('signs/arm').state, 'trashed');
+    });
+
     test('without a terminal and without --yes nothing is asked of the server', async () => {
       const run = await imported();
       assert.equal(run.code, 2);
@@ -164,7 +178,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       await exportAll();
       at('media.create', 1, () => void to.put('bread', [ONE]));
       const run = await failed();
-      assert.match(run.stderr, /somebody else added this picture as bread meanwhile/);
+      assert.match(run.stderr, /the site has this picture as bread since, by somebody else or by an earlier run/);
       assert.deepEqual([run.json.items[0].outcome, run.json.items[0].changes], ['failed', 0]);
       assert.deepEqual([to.catalog.items.length, to.catalog.items[0].path, to.catalog.items[0].rev], [1, 'bread', 1]);
       assert.equal((await failed()).json.items[0].state, 'refused');
@@ -254,6 +268,26 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       });
     }
 
+    test('a resumed import whose request is refused now still does not know the outcome of the first try', async () => {
+      from.put('photos/bread', [ONE]);
+      await exportAll();
+      to.api.state.stored.set(`${sha256Of(ONE)}.png`, ONE);
+      const [{ request }] = await (async () => {
+        const lost = loseAll('media.create');
+        await failed();
+        return lost;
+      })();
+      const tooLarge = { code: 'CONTENT_DATA_TOO_LARGE', category: 'refused', retryable: false, message: 'Too large.' };
+      to.catalog.intercept = (name) => (name === 'media.create' ? tooLarge : undefined);
+      to.api.state.intercept = () => undefined;
+      const { json } = await failed();
+      const { error } = json.items[0];
+      assert.deepEqual([error.code, error.outcome, error.request], [tooLarge.code, 'unknown', request]);
+      to.catalog.intercept = () => undefined;
+      assert.equal((await done()).items[0].outcome, 'done', 'and it is gone on with');
+      assert.equal(to.catalog.items.length, 1);
+    });
+
     const saved = { code: 'MEDIA_ANSWER_UNAVAILABLE', category: 'unavailable', retryable: false, message: 'Saved.' };
     for (const lost of ['lost', saved]) {
       const how = lost === saved ? 'cannot be made' : 'is lost';
@@ -291,6 +325,8 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       const [line] = run.json.items;
       assert.deepEqual([line.outcome, line.changes, line.error.outcome], ['failed', 1, 'saved']);
       assert.match(run.stderr, /line: the last change is saved, and no answer said what it left \(request rq_/);
+      assert.match(run.stderr, /Import not confirmed complete: line\./);
+      assert.doesNotMatch(run.stderr, /Not imported/);
     });
 
     test('one item that fails does not stop the others; a lost right does', async () => {
@@ -301,6 +337,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       at('media.create', 1, () => no('CATALOG_NAME_TAKEN', 'conflict'));
       const run = await failed();
       assert.deepEqual([count(run, 'done'), count(run, 'failed')], [8, 1]);
+      assert.match(run.stderr, /Not imported: p\d\./);
       to.reset();
       to.catalog.intercept = (name) => (name === 'media.create' ? no('ROLE_FORBIDS', 'forbidden') : undefined);
       const ended = await failed();

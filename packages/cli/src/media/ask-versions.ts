@@ -16,6 +16,7 @@ export interface VersionFile {
 export interface CatalogEntry {
   /** Its name now; another one than was asked for when that is a former name. */
   path: string;
+  isTrashed: boolean;
   current: VersionFile;
   /** The versions the server told, the oldest first. */
   versions: readonly VersionFile[];
@@ -25,7 +26,13 @@ export interface CatalogEntry {
 
 /** `told`: every name asked for has its item, or null. */
 export type CatalogAnswer =
-  | { kind: 'told'; items: ReadonlyMap<string, CatalogEntry | null>; maxBytes: number }
+  | {
+      kind: 'told';
+      items: ReadonlyMap<string, CatalogEntry | null>;
+      maxBytes: number;
+      /** Whose answer it is. */
+      asked: Pick<SignIn, 'origin' | 'site'>;
+    }
   | { kind: 'untold'; error: unknown };
 
 export interface SignIn {
@@ -41,8 +48,15 @@ type Resolved = CoreOutput<'media.resolve'>;
 type ResolvedItem = NonNullable<Resolved['names'][number]['item']>;
 
 function entryOf(item: ResolvedItem): CatalogEntry {
-  const { path, current, versions, versionsComplete } = item;
-  return { path, current, versions: versions ?? [], isWhole: versions !== undefined && versionsComplete !== false };
+  const { path, state, current, versions, versionsComplete } = item;
+  const isTrashed = state === 'trashed';
+  return {
+    path,
+    isTrashed,
+    current,
+    versions: versions ?? [],
+    isWhole: versions !== undefined && versionsComplete !== false,
+  };
 }
 
 /** The most names of one request, and of their characters: a query is sent in the address. */
@@ -59,8 +73,8 @@ export function firstRequest(names: readonly string[]): string[] {
   return names.slice(0, end === -1 ? names.length : end);
 }
 
-/** Whether a server refused the question for a word it does not know: `versions` is the one that older servers lack. */
-function isUnknownWord(error: unknown): boolean {
+/** Whether a server refused a question for a word it does not know: an older one lacks the newest words. */
+export function isUnknownWord(error: unknown): boolean {
   if (!(error instanceof CoreFailure) || error.coreError.code !== 'INVALID_INPUT') return false;
   const { fields } = error.coreError;
   return fields?.some(({ path, message }) => path === '' && message === 'holds an unknown key') ?? true;
@@ -71,10 +85,12 @@ async function askAll(whom: Whom, names: readonly string[], fetch: typeof global
   let maxBytes = 0;
   let versions: { versions?: true } = { versions: true };
   let first: string | null = null;
+  let asked = { origin: '', site: '' };
   while (items.size < names.length) {
     const { origin, site, token } = await whom();
     first ??= JSON.stringify([origin, site, token]);
     if (first !== JSON.stringify([origin, site, token])) throw new Error('The link or the sign-in changed meanwhile.');
+    asked = { origin, site };
     const core = createRemoteCaller({ origin, token, fetch });
     const some = firstRequest(names.slice(items.size));
     const ask = () => readOnce(() => core.media.resolve({ site, names: some, ...versions }));
@@ -94,7 +110,7 @@ async function askAll(whom: Whom, names: readonly string[], fetch: typeof global
     }
     maxBytes = answer.maxBytes;
   }
-  return { kind: 'told', items, maxBytes };
+  return { kind: 'told', items, maxBytes, asked };
 }
 
 /** The items `names` (each given once) mean now, or why nobody can tell. */

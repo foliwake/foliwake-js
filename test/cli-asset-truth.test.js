@@ -55,6 +55,12 @@ function seed(api, itemPath, bytes, { stored = true } = {}) {
   if (!stored) api.state.stored.delete(key);
 }
 
+/** A picture where `command` (trash or restore) has something to do. */
+function seedBefore(api, command) {
+  seed(api, 'a', ONE);
+  if (command === 'restore') api.state.catalog.find('a').state = 'trashed';
+}
+
 const files = (...names) => names.map((name) => `content/${name}`);
 const refusePut = (bytes, status, code) => (request) =>
   request.startsWith('PUT ') && request.includes(sha256Of(bytes))
@@ -147,6 +153,18 @@ const ROWS = [
       json: SAVED,
       saved: { b: 1 },
     },
+    ...['trash', 'restore'].map((command) => ({
+      name: `${command}: saved, ${how}`,
+      args: [command, 'a'],
+      arrange: (api) => {
+        seedBefore(api, command);
+        api.state.catalog.intercept = calls(`media.${command}`, ...plans);
+      },
+      stderr: IS_SAVED,
+      never: /may have been saved/,
+      json: SAVED,
+      saved: { a: 1 },
+    })),
     {
       name: `tag: saved, ${how}`,
       args: ['tag', 'a', 'road'],
@@ -334,6 +352,17 @@ const ROWS = [
     json: UNKNOWN,
     saved: { b: 1 },
   },
+  ...['trash', 'restore'].map((command) => ({
+    name: `${command}: no answer`,
+    args: [command, 'a'],
+    arrange: (api) => {
+      seedBefore(api, command);
+      api.state.catalog.intercept = calls(`media.${command}`, 'lost');
+    },
+    stderr: MAY_BE_SAVED,
+    json: UNKNOWN,
+    saved: { a: 1 },
+  })),
   {
     name: 'tag: no answer',
     args: ['tag', 'a', 'road'],
@@ -354,9 +383,9 @@ const ROWS = [
       const plan = calls('media.create', undefined, 'lost');
       api.state.catalog.intercept = (name) => (name === 'media.request' ? 'lost' : plan(name));
     },
-    stdout: [/^0 picture\(s\) imported\.$/m],
-    stderr: [/a: the last change may be saved, and no answer said what it left \(request rq_/, /Not imported: a\./],
-    never: /Run the command again only when/,
+    stdout: [/^0 picture\(s\) confirmed imported\.$/m],
+    stderr: [/a: the last change may be saved, and no answer said what it left \(request rq_/, /Import not confirmed complete: a\./],
+    never: /Run the command again only when|Not imported/,
     json: { items: [{ name: 'a', outcome: 'failed', sent: ONE.length, error: { outcome: 'unknown' } }], ...UNKNOWN },
     saved: { a: 1 },
   },

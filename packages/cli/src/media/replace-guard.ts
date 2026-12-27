@@ -4,7 +4,7 @@ import { failureLines } from '../asset-refusal.js';
 import { notReadLines, usageCount, usedLines } from '../render/usage.js';
 import type { Catalog, MediaItem } from './add-picture.js';
 import { codeOf } from './requests.js';
-import { type PictureUsage, type SiteUses, askUses, usageOf } from './usage.js';
+import { type PictureUsage, type SiteUses, type UsingPage, askUses, shownIn, usageOf } from './usage.js';
 import { type WorkingNames, workingNames } from './working-uses.js';
 
 export const ALL_PAGES = '--all-pages';
@@ -28,9 +28,12 @@ interface GuardOptions {
   say: (line: string) => void;
 }
 
+/** Whether the page is a header or footer in a channel that shows the picture. */
+const isSharedPart = (page: UsingPage): boolean => shownIn(page).some(({ shared }) => shared !== null);
+
 /** Whether replacing the picture changes more than one page; a header or footer is on many. */
 function isShared({ pages, site }: PictureUsage): boolean {
-  return pages > 1 || (site.state === 'told' && site.pages.some(({ shared }) => shared !== null));
+  return pages > 1 || (site.state === 'told' && site.pages.some(isSharedPart));
 }
 
 const ONE_ONLY =
