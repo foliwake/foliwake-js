@@ -8,7 +8,7 @@ import type { CoreCaller } from '@foliwake/core-contract';
 import { type LocalCore, localRuntime } from './local-runtime.js';
 import { debugStack, errorText, failureOf } from './command-error.js';
 import { ENGINE, NEEDS_ENGINE, SERVER_FLAG, SITE_FLAG, localFlag } from './core-flags.js';
-import { type CommandTarget, withTarget } from './media/restore-command.js';
+import { type CommandTarget, adviceWithTarget, withTarget } from './media/restore-command.js';
 import type { CoreError } from './remote/core-failure.js';
 import type { SiteFrom } from './project-folder.js';
 import type { Target } from './remote/servers.js';
@@ -392,6 +392,10 @@ export abstract class CoreCommand extends Command {
       'Note: page IDs of new pages are provisional here (the published pages were not consulted); ' +
         'preview/publish decide them.',
     );
+  }
+
+  protected toSuccessJson(result: unknown): unknown {
+    return this.asked === null ? result : adviceWithTarget(result, this.asked);
   }
 
   protected toErrorJson(error: unknown): unknown {

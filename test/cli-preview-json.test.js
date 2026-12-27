@@ -108,6 +108,15 @@ describe('--json of the project commands', () => {
     return cwd;
   }
 
+  test('preview: the command that restores a picture names the linked site and its server', async () => {
+    const fix = 'Restore it: `foliwake asset restore logo`.';
+    const diagnostics = [{ ...DIAGNOSTIC, code: 'CONTENT_ASSET_TRASHED', fix }];
+    synced = { ...answers.operation('sync', { diagnostics }, 'failed'), id: 'sync', error: REFUSED };
+    const run = await runCli(['preview', '--json'], { env, cwd: await project('trashed') });
+    const [{ hint }] = JSON.parse(run.stdout).problems;
+    assert.equal(hint, `Restore it: \`foliwake asset restore logo --site my-site --server ${fake.origin}\`.`);
+  });
+
   test('a preview that leaves a file out: exit 0, the file in notSent and on stderr', async () => {
     const run = await runCli(['preview', '--json'], { env, cwd: await project('left-out') });
     assert.equal(run.code, 0, run.stderr);

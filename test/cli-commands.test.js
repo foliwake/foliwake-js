@@ -220,7 +220,14 @@ describe('page check of another site than the one the folder is linked to', () =
       fix: `Restore it: \`foliwake asset restore ${name}\`. Or name another picture.`,
     });
     const answer = { diagnostics: ['logo', "'~as_1'"].map(diagnostic), pages: 1, errors: 2, warnings: 0 };
-    const handlers = { ...HANDLERS, 'content.validate': () => ({ ...answer, provisional: false }) };
+    const [found] = answer.diagnostics;
+    const problem = { ...found, hint: found.fix, details: found.fix };
+    const synced = { results: [{ source: 'content', diagnostics: [found], problems: [problem] }] };
+    const handlers = {
+      ...HANDLERS,
+      'content.validate': () => ({ ...answer, provisional: false }),
+      'operations.get': () => answers.operation('sync', synced),
+    };
     const fake = await startFakeCoreServer({ handlers });
     const home = await cliHome();
     try {
@@ -230,6 +237,17 @@ describe('page check of another site than the one the folder is linked to', () =
         const command = `\`foliwake asset restore ${name} --site other --server ${fake.origin}\``;
         assert.ok(run.stdout.includes(command), run.stdout);
       }
+      const target = `logo --site other --server ${fake.origin}\``;
+      const { diagnostics } = (await runCli(['page', 'check', '--site', 'other', '--json'], { env, cwd: home.cwd })).json;
+      assert.ok(diagnostics[0].fix.includes(target), diagnostics[0].fix);
+      const { fix: _fix, ...others } = diagnostics[0];
+      const { fix: _sent, ...sent } = found;
+      assert.deepEqual(others, sent, 'nothing else is changed');
+      const got = (await runCli(['operation', 'get', 'op_1', '--site', 'other', '--json'], { env, cwd: home.cwd })).json;
+      const [result] = got.result.results;
+      assert.ok(result.diagnostics[0].fix.includes(target), JSON.stringify(got));
+      assert.ok(result.problems[0].hint.includes(target), JSON.stringify(got));
+      assert.equal(result.problems[0].details, found.fix, 'the text of the engine stays');
     } finally {
       await fake.close();
       await home.cleanup();

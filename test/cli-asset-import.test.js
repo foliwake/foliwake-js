@@ -325,6 +325,8 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       const [line] = run.json.items;
       assert.deepEqual([line.outcome, line.changes, line.error.outcome], ['failed', 1, 'saved']);
       assert.match(run.stderr, /line: the last change is saved, and no answer said what it left \(request rq_/);
+      assert.match(run.stderr, /Import not confirmed complete: line\./);
+      assert.doesNotMatch(run.stderr, /Not imported/);
     });
 
     test('one item that fails does not stop the others; a lost right does', async () => {
@@ -335,6 +337,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       at('media.create', 1, () => no('CATALOG_NAME_TAKEN', 'conflict'));
       const run = await failed();
       assert.deepEqual([count(run, 'done'), count(run, 'failed')], [8, 1]);
+      assert.match(run.stderr, /Not imported: p\d\./);
       to.reset();
       to.catalog.intercept = (name) => (name === 'media.create' ? no('ROLE_FORBIDS', 'forbidden') : undefined);
       const ended = await failed();

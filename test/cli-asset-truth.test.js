@@ -384,8 +384,8 @@ const ROWS = [
       api.state.catalog.intercept = (name) => (name === 'media.request' ? 'lost' : plan(name));
     },
     stdout: [/^0 picture\(s\) imported\.$/m],
-    stderr: [/a: the last change may be saved, and no answer said what it left \(request rq_/, /Not imported: a\./],
-    never: /Run the command again only when/,
+    stderr: [/a: the last change may be saved, and no answer said what it left \(request rq_/, /Import not confirmed complete: a\./],
+    never: /Run the command again only when|Not imported/,
     json: { items: [{ name: 'a', outcome: 'failed', sent: ONE.length, error: { outcome: 'unknown' } }], ...UNKNOWN },
     saved: { a: 1 },
   },

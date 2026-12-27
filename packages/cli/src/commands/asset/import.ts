@@ -149,7 +149,12 @@ export default class AssetImport extends AssetCommand {
     const withOutcome = (outcome: ImportedItem['outcome']) => items.filter((item) => item.outcome === outcome);
     const [failed, left] = [withOutcome('failed'), withOutcome('not-tried')];
     this.log(`${withOutcome('done').length} picture(s) imported.`);
-    if (failed.length > 0) this.say(`Not imported: ${failed.map(({ name }) => name).join(', ')}.`);
+    // `outcome` of an error: the last change is saved, or may be, and nobody said what it left.
+    const open = failed.filter(({ error }) => error?.outcome !== undefined);
+    const not = failed.filter((item) => !open.includes(item));
+    const namesOf = (some: readonly ItemReport[]) => some.map(({ name }) => name).join(', ');
+    if (open.length > 0) this.say(`Import not confirmed complete: ${namesOf(open)}.`);
+    if (not.length > 0) this.say(`Not imported: ${namesOf(not)}.`);
     if (left.length > 0) this.say(`${left.length} more not tried.`);
     if (failed.length + left.length > 0) this.say('The same command again, on this computer, does what can be done.');
   }

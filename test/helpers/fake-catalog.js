@@ -193,9 +193,15 @@ export function fakeCatalog(stored) {
   }
 
   /** A page of the answer from `{ id, live?, preview?, … }`: the versions of a channel, null for none. */
-  function usingPage({ id, path = `/${id}`, live = null, preview = null, title = null, shared = null }, current) {
-    const on = (versions) => versions && { path, versions: versions === true ? [current] : versions, link: null };
-    return { id, title, path, shared, source: 'has', live: on(live), preview: on(preview) };
+  function usingPage(
+    { id, path = `/${id}`, live = null, preview = null, title = null, shared = null, ...as },
+    current,
+  ) {
+    // `liveAs`, `previewAs`: its path and slot in that channel, where they are others.
+    const on = (versions, other) =>
+      versions && { path, shared, versions: versions === true ? [current] : versions, link: null, ...other };
+    const channels = { live: on(live, as.liveAs), preview: on(preview, as.previewAs) };
+    return { id, title, path, shared, source: 'has', ...channels };
   }
 
   function change(name, input) {

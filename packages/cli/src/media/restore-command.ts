@@ -21,3 +21,15 @@ const UNTARGETED = new RegExp(`\`(${COMMAND} asset restore (?:'[^']+'|[^\\s\`']+
 /** A text of the server, which does not know how it was reached: its restore commands get the site and the server. */
 export const withTarget = (text: string, target: CommandTarget): string =>
   text.replace(UNTARGETED, (_whole, command: string) => `\`${command} ${targetFlagsOf(target)}\``);
+
+/** The fields of a diagnostic, and of a problem made of one, that say what to do. */
+const ADVICE: ReadonlySet<string> = new Set(['fix', 'hint']);
+
+/** An answer of the server with the same done in what its diagnostics advise; everything else is as it was sent. */
+export function adviceWithTarget(value: unknown, target: CommandTarget): unknown {
+  if (Array.isArray(value)) return value.map((each) => adviceWithTarget(each, target));
+  if (value === null || typeof value !== 'object') return value;
+  const targeted = (name: string, field: unknown) =>
+    ADVICE.has(name) && typeof field === 'string' ? withTarget(field, target) : adviceWithTarget(field, target);
+  return Object.fromEntries(Object.entries(value).map(([name, field]) => [name, targeted(name, field)]));
+}

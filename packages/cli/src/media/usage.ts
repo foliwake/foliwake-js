@@ -56,6 +56,24 @@ function isPageOf({ page }: WorkingUse, { id, path, live, preview }: UsingPage):
   return page.path !== null && [path, live?.path, preview?.path].includes(page.path);
 }
 
+/** A channel that shows the picture, and what the page is there. */
+export interface ShownIn {
+  channel: 'live' | 'preview';
+  path: string;
+  shared: UsingPage['shared'];
+  versions: number[];
+}
+
+/** Each channel that shows the picture, by itself. A server older than this tells the slot of the page alone. */
+export function shownIn({ shared, live, preview }: UsingPage): ShownIn[] {
+  const of = (channel: ShownIn['channel'], used: UsingPage['live']): ShownIn[] => {
+    if (used === null) return [];
+    const slot = used.shared === undefined ? shared : used.shared;
+    return [{ channel, path: used.path, shared: slot, versions: used.versions }];
+  };
+  return [...of('live', live), ...of('preview', preview)];
+}
+
 const listedPages = (site: SiteUses): readonly UsingPage[] => (site.state === 'told' ? site.pages : []);
 
 /** The working uses on pages that the server did not name. */

@@ -78,6 +78,20 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       assert.equal(run.stdout, expected.join('\n'));
     });
 
+    test('a page is named as each channel has it, and once when both agree', async () => {
+      const header = { path: '/h', shared: 'header' };
+      show(
+        { id: 'a', title: 'Moved', live: true, preview: true, liveAs: { path: '/old' } },
+        { id: 'b', title: 'Part', live: true, preview: true, previewAs: header },
+        { id: 'c', title: 'Same', live: true, preview: true },
+      );
+      const { stdout } = await withEngine(['usage', 'signs/arm'], { named: [] });
+      assert.ok(stdout.includes('\n  /old  Moved  (live v1); /a  Moved  (preview v1)\n'), stdout);
+      const part = "/h  the site's header, which other pages show  (preview v1)";
+      assert.ok(stdout.includes(`\n  /b  Part  (live v1); ${part}\n`), stdout);
+      assert.ok(stdout.includes('\n  /c  Same  (live v1; preview v1)\n'), stdout);
+    });
+
     test('--json: a stable shape', async () => {
       show({ id: 'a', live: true });
       const elsewhere = [{ source: 'drive', plugin: 'google-docs' }];
@@ -259,6 +273,12 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       const run = await project.asset(REPLACE);
       assert.deepEqual([run.code, versions()], [0, 2], run.stderr);
       assert.match(run.stderr, /Working files were not looked at: /);
+    });
+
+    test('a header of the preview that shows it only as a live page of its own is one page', async () => {
+      show({ id: 'a', shared: 'header', live: true, liveAs: { shared: null } });
+      const run = await withEngine(REPLACE, {});
+      assert.deepEqual([run.code, versions()], [0, 2], run.stderr);
     });
 
     test('push --images --update goes the same way, and reads the working files once', async () => {
