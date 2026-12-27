@@ -73,15 +73,18 @@ const OUTCOME_TEXT: Readonly<Record<Outcome, string>> = {
 interface Told {
   name: string;
   outcome?: Outcome;
+  confirmed?: boolean;
 }
 
 /** How many ended how; those that are not in the catalog, as far as anybody can say, with their names. */
 export function endLines(items: readonly Told[]): string[] {
   return (Object.keys(OUTCOME_TEXT) as Outcome[]).flatMap((outcome) => {
-    const names = items.filter((item) => item.outcome === outcome).map(({ name }) => name);
-    if (names.length === 0) return [];
+    const told = items.filter((item) => item.outcome === outcome);
+    if (told.length === 0) return [];
     const isGood = outcome === 'done' || outcome === 'there';
-    return [`${names.length} ${OUTCOME_TEXT[outcome]}${isGood ? '' : `: ${names.join(', ')}`}`];
+    if (!isGood) return [`${told.length} ${OUTCOME_TEXT[outcome]}: ${told.map(({ name }) => name).join(', ')}`];
+    const isSeen = told.every(({ confirmed }) => confirmed);
+    return [`${told.length} ${OUTCOME_TEXT[outcome]}${isSeen ? '' : ', not confirmed by a last look'}`];
   });
 }
 

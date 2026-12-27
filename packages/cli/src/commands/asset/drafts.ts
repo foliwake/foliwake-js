@@ -75,10 +75,11 @@ export default class AssetDrafts extends DraftsCommand {
       return this.signIn(target);
     };
     const named = this.namedAgain(target, folder, flags.config);
+    const batch = this.batchNamedAgain(target, folder, flags.config);
     const { drafts, answer } = await judgeDrafts(folder, listDrafts(folder), { whom, named });
     const left = leftIn(former);
     for (const line of drafts.flatMap(linesOf)) this.log(line);
-    for (const line of togetherLines(drafts, named)) this.log(line);
+    for (const line of togetherLines(drafts, batch)) this.log(line);
     if (drafts.length === 0) this.log(`No draft pictures in ${folder.shown}.`);
     if (left !== null) for (const line of leftLines(left, folder)) this.log(line);
     if (left !== null || !drafts.every(isInCatalog)) process.exitCode = 1;

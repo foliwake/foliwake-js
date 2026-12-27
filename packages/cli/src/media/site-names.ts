@@ -51,7 +51,10 @@ const altForm = (alt: MediaItem['alt']): string =>
 const tagsForm = (tags: readonly string[]): string => JSON.stringify([...tags].sort());
 
 /** Which words of a list the item of the site has others of. */
-export function otherWords({ title, alt, tags }: ListedWords, there: SiteItem): string[] {
+export function otherWords(
+  { title, alt, tags }: ListedWords,
+  there: Pick<SiteItem, 'title' | 'alt' | 'tags'>,
+): string[] {
   return [
     ...(title === undefined || title === there.title ? [] : ['title']),
     ...(alt === undefined || altForm(alt) === altForm(there.alt) ? [] : ['alt text']),

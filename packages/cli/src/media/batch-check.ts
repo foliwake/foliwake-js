@@ -14,6 +14,7 @@ import { readPatiently } from './requests.js';
 import { eachOf } from './several.js';
 import { type SiteItem, askNames, otherWords, showsPicture, trashedName } from './site-names.js';
 import type { PictureUsage } from './usage.js';
+import { savedTags, wordProblems } from './word-rules.js';
 import type { WorkingNames } from './working-uses.js';
 
 const AT_ONCE = 4;
@@ -87,13 +88,16 @@ function nameProblem(catalog: Catalog, { name, replaces }: BatchEntry, there: Si
   }
   if (replaces === null) return there === undefined ? null : `the site has another picture of this name: ${NEW_LIST}`;
   if (there === undefined) return `the site has no picture of this name any more: ${NEW_LIST}`;
-  return there.id === replaces.item && there.rev === replaces.rev ? null : CHANGED;
+  const { item, rev, version } = replaces;
+  return there.id === item && there.rev === rev && there.current.n === version ? null : CHANGED;
 }
 
-function wordsNote(entry: BatchEntry, there: SiteItem): string[] {
+/** Which of the listed words a new picture did not get, since the catalog had it already with others. */
+export function wordsNote(entry: BatchEntry, there: Pick<SiteItem, 'title' | 'alt' | 'tags'>): string[] {
   if (isReplacing(entry)) return [];
-  const { title, alt, tags } = entry;
-  const given = { title: title ?? undefined, alt: alt ?? undefined, tags: tags.length === 0 ? undefined : tags };
+  const { title, alt } = entry;
+  const tags = entry.tags.length === 0 ? undefined : savedTags(entry.tags);
+  const given = { title: title ?? undefined, alt: alt ?? undefined, tags };
   const differs = otherWords(given, there);
   return differs.length === 0 ? [] : [`other ${differs.join(', ')} in the site, left alone`];
 }
@@ -108,6 +112,13 @@ function lookAt(catalog: Catalog, entry: BatchEntry, there: SiteItem | undefined
   if (why !== null) refuse(checked, why);
   else if (!isReplacing(entry) && entry.alt === null) checked.notes.push(NO_ALT);
   return checked;
+}
+
+function refuseWords(all: readonly CheckedEntry[]): void {
+  for (const checked of all) {
+    const problems = isReplacing(checked.entry) ? [] : wordProblems(checked.entry);
+    if (problems.length > 0) refuse(checked, problems.join('; '));
+  }
 }
 
 const SECOND_ITEM = 'To make a second item of it on purpose, use `asset add --allow-duplicate`';
@@ -151,10 +162,11 @@ function someOf(pages: readonly string[]): string {
 /** The pages of a replacement: none may be there that the list does not have. */
 async function lookAtUse(context: BatchContext, checked: CheckedEntry, entry: ReplacingEntry): Promise<void> {
   const { catalog, allPages, workingNames } = context;
-  const { item: id, rev } = entry.replaces;
+  const { item: id, rev, version } = entry.replaces;
   // Read as a whole: only so are its former names known, by which working files may name it.
   const item = await readPatiently(() => findItem(catalog, `~${id}`));
-  if (item === null || item.rev !== rev || item.path !== entry.name) return refuse(checked, CHANGED);
+  const isAsListed = item?.rev === rev && item.current === version && item.path === entry.name;
+  if (!isAsListed) return refuse(checked, CHANGED);
   const usage = await lookAtPages(catalog, item, await workingNames());
   checked.usage = usage;
   const others = pagesNotListed(entry.pages, usage);
@@ -181,6 +193,7 @@ export async function checkBatch(context: BatchContext, entries: readonly BatchE
     const problem = await draftProblem(folder, checked.draft, checked.entry);
     if (problem !== null) refuse(checked, problem);
   });
+  refuseWords(all);
   for (const checked of all.filter(isToBeSent)) {
     const { bytes } = checked.entry;
     if (bytes > maxBytes) refuse(checked, `it has ${sizeText(bytes)}, the site takes at most ${sizeText(maxBytes)}`);

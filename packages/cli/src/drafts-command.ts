@@ -43,9 +43,15 @@ export abstract class DraftsCommand extends AssetCommand {
 
   /**
    * What a printed command has to name, besides the folder it runs in: the project configuration only when the drafts
-   * are outside of it.
+   * are outside of it. For a command that names the file of a draft.
    */
   protected namedAgain(target: AssetTargetFlags, drafts: DraftsFolder, config: string | undefined): NamedTarget {
     return { ...target, config: isBelowHere(drafts) ? undefined : (config ?? setting('CONFIG')) };
+  }
+
+  /** The same for a command on a batch, which finds the drafts and the pages by the configuration: one given stays. */
+  protected batchNamedAgain(target: AssetTargetFlags, drafts: DraftsFolder, config: string | undefined): NamedTarget {
+    const named = this.namedAgain(target, drafts, config);
+    return { ...named, config: config ?? named.config };
   }
 }

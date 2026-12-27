@@ -20,7 +20,7 @@ import {
 } from '../../media/batch-check.js';
 import { BatchError, type ReadBatch, existing, readBatch, writeBatch } from '../../media/batch-list.js';
 import { chooseDrafts, makeBatch } from '../../media/batch-make.js';
-import { type Outcome, type SentEntry, namesInPlace, sendBatch, settled } from '../../media/batch-send.js';
+import { type InPlace, type Outcome, type SentEntry, lookInPlace, sendBatch, settled } from '../../media/batch-send.js';
 import { listDrafts } from '../../media/draft-files.js';
 import { type JudgedDraft, judgeDrafts } from '../../media/draft-states.js';
 import { infoOf } from '../../media/plain-file.js';
@@ -39,6 +39,8 @@ interface ItemReport {
   notes: string[];
   usage?: PictureUsage;
   outcome?: Outcome;
+  /** Whether the catalog was seen to show the picture after the sending. */
+  confirmed?: boolean;
   sent?: number;
   error?: Problem;
 }
@@ -52,6 +54,8 @@ interface SendReport {
   digest?: string;
   dryRun?: boolean;
   items: ItemReport[];
+  /** Why the catalog could not be asked after the sending: each outcome is then what the answers before it said. */
+  lastLookError?: Problem;
   /** Drafts that were meant and are not in the list. */
   passedOver?: JudgedDraft[];
 }
@@ -151,7 +155,7 @@ export default class AssetSend extends DraftsCommand {
       workingNames: () => (names ??= this.readNames(catalog, flags.config)),
       allPages,
     };
-    return { catalog, folder, named: this.namedAgain(target, folder, flags.config), context };
+    return { catalog, folder, named: this.batchNamedAgain(target, folder, flags.config), context };
   }
 
   private async readNames({ files, site }: Catalog, config: string | undefined): Promise<WorkingNames> {
@@ -244,13 +248,16 @@ export default class AssetSend extends DraftsCommand {
       process.exitCode = 1;
       return report;
     }
-    report.items = checked.map((each) => ({ ...itemOf(each), outcome: isToBeSent(each) ? 'not-tried' : 'there' }));
+    report.items = checked.map((each): ItemReport => {
+      return { ...itemOf(each), outcome: isToBeSent(each) ? 'not-tried' : 'there', confirmed: false };
+    });
     const ended = await this.sendEach(catalog, folder, checked, report.items);
-    const isDone = await this.lookAgain(catalog, checked, report.items);
+    await this.lookAgain(catalog, checked, report);
     for (const line of endLines(report.items)) this.log(line);
-    if (isDone) return report;
+    if (report.items.every(({ confirmed }) => confirmed)) return report;
     this.say('The same command sends what is left, as long as nobody changed it.');
-    if (ended !== null) throw new EndedCommand(ended);
+    const problem = ended ?? report.lastLookError;
+    if (problem !== undefined) throw new EndedCommand(problem);
     process.exitCode = 1;
     return report;
   }
@@ -264,9 +271,10 @@ export default class AssetSend extends DraftsCommand {
   ): Promise<Problem | null> {
     const byName = new Map(items.map((item) => [item.name, item]));
     const ends: Problem[] = [];
-    const onSent = async ({ entry: { name } }: CheckedEntry, { outcome, sent, error }: SentEntry) => {
+    const onSent = async ({ entry: { name } }: CheckedEntry, { outcome, sent, notes, error }: SentEntry) => {
       const item = byName.get(name)!;
       Object.assign(item, { outcome, sent });
+      this.addNotes(item, notes);
       if (outcome === 'done' || outcome === 'there') return this.log(sentLine(name, outcome, sent));
       item.error = await this.sayUnsent(name, error);
       if (endsCommand(error)) ends.push(item.error);
@@ -291,28 +299,39 @@ export default class AssetSend extends DraftsCommand {
     return problemOf(problem, error);
   }
 
+  /** A note is told once, also when the catalog says the same twice. */
+  private addNotes(item: ItemReport, notes: readonly string[]): void {
+    const fresh = notes.filter((note) => !item.notes.includes(note));
+    item.notes = [...item.notes, ...fresh];
+    for (const note of fresh) this.say(`${item.name}: ${note}`);
+  }
+
   /**
    * Asks the catalog what it shows now, whatever the answers of the requests were: one may have been lost, and one that
-   * was sent again tells of the moment of the first. Answers whether every picture of the list is in its place.
+   * was sent again tells of the moment of the first. Only what is seen here is confirmed.
    */
-  private async lookAgain(catalog: Catalog, checked: readonly CheckedEntry[], items: ItemReport[]): Promise<boolean> {
+  private async lookAgain(catalog: Catalog, checked: readonly CheckedEntry[], report: SendReport): Promise<void> {
     const entries = checked.map(({ entry }) => entry);
-    let inPlace: ReadonlySet<string>;
+    let inPlace: InPlace;
     try {
-      inPlace = await namesInPlace(catalog, entries);
+      inPlace = await lookInPlace(catalog, entries);
     } catch (error) {
-      await this.sayFailure(error, undefined);
-      this.say('So it is not known what the catalog shows now.');
-      return false;
+      report.lastLookError = problemOf(await this.sayFailure(error, undefined), error);
+      this.say('So it is not confirmed what the catalog shows now.');
+      return;
     }
-    for (const item of items) {
-      const isShown = inPlace.has(item.name);
-      const before = item.outcome!;
-      item.outcome = settled(before, isShown);
-      if (item.outcome === before) continue;
-      const what = isShown ? 'the catalog shows it all the same' : 'the catalog does not show it now';
+    for (const item of report.items) this.settle(item, inPlace.get(item.name));
+  }
+
+  /** `notes`: about the words of the item that shows the picture; undefined: none does. */
+  private settle(item: ItemReport, notes: readonly string[] | undefined): void {
+    const before = item.outcome!;
+    item.confirmed = notes !== undefined;
+    item.outcome = settled(before, item.confirmed);
+    if (item.outcome !== before) {
+      const what = item.confirmed ? 'the catalog shows it all the same' : 'the catalog does not show it now';
       this.say(`${item.name}: ${what}.`);
     }
-    return inPlace.size === entries.length;
+    if (item.outcome === 'there') this.addNotes(item, notes ?? []);
   }
 }

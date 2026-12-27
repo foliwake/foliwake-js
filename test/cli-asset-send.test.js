@@ -154,6 +154,31 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
       await refusedFor('signs/arm', /somebody changed it since the list was made/);
     });
 
+    test('the version that the plan names is not the current one, though the revision is', async () => {
+      await edit((all) => (all['signs/arm'].replaces.version = 2));
+      await refusedFor('signs/arm', /somebody changed it since the list was made/);
+    });
+
+    test('words that the server does not take, each with its field and the reason', async () => {
+      const BAD = [
+        [{ alt: { en: 'An arm', en_US: 'An arm' } }, /^alt "en_US" is no language/],
+        [{ alt: { en: 'x'.repeat(2001) } }, /^alt "en" has 2001 characters, at most 2000 are taken$/],
+        [{ alt: 'x'.repeat(2001) }, /^alt has 2001 characters/],
+        [{ title: 'x'.repeat(2001) }, /^title has 2001 characters/],
+        [{ tags: ['good', 'x'.repeat(101)] }, /^tag 2 has 101 characters, at most 100 are taken$/],
+        [{ tags: Array(101).fill('x') }, /^tags are 101, at most 100 are taken$/],
+        [{ title: 'x'.repeat(2001), alt: { '': 'x' } }, /^title has [^]*; alt "" is no language/],
+      ];
+      const plain = { title: null, alt: null, tags: [] };
+      for (const [words, why] of BAD) {
+        await edit((all) => Object.assign(all['signs/new'], plain, words));
+        await refusedFor('signs/new', why);
+      }
+      const most = { title: 'x'.repeat(2000), alt: { 'pt-BR': 'x'.repeat(2000), en: '' }, tags: ['x'.repeat(100)] };
+      await edit((all) => Object.assign(all['signs/new'], most));
+      assert.equal((await folder.check()).code, 0);
+    });
+
     test('the name belongs to another item, or to none', async () => {
       await edit((all) => (all['signs/arm'].replaces.item = 'as_another'));
       await refusedFor('signs/arm', /somebody changed it/);
@@ -263,6 +288,18 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
       await refusedFor('signs/arm', /on content\/c\.md/, '--all-pages');
     });
 
+    test('a listed working file that is another page now, also with --all-pages', async () => {
+      const as = (id) => ({ named: [{ ...use('content/a.md'), page: { id, path: id && `/${id}` } }] });
+      folder.work(as('b'));
+      await refusedFor('signs/arm', /on content\/a\.md \(page \/b\): make a new list/, '--all-pages');
+      await edit((all) => (all['signs/arm'].pages.working = [{ file: 'content/a.md', id: 'a', path: '/a' }]));
+      await refusedFor('signs/arm', /on content\/a\.md \(page \/b\)/, '--all-pages');
+      folder.work(as(null));
+      await refusedFor('signs/arm', /on content\/a\.md: make a new list/, '--all-pages');
+      folder.work(as('a'));
+      assert.equal((await folder.check()).code, 0);
+    });
+
     test('not every page is known now: only with --all-pages', async () => {
       folder.work({ named: [use('content/a.md')], elsewhere: [{ source: 'drive', plugin: 'google-docs' }] });
       await refusedFor('signs/arm', /not all pages that use it are known\. --all-pages/);
@@ -314,6 +351,43 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
       assert.equal(shownBy('signs/arm'), sha256Of(FIVE));
       assert.ok(calls('media.addVersion').every(({ input }) => input.rev === 1));
       assert.match(run.stderr, /CATALOG_ITEM_CHANGED/);
+    });
+
+    test('somebody else adds the same picture just before: their words stay, and the difference is told', async () => {
+      await edit((all) => Object.assign(all['signs/new'], { alt: 'My words', tags: ['mine'] }));
+      const theirs = { alt: 'Their words', tags: ['mine'] };
+      const add = () => {
+        site.catalog.put('signs/new', [fileOf(THREE)]);
+        Object.assign(site.catalog.find('signs/new'), theirs);
+      };
+      site.at('media.create', 1, add);
+      const run = await folder.approve();
+      const item = run.json.items.find(({ name }) => name === 'signs/new');
+      const { alt, tags } = site.catalog.find('signs/new');
+      assert.deepEqual([run.code, { alt, tags }, calls('media.edit')], [0, theirs, []], run.stderr);
+      assert.deepEqual([item.outcome, item.notes], ['there', ['other alt text in the site, left alone']]);
+      assert.equal(run.stderr.match(/^signs\/new: other alt text in the site, left alone$/gm).length, 1);
+    });
+
+    test('a last look that fails is told as such, and confirms nothing', async () => {
+      const forbidden = { code: 'ROLE_FORBIDS', category: 'forbidden', message: 'No.', retryable: false };
+      const failLast = () => site.at('media.resolve', 2, () => forbidden);
+      failLast();
+      const run = await folder.approve();
+      const { lastLookError, error, items } = run.json;
+      assert.deepEqual([run.code, lastLookError.code, error.code], [1, 'ROLE_FORBIDS', 'ROLE_FORBIDS']);
+      assert.deepEqual(outcomes(run), ALL_DONE);
+      assert.ok(items.every(({ confirmed }) => confirmed === false));
+      await folder.write('signs/late', FIVE);
+      const more = await folder.send('signs/late', '--save', 'late.json', '--json');
+      assert.equal(more.code, 0, more.stderr);
+      const { digest } = (await folder.send('--list', 'late.json', '--dry-run', '--json')).json;
+      failLast();
+      const text = await folder.send('--list', 'late.json', '--approved', digest);
+      assert.equal(text.code, 1);
+      assert.match(text.stdout, /\n1 done, not confirmed by a last look\n$/);
+      const again = await folder.send('--list', 'late.json', '--approved', digest, '--json');
+      assert.deepEqual([again.code, again.json.lastLookError], [0, undefined]);
     });
 
     test('one that is replaced again after it was sent is not confirmed', async () => {
@@ -442,9 +516,10 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
     assert.deepEqual(Object.keys(json), ['site', 'server', 'list', 'digest', 'dryRun', 'items']);
     assert.deepEqual([json.site, json.server, json.list, json.dryRun], ['docs', site.api.origin, LIST, false]);
     const [replaced, added] = json.items;
-    assert.deepEqual(Object.keys(replaced), ['name', 'state', 'notes', 'usage', 'outcome', 'sent']);
+    assert.deepEqual(Object.keys(replaced), ['name', 'state', 'notes', 'usage', 'outcome', 'confirmed', 'sent']);
     assert.deepEqual([replaced.state, replaced.sent, replaced.usage.pages], ['replace', TWO.length, 2]);
     const notes = ['warning: no alt text, for people who do not see it ("" says that the picture is decorative)'];
-    assert.deepEqual(added, { name: 'signs/new', state: 'new', notes, outcome: 'done', sent: THREE.length });
+    const sent = { outcome: 'done', confirmed: true, sent: THREE.length };
+    assert.deepEqual(added, { name: 'signs/new', state: 'new', notes, ...sent });
   });
 });

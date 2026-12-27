@@ -5,7 +5,7 @@ import { endsCommand } from '../files/file-end.js';
 import type { Tally } from '../files/upload.js';
 import type { DraftsFolder } from '../local-runtime.js';
 import { type Catalog, PictureError, applied } from './add-picture.js';
-import { type CheckedEntry, isInPlace, isToBeSent } from './batch-check.js';
+import { type CheckedEntry, isInPlace, isToBeSent, wordsNote } from './batch-check.js';
 import type { BatchEntry } from './batch-list.js';
 import { openDraft } from './draft-states.js';
 import { Unanswered } from './requests.js';
@@ -26,6 +26,8 @@ export interface SentEntry {
   outcome: 'done' | 'there' | 'failed' | 'not-confirmed';
   /** Bytes sent, also of a picture that was not taken in the end. */
   sent: number;
+  /** What of the list the catalog has otherwise. */
+  notes: string[];
   error?: unknown;
 }
 
@@ -52,7 +54,7 @@ async function sendOne(
   folder: DraftsFolder,
   { entry, draft }: CheckedEntry,
   tally: Tally,
-): Promise<SentEntry['outcome']> {
+): Promise<Pick<SentEntry, 'outcome' | 'notes'>> {
   const { file } = draft!;
   const opened = await openDraft(folder, draft!);
   if (typeof opened === 'string') throw new PictureError(`${file}: ${opened}.`);
@@ -60,8 +62,10 @@ async function sendOne(
   if (picture.sha256 !== entry.sha256) throw new PictureError(`${file} changed since it was checked.`);
   const bytes = { body, id: { sha256: entry.sha256, bytes: entry.bytes, ext: entry.ext } };
   const change = changeFor(catalog, entry);
-  const { outcome } = await applied(catalog, { file, format: entry.ext }, bytes, change, tally);
-  return outcome === 'unchanged' ? 'there' : 'done';
+  const { outcome, item } = await applied(catalog, { file, format: entry.ext }, bytes, change, tally);
+  // Somebody else put the picture there since the check, with words of their own.
+  if (outcome === 'unchanged') return { outcome: 'there', notes: wordsNote(entry, item) };
+  return { outcome: 'done', notes: [] };
 }
 
 export const bytesToSend = (checked: readonly CheckedEntry[]): number =>
@@ -81,24 +85,27 @@ export async function sendBatch(
   await eachOf(all.filter(isToBeSent), AT_ONCE, async (checked) => {
     const tally: Tally = { sent: 0 };
     try {
-      const outcome = await sendOne(told, folder, checked, tally);
-      await onSent(checked, { outcome, sent: tally.sent });
+      const done = await sendOne(told, folder, checked, tally);
+      await onSent(checked, { ...done, sent: tally.sent });
     } catch (error) {
       const outcome = error instanceof Unanswered ? 'not-confirmed' : 'failed';
-      await onSent(checked, { outcome, sent: tally.sent, error });
+      await onSent(checked, { outcome, sent: tally.sent, notes: [], error });
       if (endsCommand(error)) throw error;
     }
   });
 }
 
-/** The names of the list that show its picture now. */
-export async function namesInPlace(catalog: Catalog, entries: readonly BatchEntry[]): Promise<ReadonlySet<string>> {
+/** By name: the notes about its words. A name that does not show its picture is not there. */
+export type InPlace = ReadonlyMap<string, readonly string[]>;
+
+/** The names of the list that show its picture now, each with what the item has of the listed words otherwise. */
+export async function lookInPlace(catalog: Catalog, entries: readonly BatchEntry[]): Promise<InPlace> {
   const { names } = await askNames(
     catalog,
     entries.map(({ name }) => name),
   );
   const inPlace = entries.filter((entry) => isInPlace(entry, names.get(entry.name)));
-  return new Set(inPlace.map(({ name }) => name));
+  return new Map(inPlace.map((entry) => [entry.name, wordsNote(entry, names.get(entry.name)!)]));
 }
 
 /** What is told of a picture in the end, when the catalog was asked whether it shows it. */

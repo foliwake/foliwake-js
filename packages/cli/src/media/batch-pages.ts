@@ -16,11 +16,19 @@ const listedPage = (page: UsingPage): ListedPage => ({
   channels: shownIn(page).map(({ channel, path, shared }) => ({ channel, path, shared })),
 });
 
+/** A working file and the page it is: another page in the same file is another place. */
+const placeOf = ({ file, id, path }: ListedFile): string => JSON.stringify([file, id, path]);
+
 /** Each file once, however often it names the picture. */
 function listedFiles(working: WorkingUses): ListedFile[] {
   const uses = working.state === 'read' ? working.uses : [];
-  const byFile = new Map(uses.map(({ file, page: { id, path } }) => [file, { file, id, path }]));
-  return [...byFile.values()];
+  const files = uses.map(({ file, page: { id, path } }): ListedFile => ({ file, id, path }));
+  return [...new Map(files.map((each) => [placeOf(each), each])).values()];
+}
+
+function fileText({ file, id, path }: ListedFile): string {
+  const page = path ?? id;
+  return page === null ? file : `${file} (page ${page})`;
 }
 
 const sitePages = ({ site }: PictureUsage): ListedPage[] => (site.state === 'told' ? site.pages.map(listedPage) : []);
@@ -43,10 +51,10 @@ function isListed({ id, channels }: ListedPage, listed: readonly ListedPage[]): 
   return channels.every(has);
 }
 
-/** How a message names the pages that are not in the list; a working file is known by its path alone. */
+/** How a message names the pages that are not in the list. */
 export function pagesNotListed(listed: ListedPages, usage: PictureUsage): string[] {
-  const files = new Set(listed.working.map(({ file }) => file));
+  const places = new Set(listed.working.map(placeOf));
   const pages = sitePages(usage).filter((page) => !isListed(page, listed.site));
-  const working = listedFiles(usage.working).filter(({ file }) => !files.has(file));
-  return [...pages.map(({ path }) => path), ...working.map(({ file }) => file)];
+  const working = listedFiles(usage.working).filter((each) => !places.has(placeOf(each)));
+  return [...pages.map(({ path }) => path), ...working.map(fileText)];
 }

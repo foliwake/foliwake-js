@@ -114,6 +114,22 @@ describe('the drafts folder a project names', { timeout: 300_000 }, () => {
     assert.deepEqual([checked.code, checked.json.items[0].state], [0, 'new'], checked.stderr);
   });
 
+  test('from the folder above, the commands for a batch keep the --config that was given', async () => {
+    await writeFiles(folder, { [`lessons/${DRAFTS}/signs/stop.png`]: TWO });
+    const given = ['--config', 'code/foliwake.config.json'];
+    const target = ['--site', SITE, '--server', api.origin, ...given];
+    const listed = await run(['asset', 'drafts', ...given], { cwd: folder });
+    const save = listed.stdout.trimEnd().split('\n').at(-1).trim().split(' ');
+    assert.deepEqual(save, ['foliwake', 'asset', 'send', '--save', 'batch.json', ...target]);
+    const saved = await run(save.slice(1), { cwd: folder });
+    assert.equal(saved.code, 0, saved.stderr);
+    const next = saved.stdout.trimEnd().split('\n').at(-1).split(' ');
+    assert.deepEqual(next, ['Then:', 'foliwake', 'asset', 'send', '--list', 'batch.json', ...target]);
+    const checked = await run([...next.slice(2), '--dry-run'], { cwd: folder });
+    assert.equal(checked.code, 0, checked.stderr);
+    assert.match(checked.stderr, /local: projectDrafts \{"config":"code\/foliwake\.config\.json"/);
+  });
+
   /** Files outside of the folder the command runs in, which it refuses. */
   const OUTSIDE = {
     'a picture beside the drafts folder': '../lessons/other.png',

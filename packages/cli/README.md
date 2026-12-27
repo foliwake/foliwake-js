@@ -355,8 +355,9 @@ refusal is named:
 - the draft is gone, or its file is another one than was listed;
 - the name was taken, replaced, renamed, edited or put in the trash since;
 - the site has the picture of a new entry already, or the list has it twice (`asset add --allow-duplicate` is for that);
-- a page or a working file uses the picture and is not in the list, or a listed page shows it in another channel or became
-  a header or footer since;
+- a page or a working file uses the picture and is not in the list, a listed page shows it in another channel or became a
+  header or footer since, or a listed working file is another page now;
+- the title, an alt text or a tag of a new picture is one that the server does not take: the text says which and why;
 - not every page is known, now or when the list was made. `--all-pages` sends it all the same. Only the Foliwake engine
   reads the working files, so without it each replacement needs the flag.
 
@@ -380,13 +381,17 @@ protection from somebody who may run commands here: they can compute the number 
 - One picture that fails does not undo the others. After a failure or a stop, the same command sends what is left.
 - In the end the catalog is asked what it shows. Each picture is `done`, `there` (there already, or there although no answer
   said so), `failed`, `not-tried` or `not-confirmed`: nobody said that the change is saved, or the catalog does not show the
-  picture now. The command exits 1 unless the catalog shows every picture of the list under its name.
+  picture now. The command exits 1 unless the catalog shows every picture of the list under its name. When it cannot be
+  asked, `done` is what the server answered to the request, and the text says that it is not confirmed.
+- When somebody else added the same picture under the name meanwhile, their words stay, and a note says which differ.
 - Drafts stay in their folder, and no page is published.
 
 `asset send --json` answers `{ site, server, list, items }`, with `passedOver` for `--save` (drafts that are not in the list
 since they are invalid or not verified) and `digest` and `dryRun` for `--list`. An item has `name`, `state` (`new`, `replace`,
-`there`, `refused`), `why?`, `notes`, `usage?` (as `asset usage --json` has it), and when something was sent `outcome`, `sent?`
-and `error?`. `list` is `null` when no draft was to be listed; `--save` exits 1 then, and when a listed picture is refused.
+`there`, `refused`), `why?`, `notes`, `usage?` (as `asset usage --json` has it), and when something was sent `outcome`,
+`confirmed` (whether the catalog was seen to show the picture in the end), `sent?` and `error?`. `lastLookError` says why the
+catalog could not be asked in the end. `list` is `null` when no draft was to be listed; `--save` exits 1 then, and when a
+listed picture is refused.
 
 ### Export and import
 
