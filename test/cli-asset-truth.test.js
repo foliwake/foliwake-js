@@ -24,21 +24,21 @@ const MOVED = refusal('STORAGE_MOVED', 'unavailable', true);
 const NO_ANSWER = refusal('MEDIA_ANSWER_UNAVAILABLE', 'unavailable', true);
 const TOO_LONG = refusal('INVALID_INPUT', 'invalid');
 
-/** The list of an export of one picture, `pictures/a.png`. */
-const LIST = JSON.stringify({
-  schema: 'foliwake-media-export/1',
-  server: 'https://foliwake.example',
-  site: 'other',
-  under: null,
-  allVersions: false,
-  takenAt: '2026-01-05T10:00:00.000Z',
-  items: [
-    {
-      ...{ name: 'a', id: 'as_1', title: 'a', alt: null, tags: [], formerNames: [], current: 1 },
-      versions: [{ n: 1, sha256: sha256Of(ONE), bytes: ONE.length, ext: 'png', at: '', file: 'a.png' }],
-    },
-  ],
-});
+let lists = 0;
+/** The list of an export of one picture, `pictures/a.png`; another export each time. */
+const exportList = () =>
+  JSON.stringify({
+    schema: 'foliwake-media-export/1',
+    server: 'https://foliwake.example',
+    site: 'other',
+    takenAt: `2026-01-05T10:00:0${(lists += 1)}.000Z`,
+    items: [
+      {
+        ...{ name: 'a', id: 'as_1', title: 'a', alt: null, tags: [], formerNames: [] },
+        ...{ version: 1, sha256: sha256Of(ONE), bytes: ONE.length, ext: 'png', file: 'a.png' },
+      },
+    ],
+  });
 
 /** Plans for the calls of one procedure: the answers in turn, the last one for every later call. */
 const calls = (name, ...plans) => {
@@ -345,12 +345,17 @@ const ROWS = [
     json: UNKNOWN,
   },
   {
-    name: 'import: no answer to the new item; a second run is safe, and it is said',
+    name: 'import: no answer to the new item, nor to the question about it',
     args: ['import', 'pictures', '--yes'],
-    project: { 'pictures/_media.json': LIST, 'pictures/a.png': ONE },
-    arrange: (api) => (api.state.catalog.intercept = calls('media.create', undefined, 'lost')),
-    stdout: [/^0 item\(s\) imported\.$/m],
-    stderr: [/a: the last change may be saved all the same \(request rq_/, /Failed: a\./, /does what is left/],
+    get project() {
+      return { 'pictures/_media.json': exportList(), 'pictures/a.png': ONE };
+    },
+    arrange: (api) => {
+      const plan = calls('media.create', undefined, 'lost');
+      api.state.catalog.intercept = (name) => (name === 'media.request' ? 'lost' : plan(name));
+    },
+    stdout: [/^0 picture\(s\) imported\.$/m],
+    stderr: [/a: the last change may be saved, and no answer said what it left \(request rq_/, /Not imported: a\./],
     never: /Run the command again only when/,
     json: { items: [{ name: 'a', outcome: 'failed', sent: ONE.length, error: { outcome: 'unknown' } }], ...UNKNOWN },
     saved: { a: 1 },
@@ -365,9 +370,9 @@ const ROWS = [
       const forbidden = { status: 403, body: { error: { code: 'ROLE_FORBIDS', message: 'Said ROLE_FORBIDS.' } } };
       api.state.intercept = (request) => (request.includes(second) ? forbidden : undefined);
     },
-    stderr: [/2 pictures: 2 to fetch/, /ROLE_FORBIDS/],
-    written: ['pictures/a.png'],
-    json: { files: 2, fetched: 1, missing: [], error: { code: 'ROLE_FORBIDS' } },
+    stderr: [/2 pictures to fetch/, /ROLE_FORBIDS/],
+    written: ['pictures.unfinished/a.png'],
+    json: { finished: false, fetched: 1, missing: [], error: { code: 'ROLE_FORBIDS' } },
   },
   {
     name: 'fetch: an error ends the work at the second of three files',

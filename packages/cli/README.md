@@ -278,63 +278,44 @@ that matches, `command` is `null` when there is nothing to send, and `error` say
 
 ### Export and import
 
-`foliwake asset export` saves the pictures of the media catalog as files: a backup outside the server, or the way to
-another site. `foliwake asset import` puts them into a site under the same names, so its pages, which name a picture as
-`asset:photos/bread`, stay as they are.
+`foliwake asset export` copies the pictures of the media catalog into a new folder: a backup outside the server, or the way
+to another site. `foliwake asset import` adds them to a site under the same names, which its pages use
+(`asset:photos/bread`).
 
 ```sh
-foliwake asset export ../pictures                            # the current version of each item
-foliwake asset export ../signs --under signs --all-versions  # one folder of the catalog, with its history
-foliwake asset import ../pictures --site new-site --dry-run  # what would happen
-foliwake asset import ../pictures --site new-site
+foliwake asset export ../pictures-2026-12-27
+foliwake asset import ../pictures-2026-12-27 --site new-site --dry-run   # what would happen
+foliwake asset import ../pictures-2026-12-27 --site new-site
 ```
 
-**The folder** may be anywhere on this computer. It has each picture as `<name>.<ext>`, earlier versions as
-`_versions/<name>/v<n>.<ext>`, and the list `_media.json` (`"schema": "foliwake-media-export/1"`). A part of a name that
-Windows keeps for itself (`con`, `aux`) gets a `_` in front. An item of the list:
+**Export** takes the current version of every item.
 
-```json
-{
-  "name": "photos/bread",
-  "id": "as_2c3d4e5f6a7b8c9d0e1f",
-  "title": "Bread",
-  "alt": { "en": "A loaf", "de": "Ein Brot" },
-  "tags": ["food"],
-  "formerNames": ["bread"],
-  "current": 2,
-  "versions": [
-    { "n": 2, "sha256": "…", "bytes": 48213, "ext": "jpg", "at": "2026-01-05T09:00:00Z", "file": "photos/bread.jpg" }
-  ]
-}
-```
+- The folder must not exist. The work is done in `<folder>.unfinished`, which gets the name when every picture is there and
+  checked against the SHA-256 of the catalog. After a stop the same command goes on in it. Put nothing into it yourself.
+- The export is the catalog at one moment (`takenAt`). When somebody changes it meanwhile, the change is fetched too; when
+  that goes on, the command stops and says so.
+- When the server does not have a picture any more, or a damaged one, the export is not finished and the command exits 1.
+  `--accept-missing` finishes without it, and the list marks it with `"file": null`.
+- The folder has each picture as `<name>.<ext>` and the list `_media.json` (`foliwake-media-export/1`): `name`, `title`,
+  `alt` (one text or one for each language; `""` is decorative, `null` none given), `tags`, `formerNames`, `version`,
+  `sha256`, `bytes`, `ext`, `file` and the old `id`. A part of a name that Windows keeps for itself (`con`) gets a `_` in
+  front in the file name.
 
-`alt` is one text or one for each language; `""` marks a decorative picture, `null` one without a text. `file` is `null`
-where the server could not give the picture, and `problem` says why.
+**Import** only adds. It checks the folder and the site, shows a plan and asks; scripts pass `--yes`.
 
-- **Export** checks every file against the SHA-256 of the catalog before the file gets its name. The list is written last
-  and is the catalog as it was at one moment (`takenAt`); when the catalog changed since, the command says so.
-- Run it again to go on after a stop, or to bring the folder up to date: only what is not there is fetched. It replaces a
-  file only when an export wrote it and nobody changed it since. Any other file in the way is named, and nothing is
-  written. It deletes nothing: files whose item has another name now are named and left. A folder is for one export: another
-  site, another `--under`, or a run without `--all-versions` after one with it needs another folder.
-- A picture that is gone or damaged on the server is named, the others are exported, and the command exits 1.
-- **Import** checks the files and the site first and shows a plan: `new`, `there` (the same picture under the name),
-  `different` (another picture), `refused`, and `unfinished` (left by an import that was stopped). It asks before it sends
-  anything; scripts pass `--yes`. You may take items out of the list before.
-- What is there stays. Other words of an item are told, and replaced with `--set-texts`. Another picture under a name is
-  left alone, and with `--new-versions` that of the export becomes its new version.
-- Former names come along: an item is made under its former names one after the other and moved on, so pages that use one
-  of them still find it. A former name that finds another item of the site is left out and told.
-- An export with all versions gives the new item all of them, in order. They are numbered anew from 1. The times and authors
-  of the old catalog cannot be kept, nor the ids: a page that names `asset:~as_…` must name the picture by its path. The list
-  has the old ids to look them up.
-- One item that fails does not stop the others. A second run looks at the site first and does what is left, also after a
-  lost answer. The command exits 1 when an item of the list is not in the site as asked.
+- A name that the site has is left alone, with the same picture or another one. So is an item that has the picture under
+  one of its former names: the plan says which.
+- New items get title, alt texts, tags and former names. A former name that finds another item of the site is left out.
+- Versions before the current one, version numbers, times, authors and ids do not come along. A page that names
+  `asset:~as_…` must name the picture by its path; the list has the old ids to look them up.
+- After a stop run the same command again, on the same computer with an unchanged folder: what an import made and did not
+  finish is written down in the settings folder of the CLI. Anywhere else such an item counts as one of the site's own.
+- An item that somebody else changes while the import works on it is left as they made it, and named.
+- It exits 1 when a picture of the list is not in the site under its name.
 
-`asset export --json` answers `{ server, site, folder, takenAt, items, files, here, fetched, bytes, missing, earlierVersions,
-changedSince, leftOver }`, with `{ name, version, file, problem, code? }` for each in `missing`. `asset import --json` answers
-`{ site, from, dryRun, items }`; an item has `name`, `state`, `why?`, `code?`, `notes`, `differs` (the words that were left),
-and when there was work `outcome` (`done`, `failed` or `not-tried`), `id?`, `changes`, `sent` and `error?`.
+`asset export --json` answers `{ server, site, folder, finished, takenAt?, pictures, fetched, bytes, missing }`, `asset import
+--json` `{ site, from, dryRun, items }`: an item has `name`, `state` (`new`, `unfinished`, `there`, `different`, `refused`),
+`why?`, `notes`, and when there was work `outcome` (`done`, `failed`, `not-tried`), `changes`, `sent` and `error?`.
 
 ## Large files
 
@@ -644,11 +625,10 @@ The draft pictures of this project beside the media catalog, and how to send the
 
 ### `foliwake asset export [folder]`
 
-Save the pictures of the media catalog as files, with a list of their names, texts and tags
+Copy the pictures of the media catalog into a new folder, with a list of their names and texts
 
-- `--all-versions`: also the earlier versions, below `<folder>/_versions/`
+- `--accept-missing`: finish without the pictures the server does not have any more; the list marks them
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
-- `--under <value>`: only the items below this folder of the catalog
 
 ### `foliwake asset fetch [folder]`
 
@@ -660,11 +640,9 @@ Download the files a folder's pointers stand for into the local cache
 
 ### `foliwake asset import [folder]`
 
-Put the pictures of an export into the media catalog of a site, under the same names
+Add the pictures of an export to the media catalog of a site, under the same names
 
 - `--dry-run`: only show the plan
-- `--new-versions`: where a name shows another picture: add the one of the export as its new version
-- `--set-texts`: give items that are there the title, alt text and tags of the list
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 - `--yes`: do not ask (scripts)
 

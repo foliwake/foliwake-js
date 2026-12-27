@@ -1,36 +1,23 @@
-// `foliwake asset export` against a fake server: what it writes and lists, that a stopped run goes on, that a file it
-// did not write is never replaced, and what it makes of a damaged picture, a catalog that changes and names that are
-// no files.
+// `foliwake asset export` against a fake server: a whole copy in a new folder or none, one state of the catalog, and
+// nothing that was there before is written to.
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
-import { fileFor, refuseUnfitNames } from '../packages/cli/dist/media/export-list.js';
-import { sha256Of } from './helpers/fake-files-api.js';
+import { StalledDownload, UnfinishedExport } from '../packages/cli/dist/media/export-folder.js';
+import { fileFor } from '../packages/cli/dist/media/export-list.js';
+import { SITE, sha256Of } from './helpers/fake-files-api.js';
 import { filesIn, holdAfter, listOf, picture, twoSites } from './helpers/media-copy.js';
 
 const [ONE, TWO, THREE] = [picture(1), picture(2), picture(3)];
+const ignore = () => undefined;
 
-describe('the names of files', () => {
-  const versionOf = (n) => ({ n, ext: 'png' });
-
-  test('a picture, an earlier version, and a name Windows keeps for itself', () => {
-    assert.equal(fileFor('photos/bread', versionOf(2), true), 'photos/bread.png');
-    assert.equal(fileFor('photos/bread', versionOf(1), false), '_versions/photos/bread/v1.png');
-    assert.equal(fileFor('aux/con', versionOf(1), true), '_aux/_con.png');
-    assert.equal(fileFor('com1/console', versionOf(1), true), '_com1/console.png');
-  });
-
-  const named = (...names) => names.map((name) => ({ name, file: fileFor(name, versionOf(1), true), ext: 'png' }));
-  test('two names that are one file on some file system', () => {
-    assert.throws(() => refuseUnfitNames(named('photos/bread', 'photos/Bread')), /would be one file/);
-    assert.throws(() => refuseUnfitNames(named('caf\u00e9', 'cafe\u0301')), /would be one file/);
-    refuseUnfitNames(named('photos/bread', 'photos/bread-2', 'photos/bread/slice'));
-  });
-  for (const name of ['../out', '/etc/x', 'a//b', 'a\\b', '_media', '.hidden', 'C:/x']) {
-    test(`${name} is no name of an item`, () => assert.throws(() => refuseUnfitNames(named(name)), /no name of an/));
-  }
+test('a name Windows keeps for itself is no file name', () => {
+  assert.equal(fileFor('photos/bread', 'png'), 'photos/bread.png');
+  assert.equal(fileFor('aux/con', 'png'), '_aux/_con.png');
+  assert.equal(fileFor('com1/console', 'png'), '_com1/console.png');
 });
 
 describe('foliwake asset export', { timeout: 280_000 }, () => {
@@ -47,183 +34,198 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
     folder = await sites.newFolder();
   });
 
-  const inFolder = (file) => path.join(folder, file);
+  const unfinished = () => `${folder}.unfinished`;
   const originals = () => site.asked('GET /api/sites/docs/media/items/');
   const exported = (...more) => site.run(['export', folder, ...more]);
+  const isThere = (place) =>
+    readdir(place).then(
+      () => true,
+      () => false,
+    );
   async function done(...more) {
-    const run = await exported(...more, '--json');
+    const run = await exported('--json', ...more);
     assert.equal(run.code, 0, run.stderr);
+    assert.equal(await isThere(unfinished()), false);
     return run.json;
   }
-
-  /** Two items, one with a history, a former name and all the words. */
-  function fill() {
-    site.put('photos/bread', [ONE, TWO], {
-      title: 'Bread',
-      alt: { en: 'A loaf', de: 'Ein Brot' },
-      tags: ['food', 'food', 'warm'],
-      aliases: ['bread'],
-    });
-    site.put('line', [THREE], { alt: '' });
+  async function refused(reason, ...more) {
+    const run = await exported('--json', ...more);
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, reason);
+    assert.equal(run.json.finished, false);
+    return run;
   }
 
-  test('the current versions, and a list that says all of them', async () => {
+  function fill() {
+    const words = { title: 'Bread', alt: { en: 'A loaf' }, tags: ['food', 'food'], aliases: ['bread'] };
+    site.put('photos/bread', [ONE, TWO], words);
+    site.put('line', [THREE], { alt: '' });
+  }
+  const WHOLE = ['_media.json', 'line.png', 'photos/bread.png'];
+
+  test('the current pictures, and a list that says all of them', async () => {
     fill();
     const report = await done();
-    assert.deepEqual(await filesIn(folder), ['_media.json', 'line.png', 'photos/bread.png']);
-    assert.deepEqual(await readFile(inFolder('photos/bread.png')), TWO);
-    assert.deepEqual([report.files, report.fetched, report.here, report.earlierVersions], [2, 2, 0, 1]);
-    const list = await listOf(folder);
-    assert.deepEqual([list.schema, list.site, list.under], ['foliwake-media-export/1', 'docs', null]);
-    const [line, bread] = list.items;
-    assert.deepEqual([line.name, line.alt], ['line', '']);
-    const { id, versions, ...words } = bread;
+    assert.deepEqual(await filesIn(folder), WHOLE);
+    assert.deepEqual(await readFile(path.join(folder, 'photos/bread.png')), TWO);
+    assert.deepEqual([report.finished, report.pictures, report.fetched, report.missing], [true, 2, 2, []]);
+    const { items, takenAt, ...list } = await listOf(folder);
+    assert.equal(takenAt, report.takenAt);
+    assert.deepEqual(list, { schema: 'foliwake-media-export/1', server: site.api.origin, site: SITE });
+    assert.deepEqual([items[0].name, items[0].alt], ['line', '']);
+    const { id, ...bread } = items[1];
     assert.match(id, /^as_/);
-    assert.deepEqual(words, {
-      name: 'photos/bread',
-      title: 'Bread',
-      alt: { en: 'A loaf', de: 'Ein Brot' },
-      tags: ['food', 'food', 'warm'],
-      formerNames: ['bread'],
-      current: 2,
-    });
-    const { at, ...version } = versions[0];
-    assert.equal(at, '2026-01-05T09:00:00Z');
-    const facts = { n: 2, sha256: sha256Of(TWO), bytes: TWO.length, ext: 'png' };
-    assert.deepEqual([versions.length, version], [1, { ...facts, file: 'photos/bread.png' }]);
+    const words = { title: 'Bread', alt: { en: 'A loaf' }, tags: ['food', 'food'], formerNames: ['bread'] };
+    const facts = { version: 2, sha256: sha256Of(TWO), bytes: TWO.length, ext: 'png', file: 'photos/bread.png' };
+    assert.deepEqual(bread, { name: 'photos/bread', ...words, ...facts });
   });
 
-  test('all versions; then a run without them is refused, since its list would say less', async () => {
-    fill();
-    await done('--all-versions');
-    const files = ['_media.json', '_versions/photos/bread/v1.png', 'line.png', 'photos/bread.png'];
-    assert.deepEqual(await filesIn(folder), files);
-    const less = await exported();
-    assert.equal(less.code, 1);
-    assert.match(less.stderr, /has an export of site docs .* with all versions, not of site docs/);
-  });
-
-  test('--under takes one folder of the catalog, and a folder without items is an error', async () => {
-    fill();
-    await done('--under', 'photos/');
-    assert.deepEqual(await filesIn(folder), ['_media.json', 'photos/bread.png']);
-    assert.match((await exported()).stderr, /Name another folder/);
-    folder = await sites.newFolder();
-    assert.match((await exported('--under', 'foto')).stderr, /has no items below foto/);
-    assert.equal((await exported('--under', '../x')).code, 2);
-  });
-
-  test('a second run fetches nothing; a new version and a new name are followed', async () => {
-    fill();
-    await done();
-    const again = await done();
-    assert.deepEqual([again.fetched, again.here, originals()], [0, 2, 2]);
-    const [bread, line] = site.catalog.items;
-    site.api.state.stored.set(`${sha256Of(ONE)}.png`, ONE);
-    bread.versions.push({ ...bread.versions[0], n: 3 });
-    Object.assign(bread, { current: 3, rev: 2 });
-    Object.assign(line, { path: 'lines/thin', aliases: ['line'], rev: 2 });
-    const third = await done();
-    assert.deepEqual([third.fetched, third.leftOver], [2, ['line.png']]);
-    assert.deepEqual(await readFile(inFolder('photos/bread.png')), ONE);
-    assert.deepEqual(await filesIn(folder), ['_media.json', 'line.png', 'lines/thin.png', 'photos/bread.png']);
-  });
-
-  describe('files it did not write', () => {
-    test('one that differs is in the way: nothing at all is written', async () => {
-      fill();
-      await mkdir(inFolder('photos'), { recursive: true });
-      await writeFile(inFolder('photos/bread.png'), ONE); // an earlier version, but nobody says from where
-      const run = await exported();
-      assert.equal(run.code, 1);
-      assert.match(run.stderr, /in the way: photos\/bread\.png/);
-      assert.deepEqual(await filesIn(folder), ['photos/bread.png']);
-      assert.equal(originals(), 0);
-    });
-
-    test('one that is the picture already is taken as it is', async () => {
-      fill();
-      await mkdir(folder);
-      await writeFile(inFolder('line.png'), THREE);
-      assert.deepEqual((await done()).here, 1);
-    });
-
-    test('one the export wrote and somebody changed is left', async () => {
+  describe('what is there already', () => {
+    test('a folder of that name, a finished export too, is not touched and nothing is asked', async () => {
       fill();
       await done();
-      await writeFile(inFolder('line.png'), 'my own work');
-      assert.match((await exported()).stderr, /in the way: line\.png/);
-      assert.equal(await readFile(inFolder('line.png'), 'utf8'), 'my own work');
+      const before = await readFile(path.join(folder, '_media.json'));
+      site.catalog.items[0].rev += 1;
+      const run = await exported();
+      assert.equal(run.code, 1);
+      assert.match(run.stderr, /exists\. An export is a new folder/);
+      assert.deepEqual(await readFile(path.join(folder, '_media.json')), before);
+      assert.equal(originals(), 2);
     });
 
-    test('a list that is not of an export is left', async () => {
+    test('a folder that appears while the export runs is not replaced', async () => {
       fill();
-      await mkdir(folder);
-      await writeFile(inFolder('_media.json'), '{"schema":"other"}');
-      assert.match((await exported()).stderr, /is of the format "other"/);
-      assert.deepEqual(await filesIn(folder), ['_media.json']);
+      site.api.state.intercept = async (request) => {
+        if (/media\/items/.test(request)) await mkdir(folder, { recursive: true });
+      };
+      await refused(/exists\. An export is a new folder/);
+      assert.deepEqual(await filesIn(folder), []);
     });
 
-    test('a link in the folder is not followed out of it', async () => {
+    test('an unfinished folder that somebody else made is refused as it is', async () => {
       fill();
+      await mkdir(unfinished());
+      await writeFile(path.join(unfinished(), 'line.png'), 'my own');
+      await refused(/was not made by this command/);
+      assert.deepEqual(await filesIn(unfinished()), ['line.png']);
+      await rm(unfinished(), { recursive: true });
       const outside = await sites.newFolder();
       await mkdir(outside);
-      await mkdir(folder);
-      await symlink(outside, inFolder('photos'));
-      assert.match((await exported()).stderr, /not a folder of its own/);
+      await symlink(outside, unfinished());
+      await refused(/was not made by this command/);
       assert.deepEqual(await readdir(outside), []);
+    });
+
+    test('a file of somebody in the unfinished folder is not removed, and the export does not end with it', async () => {
+      fill();
+      site.api.state.intercept = async (request) => {
+        if (/media\/items/.test(request)) await writeFile(path.join(unfinished(), 'notes.txt'), 'mine');
+      };
+      await refused(/notes\.txt in .* is not of this export/);
+      assert.equal(await readFile(path.join(unfinished(), 'notes.txt'), 'utf8'), 'mine');
     });
   });
 
-  test('names that are no files or one file are found before anything is written', async () => {
+  test('stopped at any request, the next run goes on, and there is no folder before it is whole', async () => {
     fill();
-    site.put('photos/Bread', [ONE]);
-    assert.match((await exported()).stderr, /would be one file/);
-    site.catalog.items.pop();
-    site.put('../../out', [ONE]);
-    assert.match((await exported()).stderr, /which is no name of an item/);
-    assert.deepEqual(await filesIn(folder), []);
+    await done();
+    const steps = site.api.state.requests.length;
+    assert.ok(steps >= 6);
+    for (let step = 0; step < steps; step += 1) {
+      folder = await sites.newFolder();
+      const { signal } = await site.interrupt(['export', folder], holdAfter(site, step));
+      assert.equal(signal, 'SIGINT');
+      assert.equal(await isThere(folder), false);
+      site.api.state.intercept = ignore;
+      const there = (await filesIn(unfinished()).catch(() => [])).filter((file) => /^(line|photos)/.test(file));
+      site.api.state.requests.length = 0;
+      await done();
+      assert.equal(originals(), 2 - there.length, `after ${step} requests`);
+      assert.deepEqual(await filesIn(folder), WHOLE, `after ${step} requests`);
+    }
+  });
+
+  describe('an unfinished folder', () => {
+    /** An export that stopped at its last request. */
+    async function stopped() {
+      fill();
+      const lists = () => site.asked('GET /api/rpc/media.list');
+      let reach;
+      const reached = new Promise((resolve) => (reach = resolve));
+      site.api.state.intercept = (request) => {
+        if (!/media\.list$/.test(request) || lists() < 2) return undefined;
+        reach();
+        return 'hold';
+      };
+      await site.interrupt(['export', folder], reached);
+      site.api.state.intercept = ignore;
+    }
+
+    test('a damaged file in it is fetched again', async () => {
+      await stopped();
+      await writeFile(path.join(unfinished(), 'line.png'), picture(9));
+      assert.equal((await done()).fetched, 1);
+      assert.deepEqual(await readFile(path.join(folder, 'line.png')), THREE);
+    });
+
+    test('what the catalog names otherwise now does not stay in the export', async () => {
+      await stopped();
+      Object.assign(site.catalog.find('line'), { path: 'lines/thin', aliases: ['line'], rev: 2 });
+      await done();
+      assert.deepEqual(await filesIn(folder), ['_media.json', 'lines/thin.png', 'photos/bread.png']);
+    });
+
+    test('of another site is refused', async () => {
+      await stopped();
+      sites.to.put('other', [ONE]);
+      const run = await sites.to.run(['export', folder]);
+      assert.equal(run.code, 1);
+      assert.match(run.stderr, /is the unfinished export of site docs on/);
+    });
+
+    test('belongs to one process at a time', async () => {
+      fill();
+      let second;
+      site.api.state.intercept = async (request) => {
+        if (/media\/items/.test(request)) second ??= exported();
+        await second;
+      };
+      await done();
+      const run = await second;
+      assert.equal(run.code, 1);
+      assert.match(run.stderr, /Another export is working in/);
+    });
   });
 
   describe('a picture the server cannot give', () => {
     const cases = [
-      ['gone', (key) => site.api.state.stored.delete(key), 'MEDIA_ORIGINAL_MISSING', 1],
-      ['damaged', (key) => site.api.state.originals.set(key, ONE), undefined, 3],
+      ['gone', (key) => site.api.state.stored.delete(key), 1],
+      ['damaged', (key) => site.api.state.originals.set(key, ONE), 3],
     ];
-    for (const [title, damage, code, tries] of cases) {
-      test(`${title}: named, the others are exported, exit 1; the next run gets it`, async () => {
+    for (const [title, damage, tries] of cases) {
+      test(`${title}: not finished, exit 1; the next run gets it`, async () => {
         fill();
         const key = `${sha256Of(THREE)}.png`;
         damage(key);
-        const run = await exported('--json');
-        assert.equal(run.code, 1);
-        assert.match(run.stderr, /line, version 1: not exported/);
-        assert.deepEqual(
-          run.json.missing.map((each) => [each.name, each.code]),
-          [['line', code]],
+        const run = await refused(
+          /line: the server does not have this picture[^]*Not finished: 1 picture of 2 missing/,
         );
+        assert.deepEqual(run.json.missing, ['line']);
         assert.equal(originals(), 1 + tries);
-        const [version] = (await listOf(folder)).items[0].versions;
-        assert.equal(version.file, null);
-        assert.ok(version.problem);
+        assert.equal(await isThere(folder), false);
         site.api.state.originals.clear();
         site.api.state.stored.set(key, THREE);
         assert.equal((await done()).fetched, 1);
-        assert.deepEqual(await filesIn(folder), ['_media.json', 'line.png', 'photos/bread.png']);
       });
     }
 
-    test('the file it would replace stays, and is still known as the export’s own', async () => {
-      const item = site.put('line', [ONE]);
-      await done();
-      site.api.state.stored.set(`${sha256Of(THREE)}.png`, ONE);
-      item.versions.push({ ...item.versions[0], n: 2, sha256: sha256Of(THREE), bytes: THREE.length });
-      Object.assign(item, { current: 2, rev: 2 });
-      assert.equal((await exported()).code, 1);
-      assert.deepEqual(await readFile(inFolder('line.png')), ONE);
-      site.api.state.stored.set(`${sha256Of(THREE)}.png`, THREE);
-      await done();
-      assert.deepEqual(await readFile(inFolder('line.png')), THREE);
+    test('--accept-missing finishes without it, and the list says so', async () => {
+      fill();
+      site.api.state.stored.delete(`${sha256Of(THREE)}.png`);
+      const report = await done('--accept-missing');
+      assert.deepEqual([report.finished, report.missing], [true, ['line']]);
+      assert.deepEqual(await filesIn(folder), ['_media.json', 'photos/bread.png']);
+      assert.deepEqual((await listOf(folder)).items[0].file, null);
     });
   });
 
@@ -232,93 +234,91 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
     function changeAt(pattern, nth, change) {
       let seen = 0;
       site.api.state.intercept = (request) => {
-        if (!pattern.test(request)) return;
-        seen += 1;
-        if (seen === nth) change();
+        if (pattern.test(request) && (seen += 1) === nth) change();
       };
     }
 
-    test('while it is read: the list is one state, with the change', async () => {
+    test('while pictures are fetched: the export has the change', async () => {
       fill();
-      const line = site.catalog.items[1];
-      changeAt(/media\.list$/, 2, () => Object.assign(line, { path: 'thin', aliases: ['line'], title: 'New', rev: 2 }));
-      const report = await done();
-      const [bread, thin] = (await listOf(folder)).items;
-      assert.deepEqual([bread.name, thin.name, thin.title, report.changedSince], ['photos/bread', 'thin', 'New', 0]);
-    });
-
-    test('while pictures are fetched: the earlier state, whole, and it is said', async () => {
-      fill();
-      const [bread] = site.catalog.items;
       changeAt(/media\/items/, 1, () => {
         site.put('new', [picture(4)]);
-        Object.assign(bread, { title: 'Later', rev: 2 });
+        Object.assign(site.catalog.find('line'), { title: 'Later', rev: 2 });
       });
-      const run = await exported();
-      assert.equal(run.code, 0, run.stderr);
-      assert.match(run.stdout, /The catalog changed during the export \(2 items\)/);
+      await done();
+      const { items } = await listOf(folder);
       assert.deepEqual(
-        (await listOf(folder)).items.map(({ title }) => title),
-        ['line', 'Bread'],
+        items.map(({ name, title }) => [name, title]),
+        [
+          ['line', 'Later'],
+          ['new', 'new'],
+          ['photos/bread', 'Bread'],
+        ],
+      );
+      assert.deepEqual(await filesIn(folder), ['_media.json', 'line.png', 'new.png', 'photos/bread.png']);
+    });
+
+    test('an item that every list misses, since it is renamed to a place passed already, is not lost', async () => {
+      site.catalog.pageMax = 1;
+      for (const [at, name] of ['b', 'c', 'z'].entries()) site.put(name, [picture(at)]);
+      const item = site.catalog.find('z');
+      const paths = [undefined, 'a', 'z', 'a']; // at each request for a page: two lists of two pages miss it
+      site.api.state.intercept = (request) => {
+        const to = /media\.list$/.test(request) ? paths.shift() : undefined;
+        if (to !== undefined) Object.assign(item, { path: to, rev: item.rev + 1 });
+      };
+      await done();
+      assert.deepEqual(
+        (await listOf(folder)).items.map(({ name }) => name),
+        ['a', 'b', 'c'],
       );
     });
 
-    test('all the time: it says so and writes nothing', async () => {
+    test('all the time: it says so, and nothing is finished', async () => {
       fill();
       site.api.state.intercept = (request) => {
         if (/media\.list$/.test(request)) site.catalog.items[0].rev += 1;
       };
-      assert.match((await exported()).stderr, /changes all the time/);
-      assert.deepEqual(await filesIn(folder), []);
+      await refused(/The catalog keeps changing/);
+      assert.equal(await isThere(folder), false);
     });
   });
 
-  test('stopped at any request, the next run goes on: no file is there in part, none is fetched twice', async () => {
-    fill();
-    await done('--all-versions');
-    const steps = site.api.state.requests.length;
-    assert.ok(steps >= 8);
-    for (let step = 0; step < steps; step += 1) {
+  test('a name that is no name of an item is refused before a picture is asked for', async () => {
+    for (const name of ['../../out', 'photos/Bread', '_media', 'a//b']) {
+      sites.reset();
       folder = await sites.newFolder();
-      const { signal } = await site.interrupt(['export', folder, '--all-versions'], holdAfter(site, step));
-      assert.equal(signal, 'SIGINT');
-      site.api.state.intercept = () => undefined;
-      const there = (await filesIn(folder)).filter((file) => file.endsWith('.png'));
-      for (const file of there) assert.equal((await readFile(inFolder(file))).length, ONE.length, file);
-      site.api.state.requests.length = 0;
-      await done('--all-versions');
-      assert.equal(originals(), 3 - there.length, `after ${step} requests`);
-      const files = ['_media.json', '_versions/photos/bread/v1.png', 'line.png', 'photos/bread.png'];
-      assert.deepEqual(await filesIn(folder), files, `after ${step} requests`);
+      site.put(name, [ONE]);
+      await refused(/item 1 has no usable "name"/);
+      assert.equal(originals(), 0);
     }
+  });
+
+  test('a download that stops halfway is given up', async () => {
+    const copy = await UnfinishedExport.open(folder, 'a site');
+    const file = { file: 'line.png', sha256: sha256Of(ONE), bytes: ONE.length };
+    const half = new Readable({ read: ignore });
+    half.push(ONE.subarray(0, 100));
+    await assert.rejects(copy.put(file, half, 50, ignore), StalledDownload);
+    assert.equal(await copy.has(file), false);
+    await copy.put(file, Readable.from([ONE]), 50, ignore);
+    assert.equal(await copy.has(file), true);
+    copy.close();
   });
 
   test('without the right to read pictures it ends with the reason of the server', async () => {
     fill();
-    const refused = { code: 'ROLE_FORBIDS', category: 'forbidden', retryable: false, message: 'You may not.' };
-    site.catalog.intercept = () => refused;
-    const run = await exported();
-    assert.equal(run.code, 1);
-    assert.match(run.stderr, /ROLE_FORBIDS: You may not/);
-  });
-
-  test('a lost connection ends it; what is there stays for the next run', async () => {
-    fill();
-    site.api.state.intercept = (request) => (/media\/items/.test(request) ? 'destroy' : undefined);
-    const run = await exported('--json');
-    assert.equal(run.code, 1);
-    assert.match(run.stderr, /cannot be reached, or the connection broke/);
-    assert.equal(run.json.fetched, 0);
-    await rm(folder, { recursive: true });
+    const message = 'You may not \x1b[2J\x9b2Jread.';
+    site.catalog.intercept = () => ({ code: 'ROLE_FORBIDS', category: 'forbidden', retryable: false, message });
+    const run = await refused(/ROLE_FORBIDS: You may not/);
+    assert.doesNotMatch(run.stderr, /[\x1b\x9b]/);
   });
 
   test('many items: one request for each and its picture, and a few for the lists', async () => {
     const count = 450;
     for (let at = 0; at < count; at += 1) site.put(`many/p${at}`, [picture(`many ${at}`, 20)]);
-    const report = await done();
-    assert.equal(report.fetched, count);
+    assert.equal((await done()).fetched, count);
     assert.equal(site.asked('GET /api/rpc/media.get'), count);
     assert.equal(originals(), count);
-    assert.equal(site.asked('GET /api/rpc/media.list'), 9); // three pages, three times
+    assert.equal(site.asked('GET /api/rpc/media.list'), 6); // three pages, twice
   });
 });

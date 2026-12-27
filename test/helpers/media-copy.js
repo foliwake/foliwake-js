@@ -26,6 +26,7 @@ async function startSite() {
       api.reset();
       api.state.catalog.pageMax = 200;
     },
+    env: home.env,
     get catalog() {
       return api.state.catalog;
     },
@@ -36,7 +37,6 @@ async function startSite() {
       this.catalog.put(name, files, { aliases: words.aliases });
       const item = this.catalog.items.at(-1);
       Object.assign(item, { title: words.title ?? name, alt: words.alt ?? null, tags: words.tags ?? [] });
-      item.created.at = '2026-01-05T09:00:00Z';
       return item;
     },
     /** How many requests began with the text. */

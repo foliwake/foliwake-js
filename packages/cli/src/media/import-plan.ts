@@ -1,212 +1,141 @@
-// What an import would do with each item of a list, given what the names of the list mean in the site now. Nothing is
-// asked or sent here.
-//
-// A former name comes along: the item is made under its former names one after the other and moved on, its own name
-// last, so each of them still finds it. An import that was stopped leaves items under a former name, or with some of
-// their versions. Such an item is told from the site's own by three signs together: it was made after the export was
-// taken, with the words of the list, and its versions are the first ones of the list.
-import type { ResolvedItem, VersionFile } from './ask-versions.js';
-import type { ExportList, ListedItem, ListedVersion } from './export-list.js';
+// What an import does with each item of a list: `new` ones are made, `unfinished` ones of an earlier run are finished,
+// and every item of the site itself is left alone. Everything is looked at here, the files, the site and what the
+// server would refuse; nothing is sent.
+import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
 
-/** A version whose picture the folder has. */
-export type HeldVersion = ListedVersion & { file: string };
+import type { Catalog } from './add-picture.js';
+import { firstRequest } from './ask-versions.js';
+import type { ListedItem } from './export-list.js';
+import type { ImportRecord, Known, Left } from './import-record.js';
+import { digestIn } from './plain-file.js';
+import { readPatiently } from './requests.js';
+import { eachOf } from './several.js';
 
-/** An item of the site, with what a decision about it needs. */
-export interface SiteItem extends Pick<ResolvedItem, 'id' | 'path' | 'rev' | 'title' | 'alt' | 'tags'> {
-  current: VersionFile;
-  /** The oldest first. */
-  versions: readonly VersionFile[];
-  /** Whether these are all versions. */
-  isWhole: boolean;
-  /** When it was made; null: not asked. */
-  createdAt: string | null;
-}
+const FILES_AT_ONCE = 4;
 
-export type Word = 'title' | 'alt' | 'tags';
+type SiteItem = NonNullable<CoreOutput<'media.resolve'>['names'][number]['item']>;
 
-/** What is to be sent for one item: the versions to add and the names to give it, the last one its own. */
-export interface Work {
-  /** The item to go on with; null: a new one is made under the first name with the first version. */
-  from: SiteItem | null;
-  versions: HeldVersion[];
-  names: string[];
-  words: Word[];
-}
+/** What the names of the list find in the site. */
+type SiteNames = ReadonlyMap<string, SiteItem>;
 
-/**
- * `new`, `unfinished` (of an import that was stopped), `new-version` and `words` have work; `there`: the site has the
- * picture under the name; `different`: it has another one there; `refused`: see `why`.
- */
-export type State = 'new' | 'unfinished' | 'new-version' | 'words' | 'there' | 'different' | 'refused';
+/** `there` and `different`: the name finds an item with the same or another picture. */
+export type State = 'new' | 'unfinished' | 'there' | 'different' | 'refused';
 
 export interface Decision {
-  state: State;
   item: ListedItem;
-  work: Work | null;
+  state: State;
+  /** What is to be done: go on with `left` (null: make the item) until it has all of `names`, the last one its own. */
+  work: { left: Left | null; names: string[] } | null;
   why?: string;
-  code?: string;
-  /** What will not be as in the list. */
+  /** What is not as in the list. */
   notes: string[];
-  /** The words of the site's item that differ and stay. */
-  differs: Word[];
 }
 
-export interface ImportOptions {
-  newVersions: boolean;
-  setTexts: boolean;
+/** Why the file of an item cannot be used. */
+async function damageOf(root: string, { file, bytes, sha256 }: ListedItem): Promise<string | null> {
+  if (file === null) return 'the export has no picture of it';
+  const found = await digestIn(root, file, bytes).catch((error: unknown) => error as Error);
+  if (found instanceof Error) return found.message;
+  if (found === null) return `${file} is not in the folder`;
+  return found.sha256 === sha256 ? null : `${file} is not the picture of the list`;
 }
 
-/** The versions to have, in order; the current one last, also when the list has a later one. */
-export function versionsToHave({ versions, current }: ListedItem): HeldVersion[] {
-  const held = versions.filter((version): version is HeldVersion => version.file !== null);
-  const last = held.find(({ n }) => n === current);
-  return last === undefined || held.at(-1) === last ? held : [...held, last];
-}
-
-export const isSameFile = (a: Omit<VersionFile, 'n'> | undefined, b: Omit<VersionFile, 'n'> | undefined): boolean =>
-  a !== undefined && b !== undefined && a.sha256 === b.sha256 && a.ext === b.ext;
-
-/** Whether the item's versions are the first of `wanted`, all of them told. */
-function isBeginning({ current, versions, isWhole }: SiteItem, wanted: readonly HeldVersion[]): boolean {
-  if (!isWhole || versions.length > wanted.length || versions.at(-1)?.n !== current.n) return false;
-  return versions.every((version, at) => isSameFile(version, wanted[at]));
-}
-
-/** An alt text in one form: no language is no text, and the order of languages says nothing. */
-function altForm(alt: ListedItem['alt']): string {
-  if (alt === null || typeof alt === 'string') return JSON.stringify(alt);
-  const texts = Object.entries(alt).sort(([a], [b]) => (a < b ? -1 : 1));
-  return JSON.stringify(texts.length === 0 ? null : texts);
-}
-
-type Words = Pick<ListedItem, Word>;
-
-const wordForms = ({ title, alt, tags }: Words): Record<Word, string> => ({
-  title,
-  alt: altForm(alt),
-  tags: JSON.stringify([...tags].sort()),
-});
-
-/** The words in which two items differ. */
-export function differingWords(a: Words, b: Words): Word[] {
-  const [one, other] = [wordForms(a), wordForms(b)];
-  return (['title', 'alt', 'tags'] as const).filter((word) => one[word] !== other[word]);
-}
-
-/** Two computers may tell the time this much apart. */
-const CLOCKS_APART_MS = 5 * 60 * 1000;
-
-/** Whether an item is what an import of this list left when it was stopped. */
-function isLeftHalf(there: SiteItem, item: ListedItem, takenAt: string): boolean {
-  if (there.createdAt === null) return false;
-  const isLater = Date.parse(there.createdAt) >= Date.parse(takenAt) - CLOCKS_APART_MS;
-  return isLater && differingWords(there, item).length === 0 && isBeginning(there, versionsToHave(item));
-}
-
-/** What each name of a list means in the site; null: nothing. */
-export type SiteNames = ReadonlyMap<string, SiteItem | null>;
-
-/** What the names of one item mean: its own, and the former ones. */
-interface Found {
-  own: SiteItem | null;
-  former: { name: string; there: SiteItem | null }[];
-}
-
-const foundFor = ({ name, formerNames }: ListedItem, names: SiteNames): Found => ({
-  own: names.get(name) ?? null,
-  former: formerNames.map((former) => ({ name: former, there: names.get(former) ?? null })),
-});
-
-/**
- * Whether the time an item was made matters: when it has no picture of the list's name, or not all versions. Only then
- * is it asked for, by a request of its own.
- */
-export function needsTime(item: ListedItem, names: SiteNames): SiteItem[] {
-  const { own, former } = foundFor(item, names);
-  const wanted = versionsToHave(item);
-  const isOpen = (there: SiteItem): boolean => isBeginning(there, wanted) && differingWords(there, item).length === 0;
-  if (own !== null) return isOpen(own) && own.versions.length < wanted.length ? [own] : [];
-  return [...new Set(former.map(({ there }) => there))].filter(
-    (there) => there !== null && isOpen(there),
-  ) as SiteItem[];
-}
-
-const decision = (state: State, item: ListedItem, more: Partial<Decision> = {}): Decision => ({
-  state,
-  item,
-  work: null,
-  notes: [],
-  differs: [],
-  ...more,
-});
-
-const takenNote = (name: string, { path }: SiteItem): string =>
-  `the former name ${name} is not taken along: it finds ${path === name ? 'another item' : `"${path}"`} in the site`;
-
-const lostNote = ({ n, problem }: ListedVersion): string =>
-  `version ${n} is left out: the export could not get it${problem === undefined ? '' : ` (${problem})`}`;
-
-const lostNotes = ({ versions }: ListedItem): string[] => versions.filter(({ file }) => file === null).map(lostNote);
-
-/** The name is free: a new item, or the one a stopped import left under a former name. */
-function decideFree(item: ListedItem, { former }: Found, takenAt: string): Decision {
-  const wanted = versionsToHave(item);
-  const left = former.find(({ there }) => there !== null && isLeftHalf(there, item, takenAt))?.there ?? null;
-  const others = former.filter(({ there }) => there !== null && there.id !== left?.id);
-  const same = others.find(({ there }) => isSameFile(there!.current, wanted.at(-1)))?.there;
-  if (left === null && same) {
-    const why = `the site has this picture as "${same.path}"; rename it: foliwake asset mv ${same.path} ${item.name}`;
-    return decision('refused', item, { why });
+async function siteNames({ core, site }: Catalog, items: readonly ListedItem[]): Promise<SiteNames> {
+  const names = items.flatMap(({ name, formerNames }) => [name, ...formerNames]);
+  const found = new Map<string, SiteItem>();
+  for (let at = 0; at < names.length;) {
+    const some = firstRequest(names.slice(at));
+    const answer = await readPatiently(() => core.media.resolve({ site, names: some }));
+    for (const { name, item } of answer.names) if (item !== null) found.set(name, item);
+    at += some.length;
   }
-  const free = former.filter(({ there }) => there === null).map(({ name }) => name);
-  const notes = [...lostNotes(item), ...others.map(({ name, there }) => takenNote(name, there!))];
-  const versions = wanted.slice(left?.versions.length ?? 0);
-  const work = { from: left, versions, names: [...free, item.name], words: [] };
-  return decision(left === null ? 'new' : 'unfinished', item, { work, notes });
+  return found;
 }
 
-function thereNotes(item: ListedItem, own: SiteItem, { former }: Found): string[] {
-  const wanted = versionsToHave(item);
-  const isAsListed = wanted.length === own.versions.length && isBeginning(own, wanted);
-  const missing = former.filter(({ there }) => there?.id !== own.id).map(({ name }) => name);
-  return [
-    ...(own.path === item.name ? [] : [`it is called "${own.path}" now; ${item.name} still finds it`]),
-    ...(wanted.length > 1 && !isAsListed ? ['its earlier versions are not those of the export'] : []),
-    ...(missing.length > 0 ? [`former names that do not find it: ${missing.join(', ')}`] : []),
+const altForm = (alt: ListedItem['alt']): string =>
+  JSON.stringify(alt === null || typeof alt === 'string' ? alt : Object.entries(alt).sort());
+
+function wordsNote(item: ListedItem, there: SiteItem): string[] {
+  const differs = [
+    ...(item.title === there.title ? [] : ['title']),
+    ...(altForm(item.alt) === altForm(there.alt) ? [] : ['alt text']),
+    ...(JSON.stringify([...item.tags].sort()) === JSON.stringify([...there.tags].sort()) ? [] : ['tags']),
   ];
+  return differs.length === 0 ? [] : [`other ${differs.join(', ')} in the site`];
 }
 
-/** The name shows an item of the site. */
-function decideTaken(item: ListedItem, own: SiteItem, found: Found, takenAt: string, options: ImportOptions): Decision {
-  const wanted = versionsToHave(item);
-  const isBegun = isBeginning(own, wanted);
-  if (isBegun && own.versions.length < wanted.length && isLeftHalf(own, item, takenAt)) {
-    const work = { from: own, versions: wanted.slice(own.versions.length), names: [], words: [] };
-    return decision('unfinished', item, { work, notes: lostNotes(item) });
-  }
-  const words = differingWords(own, item);
-  const set = options.setTexts ? words : [];
-  const differs = options.setTexts ? [] : words;
-  if (isSameFile(own.current, wanted.at(-1))) {
-    const notes = thereNotes(item, own, found);
-    if (set.length === 0) return decision('there', item, { notes, differs });
-    return decision('words', item, { work: { from: own, versions: [], names: [], words: set }, notes });
-  }
-  if (!options.newVersions) return decision('different', item, { differs });
-  const versions = isBegun ? wanted.slice(own.versions.length) : wanted.slice(-1);
-  return decision('new-version', item, { work: { from: own, versions, names: [], words: set }, differs });
+const showsPicture = ({ sha256, ext }: ListedItem, { current }: SiteItem): boolean =>
+  current.sha256 === sha256 && current.ext === ext;
+
+function decideTaken(item: ListedItem, there: SiteItem, names: SiteNames): Decision {
+  if (!showsPicture(item, there)) return { item, state: 'different', work: null, notes: [] };
+  const lacking = item.formerNames.filter((name) => names.get(name)?.id !== there.id);
+  const former = lacking.length === 0 ? [] : [`it is not found by its former name ${lacking.join(', ')}`];
+  return { item, state: 'there', work: null, notes: [...wordsNote(item, there), ...former] };
 }
 
-/** What to do with one item; `damaged`: why its files cannot be used. */
-export function decide(
-  item: ListedItem,
-  names: SiteNames,
-  { takenAt }: Pick<ExportList, 'takenAt'>,
-  options: ImportOptions,
-  damaged: string | undefined,
-): Decision {
-  if (damaged !== undefined) return decision('refused', item, { why: damaged });
-  const found = foundFor(item, names);
-  if (found.own === null) return decideFree(item, found, takenAt);
-  return decideTaken(item, found.own, found, takenAt, options);
+function decide(item: ListedItem, names: SiteNames, known: Known | null, damage: string | null): Decision {
+  const refused = (why: string): Decision => ({ item, state: 'refused', work: null, why, notes: [] });
+  const own = names.get(item.name);
+  if (own !== undefined) return decideTaken(item, own, names);
+  if (known !== null && 'why' in known) return refused(known.why);
+  const left = known?.left ?? null;
+  if (left === null && damage !== null) return refused(damage);
+  const others = item.formerNames.filter((name) => names.has(name) && names.get(name)!.id !== left?.id);
+  const same = others.map((name) => names.get(name)!).find((there) => showsPicture(item, there));
+  if (same) return refused(`the site has this picture as ${same.path}; it is left alone`);
+  const free = item.formerNames.filter((name) => !names.has(name));
+  const notes = others.map((name) => `its former name ${name} finds another item of the site and is left out`);
+  return { item, state: left ? 'unfinished' : 'new', work: { left, names: [...free, item.name] }, notes };
+}
+
+type PlanFile = CoreInput<'media.createPlan'>['files'][number];
+
+const PLAN_FILES = 20;
+/** The characters of one question: it is sent in the address. */
+const PLAN_CHARS = 6_000;
+
+/** What the server says of each new picture: its size, its kind, the right to put it there. */
+async function askPlan({ core, site }: Catalog, decisions: readonly Decision[]): Promise<void> {
+  const fileOf = ({ item: { name, sha256, bytes, ext } }: Decision): PlanFile => ({
+    path: name,
+    file: { sha256, bytes, ext },
+  });
+  for (let at = 0; at < decisions.length;) {
+    let chars = 0;
+    const isFull = (each: Decision): boolean =>
+      (chars += encodeURIComponent(`${JSON.stringify(fileOf(each))},`).length) > PLAN_CHARS;
+    const fitting = decisions.slice(at, at + PLAN_FILES);
+    const end = fitting.findIndex((each, index) => isFull(each) && index > 0);
+    const some = end === -1 ? fitting : fitting.slice(0, end);
+    const { files } = await readPatiently(() => core.media.createPlan({ site, files: some.map(fileOf) }));
+    for (const [index, decision] of some.entries()) judge(decision, files[index]!);
+    at += some.length;
+  }
+}
+
+function judge(decision: Decision, { outcome, problem }: CoreOutput<'media.createPlan'>['files'][number]): void {
+  if (outcome === 'new' || outcome === 'duplicate') return; // another item may show the picture: the list names both
+  const why = problem === null ? 'another item has the name now' : `${problem.code}: ${problem.message}`;
+  Object.assign(decision, { state: 'refused', work: null, why });
+}
+
+/** What the import does with each item of the list, in its order. */
+export async function planImport(
+  catalog: Catalog,
+  root: string,
+  items: readonly ListedItem[],
+  record: ImportRecord,
+): Promise<Decision[]> {
+  const damage = new Map<ListedItem, string | null>();
+  await eachOf(items, FILES_AT_ONCE, async (item) => void damage.set(item, await damageOf(root, item)));
+  const known = new Map<ListedItem, Known | null>();
+  await eachOf(items, FILES_AT_ONCE, async (item) => void known.set(item, await record.recall(item.name)));
+  const names = await siteNames(catalog, items);
+  const decisions = items.map((item) => decide(item, names, known.get(item)!, damage.get(item)!));
+  await askPlan(
+    catalog,
+    decisions.filter(({ state }) => state === 'new'),
+  );
+  return decisions;
 }

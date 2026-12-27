@@ -1,6 +1,18 @@
 // The media catalog of the fake files server (fake-files-api.js), as far as the `foliwake asset` commands use it: items
 // in memory with versions, revisions, former names and answers kept by request id. The rules themselves are the
 // engine's, whose own tests hold them; a test here overrides `intercept` to play a failure.
+import { createHash } from 'node:crypto';
+
+const CROCKFORD = '0123456789abcdefghjkmnpqrstvwxyz';
+
+/** The id of the item a request makes: a function of the request, as in the engine. */
+function itemIdOf(site, request) {
+  const digest = createHash('sha256')
+    .update(JSON.stringify(['catalog-item/1', site, request]))
+    .digest();
+  return `as_${[...digest.subarray(0, 20)].map((byte) => CROCKFORD[byte & 31]).join('')}`;
+}
+
 const refusal = (code, category, message, retryable = false) => ({ code, category, message, retryable });
 
 class Refused extends Error {
@@ -39,16 +51,23 @@ export function fakeCatalog(stored) {
   const version = (n, file) => ({ n, ...file, at: '2026-01-05T09:00:00Z', by: 'acct_1', width: 4, height: 3 });
   const currentOf = (item) => item.versions.find(({ n }) => n === item.current);
 
-  function create({ path, file, title = path.split('/').at(-1), alt = null, tags = [], allowDuplicate }) {
+  const shows = (item, { sha256, ext }) => currentOf(item).sha256 === sha256 && currentOf(item).ext === ext;
+
+  function create({ site, request, path, file, title = path.split('/').at(-1), allowDuplicate, ...words }) {
+    const { alt = null, tags = [] } = words;
     requireStored(file);
+    const there = find(path);
+    if (there && shows(there, file)) return { outcome: 'unchanged', item: there };
+    if (there) throw new Refused(409, refusal('CATALOG_NAME_TAKEN', 'conflict', 'Another item has this path.'));
     const same = items.find((item) => currentOf(item).sha256 === file.sha256);
     if (same && !allowDuplicate) {
       throw new Refused(409, refusal('MEDIA_DUPLICATE', 'conflict', `This file is there already, as "${same.path}".`));
     }
-    const id = `as_${String((lastId += 1)).padStart(20, '0')}`;
-    const created = { at: `${new Date().toISOString().slice(0, 19)}Z`, by: 'acct_1' };
+    const id = itemIdOf(site, request);
+    const created = { at: '2026-01-05T09:00:00Z', by: 'acct_1' };
     const texts = { title, alt, tags: [...tags].sort() };
-    const item = { id, path, kind: 'image', ...texts, rev: 1, aliases: [], created, current: 1 };
+    const rev = Object.values(words).some((word) => word !== undefined) ? 2 : 1; // the words are a change of their own
+    const item = { id, path, kind: 'image', ...texts, rev, aliases: [], created, current: 1 };
     items.push({ ...item, versions: [version(1, file)] });
     return { outcome: 'created', item: items.at(-1) };
   }
@@ -58,7 +77,7 @@ export function fakeCatalog(stored) {
     'media.addVersion': ({ item: name, rev, file }) => {
       requireStored(file);
       const item = required(name, rev);
-      if (currentOf(item).sha256 === file.sha256) return { outcome: 'unchanged', item };
+      if (shows(item, file)) return { outcome: 'unchanged', item };
       item.versions.push(version(item.versions.length + 1, file));
       item.current = item.versions.length;
       return { outcome: 'changed', item };
@@ -70,8 +89,9 @@ export function fakeCatalog(stored) {
     },
     'media.move': ({ item: name, rev, to }) => {
       const item = required(name, rev);
-      if (find(to)) throw new Refused(409, refusal('CATALOG_NAME_TAKEN', 'conflict', 'Another item has this path.'));
-      item.aliases.push(item.path);
+      if (find(to) && find(to) !== item)
+        throw new Refused(409, refusal('CATALOG_NAME_TAKEN', 'conflict', 'Another item has this path.'));
+      item.aliases = [...item.aliases.filter((alias) => alias !== to), item.path];
       item.path = to;
       return { outcome: 'changed', item };
     },
@@ -82,13 +102,14 @@ export function fakeCatalog(stored) {
     (query === undefined || JSON.stringify([item.path, item.title, item.alt, item.tags]).includes(query)) &&
     tags.every((tag) => item.tags.includes(tag));
 
-  // One item an answer unless a test says more, so that a client that stops at the first page is seen.
+  // The cursor is the last path, as the engine's: an item that is renamed meanwhile can be missed. One item an answer
+  // unless a test says more, so that a client that stops at the first page is seen.
   function list(input) {
     const all = items.filter((item) => fits(item, input)).sort((a, b) => (a.path < b.path ? -1 : 1));
-    const at = Number(input.cursor ?? 0);
-    const size = Math.min(catalog.pageMax, input.limit ?? 50);
-    const page = all.slice(at, at + size).map((item) => ({ ...item, current: currentOf(item) }));
-    return { items: page, total: all.length, cursor: at + size < all.length ? String(at + size) : null };
+    const rest = all.filter(({ path }) => input.cursor === undefined || path > input.cursor);
+    const page = rest.slice(0, Math.min(catalog.pageMax, input.limit ?? 50));
+    const cursor = page.length < rest.length ? page.at(-1).path : null;
+    return { items: page.map((item) => ({ ...item, current: currentOf(item) })), total: all.length, cursor };
   }
 
   /** Only a server that knows drafts takes `versions`; it tells the newest `historyMax` of them. */
@@ -118,7 +139,7 @@ export function fakeCatalog(stored) {
       const there = find(path);
       const same = items.find((item) => currentOf(item).sha256 === file.sha256);
       const met = there ?? same ?? null;
-      const outcome = there ? (currentOf(there).sha256 === file.sha256 ? 'unchanged' : 'taken') : same && 'duplicate';
+      const outcome = there ? (shows(there, file) ? 'unchanged' : 'taken') : same && 'duplicate';
       return { outcome: outcome ?? 'new', item: met && { id: met.id, path: met.path }, problem: null };
     };
     return { files: files.map(judged) };
@@ -131,7 +152,7 @@ export function fakeCatalog(stored) {
     if (outcome === 'changed') item.rev += 1;
     // The first answer of a request is kept: a retry gets it, whatever changed the item since.
     const answer = structuredClone({ request: input.request, outcome, item });
-    answers.set(input.request, answer);
+    if (outcome !== 'unchanged') answers.set(input.request, answer); // nothing was written, so nothing is recorded
     return answer;
   }
 

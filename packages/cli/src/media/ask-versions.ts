@@ -38,7 +38,7 @@ export interface SignIn {
 export type Whom = () => Promise<SignIn>;
 
 type Resolved = CoreOutput<'media.resolve'>;
-export type ResolvedItem = NonNullable<Resolved['names'][number]['item']>;
+type ResolvedItem = NonNullable<Resolved['names'][number]['item']>;
 
 function entryOf(item: ResolvedItem): CatalogEntry {
   const { path, current, versions, versionsComplete } = item;
@@ -60,7 +60,7 @@ export function firstRequest(names: readonly string[]): string[] {
 }
 
 /** Whether a server refused the question for a word it does not know: `versions` is the one that older servers lack. */
-export function isUnknownWord(error: unknown): boolean {
+function isUnknownWord(error: unknown): boolean {
   if (!(error instanceof CoreFailure) || error.coreError.code !== 'INVALID_INPUT') return false;
   const { fields } = error.coreError;
   return fields?.some(({ path, message }) => path === '' && message === 'holds an unknown key') ?? true;

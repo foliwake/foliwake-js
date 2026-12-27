@@ -69,7 +69,7 @@ export interface Bytes {
   id: { sha256: string; bytes: number; ext: string };
 }
 
-export async function bytesOf({ file, source = file, format }: Picture): Promise<Bytes> {
+async function bytesOf({ file, source = file, format }: Picture): Promise<Bytes> {
   const found = await lstat(source).catch(() => null);
   if (found === null || !found.isFile()) throw new PictureError(`${file} is not a regular file.`);
   if (found.size === 0) throw new PictureError(`${file} is empty.`);
@@ -132,16 +132,17 @@ export async function applied(
   bytes: Bytes,
   change: MediaChange,
   tally: Tally,
+  request?: string,
 ): Promise<CoreOutput<'media.create'>> {
-  return changeOnce(async (request) => {
+  return changeOnce(async (id) => {
     try {
-      return await change(request);
+      return await change(id);
     } catch (error) {
       if (codeOf(error) !== 'MEDIA_FILE_NOT_STORED') throw error;
       await send(catalog.files, picture.file, bytes, tally);
-      return change(request); // refused for its file again: no try follows; storage that moved asks for the bytes again
+      return change(id); // refused for its file again: no try follows; storage that moved asks for the bytes again
     }
-  });
+  }, request);
 }
 
 /** How often the texts are sent again when somebody else changed the item meanwhile. */
