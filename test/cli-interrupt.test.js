@@ -84,6 +84,19 @@ describe('an owner that is there', () => {
     assert.deepEqual(ended, { signal: null, said: ['theirs', 'went on'] });
   });
 
+  const HOST = `process.once('SIGINT', () => setTimeout(() => (say('shut down'), process.exit(0)), 200));`;
+  const NOTHING = `onInterrupt(() => say('cleaned'))();`;
+  const hosts = {
+    'a host that was there first': [`${HOST} ${NOTHING}`, ['shut down']],
+    'a host that came later': [`${NOTHING} ${HOST}`, ['shut down']],
+    'a host during work of ours': [`${HOST} onInterrupt(() => say('cleaned'));`, ['cleaned', 'shut down']],
+  };
+  for (const [name, [setUp, said]] of Object.entries(hosts)) {
+    test(`${name} listens once and ends in its own time`, async () => {
+      assert.deepEqual(await run(`${setUp} interrupt();`), { signal: null, said });
+    });
+  }
+
   test('nobody is left: the process still ends by itself', async () => {
     const ended = await run(`onInterrupt(() => say('cleaned'))();`);
     assert.deepEqual(ended, { signal: null, said: ['went on'] });

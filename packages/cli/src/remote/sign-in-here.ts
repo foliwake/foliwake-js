@@ -11,7 +11,7 @@ const withoutStop = (message: string) => message.replace(/\.+$/, '');
 
 /**
  * `foliwake login <origin>` inline, for `create` and `connect`: Ctrl+C stops only the wait, a failure is printed;
- * false in both cases.
+ * false in both cases. Ctrl+C after the token was kept gives false too: the sign-in stays, the command does not go on.
  */
 export async function signInHere(origin: string, { insecureStorage }: SignInHereOptions): Promise<boolean> {
   const { deviceSignIn } = await import('./sign-in.js');
@@ -27,7 +27,7 @@ export async function signInHere(origin: string, { insecureStorage }: SignInHere
     });
     const { serverDisplay } = await import('./servers.js');
     process.stdout.write(`Signed in to ${serverDisplay(origin)} as ${signed.email ?? signed.grant.principal}.\n`);
-    return true;
+    return !controller.signal.aborted;
   } catch (error) {
     const { SignInCancelled } = await import('./device-login.js');
     const cancelled = error instanceof SignInCancelled;

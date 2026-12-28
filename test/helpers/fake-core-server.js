@@ -47,9 +47,15 @@ async function inputOf(req, url) {
 
 /**
  * `handlers`: procedure → (input, { token, request }) => answer, or a thrown `{ coreError }` for a failure.
+ * `onRequest`: told the path of each request before it is answered.
  * `manifest`: the procedures this server has (default: the contract's), to play an older server.
  */
-export async function startFakeCoreServer({ handlers = {}, manifest = PROCEDURES, tokens = [FAKE_TOKEN] } = {}) {
+export async function startFakeCoreServer({
+  handlers = {},
+  manifest = PROCEDURES,
+  tokens = [FAKE_TOKEN],
+  onRequest = () => {},
+} = {}) {
   const requests = [];
   const allowed = new Set(tokens);
   const server = http.createServer((req, res) => {
@@ -114,6 +120,7 @@ export async function startFakeCoreServer({ handlers = {}, manifest = PROCEDURES
     const url = new URL(req.url, 'http://fake');
     const request = { method: req.method, path: url.pathname, headers: { ...req.headers } };
     requests.push(request);
+    onRequest(url.pathname);
     if (url.pathname === '/api/version')
       return send(res, 200, { api: CORE_API, engine: '0.0.0-fake', build: null, contract: CONTRACT_DIGEST });
     if (url.pathname.startsWith('/api/rpc/')) return rpc(req, res, url, request);

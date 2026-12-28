@@ -10,6 +10,7 @@ import {
   storeForSignIn,
 } from './credentials.js';
 import {
+  SignInCancelled,
   SignInError,
   TOKEN_LIFETIME,
   abortableSleep,
@@ -31,7 +32,7 @@ export interface SignInOptions {
   log: (text: string) => void;
   /** Make the server the default even when another one is (`login --default`). */
   makeDefault?: boolean;
-  /** Aborting stops the wait (SignInCancelled). */
+  /** Aborting before the token is kept ends the sign-in (SignInCancelled); a token issued meanwhile is revoked. */
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
   /** For tests: the platform whose keychain is used (default: this one). */
@@ -116,9 +117,10 @@ type Kept = Saved & { grant: Grant };
 
 async function keepIssued(issued: Issued, store: CredentialStore, options: SignInOptions): Promise<Kept> {
   const { origin, token, email } = issued;
-  const { log, makeDefault = false, env = process.env, platform } = options;
+  const { log, makeDefault = false, env = process.env, platform, signal } = options;
   try {
     const grant = await createRemoteCaller({ origin, token }).whoami();
+    if (signal?.aborted) throw new SignInCancelled();
     await settleMovedSignIn(origin, log, env);
     const saved = saveOrFallBack({ origin, token, grant, store, email, makeDefault }, log, env, platform);
     return { ...saved, grant };

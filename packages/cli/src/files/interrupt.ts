@@ -4,6 +4,9 @@
 //
 // The listeners stay once they are installed. A signal that has arrived waits for the event loop, and Node drops it
 // when its last listener is removed first: removed with each owner, a Ctrl-C just as one owner left was lost.
+//
+// A process that listens to the signal itself, a host of these commands or a server command, ends itself: here only the
+// cleanups run then. Our listener is the first in line, so a `once` listener of the host is still counted.
 
 const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
 const cleanups = new Set<() => void>();
@@ -13,20 +16,18 @@ let isListening = false;
 function listen(): void {
   if (isListening) return;
   isListening = true;
-  for (const each of SIGNALS) process.on(each, answer);
+  for (const each of SIGNALS) process.prependListener(each, answer);
 }
 
 function answer(signal: NodeJS.Signals): void {
+  const hasHost = process.listenerCount(signal) > 1;
   const taker = signal === 'SIGINT' ? [...takers].at(-1) : undefined;
   if (taker !== undefined) return taker();
-  // Nothing is registered here now, and somebody else listens (a server command): the signal is theirs.
-  if (cleanups.size === 0 && process.listenerCount(signal) > 1) return;
-  end(signal);
+  for (const cleanup of [...cleanups].reverse()) cleanup();
+  if (!hasHost) end(signal);
 }
 
 function end(signal: NodeJS.Signals): void {
-  for (const cleanup of [...cleanups].reverse()) cleanup();
-  cleanups.clear();
   for (const each of SIGNALS) process.off(each, answer);
   isListening = false;
   process.kill(process.pid, signal);

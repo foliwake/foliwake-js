@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
-import { laterConnectCommand } from '../packages/cli/dist/create-connect.js';
+import { connectStep, laterConnectCommand } from '../packages/cli/dist/create-connect.js';
 import { CredentialStoreError, storeForSignIn } from '../packages/cli/dist/remote/credentials.js';
 import { readProfiles } from '../packages/cli/dist/remote/servers.js';
 import { signInHere } from '../packages/cli/dist/remote/sign-in-here.js';
@@ -197,14 +197,21 @@ describe('signInHere (create, connect)', () => {
   let h;
   const saved = {};
   const written = { out: '', err: '' };
+  const EARLIER = 'an-earlier-token';
+  let interruptAt = null;
   before(async () => {
-    fake = await startFakeCoreServer();
+    // The server runs in this process, so a Ctrl-C comes while the request is on its way.
+    const onRequest = (at) => at === interruptAt && process.emit('SIGINT', 'SIGINT');
+    fake = await startFakeCoreServer({ onRequest, tokens: [FAKE_TOKEN, EARLIER] });
     h = await storageHome('works');
     saved.config = process.env.FOLIWAKE_CONFIG_DIR;
     process.env.FOLIWAKE_CONFIG_DIR = h.config;
     saved.out = process.stdout.write;
     saved.err = process.stderr.write;
-    process.stdout.write = (text) => ((written.out += text), true);
+    // The test runner reports through the same stream, in bytes: those pass.
+    const isText = (chunk) => typeof chunk === 'string';
+    process.stdout.write = (chunk, ...rest) =>
+      isText(chunk) ? ((written.out += chunk), true) : saved.out.call(process.stdout, chunk, ...rest);
     process.stderr.write = (text) => ((written.err += text), true);
   });
   after(async () => {
@@ -226,6 +233,54 @@ describe('signInHere (create, connect)', () => {
     written.err = '';
     assert.equal(await signInHere('http://127.0.0.1:9', { insecureStorage: true }), false);
     assert.match(written.err, /^The sign-in to http:\/\/127\.0\.0\.1:9 failed: .*[^.]\.\n$/m);
+  });
+
+  /** `connect --create newsite` in a terminal with Ctrl-C at the request to `at`: its result and what was asked. */
+  async function connectInterrupted(at) {
+    written.err = '';
+    const asked = fake.requests.length;
+    const step = {
+      target: h.root,
+      siteId: 'newsite',
+      committed: true,
+      interactive: true,
+      createSite: true,
+      server: fake.origin,
+      relink: false,
+      prompts: {},
+      signIn: (origin) => signInHere(origin, { insecureStorage: true }),
+    };
+    interruptAt = at;
+    try {
+      const exit = await connectStep(step, { out: () => {}, err: () => {} });
+      return { exit, paths: fake.requests.slice(asked).map((request) => request.path) };
+    } finally {
+      interruptAt = null;
+    }
+  }
+
+  for (const at of ['/api/auth/device/token', '/api/rpc/whoami']) {
+    test(`Ctrl-C during ${at}: the new token is revoked, and connect creates no site`, async () => {
+      await rm(h.config, { recursive: true, force: true });
+      const { exit, paths } = await connectInterrupted(at);
+      assert.equal(exit, null);
+      assert.equal(paths.at(-1), '/api/auth/logout');
+      assert.ok(paths.includes(at) && !paths.includes('/api/rpc/sites.create'), paths.join('\n'));
+      assert.match(written.err, /The sign-in to .* was cancelled\.\n$/);
+      await assert.rejects(readFile(h.credentials), { code: 'ENOENT' });
+    });
+  }
+
+  test('Ctrl-C after the token was kept: the sign-in stays, and the command does not go on', async () => {
+    assert.equal(await signInHere(fake.origin, { insecureStorage: true }), true);
+    await writeFile(h.credentials, JSON.stringify({ [fake.origin]: EARLIER }), { mode: 0o600 });
+    interruptAt = '/api/auth/logout';
+    try {
+      assert.equal(await signInHere(fake.origin, { insecureStorage: true }), false);
+    } finally {
+      interruptAt = null;
+    }
+    assert.equal(JSON.parse(await readFile(h.credentials, 'utf8'))[fake.origin], FAKE_TOKEN);
   });
 });
 
