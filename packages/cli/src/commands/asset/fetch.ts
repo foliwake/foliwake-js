@@ -1,6 +1,6 @@
 // `foliwake asset fetch [folder]` (file-layer §6.3): the bytes of every pointer of the folder (or one `--file`) into
 // the user's cache, checked by SHA-256; with --beside also written beside the pointer (and ignored in git). With
-// --item: the file of one item of the media catalog, as a new file here (media/fetch-item.ts).
+// --item: the file of one item of the media catalog, in the cache and as a new file here (media/fetch-item.ts).
 import path from 'node:path';
 
 import { Args, Flags } from '@oclif/core';
@@ -33,7 +33,8 @@ export default class AssetFetch extends AssetCommand {
     file: Flags.string({ description: 'only the pointer of this file (the path without .ptr)' }),
     beside: Flags.boolean({ description: 'also write each file beside its pointer (never over an existing file)' }),
     item: Flags.string({
-      description: 'instead: the current file of this item of the media catalog, written into the folder you are in',
+      description:
+        'instead: the current file of this item of the media catalog, into the cache and into the folder you are in',
       exclusive: ['file', 'beside'],
     }),
     to: Flags.string({
@@ -76,8 +77,8 @@ export default class AssetFetch extends AssetCommand {
     const to = flags.to === undefined ? undefined : await this.newPlace(flags.to);
     const catalog = await this.catalog(flags);
     const fetched = await fetchItem(catalog, name, to).finally(() => this.transfersDone());
-    const { item, version, file, bytes } = fetched;
-    this.log(`${file}: version ${version} of ${item}, ${sizeText(bytes)}`);
+    const { item, version, file, bytes, written } = fetched;
+    this.log(`${file}: version ${version} of ${item}, ${sizeText(bytes)}${written ? '' : ', was here already'}`);
     return fetched;
   }
 

@@ -4,7 +4,7 @@
 // a pointer is test/cli-asset-add.test.js.
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
-import { appendFile, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
@@ -411,6 +411,14 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
   });
 
   describe('fetch --item', () => {
+    /** Where `foliwake dev` looks for the file. */
+    const cached = (bytes) => {
+      const sha256 = sha256Of(bytes);
+      return path.join(home.env.FOLIWAKE_CACHE_DIR, 'files', 'sha256', sha256.slice(0, 2), sha256);
+    };
+    const filesOfCache = () => readdir(path.dirname(cached(PDF))).catch(() => []);
+    beforeEach(() => rm(home.env.FOLIWAKE_CACHE_DIR, { recursive: true, force: true }));
+
     async function withManual(files = {}) {
       const project = await home.folder({ 'content/manual.pdf': PDF, ...files });
       await done(project, ['add', 'content/manual.pdf', '--as', 'manuals/engine']);
@@ -419,19 +427,51 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
     const names = async (project) =>
       (await readdir(project.cwd)).filter((name) => !['.git', '.foliwake'].includes(name));
 
+    const downloads = () => requests(/media\/items/).length;
+
     test('writes the current file under its name, never over another one', async () => {
-      const project = await withManual();
+      const project = await withManual({ 'content/other.pdf': Buffer.alloc(PDF.length, 1) });
       const run = await done(project, ['fetch', '--item', 'manuals/engine']);
       assert.equal(run.stdout, `engine.pdf: version 1 of manuals/engine, ${PDF.length} B\n`);
       assert.deepEqual(await readFile(path.join(project.cwd, 'engine.pdf')), PDF);
-      const downloads = () => requests(/media\/items/).length;
       const before = downloads();
-      const again = await failed(project, ['fetch', '--item', 'manuals/engine']);
-      assert.match(again.stderr, /engine\.pdf is there already, and nothing is written over it/);
+      for (const other of ['content/other.pdf', 'content/a.pdf']) {
+        if (other === 'content/a.pdf') await symlink('manual.pdf', path.join(project.cwd, other));
+        const refusal = await failed(project, ['fetch', '--item', 'manuals/engine', '--to', other]);
+        assert.match(refusal.stderr, /\.pdf is there already, and nothing is written over it/);
+      }
       assert.equal(downloads(), before, 'refused before it is downloaded');
       const named = await done(project, ['fetch', '--item', 'manuals/engine', '--to', 'content/b.pdf', '--json']);
       const told = { item: 'manuals/engine', kind: 'file', version: 1, sha256: sha256Of(PDF), bytes: PDF.length };
-      assert.deepEqual(named.json, { ...told, file: 'content/b.pdf' });
+      assert.deepEqual(named.json, { ...told, file: 'content/b.pdf', written: true });
+    });
+
+    test('the file is in the cache too, once, and a change of the one here does not reach it', async () => {
+      const project = await withManual();
+      await done(project, ['fetch', '--item', 'manuals/engine']);
+      assert.deepEqual(await readFile(cached(PDF)), PDF);
+      assert.deepEqual(await filesOfCache(), [sha256Of(PDF)], 'nothing else is left there');
+      await writeFile(path.join(project.cwd, 'engine.pdf'), 'edited');
+      await done(project, ['fetch', '--item', 'manuals/engine', '--to', 'again.pdf']);
+      assert.deepEqual(await readFile(path.join(project.cwd, 'again.pdf')), PDF);
+      assert.equal(downloads(), 1, 'the second one is taken from the cache');
+    });
+
+    test('a file that is here already goes into the cache without a download', async () => {
+      const project = await withManual({ 'engine.pdf': PDF });
+      const run = await done(project, ['fetch', '--item', 'manuals/engine']);
+      assert.equal(run.stdout, `engine.pdf: version 1 of manuals/engine, ${PDF.length} B, was here already\n`);
+      assert.deepEqual(await readFile(cached(PDF)), PDF);
+      assert.equal(downloads(), 0);
+    });
+
+    test('a damaged file of the cache is downloaded anew', async () => {
+      const project = await withManual();
+      await mkdir(path.dirname(cached(PDF)), { recursive: true });
+      await writeFile(cached(PDF), Buffer.alloc(PDF.length, 1));
+      await done(project, ['fetch', '--item', 'manuals/engine']);
+      assert.deepEqual(await readFile(cached(PDF)), PDF);
+      assert.deepEqual(await readFile(path.join(project.cwd, 'engine.pdf')), PDF);
     });
 
     test('--to goes nowhere but into the folder the command runs in, also by a link in the middle', async () => {
@@ -463,6 +503,7 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
       const run = await failed(project, ['fetch', '--item', 'manuals/engine']);
       assert.match(run.stderr, /sent other bytes than manuals\/engine has; nothing was kept/);
       assert.deepEqual(await names(project), ['content']);
+      assert.deepEqual(await filesOfCache(), []);
     });
 
     test('a server that sends too many files already is asked again, by hash too', async () => {

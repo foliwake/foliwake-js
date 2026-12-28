@@ -184,8 +184,11 @@ names, at start, and is never printed. That variable is one of the site's own: F
 as `FOLIWAKE_TOKEN`, are refused before anything is read or sent. Each page is fetched when the browser asks
 for it: only its `<main>`, `<title>`, description and language are kept and wrapped in a local page shell
 with the import map of the block kit (`@foliwake/block-kit`, served from this package's installed copy).
-Deployed JavaScript and CSS are never loaded. With `--watch`, open pages reload after a change to the local code and show the problems the
-platform's checks (`@foliwake/site-check`) find in it.
+Deployed JavaScript and CSS are never loaded. Pictures and the other files that pages link (recordings, data files,
+indexed files, downloads) come from the deployed site, whatever their size, with the byte ranges a player or a reader
+asks for; an answer that does not fit the request is refused, and the terminal says why. With `--watch`, open
+pages reload after a change to the local code and show the problems the platform's checks (`@foliwake/site-check`)
+find in it.
 
 ## Inside the engine
 
@@ -292,7 +295,7 @@ foliwake asset add manual.pdf --as manuals/engine --title "Engine manual"
 foliwake asset add manual-2.pdf --as manuals/engine --update      # its version 2
 foliwake asset add interview.mp3 --as recordings/interview
 foliwake asset ls --type file                                     # image, audio, text, geojson, indexed or file
-foliwake asset fetch --item manuals/engine                        # writes engine.pdf here
+foliwake asset fetch --item manuals/engine                        # engine.pdf: here, and in the cache of this computer
 ```
 
 **Pages cannot link such a file yet.** It has a name, versions, a trash and a download for the people of the site, and `add`
@@ -325,8 +328,15 @@ The extension decides what a file becomes; the command never looks at its bytes 
   the timestamps of a file system cannot tell, the file is read once more after it was sent. A busy server or storage is waited for, up to 30 minutes at a time. When the server
   says that its own disk is full (`FILE_SCRATCH_FULL`), its operator has to make room.
 - `asset fetch --item <name>` downloads the current file, compares its SHA-256 and writes it into the folder you are in,
-  under the last part of its name and its own extension, or to `--to <file>` inside that folder. It never writes over a file. `--json` answers
-  `{ item, kind, version, sha256, bytes, file }`.
+  under the last part of its name and its own extension, or to `--to <file>` inside that folder. It never writes over
+  another file. `--json` answers `{ item, kind, version, sha256, bytes, file, written }`.
+- It puts the file into the [cache](#large-files) of this computer too. There a `foliwake dev` that sends the linked
+  files of the catalog finds it: that command does not download a file over 200 MB by itself, and names this one. When
+  the file is in the cache or in your folder already, nothing is downloaded; `written` is false when it was in the
+  folder.
+  Both places hold a file of their own, so an edit of yours never reaches the cache. Where the file system can clone
+  files (APFS, Btrfs, XFS with reflinks) the second one takes no room; elsewhere it is a full copy, and you may delete
+  the one in your folder. A download that broke off starts again from its beginning.
 - The server needs a Foliwake engine that takes such files. An older one is named as such; pictures go on working with it.
   `asset send` and `asset push --images` are for pictures only.
 
@@ -871,7 +881,8 @@ Download the files a folder's pointers stand for into the local cache, or the fi
 
 - `--beside`: also write each file beside its pointer (never over an existing file)
 - `--file <value>`: only the pointer of this file (the path without .ptr)
-- `--item <value>`: instead: the current file of this item of the media catalog, written into the folder you are in
+- `--item <value>`: instead: the current file of this item of the media catalog, into the cache and into the folder you
+  are in
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 - `--to <value>`: with --item: the new file, inside this folder (default: the last part of its name, with its extension)
 

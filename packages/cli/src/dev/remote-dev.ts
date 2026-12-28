@@ -11,15 +11,16 @@
 //   /components/… /scripts/… /styles/…   local working files
 //   /_foliwake/block-kit.js, lit-html.js  the block kit of the installed @foliwake/block-kit
 //   /media/<64 hex>.<image ext>           fetched from the remote origin
+//   /media/<64 hex>.<any other kind>      the same, passed on as it comes, with ranges (remote-files.ts)
 //   /code/…                               refused (404 with an explanation)
 //   /_dev/…, /_foliwake/blocks             local dev endpoints; the block catalog is a stub here
 //   anything else                         the remote page, in the local shell
 //
-// It is not a proxy: requests go only to the one configured origin, with GET, a fixed set of request
-// headers (remoteRequestHeaders) and redirect:'manual'; nothing from the browser request is forwarded
-// except the path, the query and a validated Accept-Language. Only a fixed set of response headers is
-// produced (pickRemoteHeaders). The credential stays in this process. The remote site is never polled:
-// a page is fetched when the browser asks for it.
+// It is not a proxy: requests go only to the one configured origin, with GET (or HEAD, for a file), a fixed set
+// of request headers (remoteRequestHeaders) and redirect:'manual'; nothing from the browser request is forwarded
+// except the path, the query, a validated Accept-Language and, for a file, a validated range and ETag. Only
+// a fixed set of response headers is produced (pickRemoteHeaders). The credential stays in this process. The
+// remote site is never polled: a page is fetched when the browser asks for it.
 import http, { type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 
 import { HTML_CONTRACT } from '@foliwake/site-check/formats/constants';
@@ -42,6 +43,7 @@ import { escapeHtml, renderDiagnosticsPage, renderPageShell } from './html.js';
 import { BASE_HEADERS, NotFound, serveCodeFile } from './local-code.js';
 import type { RemoteTarget } from './remote-config.js';
 import { TooLarge, errorReason, readLimited } from './remote-fetch.js';
+import { type Waiting, remoteFiles } from './remote-files.js';
 import { blockCatalogStub, noticeBanner, problemsBanner, renderRemoteErrorPage } from './remote-html.js';
 import {
   type LocalDescriptor,
@@ -55,13 +57,16 @@ import {
   BLOCK_CATALOG_PATH,
   DEFAULT_REMOTE_TIMEOUT_MS,
   DEPLOYED_CODE_TEXT,
+  REDIRECT_STATUSES,
   REMOTE_MEDIA_CACHE,
+  type RemoteKind,
   checkLocalRequest,
   classifyRemoteRoute,
   pickRemoteHeaders,
   remoteRequestHeaders,
   remoteUrl,
 } from './remote-routes.js';
+import { IdleWatch } from './watched-pieces.js';
 
 /** `--watch` options: debounce, polling or native events, and the polling interval. */
 export interface LiveReloadOptions {
@@ -72,7 +77,6 @@ export interface LiveReloadOptions {
 
 const MAX_PAGE_BYTES = 8 * 1024 * 1024;
 const MAX_MEDIA_BYTES = 32 * 1024 * 1024;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MEDIA_TYPES: Readonly<Record<string, string>> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -193,14 +197,11 @@ export function createRemoteDevServer({
   /**
    * Runs one remote request with a signal that aborts when the browser goes
    * away before the response is complete (the ServerResponse closes without
-   * having finished; a completed request's normal close is not cancellation),
-   * when the server stops, or after timeoutMs. The signal stays active while
-   * the remote body is read; the listener is removed when `work` settles.
+   * having finished; a completed request's normal close is not cancellation)
+   * or when the server stops. The signal stays active while the remote body
+   * is read; the listener is removed when `work` settles.
    */
-  async function withUpstreamSignal(
-    res: ServerResponse,
-    work: (signal: AbortSignal, cancelled: () => boolean) => Promise<void>,
-  ): Promise<void> {
+  async function withGoneSignal(res: ServerResponse, work: (gone: AbortSignal) => Promise<void>): Promise<void> {
     const controller = new AbortController();
     const onClose = (): void => {
       if (!res.writableFinished) controller.abort(new Error('the browser closed the request'));
@@ -209,12 +210,23 @@ export function createRemoteDevServer({
     else res.once('close', onClose);
     active.add(controller);
     try {
-      await work(AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]), () => controller.signal.aborted);
+      await work(controller.signal);
     } finally {
       res.off('close', onClose);
       active.delete(controller);
     }
   }
+
+  /** The same for an answer that is read whole: the signal also aborts after timeoutMs. */
+  const withUpstreamSignal = (
+    res: ServerResponse,
+    work: (signal: AbortSignal, cancelled: () => boolean) => Promise<void>,
+  ): Promise<void> =>
+    withGoneSignal(res, (gone) => work(AbortSignal.any([gone, AbortSignal.timeout(timeoutMs)]), () => gone.aborted));
+
+  /** The same for a file that is passed on as it comes: it may take any time, but no wait of it over timeoutMs. */
+  const withUpstreamWatch = (res: ServerResponse, work: (wait: Waiting) => Promise<void>): Promise<void> =>
+    withGoneSignal(res, (gone) => work({ watch: new IdleWatch(gone, timeoutMs), cancelled: () => gone.aborted }));
 
   /** Aborts every upstream request in progress (server stop). */
   function abortActive(): void {
@@ -229,16 +241,13 @@ export function createRemoteDevServer({
 
   async function fetchRemote(
     url: URL,
-    kind: 'page' | 'media',
+    kind: RemoteKind,
     req: IncomingMessage,
     signal: AbortSignal,
+    { method = 'GET', headers = {} }: { method?: 'GET' | 'HEAD'; headers?: Readonly<Record<string, string>> } = {},
   ): Promise<Response> {
-    return fetchImpl(url, {
-      method: 'GET',
-      redirect: 'manual',
-      headers: remoteRequestHeaders({ kind, acceptLanguage: req.headers['accept-language'], authorization }),
-      signal,
-    });
+    const fixed = remoteRequestHeaders({ kind, acceptLanguage: req.headers['accept-language'], authorization });
+    return fetchImpl(url, { method, redirect: 'manual', headers: { ...fixed, ...headers }, signal });
   }
 
   /**
@@ -251,7 +260,7 @@ export function createRemoteDevServer({
    */
   function localRedirectTarget(next: URL): string | null {
     const route = classifyRemoteRoute(next.pathname);
-    if (route.kind !== 'page' && route.kind !== 'media') return null;
+    if (route.kind !== 'page' && route.kind !== 'media' && route.kind !== 'file') return null;
     if (!next.pathname.startsWith('/') || next.pathname.startsWith('//') || /\\/.test(next.pathname)) return null;
     const local = `${next.pathname}${next.search}`;
     const base = 'http://127.0.0.1';
@@ -472,6 +481,31 @@ export function createRemoteDevServer({
     sendHtml(res, 200, await renderRemote(page, url.pathname, null), method, remote);
   }
 
+  /** What the browser gets when the remote site answers a request for media with a refusal or an error. */
+  function refuseMedia(res: ServerResponse, response: Response, rawPath: string, method: Method): void {
+    const { status } = response;
+    void response.body?.cancel().catch(() => {});
+    if (status === 401 || status === 403) {
+      say(`authentication failed for ${channel} at ${origin} (HTTP ${status}) for ${rawPath}: ${authHint}`);
+      return sendText(res, status, `authentication failed for ${channel} at ${origin}: ${authHint}.\n`, method);
+    }
+    if (status === 404) return sendText(res, 404, `Not found on ${channel} at ${origin}.\n`, method);
+    say(`${channel} at ${origin}: HTTP ${status} for ${rawPath}`);
+    return sendText(res, 502, `${channel} at ${origin} answered HTTP ${status}.\n`, method);
+  }
+
+  const serveFile = remoteFiles({
+    channel,
+    origin,
+    say,
+    fetchFile: (url, req, asked, signal) => fetchRemote(url, 'file', req, signal, asked),
+    dropCancelled,
+    send,
+    sendText,
+    redirect,
+    refuseMedia,
+  });
+
   async function serveMedia(
     req: IncomingMessage,
     res: ServerResponse,
@@ -492,16 +526,7 @@ export function createRemoteDevServer({
     }
     const status = response.status;
     if (REDIRECT_STATUSES.has(status)) return redirect(res, response, url, method, 'media');
-    if (status !== 200) {
-      void response.body?.cancel().catch(() => {});
-      if (status === 401 || status === 403) {
-        say(`authentication failed for ${channel} at ${origin} (HTTP ${status}) for ${rawPath}: ${authHint}`);
-        return sendText(res, status, `authentication failed for ${channel} at ${origin}: ${authHint}.\n`, method);
-      }
-      if (status === 404) return sendText(res, 404, `Not found on ${channel} at ${origin}.\n`, method);
-      say(`${channel} at ${origin}: HTTP ${status} for ${rawPath}`);
-      return sendText(res, 502, `${channel} at ${origin} answered HTTP ${status}.\n`, method);
-    }
+    if (status !== 200) return refuseMedia(res, response, rawPath, method);
     const extension = rawPath.slice(rawPath.lastIndexOf('.') + 1);
     const expected = MEDIA_TYPES[extension];
     const declared = (response.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
@@ -594,6 +619,8 @@ export function createRemoteDevServer({
           return await withUpstreamSignal(res, (signal, cancelled) =>
             serveMedia(req, res, route.path, method, signal, cancelled),
           );
+        case 'file':
+          return await withUpstreamWatch(res, (wait) => serveFile(req, res, route.path, wait));
         case 'deployed-code':
           return sendText(res, 404, DEPLOYED_CODE_TEXT, method);
         case 'dev':

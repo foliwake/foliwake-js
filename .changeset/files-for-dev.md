@@ -1,0 +1,15 @@
+---
+'@foliwake/cli': minor
+---
+
+Linked files of the media catalog while you develop.
+
+- `foliwake asset fetch --item <name>` puts the file into the cache of this computer as well as into your folder. That
+  is where `foliwake dev` of the engine looks for a file that is too large for it to download by itself. A file that is
+  already in the cache or in your folder is not downloaded again, and the same file in your folder is no error any more;
+  `--json` says with `written` whether it was written now. A different file there is still never written over.
+- `foliwake dev --remote` passes on the recordings, data files, indexed files and downloads of the deployed site, not
+  only its pictures: as they come, of any size, with byte ranges. An answer that does not fit the request is refused.
+  Files and pictures under the asset prefix of a site (`/news/_fw/media/…`) come through too.
+- `asset fetch --item` and `asset fetch --beside` clone the cached file where the file system can, so that it takes no
+  room twice. Ctrl-C removes an unfinished download from the cache too.
