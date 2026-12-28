@@ -2,9 +2,11 @@
 // step that gets past it, where this command knows one.
 import { DATA_KINDS, type DataKind } from './files/data-kinds.js';
 import { isOlderEngineAnswer, FilesApiMissing } from './files/ensure-blobs.js';
+import { NO_ROOM } from './files/file-end.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FILES_GRANT } from './project-files.js';
 import { targetFlagsOf } from './media/restore-command.js';
+import { RefusedFormat, withoutApiAdvice } from './media/refused-format.js';
 import { ANSWER_UNAVAILABLE, Unanswered, codeOf } from './media/requests.js';
 import { type CoreError, CoreFailure } from './remote/core-failure.js';
 import { COMMAND } from './settings.js';
@@ -68,6 +70,10 @@ const CHANGED = 'The file changed while it was sent. Run the command again when 
 
 const NOT_VERIFIED = `\`${C} asset push\` has the server check it and waits; the file is not needed here.`;
 
+const SERVER_DISK_FULL =
+  "The disk of the server itself is full, not this computer's and not the storage of the site. Its operator makes " +
+  'room, or run the command again when other uploads are done: what the server has of the file is not sent again.';
+
 /** The step that gets past a refusal, by its code; null when the server's own message says all there is. */
 export async function refusalHint(client: FilesClient, code: string, file?: string): Promise<string | null> {
   if (code === 'SITE_NOT_ADOPTED') return notAdopted(client);
@@ -75,6 +81,7 @@ export async function refusalHint(client: FilesClient, code: string, file?: stri
   if (code === 'FILE_KIND_NOT_ALLOWED') return kindNotAllowed(client.site, file);
   if (code === 'UPLOAD_HASH_MISMATCH') return CHANGED;
   if (code === 'FILE_NOT_VERIFIED') return NOT_VERIFIED;
+  if (code === NO_ROOM) return SERVER_DISK_FULL;
   return null;
 }
 
@@ -143,6 +150,9 @@ async function unansweredLines(client: FilesClient, error: Unanswered, file: str
 export async function failureLines(client: FilesClient | null, error: unknown, file?: string): Promise<string[]> {
   if (client === null) return [failureOf(error, file)];
   if (error instanceof Unanswered) return unansweredLines(client, error, file);
+  if (error instanceof RefusedFormat) {
+    return [...(await failureLines(client, error.cause, file)).map(withoutApiAdvice), error.advice];
+  }
   if (error instanceof FilesApiMissing || isOlderEngineAnswer(error)) return [olderServer(client.origin)];
   if (error instanceof CoreFailure) return catalogLines(client, error.coreError, file);
   if (isFetchFailure(error)) return [unreachable(client, error)];

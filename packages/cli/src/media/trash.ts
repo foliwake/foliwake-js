@@ -1,5 +1,5 @@
 // What the commands about the trash ask of a server first: whether it has one.
-import type { Catalog, MediaItem } from './add-picture.js';
+import type { Catalog, MediaItem } from './add-item.js';
 import { isUnknownWord } from './ask-versions.js';
 
 /** The server is older than the trash of the media catalog. */

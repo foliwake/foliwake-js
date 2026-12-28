@@ -1,19 +1,21 @@
 // What an import does with each item of a list: `new` ones are made, `unfinished` ones of an earlier run are finished,
 // and every item of the site itself is left alone. Everything is looked at here, the files, the site and what the
 // server would refuse; nothing is sent.
-import type { Catalog } from './add-picture.js';
+import type { Catalog } from './add-item.js';
 import { askCreatePlan, whyNotNew } from './create-plan.js';
-import type { ListedItem } from './export-list.js';
+import { type ListedItem, formatOf, isUnnamed } from './export-list.js';
 import type { ImportRecord, Known, Left, Sent } from './import-record.js';
+import { isDownload } from './item-kinds.js';
+import { requireCatalogFiles } from './item-upload.js';
 import { digestIn } from './plain-file.js';
 import { eachOf } from './several.js';
 import { type SiteItem, type SiteNames, askNames, otherWords, showsPicture, trashedName } from './site-names.js';
 
 const FILES_AT_ONCE = 4;
-/** So many former names one picture brings: each is a change of the catalog that stays. */
+/** So many former names one item brings: each is a change of the catalog that stays. */
 const FORMER_MAX = 50;
 
-/** `there` and `different`: the name finds an item with the same or another picture. */
+/** `there` and `different`: the name finds an item with the same or another file. */
 export type State = 'new' | 'unfinished' | 'there' | 'different' | 'refused';
 
 export interface Decision {
@@ -31,11 +33,11 @@ export interface Decision {
 
 /** Why the file of an item cannot be used. */
 async function damageOf(root: string, { file, bytes, sha256 }: ListedItem): Promise<string | null> {
-  if (file === null) return 'the export has no picture of it';
+  if (file === null) return 'the export has no file of it';
   const found = await digestIn(root, file, bytes).catch((error: unknown) => error as Error);
   if (found instanceof Error) return found.message;
   if (found === null) return `${file} is not in the folder`;
-  return found.sha256 === sha256 ? null : `${file} is not the picture of the list`;
+  return found.sha256 === sha256 ? null : `${file} is not the file of the list`;
 }
 
 function wordsNote(item: ListedItem, there: SiteItem): string[] {
@@ -43,15 +45,22 @@ function wordsNote(item: ListedItem, there: SiteItem): string[] {
   return differs.length === 0 ? [] : [`other ${differs.join(', ')} in the site`];
 }
 
-/** One in the trash has the picture for nobody. */
-const isThere = (there: SiteItem, item: ListedItem): boolean => there.state !== 'trashed' && showsPicture(item, there);
+const showsFile = (item: ListedItem, there: SiteItem): boolean =>
+  showsPicture({ sha256: item.sha256, ...formatOf(item) }, there);
+
+/** One in the trash has the file for nobody. */
+const isThere = (there: SiteItem, item: ListedItem): boolean => there.state !== 'trashed' && showsFile(item, there);
 
 function decideTaken(item: ListedItem, there: SiteItem, names: SiteNames): Decision {
-  if (!showsPicture(item, there)) return { item, state: 'different', work: null, notes: [] };
+  if (!showsFile(item, there)) return { item, state: 'different', work: null, notes: [] };
   const lacking = item.formerNames.filter((name) => names.get(name)?.id !== there.id);
   const former = lacking.length === 0 ? [] : [`it is not found by its former name ${lacking.join(', ')}`];
   return { item, state: 'there', work: null, notes: [...wordsNote(item, there), ...former] };
 }
+
+const UNNAMED =
+  'it is only downloaded, and the list is of the first version, which does not say what extension its file had. ' +
+  'Export it again with this version of the command, or add the file with `asset add --as <name>`';
 
 function decide(
   catalog: Catalog,
@@ -61,6 +70,7 @@ function decide(
   damage: string | null,
 ): Decision {
   const refused = (why: string): Decision => ({ item, state: 'refused', work: null, why, notes: [] });
+  if (isUnnamed(item)) return refused(UNNAMED);
   const own = names.get(item.name);
   if (own?.state === 'trashed') return refused(trashedName(catalog, own));
   if (own !== undefined) return decideTaken(item, own, names);
@@ -70,7 +80,7 @@ function decide(
   if (left === null && damage !== null) return refused(damage);
   const others = item.formerNames.filter((name) => names.has(name) && names.get(name)!.id !== ownId);
   const same = others.map((name) => names.get(name)!).find((there) => isThere(there, item));
-  if (same) return refused(`the site has this picture as ${same.path}; it is left alone`);
+  if (same) return refused(`the site has this file as ${same.path}; it is left alone`);
   const isFirst = (name: string): boolean => name === again?.leaves.path;
   const free = item.formerNames.slice(0, FORMER_MAX).filter((name) => !names.has(name) && !isFirst(name));
   const notes = others.map((name) => `its former name ${name} finds another item of the site and is left out`);
@@ -81,16 +91,39 @@ function decide(
   return { item, state: known === null ? 'new' : 'unfinished', work: { left, again, names: all }, notes };
 }
 
-/** What the server says of each new picture; another item may show it: the list names both. */
-async function askPlan(catalog: Catalog, decisions: readonly Decision[]): Promise<void> {
-  const answers = await askCreatePlan(
-    catalog,
-    decisions.map(({ item }) => item),
+const refuse = (decision: Decision, why: string): void =>
+  void Object.assign(decision, { state: 'refused', work: null, why });
+
+/** A server that knows no downloads refuses the whole question: they are refused here, and the others asked about. */
+async function withoutDownloads(catalog: Catalog, decisions: readonly Decision[], error: unknown): Promise<void> {
+  const downloads = decisions.filter(({ item }) => isDownload(formatOf(item)));
+  const [first] = downloads;
+  if (first === undefined) throw error;
+  const { sha256, bytes } = first.item;
+  const older = await requireCatalogFiles(catalog.files, { sha256, bytes, ...formatOf(first.item) }, error).then(
+    () => null,
+    (reason: Error) => reason,
   );
+  if (older === null) throw error;
+  for (const decision of downloads) refuse(decision, older.message);
+  return askPlan(
+    catalog,
+    decisions.filter((decision) => !downloads.includes(decision)),
+  );
+}
+
+/** What the server says of each new file; another item may show it: the list names both. */
+async function askPlan(catalog: Catalog, decisions: readonly Decision[]): Promise<void> {
+  const added = decisions.map(({ item }) => {
+    const { name, sha256, bytes } = item;
+    return { name, sha256, bytes, ...formatOf(item) };
+  });
+  const answers = await askCreatePlan(catalog, added).catch((error: unknown) => error as Error);
+  if (answers instanceof Error) return withoutDownloads(catalog, decisions, answers);
   for (const [index, decision] of decisions.entries()) {
     const planned = answers[index]!;
     if (planned.outcome === 'new' || planned.outcome === 'duplicate') continue;
-    Object.assign(decision, { state: 'refused', work: null, why: whyNotNew(catalog, planned) });
+    refuse(decision, whyNotNew(catalog, planned));
   }
 }
 

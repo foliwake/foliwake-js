@@ -1,12 +1,12 @@
 // What each draft picture is beside the media catalog of the site, compared by SHA-256 and extension: the rules of
 // `foliwake dev` (the engine's src/catalog/local/draft-state.ts, foliwake/foliwake). Nothing is decoded here.
-import { createHash } from 'node:crypto';
-
+import type { HeldFile } from '../files/held-file.js';
 import type { DraftsFolder } from '../local-runtime.js';
 import { type NamedTarget, addCommand } from './add-command.js';
 import { type CatalogAnswer, type CatalogEntry, type VersionFile, type Whom, askCatalog } from './ask-versions.js';
 import { type DraftFile, linkProblem } from './draft-files.js';
-import { DraftUnreachable, type Obstacle, readBelow } from './draft-path.js';
+import { DraftUnreachable, type Obstacle, holdDraft } from './draft-path.js';
+import { aNounOf } from './item-kinds.js';
 import { pictureFormatOf } from './names.js';
 import { restoreCommand } from './restore-command.js';
 
@@ -62,6 +62,9 @@ function verdictOn(name: string, picture: PictureBytes, answer: CatalogAnswer): 
   if (item !== null && item.path !== name) {
     return invalid(`this is a former name of ${item.path}: rename the file and the reference`);
   }
+  if (item !== null && item.kind !== 'image') {
+    return invalid(`the media catalog has ${aNounOf(item.kind)} of this name: rename the file and the reference`);
+  }
   const verdict: Verdict =
     item === null ? { state: 'new', says: 'the media catalog has no such name' } : besideItem(picture, item);
   if (verdict.state === 'matches' || picture.bytes <= answer.maxBytes) return verdict;
@@ -72,37 +75,48 @@ function verdictOn(name: string, picture: PictureBytes, answer: CatalogAnswer): 
 /** The largest original of a picture (the engine's src/files/upload/originals.ts). */
 const ORIGINAL_MAX_BYTES = 64 * 1024 * 1024;
 
+const TOO_LARGE = `it is too large: a picture has at most ${megabytes(ORIGINAL_MAX_BYTES)}`;
+
 const OBSTACLES: Readonly<Record<Exclude<Obstacle, 'link'>, string>> = {
   gone: 'it is gone',
   'no-file': 'it is not a regular file',
-  'too-large': `it is too large: a picture has at most ${megabytes(ORIGINAL_MAX_BYTES)}`,
   changed: 'it changed while it was read: run the command again',
 };
 
-/** The picture in a file and its bytes, or why there is none. */
+/** Why a draft could not be read, in words; any other failure is thrown. */
+function obstacleOf(error: unknown): string {
+  if (error instanceof DraftUnreachable) return error.why === 'link' ? linkProblem(error.at) : OBSTACLES[error.why];
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === undefined) throw error;
+  return `it cannot be read (${code})`;
+}
+
+/** The picture in a file, with the file as it was then for its upload, or why there is none. */
 export async function openDraft(
   drafts: DraftsFolder,
   { file, problem }: DraftFile,
-): Promise<{ picture: PictureBytes; body: Buffer } | string> {
+): Promise<{ picture: PictureBytes; held: HeldFile } | string> {
   if (problem !== null) return problem;
   try {
-    const body = await readBelow(drafts, file, ORIGINAL_MAX_BYTES);
-    if (body.length === 0) return 'it is empty';
-    const sha256 = createHash('sha256').update(body).digest('hex');
-    return { picture: { sha256, ext: pictureFormatOf(file)!, bytes: body.length }, body };
+    const held = await holdDraft(drafts, file);
+    if (held.size > ORIGINAL_MAX_BYTES) return TOO_LARGE;
+    if (held.size === 0) return 'it is empty';
+    const { sha256, size } = await held.digest();
+    return { picture: { sha256, ext: pictureFormatOf(file)!, bytes: size }, held };
   } catch (error) {
-    if (error instanceof DraftUnreachable) return error.why === 'link' ? linkProblem(error.at) : OBSTACLES[error.why];
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === undefined) throw error;
-    return `it cannot be read (${code})`;
+    return obstacleOf(error);
   }
 }
 
-/** The same without the bytes, for many files. */
+/** The same without the file, for a look at many. */
 export async function readDraft(drafts: DraftsFolder, draft: DraftFile): Promise<PictureBytes | string> {
   const opened = await openDraft(drafts, draft);
   return typeof opened === 'string' ? opened : opened.picture;
 }
+
+/** The failure of an upload of a draft: when it is the file's, in the words of the listing. */
+export const failureOfDraft = (file: string, error: unknown): unknown =>
+  error instanceof DraftUnreachable ? new Error(`${file}: ${obstacleOf(error)}.`) : error;
 
 export interface DraftsReport {
   drafts: JudgedDraft[];

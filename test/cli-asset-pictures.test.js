@@ -127,8 +127,13 @@ describe('foliwake asset, pictures', { timeout: 300_000 }, () => {
       1,
       /not below content\/; name the picture with --as/,
     ],
-    ['--as for several pictures', ['add', 'out.png', 'content/a.png', '--as', 'x'], 2, /--as names one picture/],
-    ['--as for a data file', ['add', 'content/a.mp3', '--as', 'x'], 2, /--as is for pictures; content\/a\.mp3 is none/],
+    ['--as for several files', ['add', 'out.png', 'content/a.png', '--as', 'x'], 2, /--as names one file/],
+    [
+      '--update for a pointer',
+      ['add', 'content/a.mp3', '--update'],
+      2,
+      /--update is for items .* name content\/a\.mp3/,
+    ],
     ['tag without tags', ['tag', 'a'], 2, /Name the tags/],
   ];
   for (const [name, args, code, message] of USAGE) {

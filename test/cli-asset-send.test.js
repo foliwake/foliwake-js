@@ -2,10 +2,14 @@
 // drafts, the catalog or the pages refuses it before the first writing request; a run that failed or stopped is
 // finished by the same command, and no order of late answers overwrites anybody's work.
 import assert from 'node:assert/strict';
+import { renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
+import { sendBatch } from '../packages/cli/dist/media/batch-send.js';
+import { CoreFailure } from '../packages/cli/dist/remote/core-failure.js';
 import { DRAFTS, LIST, batchSite, fileOf } from './helpers/batch-project.js';
-import { sha256Of } from './helpers/fake-files-api.js';
+import { PART_BYTES, SITE, TOKEN, sha256Of } from './helpers/fake-files-api.js';
 import { holdAfter } from './helpers/media-copy.js';
 import { png } from './helpers/pictures.js';
 
@@ -74,6 +78,68 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
     assert.deepEqual([calls('media.edit').length, arm().versions.length], [0, 2]);
     assert.deepEqual(calls('media.addVersion')[0].input.rev, 1);
     assert.ok(await folder.has(`${DRAFTS}/signs/new.png`), 'the draft stays');
+  });
+
+  test('a draft that changes while it is sent is no version', async () => {
+    site.api.state.intercept = async (request) => {
+      if (request === `PUT /catalog/${sha256Of(THREE)}.png`) await folder.write('signs/new', FIVE);
+    };
+    const run = await folder.approve();
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /signs\/new\.png: it changed while it was read/);
+    assert.equal(site.catalog.find('signs/new'), undefined);
+  });
+
+  test('a draft that is replaced between two parts: none of the new picture leaves', async () => {
+    const OLD = Buffer.alloc(3 * PART_BYTES, 1);
+    await folder.write('signs/new', OLD);
+    await edit((all) => Object.assign(all['signs/new'], { sha256: sha256Of(OLD), bytes: OLD.length }));
+    const place = path.join(folder.cwd, DRAFTS, 'signs/new.png');
+    site.api.state.intercept = (request) => {
+      if (!/\/parts\/1$/.test(request)) return;
+      writeFileSync(`${place}.new`, Buffer.alloc(OLD.length, 2));
+      renameSync(`${place}.new`, place);
+    };
+    const run = await folder.approve();
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /signs\/new\.png: it changed while it was read/);
+    const [{ parts }] = [...site.api.state.sessions.values()];
+    assert.deepEqual(parts, [OLD.subarray(0, PART_BYTES)]);
+    assert.equal(site.catalog.find('signs/new'), undefined);
+  });
+
+  test('a large draft is read and sent in pieces, never held whole', async (context) => {
+    const size = 40 * PART_BYTES;
+    const draft = { name: 'signs/new', file: `${DRAFTS}/signs/new.png`, problem: null };
+    await folder.write('signs/new', Buffer.alloc(size, 1));
+    const sha256 = sha256Of(Buffer.alloc(size, 1));
+    const entry = {
+      name: draft.name,
+      sha256,
+      bytes: size,
+      ext: 'png',
+      title: null,
+      alt: null,
+      tags: [],
+      replaces: null,
+    };
+    const refusal = { code: 'MEDIA_FILE_NOT_STORED', category: 'not_found', retryable: false, message: 'Not here.' };
+    const create = async () => {
+      if (!site.api.state.stored.has(`${sha256}.png`)) throw new CoreFailure(refusal);
+      return { outcome: 'created', item: {} };
+    };
+    const files = { origin: site.api.origin, site: SITE, token: TOKEN };
+    const shown = path.join(folder.cwd, DRAFTS);
+    const drafts = { path: shown, shown: DRAFTS, guarded: [] };
+    const alloc = context.mock.method(Buffer, 'alloc');
+    const outcomes = [];
+    const checked = { entry, draft, state: 'new', notes: [] };
+    await sendBatch({ site: SITE, core: { media: { create } }, files }, drafts, [checked], async (_, sent) =>
+      outcomes.push([sent.outcome, sent.sent, sent.error]),
+    );
+    assert.deepEqual(outcomes, [['done', size, undefined]]);
+    const largest = Math.max(...alloc.mock.calls.map((call) => call.arguments[0]));
+    assert.ok(largest <= 4 * PART_BYTES, `${largest} bytes at once`);
   });
 
   test('a picture taken out of the list is not sent', async () => {

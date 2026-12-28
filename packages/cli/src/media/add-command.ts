@@ -1,8 +1,8 @@
-// The command line that puts one picture into the media catalog, for the places that tell an author to run it.
+// The command line that puts one file into the media catalog, for the places that tell an author to run it.
 import { isPrintable } from '../lib/plain-text.js';
 import { shellWord } from '../lib/shell-word.js';
 import { COMMAND } from '../settings.js';
-import type { PictureTexts } from './add-picture.js';
+import type { ItemTexts } from './add-item.js';
 
 /** What a command line named; what it did not name comes from the folder it runs in again. */
 export interface NamedTarget {
@@ -26,19 +26,19 @@ const targetWords = ({ site, server, config }: NamedTarget): string[] => [
 const pathWord = (file: string): string => shellWord(file.startsWith('-') ? `./${file}` : file);
 
 /**
- * `foliwake asset add <file> --as <name> --update …`; `texts`: also set these. Null when it could not be copied as it
- * is: a terminal is not given every character.
+ * `foliwake asset add <file> --as <name> --update …`; `texts`: also set these; `asFile`: keep it as a download. Null
+ * when it could not be copied as it is: a terminal is not given every character.
  */
 export function addCommand(
   file: string,
   name: string,
   target: NamedTarget = {},
-  texts: PictureTexts = {},
+  { asFile = false, ...texts }: ItemTexts & { asFile?: boolean } = {},
 ): string | null {
   const { title, alt, tags = [] } = texts;
   const words = [...flag('title', title), ...flag('alt', alt), ...tags.flatMap((tag) => flag('tag', tag))];
-  const where = targetWords(target);
-  const command = [COMMAND, 'asset add', pathWord(file), '--as', name, '--update', ...words, ...where].join(' ');
+  const how = ['--as', name, ...(asFile ? ['--as-file'] : []), '--update'];
+  const command = [COMMAND, 'asset add', pathWord(file), ...how, ...words, ...targetWords(target)].join(' ');
   return isPrintable(command) ? command : null;
 }
 

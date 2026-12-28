@@ -383,8 +383,11 @@ const ROWS = [
       const plan = calls('media.create', undefined, 'lost');
       api.state.catalog.intercept = (name) => (name === 'media.request' ? 'lost' : plan(name));
     },
-    stdout: [/^0 picture\(s\) confirmed imported\.$/m],
-    stderr: [/a: the last change may be saved, and no answer said what it left \(request rq_/, /Import not confirmed complete: a\./],
+    stdout: [/^0 file\(s\) confirmed imported\.$/m],
+    stderr: [
+      /a: the last change may be saved, and no answer said what it left \(request rq_/,
+      /Import not confirmed complete: a\./,
+    ],
     never: /Run the command again only when|Not imported/,
     json: { items: [{ name: 'a', outcome: 'failed', sent: ONE.length, error: { outcome: 'unknown' } }], ...UNKNOWN },
     saved: { a: 1 },
@@ -399,7 +402,7 @@ const ROWS = [
       const forbidden = { status: 403, body: { error: { code: 'ROLE_FORBIDS', message: 'Said ROLE_FORBIDS.' } } };
       api.state.intercept = (request) => (request.includes(second) ? forbidden : undefined);
     },
-    stderr: [/2 pictures to fetch/, /ROLE_FORBIDS/],
+    stderr: [/2 files to fetch/, /ROLE_FORBIDS/],
     written: ['pictures.unfinished/a.png'],
     json: { finished: false, fetched: 1, missing: [], error: { code: 'ROLE_FORBIDS' } },
   },
@@ -474,7 +477,10 @@ const ROWS = [
     name: 'usage: a refusal of a command that changes nothing',
     args: ['usage', 'a'],
     arrange: (api) => (api.state.catalog.intercept = calls('media.get', NOT_BOUND)),
-    stdout: [/^No page .* was found, but not everything was looked at\.$/m, /pages of the site are not known: SITE_NOT/],
+    stdout: [
+      /^No page .* was found, but not everything was looked at\.$/m,
+      /pages of the site are not known: SITE_NOT/,
+    ],
     stderr: [/SITE_NOT_ADOPTED/],
     never: NOT_UNKNOWN,
     json: { item: null, complete: false, site: { state: 'untold', code: 'SITE_NOT_ADOPTED' } },

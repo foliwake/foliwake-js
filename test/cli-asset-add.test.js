@@ -143,7 +143,10 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
     test('during the upload: the project is as before, and the next run sends the rest', async () => {
       const again = await interrupted((request) => request.endsWith('parts/2'));
       const parts = again.requests.filter((request) => /parts/.test(request));
-      assert.deepEqual(parts.map((request) => request.slice(-1)), ['2', '3']);
+      assert.deepEqual(
+        parts.map((request) => request.slice(-1)),
+        ['2', '3'],
+      );
     });
 
     test('while the server checks the file: the next run sends nothing', async () => {
@@ -166,18 +169,19 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
     };
     const run = await project.asset(['add', FILE]);
     assert.equal(run.code, 1);
-    assert.match(run.stderr, /a\.mp3 changed while it was uploaded; no pointer written, run `asset add` again/);
+    assert.match(run.stderr, /a\.mp3 changed since it was read, so it was not used\. Run the command again/);
     await assertNothingWritten(project);
   });
 
-  test('a part that changed under way is refused by the whole file\'s SHA-256, and the output says why', async () => {
+  test('a file that changes under way: no other part is sent, and the output says why', async () => {
     const project = await home.folder({ [FILE]: LARGE });
     api.state.intercept = async (request) => {
       if (/parts\/1$/.test(request)) await writeFile(path.join(project.cwd, FILE), bytesOf(LARGE.length, 8));
     };
     const run = await project.asset(['add', FILE]);
     assert.equal(run.code, 1);
-    assert.match(run.stderr, /UPLOAD_HASH_MISMATCH.*\nThe file changed while it was sent/);
+    assert.match(run.stderr, /a\.mp3 changed since it was read, so it was not used/);
+    assert.equal(requests(/parts/).length, 1);
     await assertNothingWritten(project);
   });
 
@@ -198,7 +202,13 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
       assert.match(run.stderr, text);
     }
     await symlink('content', path.join(project.cwd, 'inner'));
-    for (const [folder, code] of [[other, 2], ['linked', 2], ['linked/', 2], ['inner', 1], ['inner/', 1]]) {
+    for (const [folder, code] of [
+      [other, 2],
+      ['linked', 2],
+      ['linked/', 2],
+      ['inner', 1],
+      ['inner/', 1],
+    ]) {
       for (const command of ['push', 'fetch', 'status']) {
         const run = await project.asset([command, folder]);
         assert.equal(run.code, code, `${command} ${folder}`);

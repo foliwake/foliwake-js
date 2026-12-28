@@ -1,4 +1,4 @@
-// `foliwake asset export`: every picture of the media catalog as a file, and the list of what they are, as one whole
+// `foliwake asset export`: the file of every item of the media catalog, and the list of what they are, as one whole
 // copy or none.
 //
 // No answer of the server names the state of the catalog it was made from, so one state is proved: every change of an
@@ -6,10 +6,9 @@
 // were read has as many items as it counts itself, and each at the revision and the name that were read, then the
 // catalog was so at the moment that list was begun. Otherwise what changed is read again.
 import path from 'node:path';
-import { Readable } from 'node:stream';
 
-import { type FilesClient, FilesApiError, request, unexpectedAnswer } from '../files/files-http.js';
-import type { Catalog, MediaItem } from './add-picture.js';
+import { type FilesClient, FilesApiError } from '../files/files-http.js';
+import type { Catalog, MediaItem } from './add-item.js';
 import { type ItemRows, allItems } from './all-items.js';
 import {
   DamagedPicture,
@@ -20,9 +19,11 @@ import {
   refuseExisting,
 } from './export-folder.js';
 import { ExportError, LIST_SCHEMA, type ListedItem, fileFor, requireItems } from './export-list.js';
+import { shownExt } from './item-kinds.js';
 import { readPatiently } from './requests.js';
 import { eachOf } from './several.js';
 import { toldAsOne } from './transfer-sum.js';
+import { versionFile } from './version-file.js';
 
 const READS_AT_ONCE = 4;
 /** The server keeps at most four originals in memory at once, for everybody. */
@@ -60,10 +61,11 @@ export interface ExportOptions {
 type Known = Map<string, MediaItem>;
 
 function listed(item: MediaItem): ListedItem & { file: string } {
-  const { id, path: name, title, alt, tags, aliases: formerNames, current } = item;
-  const { sha256, bytes, ext } = item.versions.find(({ n }) => n === current)!;
-  const file = fileFor(name, ext);
-  return { name, id, title, alt, tags, formerNames, version: current, sha256, bytes, ext, file };
+  const { id, kind, path: name, title, alt, tags, aliases: formerNames, current } = item;
+  const version = item.versions.find(({ n }) => n === current)!;
+  const { sha256, bytes, ext, original = null } = version; // an older server does not say `original`
+  const file = fileFor(name, shownExt(version));
+  return { name, kind, id, title, alt, tags, formerNames, version: current, sha256, bytes, ext, original, file };
 }
 
 const changedRows = ({ items }: ItemRows, known: Known) =>
@@ -89,16 +91,6 @@ async function readChanged({ core, site }: Catalog, rows: ItemRows, known: Known
   });
 }
 
-async function originalOf(client: FilesClient, { id, version }: ListedItem): Promise<Readable> {
-  const { origin, site } = client;
-  const items = `${origin}/api/sites/${encodeURIComponent(site)}/media/items`;
-  const url = `${items}/${encodeURIComponent(id)}/versions/${version}`;
-  return request(client, url, {}, async (response) => {
-    if (response.body === null) throw unexpectedAnswer(response.status, 'without the bytes of the picture');
-    return Readable.fromWeb(response.body as never);
-  });
-}
-
 /** Whether another try may bring the picture: bytes that broke off, came damaged, or were not read in time. */
 const mayComeAgain = (error: unknown): boolean =>
   error instanceof DamagedPicture ||
@@ -115,7 +107,7 @@ async function fetchPicture(
 ): Promise<void> {
   for (let tried = 1; ; tried += 1) {
     try {
-      return await copy.put(item, await originalOf(client, item), stallMs, onBytes);
+      return await copy.put(item, await versionFile(client, item), stallMs, onBytes);
     } catch (error) {
       if (tried >= TRIES || !mayComeAgain(error)) throw error;
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS * tried));

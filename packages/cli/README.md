@@ -200,7 +200,8 @@ change with it.
 
 ## Pictures
 
-`foliwake asset` gives a picture (a still jpg, png, webp, gif or avif) a name in the site's media catalog, with versions:
+`foliwake asset` gives a picture (a still jpg, png, webp, gif or avif) a name in the site's media catalog, with versions.
+[Files of any other type](#files-of-any-type) can have one too:
 
 ```sh
 foliwake asset ls --query "left arm"                      # is it there already?
@@ -244,7 +245,7 @@ foliwake asset push --images                              # every picture of con
 - The server needs a Foliwake engine with a media catalog, and your role must allow it (admin, developer or author; no
   CI key).
 
-`foliwake asset trash <name>` puts a picture in the trash, and `foliwake asset restore <name>` takes it out.
+`foliwake asset trash <name>` puts an item in the trash, and `foliwake asset restore <name>` takes it out.
 
 - The server refuses while a page of the live site or the preview shows the picture, and names the pages. Take it off
   them, preview and publish, then run the command again. `asset usage` counts all pages and names up to 200.
@@ -268,18 +269,65 @@ answer says what was not looked at: no engine, no project, a source whose pages 
 read. It exits 1 when the catalog does not have the name, the server gave no answer or the project could not be read.
 
 With `--json` it answers `{ name, item, pages, complete, site, working }`. `pages` is the count; `complete: false` means that
-there may be more. `item` is `{ id, path, aliases, current, state }` or null. `site` is `{ state: "told", live, preview, total, pages }`
+there may be more. `item` is `{ id, path, kind, aliases, current, state }` or null. `site` is `{ state: "told", live, preview, total, pages }`
 (at most 200 pages are named, `total` counts all), `{ state: "unknown-name" }` or `{ state: "untold", problem, code? }`.
 `working` is `{ state: "read", looked, uses: [{ file, line, as, page: { id, path } }], unread, elsewhere }` or
 `{ state: "unread", reason, why }` with the reason `no-engine`, `older-engine`, `no-project`, `other-site` or `failed`. A
 picture that `--update` did not replace is a row of `failed` with the code `PICTURE_SHARED` or `PICTURE_USE_UNKNOWN` and this
 answer as `usage`.
 
-With `--json`, `add` answers `{ added: [{ file, id, path, version, sha256, bytes, created, outcome, sent, reference }],
-failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the item with its `reference`, `mv`, `tag`, `trash` and `restore` the item, and `push --images` adds
+With `--json`, `add` answers `{ added: [{ file, id, path, kind, version, sha256, bytes, created, outcome, sent, reference }],
+failed? }` (`reference` is `null` for an item that pages cannot link yet), `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the item with its `reference`, `mv`, `tag`, `trash` and `restore` the item, and `push --images` adds
 `pictures: { added, failed, problems }` to the answer of `push`. A row of `failed` has `file`, `problem`, `code` and `sent`;
 `changed` is what a first step saved before a second one failed, `notSet` the texts that are not set or not known to be,
 and `outcome` with `request` a change without its answer: `"saved"`, or `"unknown"` when it may have been saved.
+
+### Files of any type
+
+With `--as`, `asset add` puts any file into the media catalog: a manual, a recording, an archive, up to 5 GB.
+
+```sh
+foliwake asset add manual.pdf --as manuals/engine --title "Engine manual"
+foliwake asset add manual-2.pdf --as manuals/engine --update      # its version 2
+foliwake asset add interview.mp3 --as recordings/interview
+foliwake asset ls --type file                                     # image, audio, text, geojson, indexed or file
+foliwake asset fetch --item manuals/engine                        # writes engine.pdf here
+```
+
+**Pages cannot link such a file yet.** It has a name, versions, a trash and a download for the people of the site, and `add`
+and `show` say so where a picture has its reference. For a file that a page needs today, use a [pointer](#large-files).
+
+The extension decides what a file becomes; the command never looks at its bytes to guess:
+
+| File | Item | Checked by the server |
+| --- | --- | --- |
+| `.jpg`, `.png`, `.webp`, `.gif`, `.avif` | `image` | yes |
+| `.mp3` | `audio` | yes |
+| `.csv`, `.json`, `.txt` | `text` | yes |
+| `.geojson` | `geojson` | yes |
+| `.fwix` | `indexed` | yes |
+| any other, or none | `file`: only downloaded, never shown or run by opening its address | no |
+
+- Without `--as`, a data file gets a pointer, as before, and a file of another type is refused.
+- A file that fails the check of its type, or is over the limit of the site for it, is refused and stored under no name.
+  `--as-file` keeps it as it is, as a download that nobody checks; the refusal says so when that would help.
+- All versions of an item are of one kind: a PDF cannot replace a recording. Which pages show an item is asked before
+  `--update`, whatever its kind.
+- `--alt` is for pictures; give another file a `--title`.
+- Files are read, hashed and sent in pieces. One larger than a part (the server decides, 16 MiB) goes in parts, and after a
+  stop the same command sends what the server does not have. A server keeps an unfinished upload for 7 days
+  at most. Parts that wait on its own disk (every part where the storage is a local folder, and those of pictures and data
+  files that it checks whole) are lost when it restarts: then the upload begins again. A server older than these uploads
+  gets a picture whole each time.
+- A file that changes while the command works on it is not used: what was read is compared with the state of the file (size,
+  timestamps, inode) before and after each read, so none of the new bytes are sent and no item is given the old ones. Where
+  the timestamps of a file system cannot tell, the file is read once more after it was sent. A busy server or storage is waited for, up to 30 minutes at a time. When the server
+  says that its own disk is full (`FILE_SCRATCH_FULL`), its operator has to make room.
+- `asset fetch --item <name>` downloads the current file, compares its SHA-256 and writes it into the folder you are in,
+  under the last part of its name and its own extension, or to `--to <file>` inside that folder. It never writes over a file. `--json` answers
+  `{ item, kind, version, sha256, bytes, file }`.
+- The server needs a Foliwake engine that takes such files. An older one is named as such; pictures go on working with it.
+  `asset send` and `asset push --images` are for pictures only.
 
 ### Drafts of pictures
 
@@ -395,37 +443,40 @@ listed picture is refused.
 
 ### Export and import
 
-`foliwake asset export` copies the pictures of the media catalog into a new folder: a backup outside the server, or the way
-to another site. `foliwake asset import` adds them to a site under the same names, which its pages use
+`foliwake asset export` copies the files of the media catalog, of every kind, into a new folder: a backup outside the server,
+or the way to another site. `foliwake asset import` adds them to a site under the same names, which its pages use
 (`asset:photos/bread`).
 
 ```sh
-foliwake asset export ../pictures-2026-12-27
-foliwake asset import ../pictures-2026-12-27 --site new-site --dry-run   # what would happen
-foliwake asset import ../pictures-2026-12-27 --site new-site
+foliwake asset export ../media-2026-12-27
+foliwake asset import ../media-2026-12-27 --site new-site --dry-run   # what would happen
+foliwake asset import ../media-2026-12-27 --site new-site
 ```
 
 **Export** takes the current version of every item that is not in the trash.
 
 - The folder must not exist. The work is done in `<folder>.unfinished`, which this command makes and marks as its own; a
   folder of that name without the mark is not touched. When everything is there, all files and the list are read once more
-  from the disk, each picture is compared with the SHA-256 of the catalog, and the folder gets its name.
+  from the disk, each file is compared with the SHA-256 of the catalog, and the folder gets its name.
 - After a stop, the same command goes on in the unfinished folder. It stops at a file there that it did not write or that was
   changed since, and says which.
 - The export is the catalog at one moment (`takenAt`). When somebody changes it meanwhile, the change is fetched too; when
   that goes on, the command stops and says so.
-- When the server does not have a picture any more, or a damaged one, the export stays unfinished and the command exits 1.
-  `--accept-missing` finishes without such pictures, and the list marks them with `"file": null`.
-- The folder has each picture as `<name>.<ext>` and the list `_media.json` (`foliwake-media-export/1`): `name`, `title`,
-  `alt` (one text or one for each language; `""` is decorative, `null` none given), `tags`, `formerNames`, `version`,
-  `sha256`, `bytes`, `ext`, `file` and the old `id`. A part of a name that Windows keeps for itself (`con`) gets a `_` in
+- When the server does not have a file any more, or a damaged one, the export stays unfinished and the command exits 1.
+  `--accept-missing` finishes without such files, and the list marks them with `"file": null`.
+- The folder has each file as `<name>.<ext>` and the list `_media.json` (`foliwake-media-export/2`): `name`, `kind`,
+  `title`, `alt` (one text or one for each language; `""` is decorative, `null` none given), `tags`, `formerNames`,
+  `version`, `sha256`, `bytes`, `ext`, `original`, `file` and the old `id`. A download has the `ext` `fwdl` in the list, and
+  in `original` the extension of the file, which its copy in the folder has too; `original` is `null` for the others. A part of a name that Windows keeps for itself (`con`) gets a `_` in
   front in the file name.
 
-**Import** only adds. It checks the folder and the site, shows a plan and asks; scripts pass `--yes`.
+**Import** reads lists of the first version (`foliwake-media-export/1`) too, where a download is refused by itself, since they
+do not say what extension its file had; a CLI older than this one does not read the
+second. An item stays of its kind: a download is a download again, also when its extension is a known one. It only adds. It checks the folder and the site, shows a plan and asks; scripts pass `--yes`.
 
-- A name that the site has is left alone, with the same picture or another one. So is an item that has the picture under
-  one of its former names: the plan says which. A name that a picture in the trash of the site keeps is refused.
-- New items get title, alt texts, tags and former names, at most 50 for one picture; the plan tells them. A former name that
+- A name that the site has is left alone, with the same file or another one. So is an item that has the file under
+  one of its former names: the plan says which. A name that an item in the trash of the site keeps is refused.
+- New items get title, alt texts, tags and former names, at most 50 for one item; the plan tells them. A former name that
   finds another item of the site is left out.
 - Versions before the current one, version numbers, times, authors and ids do not come along. A page that names
   `asset:~as_…` must name the picture by its path; the list has the old ids to look them up.
@@ -435,9 +486,10 @@ foliwake asset import ../pictures-2026-12-27 --site new-site
 - A change that nobody answered for is taken as not made after 25 hours, and the import makes it anew. If the first one was
   saved after all, its item is left as it is, and the command says that it may be of an earlier run.
 - An item that somebody else changes while the import works on it is left as they made it, and named.
-- It exits 1 when a picture of the list is not in the site under its name.
+- It exits 1 when a file of the list is not in the site under its name.
 
-`asset export --json` answers `{ server, site, folder, finished, takenAt?, pictures, fetched, bytes, missing }`, `asset import
+`asset export --json` answers `{ server, site, folder, finished, takenAt?, pictures, fetched, bytes, missing }` (`pictures`
+counts the files of every kind), `asset import
 --json` `{ site, from, dryRun, items }`: an item has `name`, `state` (`new`, `unfinished`, `there`, `different`, `refused`),
 `why?`, `notes`, `formerNames` (those it gets now), and when there was work `outcome` (`done`, `failed`, `not-tried`),
 `changes`, `sent` and `error?`.
@@ -487,7 +539,8 @@ and, where files were left, `notTried`. A command line that is refused (exit 2) 
   The file is added to the `.gitignore` of its folder unless Git ignores it already. The site needs its first code
   release before it can store files, and its `files` setting must allow the kind.
 - A file larger than one part (the server decides, 16 MiB) is read and sent part by part. After an interruption, also
-  Ctrl-C, run the command again: it goes on from the part the server has, for 7 days.
+  Ctrl-C, run the command again: it goes on from the part the server has. A server keeps an unfinished upload for 7 days at most, and one
+  whose parts wait on its own disk begins again after a restart of the server.
 - An indexed file (`.fwix`) is not checked on this computer. The server checks the whole file before it accepts it, so a
   damaged file is refused only after it was sent.
 - **Indexed files over 64 MiB** are stored first and checked afterwards, which takes minutes for gigabytes. `add`,
@@ -732,16 +785,17 @@ Revoke a key at once: a CI key of an organisation you administer (ci_…), or on
 
 ### `foliwake asset add`
 
-Put pictures into the media catalog; upload data files and put a pointer (&lt;file&gt;.ptr) beside each
+Put pictures, and any file you name, into the media catalog; upload data files and write a pointer beside each
 
 - `--all-pages`: with --update: also when several pages show the picture; all of them get the new one
-- `--allow-duplicate`: a second item over a picture that is in the catalog already
+- `--allow-duplicate`: a second item over a file that is in the catalog already
 - `--alt <value>`: what the picture shows, for people who do not see it
-- `--as <value>`: the name of the picture in the catalog, for example signs/left-arm
+- `--as <value>`: the name of the file in the catalog, for example signs/left-arm
+- `--as-file`: with --as: keep the file as it is, unchecked and only to be downloaded, whatever its type
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 - `--tag <value>`: a tag (may be given several times)
 - `--title <value>`: its title (default: the last part of its name)
-- `--update`: where the name shows another picture: add this one as its new version
+- `--update`: where the name shows another file: add this one as its new version
 
 ### `foliwake asset drafts`
 
@@ -751,22 +805,24 @@ The draft pictures of this project beside the media catalog, and how to send the
 
 ### `foliwake asset export [folder]`
 
-Copy the pictures of the media catalog into a new folder, with a list of their names and texts
+Copy the files of the media catalog into a new folder, with a list of their names and texts
 
-- `--accept-missing`: finish without the pictures the server does not have any more; the list marks them
+- `--accept-missing`: finish without the files the server does not have any more; the list marks them
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake asset fetch [folder]`
 
-Download the files a folder's pointers stand for into the local cache
+Download the files a folder's pointers stand for into the local cache, or the file of a media catalog item
 
 - `--beside`: also write each file beside its pointer (never over an existing file)
 - `--file <value>`: only the pointer of this file (the path without .ptr)
+- `--item <value>`: instead: the current file of this item of the media catalog, written into the folder you are in
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+- `--to <value>`: with --item: the new file, inside this folder (default: the last part of its name, with its extension)
 
 ### `foliwake asset import [folder]`
 
-Add the pictures of an export to the media catalog of a site, under the same names
+Add the files of an export to the media catalog of a site, under the same names
 
 - `--dry-run`: only show the plan
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
@@ -774,14 +830,14 @@ Add the pictures of an export to the media catalog of a site, under the same nam
 
 ### `foliwake asset ls`
 
-The pictures in the site's media catalog
+The items of the site's media catalog: pictures, recordings, data files and downloads
 
 - `--folder <value>`: only items below this folder, subfolders included
 - `--query <value>`: only items with this text in their name, title, alt text or tags
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 - `--tag <value>`: only items with this tag (several: with all of them)
-- `--trash`: the pictures in the trash instead, the last one put there first
-- `--type <value>`: only items of this kind
+- `--trash`: the items in the trash instead, the last one put there first
+- `--type <value>`: only items of this kind; file: one that is only downloaded
 
 ### `foliwake asset mv [name] [to]`
 
@@ -809,7 +865,7 @@ What became of a change of the media catalog whose answer was lost
 
 ### `foliwake asset restore [name]`
 
-Take a picture out of the trash of the media catalog, with its names and versions
+Take an item out of the trash of the media catalog, with its names and versions
 
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
@@ -845,7 +901,7 @@ Add tags to an item of the media catalog, or remove them
 
 ### `foliwake asset trash [name]`
 
-Put a picture of the media catalog in the trash; asset restore takes it out again
+Put an item of the media catalog in the trash; asset restore takes it out again
 
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 

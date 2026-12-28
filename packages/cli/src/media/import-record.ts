@@ -8,7 +8,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import { configDir } from '../settings.js';
-import type { Catalog, MediaItem } from './add-picture.js';
+import type { Catalog, MediaItem } from './add-item.js';
 import { ExportError } from './export-list.js';
 import { LockedFile } from './locked-file.js';
 import { infoOf } from './plain-file.js';

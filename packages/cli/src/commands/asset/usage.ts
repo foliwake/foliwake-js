@@ -4,7 +4,7 @@ import { AssetCommand, UsageError } from '../../asset-command.js';
 import { problemOf } from '../../asset-report.js';
 import { NEEDS_ENGINE, localFlag } from '../../core-flags.js';
 import { localRuntime } from '../../local-runtime.js';
-import type { Catalog, MediaItem } from '../../media/add-picture.js';
+import type { Catalog, MediaItem } from '../../media/add-item.js';
 import type { PictureUsage, SiteUses } from '../../media/usage.js';
 import { usageLines } from '../../render/usage.js';
 
@@ -62,7 +62,7 @@ export default class AssetUsage extends AssetCommand {
 
   /** What the server says of the name; a failure is part of the answer: the working files are read all the same. */
   private async askSite(flags: { server?: string; site?: string }, name: string) {
-    const { findItem } = await import('../../media/add-picture.js');
+    const { findItem } = await import('../../media/add-item.js');
     const { askUses } = await import('../../media/usage.js');
     let catalog: Catalog | null = null;
     let item: MediaItem | null = null;

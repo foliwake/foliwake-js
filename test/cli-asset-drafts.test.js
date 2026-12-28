@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import AssetAdd from '../packages/cli/dist/commands/asset/add.js';
 import { addCommand } from '../packages/cli/dist/media/add-command.js';
 import { listDrafts } from '../packages/cli/dist/media/draft-files.js';
-import { readBelow } from '../packages/cli/dist/media/draft-path.js';
+import { holdDraft } from '../packages/cli/dist/media/draft-path.js';
 import * as answers from './fixtures/cli-answers.js';
 import { assetHome } from './helpers/asset-project.js';
 import { runCli } from './helpers/cli.js';
@@ -200,23 +200,28 @@ describe('foliwake asset drafts', { timeout: 300_000 }, () => {
     'the file is a link': [linked(FILE), 'link', /a\.png is a link/],
     'a link to nothing': [replaced((file) => symlink('nowhere', file)), 'link', /a\.png is a link/],
     'a pipe': [replaced((file) => execFileSync('mkfifo', [file])), 'no-file', /not a regular file/],
-    'a huge file': [(folder) => truncate(at(folder, FILE), 65 * 1024 ** 2), 'too-large', /too large/],
+    'a huge file': [(folder) => truncate(at(folder, FILE), 65 * 1024 ** 2), null, /too large/],
     'an empty file': [replaced((file) => writeFile(file, '')), null, /is empty/],
     'the file is gone': [(folder) => rm(at(folder, FILE)), 'gone', null],
   };
   for (const [what, [change, why, says]] of Object.entries(WAYS)) {
     test(`${what}: neither the listing nor a reading after it goes there`, async () => {
       const folder = await home.folder({ [FILE]: ONE }, { linked: false });
-      assert.deepEqual(await readBelow(usualIn(folder.cwd), FILE, ONE.length), ONE);
+      const drafts = usualIn(folder.cwd);
+      const held = await holdDraft(drafts, FILE);
+      assert.deepEqual(await held.digest(), { size: ONE.length, sha256: sha256Of(ONE) });
+      assert.deepEqual(await held.read(3, ONE.length - 3), ONE.subarray(3));
       await change(folder);
-      if (why !== null) await assert.rejects(readBelow(usualIn(folder.cwd), FILE, 100), (error) => error.why === why);
-      const { drafts } = await report(folder);
-      if (says === null) return assert.deepEqual(drafts, []);
+      if (why !== null) await assert.rejects(holdDraft(drafts, FILE), (error) => error.why === why);
+      const onTheWay = ['link', 'gone'].includes(why) ? why : 'changed';
+      await assert.rejects(held.read(0, 1), (error) => error.why === onTheWay || error.why === 'changed');
+      const { drafts: judged } = await report(folder);
+      if (says === null) return assert.deepEqual(judged, []);
       assert.deepEqual(
-        drafts.map(({ state }) => state),
+        judged.map(({ state }) => state),
         ['invalid'],
       );
-      assert.match(drafts[0].says, says);
+      assert.match(judged[0].says, says);
     });
   }
 

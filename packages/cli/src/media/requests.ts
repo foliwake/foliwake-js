@@ -8,6 +8,7 @@ import type { CoreCaller } from '@foliwake/core-contract';
 
 import { FilesApiError } from '../files/files-http.js';
 import { CoreFailure } from '../remote/core-failure.js';
+import { RefusedFormat } from './refused-format.js';
 
 const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz';
 const TRIES = 4;
@@ -84,6 +85,7 @@ const VERDICTS: ReadonlySet<string> = new Set([
   'CATALOG_JOURNAL_FULL',
   'MEDIA_DUPLICATE',
   'MEDIA_FILE_NOT_STORED',
+  'MEDIA_FILE_NOT_VERIFIED',
   'MEDIA_NAME_TRASHED',
 ]);
 
@@ -196,8 +198,9 @@ export async function readOnce<T>(ask: () => Promise<T>): Promise<T> {
 /** A read among many, asked again while its failure may pass: one lost answer does not end the reading of a catalog. */
 export const readPatiently = <T>(ask: () => Promise<T>): Promise<T> => repeated(ask, () => undefined);
 
-/** The failure itself: that of the last try, for a change without an answer. */
-export const failureBehind = (error: unknown): unknown => (error instanceof Unanswered ? error.cause : error);
+/** The failure itself: that of the last try, for a change without an answer; the refusal, for one with advice. */
+export const failureBehind = (error: unknown): unknown =>
+  error instanceof Unanswered || error instanceof RefusedFormat ? error.cause : error;
 
 /** Whether a change was refused, and surely not saved, since the item is at another revision than the one named. */
 export const isOutdated = (error: unknown): boolean =>

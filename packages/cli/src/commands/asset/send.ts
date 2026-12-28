@@ -8,7 +8,7 @@ import { DraftsCommand } from '../../drafts-command.js';
 import { endsCommand } from '../../files/file-end.js';
 import type { DraftsFolder } from '../../local-runtime.js';
 import { type NamedTarget, sendCommand } from '../../media/add-command.js';
-import type { Catalog } from '../../media/add-picture.js';
+import type { Catalog } from '../../media/add-item.js';
 import type { SignIn } from '../../media/ask-versions.js';
 import {
   type BatchContext,

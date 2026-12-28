@@ -1,14 +1,14 @@
 // The one way to a file below the drafts folder, for the listing and for the reading: the rules of the engine's
 // src/catalog/local/draft-path.ts (foliwake/foliwake). No step from the folder down may be a link, nor one that the
-// folder guards, only a regular file is read, and never more of it than was allowed before it was opened.
-import { type BigIntStats, constants, lstatSync } from 'node:fs';
-import { type FileHandle, open } from 'node:fs/promises';
+// folder guards, and only a regular file is read, as it was when it was first looked at (files/held-file.ts).
+import { type BigIntStats, lstatSync } from 'node:fs';
 import path from 'node:path';
 
+import { HeldFile } from '../files/held-file.js';
 import type { DraftStep, DraftsFolder } from '../local-runtime.js';
 
 /** Why a file cannot be read; `at`: the step it is about, as messages name it. */
-export type Obstacle = 'gone' | 'link' | 'no-file' | 'too-large' | 'changed';
+export type Obstacle = 'gone' | 'link' | 'no-file' | 'changed';
 
 export class DraftUnreachable extends Error {
   constructor(
@@ -57,40 +57,10 @@ export function reach(drafts: DraftsFolder, file: string): BigIntStats {
   return info!;
 }
 
-const stateOf = ({ dev, ino, size, mtimeNs, ctimeNs }: BigIntStats): string =>
-  `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
-
-/** The bytes of an open file that has `size` of them; throws when it has more or fewer by now. */
-async function readAll(handle: FileHandle, size: number, file: string): Promise<Buffer> {
-  const bytes = Buffer.alloc(size + 1); // one more, to see that there is no more
-  let filled = 0;
-  while (filled < bytes.length) {
-    const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, filled);
-    if (bytesRead === 0) break;
-    filled += bytesRead;
-  }
-  if (filled !== size) throw new DraftUnreachable('changed', file);
-  return bytes.subarray(0, size);
-}
-
-// A pipe in the place of a file does not hold the open up.
-const OPEN = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-
-/** The bytes of the regular file `file` of the drafts folder, at most `maxBytes`. */
-export async function readBelow(drafts: DraftsFolder, file: string, maxBytes: number): Promise<Buffer> {
-  if (!reach(drafts, file).isFile()) throw new DraftUnreachable('no-file', file);
-  const handle = await open(placeOf(drafts, file), OPEN);
-  try {
-    const opened = await handle.stat({ bigint: true });
-    // Looked at again now that it is open: what is read is the file at the end of a way without links.
-    const now = reach(drafts, file);
-    if (now.dev !== opened.dev || now.ino !== opened.ino) throw new DraftUnreachable('changed', file);
-    if (!opened.isFile()) throw new DraftUnreachable('no-file', file);
-    if (opened.size > maxBytes) throw new DraftUnreachable('too-large', file);
-    const bytes = await readAll(handle, Number(opened.size), file);
-    if (stateOf(await handle.stat({ bigint: true })) !== stateOf(opened)) throw new DraftUnreachable('changed', file);
-    return bytes;
-  } finally {
-    await handle.close();
-  }
-}
+/** The regular file `file` of the drafts folder as it is now, for all that is read of it. */
+export const holdDraft = (drafts: DraftsFolder, file: string): Promise<HeldFile> =>
+  HeldFile.take({
+    place: placeOf(drafts, file),
+    look: () => reach(drafts, file),
+    refusal: (why) => new DraftUnreachable(why, file),
+  });

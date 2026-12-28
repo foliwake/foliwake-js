@@ -1,7 +1,7 @@
 // What an `asset` command did, kept while it does it, so that it is told in full however the command ends. A command
 // puts its report into `AssetCommand.report` before the first change and fills it as each step is done; --json prints
 // it at the end, and after an error that ended the command together with that `error`.
-import type { AddedPicture } from './media/add-picture.js';
+import type { AddedItem } from './media/add-item.js';
 import { Unanswered, codeOf } from './media/requests.js';
 import { NotReplaced } from './media/replace-guard.js';
 import type { PictureUsage } from './media/usage.js';
@@ -10,7 +10,7 @@ import type { Tally } from './files/upload.js';
 /** How far the work on one file is, for the report when it fails. */
 export interface Progress extends Tally {
   /** What a first step already saved in the catalog, when a later step is still to come. */
-  changed?: AddedPicture;
+  changed?: AddedItem;
   /** The texts that are still to be set, by a step of their own. */
   notSet?: string[];
 }
@@ -31,7 +31,7 @@ export interface FailedFile extends Problem {
   file: string;
   /** The bytes sent before it failed. */
   sent: number;
-  changed?: AddedPicture;
+  changed?: AddedItem;
   /** The texts of the picture that are not set, or not known to be. */
   notSet?: string[];
 }

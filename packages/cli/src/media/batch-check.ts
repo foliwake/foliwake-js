@@ -3,12 +3,13 @@
 // refused, and nothing here changes the catalog.
 import { sizeText } from '../files/transfer-text.js';
 import type { DraftsFolder } from '../local-runtime.js';
-import { type Catalog, findItem } from './add-picture.js';
+import { type Catalog, findItem } from './add-item.js';
 import { BatchError, type BatchEntry, type BatchList, type ReplacingEntry, isReplacing } from './batch-list.js';
 import { lookAtPages, pagesNotListed } from './batch-pages.js';
 import { type Planned, askCreatePlan, whyNotNew } from './create-plan.js';
 import { type DraftFile, listDrafts } from './draft-files.js';
 import { readDraft } from './draft-states.js';
+import { aNounOf } from './item-kinds.js';
 import { ALL_PAGES } from './replace-guard.js';
 import { readPatiently } from './requests.js';
 import { eachOf } from './several.js';
@@ -85,6 +86,9 @@ function nameProblem(catalog: Catalog, { name, replaces }: BatchEntry, there: Si
   if (there?.state === 'trashed') return trashedName(catalog, there);
   if (there !== undefined && there.path !== name) {
     return `this is a former name of ${there.path}: rename the draft, and ${NEW_LIST}`;
+  }
+  if (there !== undefined && there.kind !== 'image') {
+    return `the site has ${aNounOf(there.kind)} of this name: rename the draft, and ${NEW_LIST}`;
   }
   if (replaces === null) return there === undefined ? null : `the site has another picture of this name: ${NEW_LIST}`;
   if (there === undefined) return `the site has no picture of this name any more: ${NEW_LIST}`;

@@ -6,6 +6,7 @@ import type { Pending } from './acceptance.js';
 import { endsCommand, isNotAccepted, isRefusal, isWithoutVerdict } from './file-end.js';
 import { type BlobId, type CheckAnswer, MAX_BATCH_OBJECTS, checkBlobs } from './files-api.js';
 import { type FilesClient, FilesApiError } from './files-http.js';
+import type { HeldFile } from './held-file.js';
 import { type Tally, awaitStored, uploadFile } from './upload.js';
 
 /** A blob a push relies on. */
@@ -13,8 +14,8 @@ export interface AssetBlob extends BlobId {
   /** The data path it stands for, folder-relative. */
   path: string;
   type: string;
-  /** A local copy with exactly these bytes (absolute path), or null: the pointer alone. */
-  local: string | null;
+  /** A local copy, bound to the state in which it had exactly these bytes, or null: the pointer alone. */
+  local: HeldFile | null;
   /** True: the folder holds its pointer file; false: a data file sent by pointer. */
   pointed: boolean;
 }
@@ -104,10 +105,15 @@ function failedOutcome(error: unknown, { sent }: Tally): Outcome {
 }
 
 /** A running check is waited for and nothing is begun; any other answer lets the upload ask for itself. */
-async function uploadGroup(client: FilesClient, id: AssetBlob & { local: string }, answer: CheckAnswer, tally: Tally) {
+async function uploadGroup(
+  client: FilesClient,
+  id: AssetBlob & { local: HeldFile },
+  answer: CheckAnswer,
+  tally: Tally,
+) {
   const { local, sha256, bytes, ext } = id;
   const first = answer.status === 'verifying' ? answer : null;
-  await uploadFile(client, { path: local, sha256, bytes, ext }, { tally, first });
+  await uploadFile(client, { path: local.place, held: local, sha256, bytes, ext }, { tally, first });
   return { state: tally.sent > 0 ? ('uploaded' as const) : ('present' as const) };
 }
 
@@ -119,13 +125,27 @@ async function awaitGroup(client: FilesClient, id: AssetBlob, first: Pending): P
 
 async function settle(client: FilesClient, id: AssetBlob, answer: CheckAnswer, tally: Tally): Promise<Outcome> {
   if (answer.status === 'refused') return { state: 'refused', code: answer.code, message: answer.message };
-  if (answer.status === 'present') return { state: 'present' };
+  if (answer.status === 'present') {
+    await id.local?.confirm(id.sha256); // what is stored is named only while the file here still is that one
+    return { state: 'present' };
+  }
   if (answer.status === 'unverified' && isWithoutVerdict(answer.code)) {
     return { state: 'unverified', code: answer.code!, message: answer.message ?? '' };
   }
   const { local } = id;
   if (local !== null) return uploadGroup(client, { ...id, local }, answer, tally);
   return answer.status === 'missing' ? { state: 'missing' } : awaitGroup(client, id, answer as Pending);
+}
+
+/** The outcome of one path. Its own copy must still be the file that is stored, also when another copy was sent. */
+async function outcomeOfPath(blob: AssetBlob, sent: AssetBlob, outcome: Outcome): Promise<AssetOutcome> {
+  if (blob === sent || blob.local === null || !isStored({ blob, ...outcome })) return { blob, ...outcome };
+  try {
+    await blob.local.confirm(blob.sha256);
+    return { blob, ...outcome };
+  } catch (error) {
+    return { blob, ...failedOutcome(error, { sent: 0 }) };
+  }
 }
 
 /**
@@ -151,7 +171,7 @@ export async function ensureBlobs(
       end: endsCommand(error) ? { error } : null,
     }));
     ensured.sent += tally.sent;
-    for (const blob of group.blobs) ensured.outcomes.push({ blob, ...outcome });
+    for (const blob of group.blobs) ensured.outcomes.push(await outcomeOfPath(blob, group.id, outcome));
     if (end === null) continue;
     ensured.notTried = groups.slice(index + 1).flatMap((left) => left.blobs.map((blob) => blob.path));
     throw end.error;

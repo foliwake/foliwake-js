@@ -5,14 +5,13 @@
 //           store has it, and only after the server said `present` writes `<file>.ptr` (and ignores the file in git);
 //   status  what the store has of each pointer of a folder, whether the user's cache holds it, and whether a page
 //           of the folder links it.
-import { lstat } from 'node:fs/promises';
-
 import type { DataFormat } from './data-kinds.js';
 import { isPointerPath, pointedFormatOf, pointedPathOf } from './data-paths.js';
 import { afterDone, fileProblem } from './file-end.js';
 import { type BlobId, type CheckAnswer, checkBlobs } from './files-api.js';
 import type { FilesClient } from './files-http.js';
-import { type FolderFile, fileDigest } from './folder-scan.js';
+import type { FolderFile } from './folder-scan.js';
+import { HeldFile } from './held-file.js';
 import { openBlobCache } from './local/blob-cache.js';
 import { folderFiles } from './local/folder.js';
 import { hasLineBreak, ignoreInGit, writePointerFile } from './local/pointer-files.js';
@@ -43,19 +42,6 @@ export function addableFormat(file: string): DataFormat {
 /** A file or folder an `asset` command cannot take. */
 export class AssetError extends Error {}
 
-async function requireRegularFile(file: string): Promise<void> {
-  const found = await lstat(file).catch(() => null); // a link is not followed: its pointer would stand for another file
-  if (found === null || !found.isFile()) throw new AssetError(`${file} is not a regular file.`);
-}
-
-/** Reads the file again after its upload: a pointer must name the bytes that are in the folder now. */
-async function requireUnchanged(client: FilesClient, file: string, hashed: { sha256: string; size: number }) {
-  client.onTransfer?.({ state: 'reading', file });
-  const now = await fileDigest(file);
-  if (now.sha256 === hashed.sha256 && now.size === hashed.size) return;
-  throw new AssetError(`${file} changed while it was uploaded; no pointer written, run \`asset add\` again.`);
-}
-
 /** Ignores the file in git, then writes its pointer: a refused .gitignore leaves no pointer. */
 export async function installPointer(file: string, blob: Pointer): Promise<{ ignored: boolean; pointer: string }> {
   const ignored = await ignoreInGit(file);
@@ -65,16 +51,15 @@ export async function installPointer(file: string, blob: Pointer): Promise<{ ign
 }
 
 /**
- * Adds one file: hash, upload unless stored, then the pointer. Nothing is written when the upload fails; `tally` has
- * the bytes it sent all the same.
+ * Adds one file: hash, upload unless stored, then the pointer. Nothing is written when the upload fails, or when the
+ * file changed meanwhile; `tally` has the bytes it sent all the same.
  */
 export async function addAsset(client: FilesClient, file: string, tally: Tally): Promise<AddedAsset> {
   const format = addableFormat(file);
-  await requireRegularFile(file);
+  const held = await HeldFile.at(file);
   client.onTransfer?.({ state: 'reading', file });
-  const { sha256, size } = await fileDigest(file);
-  await uploadFile(client, { path: file, sha256, bytes: size, ext: format.ext.slice(1) }, { tally });
-  await requireUnchanged(client, file, { sha256, size });
+  const { sha256, size } = await held.digest();
+  await uploadFile(client, { path: file, held, sha256, bytes: size, ext: format.ext.slice(1) }, { tally });
   const { ignored, pointer } = await installPointer(file, { sha256, bytes: size, type: format.contentType });
   return { file, pointer, sha256, bytes: size, sent: tally.sent, ignored };
 }

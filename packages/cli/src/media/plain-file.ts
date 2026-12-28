@@ -1,10 +1,9 @@
 // Files of an export folder, read as what they are: regular files below the folder, reached by no link, of a size that
 // is known before anything is read.
-import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { type FileHandle, lstat, open } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 
+import { HeldFile, lookAt } from '../files/held-file.js';
 import { ExportError } from './export-list.js';
 
 export const infoOf = (file: string) =>
@@ -12,9 +11,6 @@ export const infoOf = (file: string) =>
     if (error.code === 'ENOENT') return null;
     throw error;
   });
-
-/** Windows has neither flag; there the look before the open decides. */
-const FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 /** Throws unless every folder between `root` and `file` is one of its own, or not there. */
 async function refuseLinks(root: string, file: string): Promise<void> {
@@ -27,43 +23,35 @@ async function refuseLinks(root: string, file: string): Promise<void> {
   }
 }
 
-/** Runs `read` on the file `file` of the folder and its size; null when it is not there. */
-async function withFile<T>(root: string, file: string, read: (handle: FileHandle, size: number) => Promise<T>) {
-  await refuseLinks(root, file);
+const REFUSALS = {
+  gone: 'is not there any more.',
+  'no-file': 'is no regular file.',
+  changed: 'changed while it was read.',
+};
+
+/** The file `file` of the folder as it is now, for all that is read of it; null when it is not there. */
+export async function holdIn(root: string, file: string): Promise<HeldFile | null> {
   const place = path.join(root, file);
-  const info = await infoOf(place);
-  if (info === null) return null;
-  const refusal = new ExportError(`${file} is no regular file.`);
-  if (!info.isFile()) throw refusal;
-  const handle = await open(place, FLAGS);
-  try {
-    const now = await handle.stat();
-    if (!now.isFile()) throw refusal;
-    return await read(handle, now.size);
-  } finally {
-    await handle.close();
-  }
+  const look = async () => {
+    await refuseLinks(root, file);
+    return lookAt(place);
+  };
+  if ((await look()) === null) return null;
+  return HeldFile.take({ place, look, refusal: (why) => new ExportError(`${file} ${REFUSALS[why]}`) });
 }
 
 /** The bytes of a file of at most `max` bytes; null when there is none. */
-export const bytesIn = (root: string, file: string, max: number): Promise<Buffer | null> =>
-  withFile(root, file, async (handle, size) => {
-    if (size > max) throw new ExportError(`${file} has ${size} bytes; at most ${max} are read.`);
-    const bytes = Buffer.alloc(size);
-    let at = 0;
-    while (at < size) {
-      const { bytesRead } = await handle.read(bytes, at, size - at, at);
-      if (bytesRead === 0) throw new ExportError(`${file} changed while it was read.`);
-      at += bytesRead;
-    }
-    return bytes;
-  });
+export async function bytesIn(root: string, file: string, max: number): Promise<Buffer | null> {
+  const held = await holdIn(root, file);
+  if (held !== null && held.size > max) {
+    throw new ExportError(`${file} has ${held.size} bytes; at most ${max} are read.`);
+  }
+  return held && held.read(0, held.size);
+}
 
 /** The size and SHA-256 of a file; null when there is none. A file of another size than `bytes` is not read. */
-export const digestIn = (root: string, file: string, bytes?: number) =>
-  withFile(root, file, async (handle, size) => {
-    if (bytes !== undefined && size !== bytes) return { size, sha256: null };
-    const hash = createHash('sha256');
-    for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk as Buffer);
-    return { size, sha256: hash.digest('hex') };
-  });
+export async function digestIn(root: string, file: string, bytes?: number) {
+  const held = await holdIn(root, file);
+  if (held !== null && bytes !== undefined && held.size !== bytes) return { size: held.size, sha256: null };
+  return held && held.digest();
+}

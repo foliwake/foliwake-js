@@ -1,4 +1,4 @@
-// The progress of pictures that travel a few at a time, told as one transfer: a line that jumped between the files
+// The progress of files that travel a few at a time, told as one transfer: a line that jumped between the files
 // would say nothing.
 import type { FilesClient } from '../files/files-http.js';
 
@@ -13,7 +13,7 @@ export function toldAsOne(
   return (file) => (done) => {
     sum += done - (doneOf.get(file) ?? 0);
     doneOf.set(file, done);
-    onTransfer?.({ state, file: 'pictures', done: sum, total });
+    onTransfer?.({ state, file: 'files', done: sum, total });
   };
 }
 

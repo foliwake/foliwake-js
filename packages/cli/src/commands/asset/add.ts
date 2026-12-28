@@ -1,7 +1,7 @@
 // `foliwake asset add <file>…` (file-layer §6.3): each file is read and hashed, uploaded unless the site's store has
 // it, and only then is `<file>.ptr` written beside it (and the file ignored in git). An interrupted add leaves no
-// pointer to a blob the store does not hold. A picture goes into the site's media catalog instead, under a name, and
-// nothing is written here (media/add-picture.ts).
+// pointer to a blob the store does not hold. A picture, and any file that --as names, goes into the site's media
+// catalog instead, and nothing is written here (media/add-item.ts).
 import path from 'node:path';
 
 import { Flags } from '@oclif/core';
@@ -14,13 +14,21 @@ import type { FilesClient } from '../../files/files-http.js';
 import type { Tally } from '../../files/upload.js';
 import { localRuntime } from '../../local-runtime.js';
 import { type NamedTarget, addCommand } from '../../media/add-command.js';
-import type { AddedPicture, PictureTexts, TextName } from '../../media/add-picture.js';
+import type { AddedItem, ItemTexts, TextName } from '../../media/add-item.js';
+import { dataExtOf, isDownload, itemFormatOf, nounOf } from '../../media/item-kinds.js';
 import { itemPathOf, pictureFormatOf } from '../../media/names.js';
 
 const CONTENT = 'content';
 
-/** The flags that say something of a picture only. */
-const PICTURE_FLAGS = ['as', 'title', 'alt', 'tag', 'update', 'all-pages', 'allow-duplicate'] as const;
+/** The flags that say something of an item only. */
+const ITEM_FLAGS = ['title', 'alt', 'tag', 'update', 'all-pages', 'allow-duplicate'] as const;
+
+const isPicture = (file: string): boolean => pictureFormatOf(file) !== null;
+
+/** A file of a type that no page shows and no source reads: it has no name of its own, and no pointer. */
+const needsName = (file: string): string =>
+  `${file} is not a data file of a kind Foliwake knows. Add it with --as <name> to keep it in the media catalog, ` +
+  'only to be downloaded.';
 
 /** The name of a picture: the one given, else its path below content/. */
 function nameOf(file: string, given: string | undefined): string {
@@ -47,35 +55,53 @@ function refuseOneName(files: readonly string[]): void {
   }
 }
 
+/** Refuses flags that say nothing of these files: `named`, all of them become items under --as. */
+function refuseFlags(files: readonly string[], given: readonly string[], named: boolean, asDownload: boolean): void {
+  const data = files.find((file) => !isPicture(file));
+  if (!named && data !== undefined && given.length > 0) {
+    throw new UsageError(`--${given[0]} is for items of the media catalog; name ${data} with --as <name>.`);
+  }
+  if (given.includes('alt') && (asDownload || data !== undefined)) {
+    throw new UsageError('--alt says what a picture shows; give another file a --title.');
+  }
+}
+
 const TEXT_NAMES: Record<TextName, string> = { title: 'title', alt: 'alt text', tags: 'tags' };
 
 /** Says which words given for a picture that is there already were not set, and the command that sets them. */
-function notSetLines({ file, path: name, notSet = [] }: AddedPicture, texts: PictureTexts, target: NamedTarget) {
+function notSetLines({ file, path: name, kind, notSet = [] }: AddedItem, texts: ItemTexts, target: NamedTarget) {
   if (notSet.length === 0) return [];
   const words = Object.fromEntries(notSet.map((each) => [each, texts[each]]));
   const what = notSet.map((each) => TEXT_NAMES[each]).join(', ');
-  const told = `${file}: not changed: ${what}. The picture is in the catalog already, and its words change only with`;
-  const command = addCommand(file, name, target, words);
+  const there = `The ${nounOf(kind)} is in the catalog already`;
+  const told = `${file}: not changed: ${what}. ${there}, and its words change only with`;
+  const asFile = kind === 'file' && !isDownload(itemFormatOf(file)); // its type alone would not make it a download
+  const command = addCommand(file, name, target, { ...words, asFile });
   if (command === null) return [`${told} --update. Run the same command again with it.`];
   return [`${told} --update:`, `  ${command}`];
 }
 
 export default class AssetAdd extends AssetCommand {
-  static summary = 'Put pictures into the media catalog; upload data files and put a pointer (<file>.ptr) beside each';
+  static summary =
+    'Put pictures, and any file you name, into the media catalog; upload data files and write a pointer beside each';
 
   static description =
     'A picture (jpg, png, webp, gif or avif, still) becomes an item of the media catalog, named by its path below ' +
-    'content/ without the extension, or by --as; nothing is written in the project. The same picture again changes ' +
+    'content/ without the extension, or by --as; nothing is written in the project. Any other file becomes an item ' +
+    'when --as names it: a recording (mp3), a data file (geojson, csv, json, txt, fwix), which the server checks, ' +
+    'or a file of any other type, which is only downloaded and which nobody checks. --as-file keeps a file of a ' +
+    'known type as such a download too. Pages can show pictures only so far. The same file again changes ' +
     'nothing, its words only with --update; another one under a name that is there needs --update and becomes its ' +
-    'new version. When several pages show the picture, they are named, and a terminal asks before all of them ' +
-    'change; without a terminal --all-pages is needed. A file outside this folder is refused, but for a picture in ' +
-    'the drafts folder of the project. For a data file, a pointer stands for a large file in a ' +
-    'source: commit the pointer, not the file. ' +
+    'new version, when it is of the same kind. When several pages show the picture, they are named, and a terminal ' +
+    'asks before all of them change; without a terminal --all-pages is needed. A file outside this folder is ' +
+    'refused, but for a picture in the drafts folder of the project. For a data file without --as, a pointer ' +
+    '(<file>.ptr) stands for a large file in a source: commit the pointer, not the file. ' +
     'The file is always read and hashed again; the pointer is written only after the server said the file is ' +
     'stored. An interrupted upload goes on from the part the server has when the command runs again.';
 
   static examples = [
     '<%= config.bin %> asset add left-arm.png --as signs/left-arm --alt "A driver signals a left turn"',
+    '<%= config.bin %> asset add manual.pdf --as manuals/engine --title "Engine manual"',
     '<%= config.bin %> asset add content/maps/basemap.mp3',
   ];
 
@@ -83,16 +109,20 @@ export default class AssetAdd extends AssetCommand {
 
   static flags = {
     ...AssetCommand.targetFlags,
-    as: Flags.string({ description: 'the name of the picture in the catalog, for example signs/left-arm' }),
+    as: Flags.string({ description: 'the name of the file in the catalog, for example signs/left-arm' }),
+    'as-file': Flags.boolean({
+      description: 'with --as: keep the file as it is, unchecked and only to be downloaded, whatever its type',
+      dependsOn: ['as'],
+    }),
     title: Flags.string({ description: 'its title (default: the last part of its name)' }),
     alt: Flags.string({ description: 'what the picture shows, for people who do not see it' }),
     tag: Flags.string({ description: 'a tag (may be given several times)', multiple: true, multipleNonGreedy: true }),
-    update: Flags.boolean({ description: 'where the name shows another picture: add this one as its new version' }),
+    update: Flags.boolean({ description: 'where the name shows another file: add this one as its new version' }),
     'all-pages': Flags.boolean({
       description: 'with --update: also when several pages show the picture; all of them get the new one',
       dependsOn: ['update'],
     }),
-    'allow-duplicate': Flags.boolean({ description: 'a second item over a picture that is in the catalog already' }),
+    'allow-duplicate': Flags.boolean({ description: 'a second item over a file that is in the catalog already' }),
     config: localFlag(
       'config',
       'project configuration whose drafts folder may have the picture (default: $FOLIWAKE_CONFIG, else ' +
@@ -106,25 +136,23 @@ export default class AssetAdd extends AssetCommand {
     const files = argv as string[];
     if (files.length === 0) throw new UsageError('Name the files to add: `asset add <file>…`.');
     if (flags.config !== undefined && localRuntime() === null) throw new UsageError(`--config ${NEEDS_ENGINE}`);
-    const given = PICTURE_FLAGS.filter((name) => flags[name] !== undefined && flags[name] !== false);
-    const other = files.find((file) => pictureFormatOf(file) === null);
-    if (given.length > 0 && other !== undefined)
-      throw new UsageError(`--${given[0]} is for pictures; ${other} is none.`);
-    if (flags.as !== undefined && files.length > 1)
-      throw new UsageError('--as names one picture; add them one by one.');
+    if (flags.as !== undefined && files.length > 1) throw new UsageError('--as names one file; add them one by one.');
+    const asDownload = flags['as-file'] ?? false;
+    const given = ITEM_FLAGS.filter((name) => flags[name] !== undefined && flags[name] !== false);
+    refuseFlags(files, given, flags.as !== undefined, asDownload);
     const paths: string[] = [];
     for (const file of files) paths.push(await this.pathOf(file, flags));
     if (flags.as === undefined) refuseOneName(paths);
     const client = await this.filesClient(flags);
     const { title, alt, tag: tags, update, 'allow-duplicate': allowDuplicate } = flags;
     const options = { title, alt, tags, update, allowDuplicate };
-    const report: FileReport<AddedAsset | AddedPicture> = { added: [] };
+    const report: FileReport<AddedAsset | AddedItem> = { added: [] };
     this.report = report;
     await this.eachFile(paths, report, async (file, progress) => {
-      const format = pictureFormatOf(file);
-      if (format === null) return this.add(client, file, progress);
+      if (flags.as === undefined && !isPicture(file)) return this.add(client, file, progress);
+      const format = itemFormatOf(file, asDownload);
       const how = { name: nameOf(file, flags.as), options, allPages: flags['all-pages'] ?? false, progress };
-      const added = await this.addPicture(client, { file, format }, how);
+      const added = await this.addItem(client, { file, format }, how);
       const { server, site, config } = flags;
       for (const line of notSetLines(added, options, { server, site, config })) this.say(line);
       return added;
@@ -163,6 +191,7 @@ export default class AssetAdd extends AssetCommand {
   }
 
   private async add(client: FilesClient, file: string, tally: Tally): Promise<AddedAsset> {
+    if (dataExtOf(file) === null) throw new Error(needsName(file));
     const { addAsset, addableFormat } = await import('../../files/assets.js');
     const isCheckedWhole = addableFormat(file).validate === 'stream';
     if (isCheckedWhole) this.say(`${file}: not checked on this computer; the server checks the whole file.`);

@@ -2,7 +2,8 @@
 // person says so, or the command line did. Not knowing where a picture stands counts as several pages, never as one.
 import { failureLines } from '../asset-refusal.js';
 import { notReadLines, usageCount, usedLines } from '../render/usage.js';
-import type { Catalog, MediaItem } from './add-picture.js';
+import type { Catalog, MediaItem } from './add-item.js';
+import { nounOf } from './item-kinds.js';
 import { codeOf } from './requests.js';
 import { type PictureUsage, type SiteUses, type UsingPage, askUses, shownIn, usageOf } from './usage.js';
 import { type WorkingNames, workingNames } from './working-uses.js';
@@ -45,24 +46,25 @@ export class ReplaceGuard {
 
   constructor(private readonly options: GuardOptions) {}
 
-  /** Returns when `item` may get another picture; throws NotReplaced otherwise. */
+  /** Returns when `item` may get another file; throws NotReplaced otherwise. */
   async check(catalog: Catalog, item: MediaItem): Promise<void> {
     const usage = await this.usageOf(catalog, item);
     const isUnknown = usage.site.state !== 'told';
     if (!isUnknown && !isShared(usage)) return;
-    const { path } = item;
+    const { path, kind } = item;
+    const noun = nounOf(kind);
     const what = isUnknown ? `It is not known which pages show ${path}` : `${path} is ${usageCount(usage)}`;
     this.options.say(`${what}${isUnknown ? `: ${problemIn(usage.site)}` : ':'}`);
     for (const line of usedLines(usage)) this.options.say(line);
-    if (this.options.allPages || (await this.isConfirmed())) return;
+    if (this.options.allPages || (await this.isConfirmed(noun))) return;
     const code = isUnknown ? 'PICTURE_USE_UNKNOWN' : 'PICTURE_SHARED';
-    const effect = 'all of them would show the new picture';
+    const effect = `all of them would show the new ${noun}`;
     const why = isUnknown ? `${what}, so it is not replaced` : `${what}, and ${effect}`;
     throw new NotReplaced(`${why}. Add ${ALL_PAGES} to replace it all the same. ${ONE_ONLY}`, code, usage);
   }
 
-  private async isConfirmed(): Promise<boolean> {
-    return (await this.options.confirm?.('Replace the picture on every page that shows it?')) ?? false;
+  private async isConfirmed(noun: string): Promise<boolean> {
+    return (await this.options.confirm?.(`Replace the ${noun} on every page that shows it?`)) ?? false;
   }
 
   private async usageOf(catalog: Catalog, item: MediaItem): Promise<PictureUsage> {

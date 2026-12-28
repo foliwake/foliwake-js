@@ -5,20 +5,20 @@ import { type ExportList, LIST_FILE } from '../media/export-list.js';
 import { type Decision, type State, formerNamesOf } from '../media/import-plan.js';
 import { type ImportedItem, bytesToSend } from '../media/import-pictures.js';
 
-const pictures = (count: number): string => `${count} picture${count === 1 ? '' : 's'}`;
+const filesText = (count: number): string => `${count} file${count === 1 ? '' : 's'}`;
 
-export const fetchLine = (count: number, bytes: number): string => `${pictures(count)} to fetch, ${sizeText(bytes)}.`;
+export const fetchLine = (count: number, bytes: number): string => `${filesText(count)} to fetch, ${sizeText(bytes)}.`;
 
 export function exportLines({ finished, folder, missing, ...report }: ExportReport): string[] {
-  const lost = missing.map((name) => `${name}: the server does not have this picture any more, or a damaged one.`);
+  const lost = missing.map((name) => `${name}: the server does not have this file any more, or a damaged one.`);
   if (finished) {
     const without = missing.length === 0 ? '' : ` ${missing.length} missing, marked in the list.`;
-    const have = pictures(report.pictures - missing.length);
+    const have = filesText(report.pictures - missing.length);
     return [...lost, `${have} in ${folder}, with the list ${LIST_FILE}.${without}`];
   }
   return [
     ...lost,
-    `Not finished: ${pictures(missing.length)} of ${report.pictures} missing. The others are in ${folder}.unfinished.`,
+    `Not finished: ${filesText(missing.length)} of ${report.pictures} missing. The others are in ${folder}.unfinished.`,
     'Replace the missing ones on the server and run the command again, or finish without them: --accept-missing.',
   ];
 }
@@ -26,15 +26,15 @@ export function exportLines({ finished, folder, missing, ...report }: ExportRepo
 const STATE_TEXT: Readonly<Record<State, string>> = {
   new: 'new',
   unfinished: 'begun by an earlier import, to be finished',
-  there: 'there already with the same picture',
-  different: 'another picture under that name, left alone',
+  there: 'there already with the same file',
+  different: 'another file under that name, left alone',
   refused: 'cannot be imported',
 };
 
 /** So many new items are named in a plan; --json has all. */
 const NEW_NAMED = 20;
 
-/** So many former names are written out for one picture; --json has all. */
+/** So many former names are written out for one item; --json has all. */
 const FORMER_NAMED = 5;
 
 function formerLines(decision: Decision): string[] {
@@ -68,13 +68,11 @@ function countLines(decisions: readonly Decision[]): string[] {
 export function planLines({ items, site, server, takenAt }: ExportList, decisions: readonly Decision[]): string[] {
   const bytes = bytesToSend(decisions);
   return [
-    `Plan for ${pictures(items.length)} of site ${site} on ${server}, exported ${takenAt}:`,
+    `Plan for ${filesText(items.length)} of site ${site} on ${server}, exported ${takenAt}:`,
     ...newLines(decisions),
     ...decisions.flatMap(detailLines),
     ...countLines(decisions),
-    ...(bytes === 0
-      ? []
-      : [`The pictures to add have ${sizeText(bytes)}. The server notes its own times and authors.`]),
+    ...(bytes === 0 ? [] : [`The files to add have ${sizeText(bytes)}. The server notes its own times and authors.`]),
   ];
 }
 

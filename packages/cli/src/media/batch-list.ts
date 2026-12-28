@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { MediaItem } from './add-picture.js';
+import type { MediaItem } from './add-item.js';
 import {
   type Check,
   isCount,

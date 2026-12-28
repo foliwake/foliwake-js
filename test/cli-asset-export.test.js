@@ -87,13 +87,14 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
     assert.deepEqual([report.finished, report.pictures, report.fetched, report.missing], [true, 2, 2, []]);
     const { items, takenAt, ...list } = await listOf(folder);
     assert.equal(takenAt, report.takenAt);
-    assert.deepEqual(list, { schema: 'foliwake-media-export/1', server: site.api.origin, site: SITE });
+    assert.deepEqual(list, { schema: 'foliwake-media-export/2', server: site.api.origin, site: SITE });
     assert.deepEqual([items[0].name, items[0].alt], ['line', '']);
     const { id, ...bread } = items[1];
     assert.match(id, /^as_/);
     const words = { title: 'Bread', alt: { en: 'A loaf' }, tags: ['food', 'food'], formerNames: ['bread'] };
-    const facts = { version: 2, sha256: sha256Of(TWO), bytes: TWO.length, ext: 'png', file: 'photos/bread.png' };
-    assert.deepEqual(bread, { name: 'photos/bread', ...words, ...facts });
+    const file = 'photos/bread.png';
+    const facts = { version: 2, sha256: sha256Of(TWO), bytes: TWO.length, ext: 'png', original: null, file };
+    assert.deepEqual(bread, { name: 'photos/bread', kind: 'image', ...words, ...facts });
   });
 
   describe('what is there already', () => {
@@ -210,7 +211,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
           await writeFile(path.join(unfinished(), 'line.png'), picture(9));
         }
       };
-      await refused(/line\.png in .* is not the picture of the catalog/);
+      await refused(/line\.png in .* is not the file of the catalog/);
       assert.equal(await isThere(folder), false);
     });
 
@@ -262,9 +263,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
         fill();
         const key = `${sha256Of(THREE)}.png`;
         damage(key);
-        const run = await refused(
-          /line: the server does not have this picture[^]*Not finished: 1 picture of 2 missing/,
-        );
+        const run = await refused(/line: the server does not have this file[^]*Not finished: 1 file of 2 missing/);
         assert.deepEqual(run.json.missing, ['line']);
         assert.equal(originals(), 1 + tries);
         assert.equal(await isThere(folder), false);
@@ -426,7 +425,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       formerNames: [],
       ...file,
     };
-    const list = { schema: 'foliwake-media-export/1', ...scope, takenAt: new Date().toISOString(), items: [item] };
+    const list = { schema: 'foliwake-media-export/2', ...scope, takenAt: new Date().toISOString(), items: [item] };
     await assert.rejects(copy.finish(list), /an import reads at most 33554432/);
     copy.close();
     assert.equal(await isThere(folder), false);

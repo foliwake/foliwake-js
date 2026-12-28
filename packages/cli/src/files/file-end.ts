@@ -17,6 +17,8 @@ const NO_VERDICT = /^FILE_CHECK_/;
 const REFUSALS = new Set([
   'FILE_STORED_DIFFERENT',
   'FILE_KIND_NOT_ALLOWED',
+  'FILE_FORMAT_UNKNOWN',
+  'FILE_ORIGINAL_ANIMATED',
   'FILES_NOT_ENABLED',
   'UPLOAD_HASH_MISMATCH',
   'UPLOAD_SIZE_MISMATCH',
@@ -24,12 +26,15 @@ const REFUSALS = new Set([
 
 const isRefusalCode = (code: string): boolean => code.startsWith('CONTENT_') || REFUSALS.has(code);
 
+/** The server's own disk has no room for the file now: nothing is said against the file, and a smaller one may fit. */
+export const NO_ROOM = 'FILE_SCRATCH_FULL';
+
 /** Codes that begin so name a file, its session, a part or the body of a request. */
 const ABOUT_FILE = /^(UPLOAD|PART|BODY|SPOOL|FILE|CONTENT)_/;
 
 /** Whether the server refuses this file: the same bytes would be refused again. */
 export function isRefusal(error: unknown): boolean {
-  if (!(error instanceof FilesApiError)) return false;
+  if (!(error instanceof FilesApiError) || error.code === NO_ROOM) return false;
   return error.status === 422 || ((error.status === 409 || error.status === 410) && isRefusalCode(error.code));
 }
 
@@ -42,7 +47,7 @@ export const isWithoutVerdict = (code: string | undefined): boolean =>
 
 /** A request too large is about its file, also where a proxy says so. */
 function isAboutFile(error: FilesApiError): boolean {
-  if (isRefusal(error) || isNotAccepted(error) || error.status === 413) return true;
+  if (isRefusal(error) || isNotAccepted(error) || error.status === 413 || error.code === NO_ROOM) return true;
   return error.status >= 400 && error.status < 500 && ABOUT_FILE.test(error.code);
 }
 

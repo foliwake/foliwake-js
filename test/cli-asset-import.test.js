@@ -78,7 +78,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
     to.api.state.requests.length = 0;
     const again = await imported('--yes');
     assert.equal(again.code, 0);
-    assert.match(again.stdout, /4 {2}there already with the same picture\nNothing to import\./);
+    assert.match(again.stdout, /4 {2}there already with the same file\nNothing to import\./);
     assert.equal(writes(), 0);
   });
 
@@ -157,7 +157,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       assert.deepEqual(contentOf(to).new.formerNames, ['older']);
       assert.deepEqual(
         [items[1].state, items[1].why],
-        ['refused', 'the site has this picture as first; it is left alone'],
+        ['refused', 'the site has this file as first; it is left alone'],
       );
       assert.deepEqual([to.catalog.items.length, to.catalog.find('first').rev], [3, 1]);
     });
@@ -178,7 +178,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       await exportAll();
       at('media.create', 1, () => void to.put('bread', [ONE]));
       const run = await failed();
-      assert.match(run.stderr, /the site has this picture as bread since, by somebody else or by an earlier run/);
+      assert.match(run.stderr, /the site has this file as bread since, by somebody else or by an earlier run/);
       assert.deepEqual([run.json.items[0].outcome, run.json.items[0].changes], ['failed', 0]);
       assert.deepEqual([to.catalog.items.length, to.catalog.items[0].path, to.catalog.items[0].rev], [1, 'bread', 1]);
       assert.equal((await failed()).json.items[0].state, 'refused');
@@ -363,7 +363,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       ['a field nobody knows', (_, item) => (item.more = 1), /item 1 has no usable "more"/],
       ['a name twice', ({ items }) => items[1].formerNames.push('line'), /the name line is given twice/],
       ['a server that steers the terminal', (list) => (list.server = 'https://a\x1b[2J'), /has no usable "server"/],
-      ['another format', (list) => (list.schema = 'foliwake-media-export/2'), /is not of the format/],
+      ['another format', (list) => (list.schema = 'foliwake-media-export/3'), /is not of the format/],
     ];
     for (const [title, edit, reason] of edits) {
       test(`${title} is refused before the server is asked`, async () => {
@@ -378,7 +378,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
     test('a size that is not that of the file is found before the plan', async () => {
       await edited((_, item) => (item.bytes = 1));
       const { items } = (await failed()).json;
-      assert.deepEqual([items[0].state, items[0].why], ['refused', 'line.png is not the picture of the list']);
+      assert.deepEqual([items[0].state, items[0].why], ['refused', 'line.png is not the file of the list']);
       assert.deepEqual(Object.keys(contentOf(to)), ['two']);
     });
 

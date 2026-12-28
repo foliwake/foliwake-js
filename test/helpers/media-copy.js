@@ -30,9 +30,9 @@ async function startSite() {
     get catalog() {
       return api.state.catalog;
     },
-    /** An item with a version for each picture, stored. */
-    put(name, pictures, words = {}) {
-      const files = pictures.map((bytes) => ({ sha256: sha256Of(bytes), ext: 'png', bytes: bytes.length }));
+    /** An item with a version for each file, stored; pictures, unless `format` says another `{ ext, original? }`. */
+    put(name, pictures, { format = { ext: 'png' }, ...words } = {}) {
+      const files = pictures.map((bytes) => ({ sha256: sha256Of(bytes), ...format, bytes: bytes.length }));
       for (const [at, { sha256, ext }] of files.entries()) api.state.stored.set(`${sha256}.${ext}`, pictures[at]);
       this.catalog.put(name, files, { aliases: words.aliases });
       const item = this.catalog.items.at(-1);
@@ -63,14 +63,15 @@ export async function twoSites() {
 /** What a catalog has, without what a copy cannot keep: ids, times, authors and revisions. */
 export const contentOf = ({ catalog }) =>
   Object.fromEntries(
-    catalog.items.map(({ path: name, title, alt, tags, aliases, versions, current }) => [
+    catalog.items.map(({ path: name, kind, title, alt, tags, aliases, versions, current }) => [
       name,
       {
+        kind,
         title,
         alt,
         tags,
         formerNames: [...aliases].sort(),
-        versions: versions.map(({ sha256, ext }) => `${sha256}.${ext}`),
+        versions: versions.map(({ sha256, ext, original }) => `${sha256}.${ext} ${original ?? ''}`.trim()),
         shows: versions.find(({ n }) => n === current).sha256,
       },
     ]),

@@ -3,6 +3,12 @@
 // engine's, whose own tests hold them; a test here overrides `intercept` to play a failure.
 import { createHash } from 'node:crypto';
 
+/** The kind of an item by the extension of its file, as the journal of the catalog has it. */
+const KINDS = {
+  ...{ jpg: 'image', png: 'image', webp: 'image', gif: 'image', avif: 'image' },
+  ...{ mp3: 'audio', csv: 'text', json: 'text', txt: 'text', geojson: 'geojson', fwix: 'indexed', fwdl: 'file' },
+};
+
 const CROCKFORD = '0123456789abcdefghjkmnpqrstvwxyz';
 
 /** The id of the item a request makes: a function of the request, as in the engine. */
@@ -43,7 +49,33 @@ export function fakeCatalog(stored) {
     return item;
   }
 
-  function requireStored({ sha256, ext }) {
+  /** The file as a version names it: of a format the catalog knows, and with `original` exactly for a download. */
+  function requireNamed({ ext, original }) {
+    if (!catalog.takesFiles && original !== undefined) throw unknownWord('file');
+    if (KINDS[ext] === undefined || (!catalog.takesFiles && KINDS[ext] !== 'image')) {
+      throw new Refused(422, refusal('MEDIA_KIND_UNSUPPORTED', 'refused', `"${ext}" is no format it knows.`));
+    }
+    if ((ext === 'fwdl') === (original !== undefined)) return;
+    throw new Refused(400, refusal('MEDIA_FILE_INVALID', 'invalid', '`original` is for downloads, and only for them.'));
+  }
+
+  /** Why a plan refuses the file for what it is; a word an older server does not know ends the whole question. */
+  function namingProblem(file) {
+    try {
+      requireNamed(file);
+      return undefined;
+    } catch (error) {
+      if (error.coreError?.code !== 'MEDIA_KIND_UNSUPPORTED') throw error;
+      return { code: error.coreError.code, message: error.message };
+    }
+  }
+
+  function requireStored(file) {
+    const { sha256, ext } = file;
+    requireNamed(file);
+    if (catalog.unverified.has(sha256)) {
+      throw new Refused(409, refusal('MEDIA_FILE_NOT_VERIFIED', 'conflict', 'Its check has not ended.'));
+    }
     if (stored().has(`${sha256}.${ext}`)) return;
     throw new Refused(404, refusal('MEDIA_FILE_NOT_STORED', 'not_found', 'Upload it first.'));
   }
@@ -58,10 +90,25 @@ export function fakeCatalog(stored) {
   const told = ({ state, trashed, ...item }) => (catalog.hasTrash ? { ...item, state, trashed } : item);
   const NOT_TRASHED = { state: 'active', trashed: null };
 
-  const version = (n, file) => ({ n, ...file, at: '2026-01-05T09:00:00Z', by: 'acct_1', width: 4, height: 3 });
+  function version(n, { original = null, ...file }) {
+    const size = KINDS[file.ext] === 'image' ? { width: 4, height: 3 } : { width: null, height: null };
+    const told = catalog.takesFiles ? { original } : {};
+    return { n, ...file, ...told, at: '2026-01-05T09:00:00Z', by: 'acct_1', ...size };
+  }
   const currentOf = (item) => item.versions.find(({ n }) => n === item.current);
 
-  const shows = (item, { sha256, ext }) => currentOf(item).sha256 === sha256 && currentOf(item).ext === ext;
+  function shows(item, { sha256, ext, original = null }) {
+    const current = currentOf(item);
+    return current.sha256 === sha256 && current.ext === ext && (current.original ?? null) === original;
+  }
+
+  /** An item that shows the same bytes in the same format, whatever their original extension was. */
+  function duplicateOf({ sha256, ext }) {
+    return items.find((item) => {
+      const current = currentOf(item);
+      return item.state === 'active' && current.sha256 === sha256 && current.ext === ext;
+    });
+  }
 
   function create({ site, request, path, file, title = path.split('/').at(-1), allowDuplicate, ...words }) {
     const { alt = null, tags = [] } = words;
@@ -70,7 +117,7 @@ export function fakeCatalog(stored) {
     if (there?.state === 'trashed') throw refuse409('MEDIA_NAME_TRASHED', 'The name is of a picture in the trash.');
     if (there && shows(there, file)) return { outcome: 'unchanged', item: there };
     if (there) throw new Refused(409, refusal('CATALOG_NAME_TAKEN', 'conflict', 'Another item has this path.'));
-    const same = items.find((item) => item.state === 'active' && currentOf(item).sha256 === file.sha256);
+    const same = duplicateOf(file);
     if (same && !allowDuplicate) {
       throw new Refused(409, refusal('MEDIA_DUPLICATE', 'conflict', `This file is there already, as "${same.path}".`));
     }
@@ -78,7 +125,7 @@ export function fakeCatalog(stored) {
     const created = { at: '2026-01-05T09:00:00Z', by: 'acct_1' };
     const texts = { title, alt, tags: [...tags].sort() };
     const rev = Object.values(words).some((word) => word !== undefined) ? 2 : 1; // the words are a change of their own
-    const item = { id, path, kind: 'image', ...texts, rev, aliases: [], created, current: 1, ...NOT_TRASHED };
+    const item = { id, path, kind: KINDS[file.ext], ...texts, rev, aliases: [], created, current: 1, ...NOT_TRASHED };
     items.push({ ...item, versions: [version(1, file)] });
     return { outcome: 'created', item: items.at(-1) };
   }
@@ -88,6 +135,7 @@ export function fakeCatalog(stored) {
     'media.addVersion': ({ item: name, rev, file }) => {
       requireStored(file);
       const item = active(name, rev);
+      if (KINDS[file.ext] !== item.kind) throw refuse409('CATALOG_KIND_DIFFERS', 'The item is of another kind.');
       if (shows(item, file)) return { outcome: 'unchanged', item };
       item.versions.push(version(item.versions.length + 1, file));
       item.current = item.versions.length;
@@ -120,8 +168,9 @@ export function fakeCatalog(stored) {
     },
   };
 
-  const fits = (item, { folder, query, trashed = false, tags = [] }) =>
+  const fits = (item, { folder, query, kind, trashed = false, tags = [] }) =>
     (item.state === 'trashed') === trashed &&
+    (kind === undefined || item.kind === kind) &&
     (folder === undefined || item.path.startsWith(`${folder}/`)) &&
     (query === undefined || JSON.stringify([item.path, item.title, item.alt, item.tags]).includes(query)) &&
     tags.every((tag) => item.tags.includes(tag));
@@ -137,8 +186,8 @@ export function fakeCatalog(stored) {
     return { items: page.map((item) => ({ ...item, current: currentOf(item) })), total: all.length, cursor };
   }
 
-  function unknownWord() {
-    const fields = [{ path: '', message: 'holds an unknown key' }];
+  function unknownWord(path = '') {
+    const fields = [{ path, message: 'holds an unknown key' }];
     return new Refused(400, { ...refusal('INVALID_INPUT', 'invalid', 'The input is not valid.'), fields });
   }
 
@@ -163,10 +212,10 @@ export function fakeCatalog(stored) {
   /** What `create` would meet, without looking at what is stored; `catalog.refuses` plays a rule of the server. */
   function createPlan({ files }) {
     const judged = ({ path, file }) => {
-      const problem = catalog.refuses(path, file);
+      const problem = catalog.refuses(path, file) ?? namingProblem(file);
       if (problem) return { outcome: 'refused', item: null, problem };
       const there = find(path);
-      const same = items.find((item) => item.state === 'active' && currentOf(item).sha256 === file.sha256);
+      const same = duplicateOf(file);
       if (there?.state === 'trashed')
         return { outcome: 'trashed', item: { id: there.id, path: there.path }, problem: null };
       const met = there ?? same ?? null;
@@ -236,12 +285,16 @@ export function fakeCatalog(stored) {
       const id = `as_${String((lastId += 1)).padStart(20, '0')}`;
       const versions = files.map((file, at) => version(at + 1, { bytes: 1, ...file }));
       const texts = { title: path, alt: null, tags: [], created: { at: '', by: 'acct_1' } };
-      items.push({ id, path, kind: 'image', ...texts, rev: 1, aliases, current, versions, ...NOT_TRASHED });
+      items.push({ id, path, kind: KINDS[files[0].ext], ...texts, rev: 1, aliases, current, versions, ...NOT_TRASHED });
     },
     /** What `media.resolve` tells: false plays a server older than the question about versions. */
     tellsVersions: true,
     /** Saves a change whose own answer said nothing of it, as an entry that lands after its caller gave up. */
     saveLate: (name, input) => void change(name, input),
+    /** False plays a server whose catalog takes pictures only. */
+    takesFiles: true,
+    /** The SHA-256 of stored files whose check has not ended; a batch that answers `present` ends it. */
+    unverified: new Set(),
     /** False plays a server older than the trash. */
     hasTrash: true,
     /** The items of one page of `media.list`, however many a client asks for. */

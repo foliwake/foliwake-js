@@ -1,10 +1,11 @@
 import { Args } from '@oclif/core';
 
 import { AssetCommand } from '../../asset-command.js';
-import { referenceOf } from '../../media/add-picture.js';
+import { referenceOf } from '../../media/add-item.js';
+import { linkLine } from '../../render/media.js';
 
 export default class AssetRestore extends AssetCommand {
-  static summary = 'Take a picture out of the trash of the media catalog, with its names and versions';
+  static summary = 'Take an item out of the trash of the media catalog, with its names and versions';
 
   static examples = ['<%= config.bin %> asset restore signs/left-arm'];
 
@@ -27,7 +28,7 @@ export default class AssetRestore extends AssetCommand {
     const restore = (request: string) => core.media.restore({ site, request, item: `~${id}`, rev });
     const { item } = await changeOnce(catalog, restore);
     this.log(`Took ${item.path} out of the trash, at version ${item.current}.`);
-    this.log(`  ${referenceOf(item)}`);
+    this.log(`  ${linkLine({ ...item, reference: referenceOf(item) })}`);
     return item;
   }
 }

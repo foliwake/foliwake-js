@@ -16,6 +16,7 @@ export interface VersionFile {
 export interface CatalogEntry {
   /** Its name now; another one than was asked for when that is a former name. */
   path: string;
+  kind: string;
   isTrashed: boolean;
   current: VersionFile;
   /** The versions the server told, the oldest first. */
@@ -48,10 +49,11 @@ type Resolved = CoreOutput<'media.resolve'>;
 type ResolvedItem = NonNullable<Resolved['names'][number]['item']>;
 
 function entryOf(item: ResolvedItem): CatalogEntry {
-  const { path, state, current, versions, versionsComplete } = item;
+  const { path, kind, state, current, versions, versionsComplete } = item;
   const isTrashed = state === 'trashed';
   return {
     path,
+    kind,
     isTrashed,
     current,
     versions: versions ?? [],
