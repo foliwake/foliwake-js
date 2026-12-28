@@ -96,14 +96,14 @@ export abstract class AssetCommand extends Command {
     how: { name: string; options: AddOptions; allPages: boolean; progress: Progress; quiet?: boolean },
   ): Promise<AddedItem> {
     const { addItem } = await import('./media/add-item.js');
-    const { addedLine, linkLine } = await import('./render/media.js');
+    const { addedLine } = await import('./render/media.js');
     const catalog = await this.catalogOf(files);
     const guard = (this.guard ??= await this.replaceGuard(how.allPages));
     const options = { ...how.options, beforeReplace: (item: MediaItem) => guard.check(catalog, item) };
     const added = await addItem(catalog, source, how.name, options, how.progress);
     if (how.quiet && added.outcome === 'unchanged') return added;
     this.log(addedLine(added));
-    if (!how.quiet) this.log(`  ${linkLine(added)}`);
+    if (!how.quiet) this.log(`  ${added.reference}`);
     return added;
   }
 

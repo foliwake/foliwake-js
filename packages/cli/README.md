@@ -244,8 +244,9 @@ foliwake asset push --images                              # every picture of con
   command asks the catalog for the request, and says that it is not known when the catalog has no record of it.
 - `--update` with texts is two changes, the version and then the texts. When the second fails, the command says that the
   first is saved, and names the texts that are not set.
-- `add` and `show` print the Markdown that names the item (`![…](asset:signs/left-arm)`), for the pages of a server
-  whose engine reads `asset:`.
+- `add`, `show` and `restore` print the Markdown that names the item: `![…](asset:signs/left-arm)` shows a picture,
+  `[Engine manual](asset:manuals/engine)` links any other file. It is for the pages of a server whose engine reads
+  `asset:`.
 - The server needs a Foliwake engine with a media catalog, and your role must allow it (admin, developer or author; no
   CI key).
 
@@ -281,7 +282,8 @@ picture that `--update` did not replace is a row of `failed` with the code `PICT
 answer as `usage`.
 
 With `--json`, `add` answers `{ added: [{ file, id, path, kind, version, sha256, bytes, created, outcome, sent, reference }],
-failed? }` (`reference` is `null` for an item that pages cannot link yet), `ls` `{ items }`, `request` `{ request, state, reason }`, `show` the item with its `reference`, `mv`, `tag`, `trash` and `restore` the item, and `push --images` adds
+failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` and `restore` the item with its `reference`,
+`mv`, `tag` and `trash` the item, and `push --images` adds
 `pictures: { added, failed, problems }` to the answer of `push`. A row of `failed` has `file`, `problem`, `code` and `sent`;
 `changed` is what a first step saved before a second one failed, `notSet` the texts that are not set or not known to be,
 and `outcome` with `request` a change without its answer: `"saved"`, or `"unknown"` when it may have been saved.
@@ -298,8 +300,9 @@ foliwake asset ls --type file                                     # image, audio
 foliwake asset fetch --item manuals/engine                        # engine.pdf: here, and in the cache of this computer
 ```
 
-**Pages cannot link such a file yet.** It has a name, versions, a trash and a download for the people of the site, and `add`
-and `show` say so where a picture has its reference. For a file that a page needs today, use a [pointer](#large-files).
+Pages link such a file by its name: `[Engine manual](asset:manuals/engine)`, which `add` and `show` print with the title of
+the item. An older Foliwake engine links pictures only, and refuses the page at a sync or a preview; there, use a
+[pointer](#large-files) for a data file that a page needs.
 
 The extension decides what a file becomes; the command never looks at its bytes to guess:
 

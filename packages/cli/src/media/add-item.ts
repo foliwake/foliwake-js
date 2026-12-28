@@ -6,7 +6,7 @@ import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 import type { FilesClient } from '../files/files-http.js';
 import { HeldFile } from '../files/held-file.js';
 import type { Tally } from '../files/upload.js';
-import { type ItemFormat, isLinkable, aNounOf, isSameFile, kindOf, nounOf } from './item-kinds.js';
+import { type ItemFormat, aNounOf, isSameFile, kindOf, nounOf } from './item-kinds.js';
 import { type ItemFile, namedFile, requireCatalogFiles, sendItemFile } from './item-upload.js';
 import { RefusedFormat, hasWayOut } from './refused-format.js';
 import { restoreCommand } from './restore-command.js';
@@ -59,8 +59,8 @@ export interface AddedItem {
   outcome: 'created' | 'changed' | 'unchanged';
   /** Bytes this command sent (0: the server had them). */
   sent: number;
-  /** The Markdown that names the item in a page; null: pages cannot link an item of its kind yet. */
-  reference: string | null;
+  /** The Markdown that names the item in a page. */
+  reference: string;
   /** The texts given that the item keeps others of: it was there already, and nothing said to update it. */
   notSet?: TextName[];
 }
@@ -204,12 +204,19 @@ async function withTexts(catalog: Catalog, first: MediaItem, file: ItemFile, { t
   return item === first ? null : item;
 }
 
+/** A title as the text of a link, on one line; an empty one gives way to the last part of the item's name. */
+const linkText = (title: string, path: string): string =>
+  title
+    .replace(/[\\[\]`*_<]/g, '\\$&')
+    .replace(/\s+/g, ' ')
+    .trim() || path.split('/').at(-1)!;
+
 /**
- * The Markdown of the item; an alt text in several languages is left to the page's language. Null for an item of a
- * kind that pages cannot link yet.
+ * The Markdown of the item in a page: a picture is shown, a file of any other kind is linked by its title. An alt text
+ * in several languages is left to the page's language.
  */
-export function referenceOf({ alt, path, kind }: Pick<MediaItem, 'alt' | 'path' | 'kind'>): string | null {
-  if (!isLinkable(kind)) return null;
+export function referenceOf({ alt, path, kind, title }: Pick<MediaItem, 'alt' | 'path' | 'kind' | 'title'>): string {
+  if (kind !== 'image') return `[${linkText(title, path)}](asset:${path})`;
   const text = typeof alt === 'string' ? alt.replace(/[\\[\]]/g, '\\$&').replace(/\s+/g, ' ') : '';
   return `![${text}](asset:${path})`;
 }

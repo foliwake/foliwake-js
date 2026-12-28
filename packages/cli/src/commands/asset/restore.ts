@@ -2,7 +2,6 @@ import { Args } from '@oclif/core';
 
 import { AssetCommand } from '../../asset-command.js';
 import { referenceOf } from '../../media/add-item.js';
-import { linkLine } from '../../render/media.js';
 
 export default class AssetRestore extends AssetCommand {
   static summary = 'Take an item out of the trash of the media catalog, with its names and versions';
@@ -23,12 +22,13 @@ export default class AssetRestore extends AssetCommand {
     const { id, rev } = found;
     if (!isTrashed(catalog, found)) {
       this.log(`${found.path} is not in the trash.`); // so a second run, after a lost answer, is no error
-      return found;
+      return { ...found, reference: referenceOf(found) };
     }
     const restore = (request: string) => core.media.restore({ site, request, item: `~${id}`, rev });
     const { item } = await changeOnce(catalog, restore);
     this.log(`Took ${item.path} out of the trash, at version ${item.current}.`);
-    this.log(`  ${linkLine({ ...item, reference: referenceOf(item) })}`);
-    return item;
+    const reference = referenceOf(item);
+    this.log(`  ${reference}`);
+    return { ...item, reference };
   }
 }

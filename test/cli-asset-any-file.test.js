@@ -8,6 +8,7 @@ import { appendFile, mkdir, readFile, readdir, rm, symlink, writeFile } from 'no
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
+import { referenceOf } from '../packages/cli/dist/media/add-item.js';
 import { itemFormatOf, kindOf } from '../packages/cli/dist/media/item-kinds.js';
 import { assetHome } from './helpers/asset-project.js';
 import { BROKEN, PART_BYTES, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
@@ -50,6 +51,16 @@ describe('what a file becomes in the catalog', () => {
   });
 });
 
+test('the Markdown of an item: a picture is shown, any other file is linked by its title', () => {
+  const linked = (title, more = {}) => referenceOf({ path: 'docs/a-b', kind: 'file', alt: null, title, ...more });
+  for (const kind of ['audio', 'text', 'geojson', 'indexed', 'file', 'video']) {
+    assert.equal(linked('The manual', { kind }), '[The manual](asset:docs/a-b)', kind);
+  }
+  assert.equal(linked(' A [new]\n`b` *c* <i> '), '[A \\[new\\] \\`b\\` \\*c\\* \\<i>](asset:docs/a-b)');
+  assert.equal(linked(' '), '[a-b](asset:docs/a-b)', 'a link always has a text');
+  assert.equal(linked('The arm', { kind: 'image' }), '![](asset:docs/a-b)', 'a title is no alt text');
+});
+
 describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
   let api;
   let home;
@@ -78,15 +89,13 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
   }
 
   describe('add', () => {
-    test('a PDF is a download, with its own extension; no reference is promised', async () => {
+    test('a PDF is a download, with its own extension, and is linked by its title', async () => {
       const project = await home.folder({ 'content/manual.pdf': PDF });
       const args = ['add', 'content/manual.pdf', '--as', 'manuals/engine', '--title', 'Engine', '--tag', 'print'];
       const run = await done(project, args);
       assert.equal(
         run.stdout,
-        `content/manual.pdf: added as manuals/engine (${PDF.length} B sent)\n` +
-          '  No reference: pages cannot link a download of the media catalog yet. ' +
-          '`foliwake asset fetch --item manuals/engine` downloads it.\n',
+        `content/manual.pdf: added as manuals/engine (${PDF.length} B sent)\n` + '  [Engine](asset:manuals/engine)\n',
       );
       const item = catalog().find('manuals/engine');
       assert.deepEqual([item.kind, item.title, item.tags], ['file', 'Engine', ['print']]);
@@ -96,13 +105,16 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
 
       const again = await done(project, ['add', 'content/manual.pdf', '--as', 'manuals/engine', '--json']);
       const [added] = again.json.added;
-      assert.deepEqual([added.kind, added.outcome, added.sent, added.reference], ['file', 'unchanged', 0, null]);
+      assert.deepEqual(
+        [added.kind, added.outcome, added.sent, added.reference],
+        ['file', 'unchanged', 0, '[Engine](asset:manuals/engine)'],
+      );
     });
 
     test('a recording with --as is an item of its kind, without a pointer', async () => {
       const project = await home.folder({ 'content/a.mp3': MP3 });
       const run = await done(project, ['add', 'content/a.mp3', '--as', 'music/a', '--json']);
-      assert.deepEqual([run.json.added[0].kind, run.json.added[0].reference], ['audio', null]);
+      assert.deepEqual([run.json.added[0].kind, run.json.added[0].reference], ['audio', '[a](asset:music/a)']);
       const { file } = catalog().requests.find(({ name }) => name === 'media.create').input;
       assert.deepEqual(file, { sha256: sha256Of(MP3), bytes: MP3.length, ext: 'mp3' });
       assert.deepEqual(await readdir(path.join(project.cwd, 'content')), ['a.mp3']);
@@ -386,17 +398,19 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
     assert.match((await done(project, ['ls', '--type', 'audio'])).stdout, /^music\/a +audio +mp3 \d+ B +v1\n$/);
     assert.equal((await failed(project, ['ls', '--type', 'video'], 2)).stdout, '');
     const shown = await done(project, ['show', 'docs/a']);
-    assert.match(shown.stdout, /v1 \(current\): pdf, 19 B; [\s\S]*No reference: pages cannot link a download/);
+    assert.match(shown.stdout, /v1 \(current\): pdf, 19 B; [\s\S]*\nReference: \[a\]\(asset:docs\/a\)\n$/);
     assert.doesNotMatch(shown.stdout, /Alt:|fwdl/);
-    assert.equal((await done(project, ['show', 'docs/a', '--json'])).json.reference, null);
+    assert.equal((await done(project, ['show', 'docs/a', '--json'])).json.reference, '[a](asset:docs/a)');
     const usage = await done(project, ['usage', 'music/a', '--json']);
     assert.deepEqual([usage.json.item.kind, usage.json.pages], ['audio', 0]);
-    assert.match((await done(project, ['usage', 'music/a'])).stdout, /^Pages cannot link a recording yet\.$/m);
+    assert.doesNotMatch((await done(project, ['usage', 'music/a'])).stdout, /cannot link/);
     await done(project, ['trash', 'docs/a']);
     const trashed = await failed(project, ['add', 'a.pdf', '--as', 'docs/a']);
     assert.match(trashed.stderr, /"docs\/a" is the name of a download in the trash/);
     assert.match((await done(project, ['ls', '--trash'])).stdout, /^docs\/a +file +pdf 19 B +v1 +in the trash since/);
-    assert.match((await done(project, ['restore', 'docs/a'])).stdout, /out of the trash[\s\S]*No reference:/);
+    const restored = await done(project, ['restore', 'docs/a']);
+    assert.match(restored.stdout, /out of the trash[^\n]*\n {2}\[a\]\(asset:docs\/a\)\n$/);
+    assert.equal((await done(project, ['restore', 'docs/a', '--json'])).json.reference, '[a](asset:docs/a)');
   });
 
   test('drafts: a picture is no draft of an item of another kind', async () => {

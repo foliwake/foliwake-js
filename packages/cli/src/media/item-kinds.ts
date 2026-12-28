@@ -29,9 +29,6 @@ export const nounOf = (kind: string): string => (Object.hasOwn(NOUNS, kind) ? NO
 /** The same with its article. */
 export const aNounOf = (kind: string): string => `${/^[aeiou]/.test(nounOf(kind)) ? 'an' : 'a'} ${nounOf(kind)}`;
 
-/** Whether pages can show or link items of this kind: so far they can do that with pictures. */
-export const isLinkable = (kind: string): boolean => kind === 'image';
-
 /** How a file is stored: `original` is the extension the author's file had, of a file that is only downloaded. */
 export interface ItemFormat {
   ext: string;
