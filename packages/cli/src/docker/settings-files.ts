@@ -2,11 +2,13 @@
 // folder of the sign-ins; 0700) with compose.yaml (0644, variable names only) and .env (0600, every
 // answer of `install`, secrets included). Not a project folder: no command looks at the current
 // directory. In .env the CLI writes only its block (env-block.ts); the operator's lines are kept.
-import { chmod, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmodSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmod, lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { onInterrupt } from '../files/interrupt.js';
 import { configDir } from '../settings.js';
-import { DockerUsageError } from './context.js';
+import { type DockerContext, DockerUsageError } from './context.js';
 import { type EnvFile, parseEnv, renderEnv } from './env-block.js';
 import { ENV_KEYS } from './env-keys.js';
 import { instanceNameProblem } from './instance.js';
@@ -38,16 +40,11 @@ export async function readEnvFile(env: NodeJS.ProcessEnv, name: string): Promise
 }
 
 /** Writes a file through a temporary one created with `mode`, then renamed into place. */
-async function writePrivate(file: string, text: string, mode: number): Promise<void> {
+function writePrivate(file: string, text: string, mode: number): void {
   const temporary = `${file}.${process.pid}.tmp`;
-  const handle = await open(temporary, 'w', mode);
-  try {
-    await handle.writeFile(text);
-    await handle.chmod(mode);
-  } finally {
-    await handle.close();
-  }
-  await rename(temporary, file);
+  writeFileSync(temporary, text, { mode });
+  chmodSync(temporary, mode);
+  renameSync(temporary, file);
 }
 
 /** Writes compose.yaml (0644) and .env (0600) into the instance folder (0700). */
@@ -59,7 +56,7 @@ export async function writeInstanceFiles(
   const dir = instanceDir(env, name);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700);
-  await writePrivate(path.join(dir, '.env'), renderEnv(files.env), 0o600);
+  writePrivate(path.join(dir, '.env'), renderEnv(files.env), 0o600);
   await writeFile(path.join(dir, 'compose.yaml.tmp'), files.compose, { mode: 0o644 });
   await rename(path.join(dir, 'compose.yaml.tmp'), path.join(dir, 'compose.yaml'));
   return dir;
@@ -101,24 +98,49 @@ export async function previousFiles(env: NodeJS.ProcessEnv, name: string): Promi
 }
 
 /** Puts back what was there: the files byte for byte, or, when this write created the folder, no folder. */
-export async function undoWrite(env: NodeJS.ProcessEnv, name: string, previous: PreviousFiles): Promise<void> {
-  if (previous.kind === 'files') await restoreInstanceFiles(env, name, previous.snapshot);
-  else await removeInstanceFiles(env, name);
+function undoWrite(env: NodeJS.ProcessEnv, name: string, previous: PreviousFiles): void {
+  if (previous.kind === 'files') restoreInstanceFiles(env, name, previous.snapshot);
+  else removeFolder(env, name);
+}
+
+/**
+ * Runs work that needs the files just written. When it fails, or Ctrl-C or SIGTERM ends the process during it, what
+ * was there comes back; after a signal `say` tells so. The undo is synchronous: a process that ends by a signal waits
+ * for nothing.
+ */
+export async function undoUnlessDone<T>(
+  { env, err: say }: Pick<DockerContext, 'env' | 'err'>,
+  name: string,
+  previous: PreviousFiles,
+  work: () => Promise<T>,
+): Promise<T> {
+  const undo = (): void => undoWrite(env, name, previous);
+  const release = onInterrupt(() => {
+    undo();
+    say(previous.kind === 'files' ? `The settings of ${name} are as they were.` : 'Nothing was installed.');
+  });
+  try {
+    return await work();
+  } catch (error) {
+    undo();
+    throw error;
+  } finally {
+    release();
+  }
 }
 
 /** Writes a snapshot back byte for byte (.env 0600, compose.yaml 0644). */
-export async function restoreInstanceFiles(
-  env: NodeJS.ProcessEnv,
-  name: string,
-  snapshot: FilesSnapshot,
-): Promise<void> {
+function restoreInstanceFiles(env: NodeJS.ProcessEnv, name: string, snapshot: FilesSnapshot): void {
   const dir = instanceDir(env, name);
-  await writePrivate(path.join(dir, '.env'), snapshot.env, 0o600);
-  await writePrivate(path.join(dir, 'compose.yaml'), snapshot.compose, 0o644);
+  writePrivate(path.join(dir, '.env'), snapshot.env, 0o600);
+  writePrivate(path.join(dir, 'compose.yaml'), snapshot.compose, 0o644);
 }
 
+const removeFolder = (env: NodeJS.ProcessEnv, name: string): void =>
+  rmSync(instanceDir(env, name), { recursive: true, force: true });
+
 export async function removeInstanceFiles(env: NodeJS.ProcessEnv, name: string): Promise<void> {
-  await rm(instanceDir(env, name), { recursive: true, force: true });
+  removeFolder(env, name);
 }
 
 /** `docker compose` with the instance's files; the process environment without our keys, so .env wins. */

@@ -13,7 +13,7 @@ import {
   composeEnv,
   instanceDir,
   previousFiles,
-  undoWrite,
+  undoUnlessDone,
   writeInstanceFiles,
 } from './settings-files.js';
 
@@ -46,6 +46,16 @@ export async function differingKeys(ctx: DockerContext, name: string, values: En
   return differing;
 }
 
+function overridden(dir: string, differing: readonly EnvKey[]): DockerUsageError {
+  const them = differing.length > 1 ? 'them' : 'it';
+  return new DockerUsageError(
+    `In ${dir}/.env, Compose does not read ${differing.join(', ')} as foliwake docker wrote ${them}: ` +
+      `a line outside its block sets ${them} too, or a quote left open runs into the block. Nothing was changed. ` +
+      'Compose takes the last definition in the file; remove the other definition (or close the quote) ' +
+      'and run the command again.',
+  );
+}
+
 /**
  * Writes the files, checks them with Compose, and on any difference puts back what was there and
  * refuses. Returns the folder and how to undo this write (for a step that fails later, e.g. a pull).
@@ -57,22 +67,9 @@ export async function writeVerified(
 ): Promise<{ dir: string; previous: PreviousFiles }> {
   const previous = await previousFiles(ctx.env, name);
   const dir = await writeInstanceFiles(ctx.env, name, files);
-  let differing: EnvKey[];
-  try {
-    differing = await differingKeys(ctx, name, files.env.values);
-  } catch (error) {
-    await undoWrite(ctx.env, name, previous);
-    throw error;
-  }
-  if (differing.length) {
-    await undoWrite(ctx.env, name, previous);
-    const them = differing.length > 1 ? 'them' : 'it';
-    throw new DockerUsageError(
-      `In ${dir}/.env, Compose does not read ${differing.join(', ')} as foliwake docker wrote ${them}: ` +
-        `a line outside its block sets ${them} too, or a quote left open runs into the block. Nothing was changed. ` +
-        'Compose takes the last definition in the file; remove the other definition (or close the quote) ' +
-        'and run the command again.',
-    );
-  }
+  await undoUnlessDone(ctx, name, previous, async () => {
+    const differing = await differingKeys(ctx, name, files.env.values);
+    if (differing.length) throw overridden(dir, differing);
+  });
   return { dir, previous };
 }

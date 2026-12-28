@@ -8,6 +8,7 @@ import { type DockerContext, DockerFailure, DockerUsageError } from './context.j
 import { type Instance, dataVolume } from './instance.js';
 import { failureText, printable } from './runner.js';
 import { composeEnv, removeInstanceFiles } from './settings-files.js';
+import { step } from './step.js';
 
 export interface RemoveRequest {
   deleteData?: boolean;
@@ -63,14 +64,15 @@ export async function runRemove(ctx: DockerContext, instance: Instance, request:
     return 130;
   }
   if (instance.containers.length) {
-    const down = await ctx.docker.run(['compose', '-p', instance.name, 'down', '--remove-orphans'], {
-      env: composeEnv(ctx.env),
-    });
+    const args = ['compose', '-p', instance.name, 'down', '--remove-orphans'];
+    const run = () => ctx.docker.run(args, { env: composeEnv(ctx.env) });
+    const down = await step(ctx, { doing: `Stopping and removing ${instance.name}` }, run);
     if (down.code !== 0) throw new DockerFailure(`Could not remove ${instance.name}: ${failureText(down)}`);
   }
   if (deleteData) {
     for (const volume of instance.volumes) {
-      const removed = await ctx.docker.run(['volume', 'rm', volume.name]);
+      const run = () => ctx.docker.run(['volume', 'rm', volume.name]);
+      const removed = await step(ctx, { doing: `Deleting volume ${volume.name}` }, run);
       if (removed.code !== 0)
         throw new DockerFailure(`Could not delete volume ${volume.name}: ${failureText(removed)}`);
     }

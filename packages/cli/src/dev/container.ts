@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { DEFAULT_IMAGE } from '../docker/compose-file.js';
 import { type DockerContext, DockerUsageError } from '../docker/context.js';
 import { checkDaemon } from '../docker/engine.js';
+import { downloadMissing } from '../docker/images.js';
 import { type Instance, containerOf, discoverInstances } from '../docker/instance.js';
 import { canListen } from '../docker/ports.js';
 import { readConnection } from '../remote/connection.js';
@@ -175,6 +176,7 @@ export async function runDevInContainer(
   const { image, from } = await devImage(ctx, request.image, cwd);
   const mount = mountPoint(cwd);
   ctx.err(`The Foliwake engine serves dev in Docker: ${image} (${from}); this folder is ${mount} there.`);
+  await downloadMissing(ctx, [image]);
   const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
   const name = `foliwake-dev-${randomBytes(4).toString('hex')}`;
   const run: DevRun = { cwd, mount, port, image, tty, user: hostUser(), name };

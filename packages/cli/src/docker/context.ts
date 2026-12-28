@@ -3,6 +3,7 @@
 // and whether questions may be asked. Commands build it from the process; tests from fakes.
 import type { Readable, Writable } from 'node:stream';
 
+import type { ProgressOutput } from '../files/transfer-display.js';
 import type { DockerRunner } from './runner.js';
 
 export interface PromptStreams {
@@ -37,6 +38,14 @@ export interface DockerContext {
   env: NodeJS.ProcessEnv;
   out(line?: string): void;
   err(line?: string): void;
+  /** Where the steps of a command draw their progress (step.ts); absent: plain lines with `err`. */
+  progress?: {
+    output: ProgressOutput;
+    /** Plain lines in a terminal too (--json). */
+    plain?: boolean;
+    /** The clock, in ms (tests). */
+    now?: () => number;
+  };
   /** Questions may be asked (a terminal, and not --no-interactive). */
   interactive: boolean;
   prompts: PromptStreams;

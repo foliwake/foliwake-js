@@ -22,8 +22,8 @@ export interface DisplayOptions {
   now?: () => number;
 }
 
-const CLEAR_LINE = '\r\x1b[K';
-const DEFAULT_COLUMNS = 80;
+export const CLEAR_LINE = '\r\x1b[K';
+export const DEFAULT_COLUMNS = 80;
 const TICK_MS = 1000;
 /** A terminal line is not rewritten more often than this. */
 const REDRAW_MS = 100;
@@ -33,8 +33,12 @@ const SPEED_AFTER_MS = 1000;
 /** A log gets a line for each tenth of a file, at most one in this time: a fast transfer prints none. */
 const LOG_GAP_MS = 2000;
 /** A log that had no line for so long gets one all the same; the silence may then last twice as long. */
-const LOG_SILENCE_MS = 30_000;
-const LONGEST_SILENCE_MS = 5 * 60_000;
+export const LOG_SILENCE_MS = 30_000;
+export const LONGEST_SILENCE_MS = 5 * 60_000;
+
+/** Whether a line can be rewritten there: a terminal that knows the control characters, and no plain lines asked. */
+export const isLiveOutput = ({ output, plain = false, env = process.env }: DisplayOptions): boolean =>
+  !plain && output.isTTY === true && env.TERM !== 'dumb';
 
 interface Sample {
   at: number;
@@ -112,7 +116,7 @@ export class TransferDisplay {
 
   constructor({ output, plain = false, env = process.env, now = () => performance.now() }: DisplayOptions) {
     this.output = output;
-    this.isLive = !plain && output.isTTY === true && env.TERM !== 'dumb';
+    this.isLive = isLiveOutput({ output, plain, env });
     this.isColoured = canDim(output, env);
     this.now = now;
   }

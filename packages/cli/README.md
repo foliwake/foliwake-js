@@ -151,12 +151,20 @@ cannot read, but it skips symbolic links without a word.
 
 `foliwake docker install` installs a Foliwake server in Docker: it asks what the flags leave open (the image is
 never asked: `--image` pins a tag, digest or local build), writes `~/.config/foliwake/docker/<name>/compose.yaml`
-and `.env` (0600), pulls `ghcr.io/foliwake/foliwake:main`, starts it, waits until it is healthy and prints the
-owner's one-time sign-in link. The `docker` commands drive this computer's own `docker` and `docker compose`
+and `.env` (0600), downloads `ghcr.io/foliwake/foliwake:main` (and Varnish or Jaeger when chosen), starts it, waits
+until it is healthy and prints the owner's one-time sign-in link. The work begins after the last question. The
+`docker` commands drive this computer's own `docker` and `docker compose`
 (Docker Desktop, OrbStack, colima or the Docker engine; Compose 2.24 or later) and find instances by their
 `dev.foliwake.*` labels. Those that need the engine run it in a container of the instance's image: `link` and
 `exec` in the server container, `backup` and `restore` in a helper container on the data volume. The engine's
 Docker guide describes every command.
+
+The `docker` commands name each longer step before it starts (`install`: the downloads, the start, reading the
+sign-in link). In a terminal docker shows its own progress of a download, and the other steps count the seconds.
+Without a terminal, plain lines are printed instead: one before a step, one after it or its result, and one now and
+then while it lasts. All of this goes to stderr. A download that fails, or that you stop with Ctrl-C, changes no
+settings: those of a new instance are removed again, those that were there come back. `foliwake dev` and
+`foliwake page check` show the download of their image in the same way when the engine does not have it yet.
 
 ## dev
 
@@ -1223,7 +1231,7 @@ Install a Foliwake instance in Docker: questions, then pull, start, and the owne
 - `--trace-url-template <value>`: with --traces external: your collector's trace page with {traceId}
   (FOLIWAKE_TRACE_URL_TEMPLATE), for links from the dashboard and `operation get`
 - `--traces <value>`: traces: none (default), Jaeger beside the server (UI on 127.0.0.1), or your own OTLP collector
-- `--yes`: do not ask «Install?» at the end of the questions
+- `--yes`: accepted for older scripts; the install starts after the last question without asking
 
 ### `foliwake docker link [name]`
 

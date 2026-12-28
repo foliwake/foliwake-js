@@ -1,6 +1,6 @@
 // How `foliwake docker` runs the docker CLI: execFile without a shell (arguments are never parsed
-// by one), output captured for `--format json`; or with the terminal attached for `logs -f`,
-// `exec` and pulls. Tests give their own runner (test/docker/fake-docker.js).
+// by one), output captured for `--format json`; with the terminal attached for `logs -f` and `exec`; or
+// with its progress shown and its errors captured, for pulls. Tests give their own runner (test/helpers/fake-docker.js).
 import { execFile, spawn } from 'node:child_process';
 
 export interface DockerResult {
@@ -12,6 +12,8 @@ export interface DockerResult {
 export interface DockerCall {
   /** The process environment of the call (default: the command's own). */
   env?: NodeJS.ProcessEnv;
+  /** Ends the call. */
+  signal?: AbortSignal;
 }
 
 export interface DockerRunner {
@@ -19,6 +21,8 @@ export interface DockerRunner {
   run(args: readonly string[], call?: DockerCall): Promise<DockerResult>;
   /** `docker <args>` with this terminal's input and output; the exit code. */
   attached(args: readonly string[], call?: DockerCall): Promise<number>;
+  /** `docker <args>` with its stdout on this process's stderr (progress, drawn in a terminal); its stderr captured. */
+  shown(args: readonly string[], call?: DockerCall): Promise<DockerResult>;
 }
 
 /** Docker itself could not be started (not installed, not on PATH). */
@@ -32,7 +36,7 @@ export const execDocker: DockerRunner = {
       execFile(
         'docker',
         [...args],
-        { env: call.env ?? process.env, maxBuffer: MAX_OUTPUT, encoding: 'utf8' },
+        { env: call.env ?? process.env, maxBuffer: MAX_OUTPUT, encoding: 'utf8', signal: call.signal },
         (error, stdout, stderr) => {
           const failure = error as (NodeJS.ErrnoException & { code?: unknown }) | null;
           if (failure && failure.code === 'ENOENT')
@@ -55,6 +59,18 @@ export const execDocker: DockerRunner = {
         reject(error.code === 'ENOENT' ? new DockerMissing('The `docker` command was not found.') : error),
       );
       child.on('exit', (code, signal) => resolve(code ?? (signal ? 130 : 1)));
+    });
+  },
+  shown(args, { env = process.env, signal } = {}) {
+    return new Promise((resolve, reject) => {
+      const child = spawn('docker', [...args], { env, signal, stdio: ['ignore', 2, 'pipe'] });
+      let stderr = '';
+      child.stderr!.setEncoding('utf8').on('data', (text: string) => (stderr += text));
+      child.on('error', (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') reject(new DockerMissing('The `docker` command was not found.'));
+        else if (error.name !== 'AbortError') reject(error);
+      });
+      child.on('close', (code, by) => resolve({ code: code ?? (by ? 130 : 1), stdout: '', stderr }));
     });
   },
 };

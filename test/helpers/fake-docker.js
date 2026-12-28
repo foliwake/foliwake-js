@@ -1,6 +1,6 @@
 // A fake `docker` for the unit tests of `foliwake docker` (packages/cli/src/docker/): an in-memory engine with
 // containers and volumes that answers the calls the commands make (`ps`, `inspect`, `volume`,
-// `compose … pull|up|logs|start|stop|restart|down`, `exec`, `image inspect`), creating containers
+// `pull`, `compose … up|logs|start|stop|restart|down`, `exec`, `image inspect`), creating containers
 // from the instance's real compose.yaml and .env the way Compose would. Every call is recorded
 // (arguments and the environment it got) so tests can check what was passed and what was not.
 // Ported from the engine's test/docker/fake-docker.js with the `docker` commands.
@@ -90,7 +90,13 @@ export class FakeDocker {
     this.volumes = [];
     this.networks = [];
     this.calls = [];
+    /** The stderr of every `docker pull`, or of the images that `pullFailsFor` names only. */
     this.pullFails = null;
+    this.pullFailsFor = null;
+    /** `docker pull` never ends (a test stops it with a signal). */
+    this.pullHangs = false;
+    /** Images that `compose up` had to download itself, which nobody would see. */
+    this.pulledByUp = [];
     this.upFails = null;
     this.pullTo = null;
     this.configFails = null;
@@ -162,6 +168,10 @@ export class FakeDocker {
         this.calls.push({ args: [...args], env: call.env ?? null, attached: true });
         return this.handle([...args], call.env).code;
       },
+      shown: async (args, call = {}) => {
+        this.calls.push({ args: [...args], env: call.env ?? null, shown: true });
+        return this.handle([...args], call.env);
+      },
     };
   }
 
@@ -182,6 +192,7 @@ export class FakeDocker {
       if (!this.server) return fail('Cannot connect to the Docker daemon');
       return ok(JSON.stringify({ Client: {}, Server: { Version: '29.0.0' } }));
     }
+    if (first === 'pull') return this.pull(args.at(-1));
     // `foliwake dev` in Docker: the throwaway container of the engine's dev; nothing to model, it ends at once.
     if (first === 'run') return ok();
     if (first === 'ps') {
@@ -226,6 +237,22 @@ export class FakeDocker {
     return fail(`fake docker: unexpected ${args.join(' ')}`);
   }
 
+  /** `docker pull <image>`: the image is on the engine afterwards, as `pullTo` when its tag has moved. */
+  pull(image) {
+    if (this.pullHangs) return new Promise(() => {});
+    if (this.pullFails && (this.pullFailsFor ?? image) === image) return fail(this.pullFails);
+    if (!this.images[image] || (this.pullTo && !image.includes('@'))) this.addImage(image);
+    return ok(image);
+  }
+
+  addImage(image) {
+    const isPinned = image.includes('@');
+    const id = (isPinned ? null : this.pullTo) ?? `sha256:pulled-${Object.keys(this.images).length}`;
+    this.images[image] = id;
+    this.seen.add(id);
+    if (!isPinned) this.noteDigest(image, id);
+  }
+
   /**
    * The helper containers of `docker backup|restore` (src/docker/backup.ts): `create` records one with its
    * command, `start -a` runs it (`helperFails`: its stderr), `cp` out writes `archive` to the host file.
@@ -263,19 +290,9 @@ export class FakeDocker {
     const project = args[args.indexOf('-p') + 1];
     const file = args.includes('-f') ? args[args.indexOf('-f') + 1] : null;
     const envFile = args.includes('--env-file') ? args[args.indexOf('--env-file') + 1] : null;
-    const verbs = ['pull', 'up', 'logs', 'start', 'stop', 'restart', 'down', 'config', 'exec'];
+    const verbs = ['up', 'logs', 'start', 'stop', 'restart', 'down', 'config', 'exec'];
     const takesValue = ['-p', '-f', '--env-file', '--project-directory'];
     const verb = args.find((word, i) => verbs.includes(word) && !takesValue.includes(args[i - 1]));
-    if (verb === 'pull') {
-      if (this.pullFails) return fail(this.pullFails);
-      const values = parseDotenv(readFileSync(envFile, 'utf8'));
-      if (this.pullTo) {
-        this.images[values.FOLIWAKE_IMAGE] = this.pullTo;
-        this.seen.add(this.pullTo);
-        this.noteDigest(values.FOLIWAKE_IMAGE, this.pullTo);
-      }
-      return ok();
-    }
     if (verb === 'config') return this.config(args, file, envFile, env);
     if (verb === 'exec') {
       this.execs = [...(this.execs ?? []), args.slice(args.indexOf('exec') + 1)];
@@ -357,6 +374,7 @@ export class FakeDocker {
     this.containers = this.containers.filter((c) => c.Config.Labels['com.docker.compose.project'] !== project);
     for (const [service, spec] of Object.entries(compose.services)) {
       const image = substitute(spec.image, values);
+      if (!this.images[image] && !this.seen.has(image)) this.pulledByUp.push(image);
       const env = this.serviceEnv(spec, values, path.dirname(file));
       const ports = (spec.ports ?? []).map((text) => {
         const [host, port, inner] = substitute(text, values).split(':');

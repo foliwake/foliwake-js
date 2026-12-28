@@ -5,19 +5,20 @@ import { traceUrlTemplateProblem } from './trace-url.js';
 import { askerOf } from './asker.js';
 import { backupInstance } from './backup.js';
 import { applyCache, cacheOf, chooseCache } from './cache-plan.js';
-import { composeFile } from './compose-file.js';
+import { DEFAULT_IMAGE, composeFile } from './compose-file.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import { jaegerTraceUrl, originProblem, proxyTrustOf } from './install-plan.js';
-import { type PullPolicy, pullImage } from './install.js';
+import { type PullPolicy, downloadMissing, extraImages, pullImage } from './images.js';
 import { type Instance, TRACES_MODES, type TracesMode, containerOf } from './instance.js';
-import { translatePortError } from './lifecycle.js';
 import { parsePort, portProblem, portsInUse, firstFreePort, DEFAULT_JAEGER_PORT } from './ports.js';
 import { discoverInstances, foreignUse } from './instance.js';
 import { failureText } from './runner.js';
 import type { EnvFile } from './env-block.js';
 import type { EnvValues } from './env-keys.js';
 import { writeVerified } from './env-verify.js';
-import { composeArgs, composeEnv, instanceDir, readEnvFile, undoWrite } from './settings-files.js';
+import { composeArgs, composeEnv, instanceDir, readEnvFile, undoUnlessDone } from './settings-files.js';
+import { startInstance } from './start.js';
+import { step } from './step.js';
 
 async function filesOf(ctx: DockerContext, instance: Instance): Promise<EnvFile> {
   const files = await readEnvFile(ctx.env, instance.name);
@@ -42,24 +43,22 @@ function composeFileOf(ctx: DockerContext, instance: Instance, files: EnvFile): 
   return composeFile({ name: instance.name, traces, cliVersion: ctx.cliVersion, cache: cacheOf(files.values) });
 }
 
-async function writeAndUp(ctx: DockerContext, instance: Instance, files: EnvFile): Promise<void> {
+/** Downloads the images an instance needs; when that fails or is stopped, its two files go back as they were. */
+async function writeAndDownload(
+  ctx: DockerContext,
+  instance: Instance,
+  files: EnvFile,
+  download: (extras: readonly string[]) => Promise<void>,
+): Promise<void> {
   const compose = await composeFileOf(ctx, instance, files);
-  await writeVerified(ctx, instance.name, { compose, env: files });
-  const upArgs = composeArgs(ctx.env, instance.name, [
-    'up',
-    '-d',
-    '--wait',
-    '--wait-timeout',
-    '180',
-    '--remove-orphans',
-  ]);
-  const up = await ctx.docker.run(upArgs, { env: composeEnv(ctx.env) });
-  if (up.code !== 0) {
-    throw new DockerFailure(
-      `${instance.name} did not start: ${translatePortError(failureText(up), instance.name)}\nSee \`foliwake ` +
-        `docker logs ${instance.name}\`.`,
-    );
-  }
+  const { previous } = await writeVerified(ctx, instance.name, { compose, env: files });
+  await undoUnlessDone(ctx, instance.name, previous, () => download(extraImages(compose)));
+}
+
+async function writeAndUp(ctx: DockerContext, instance: Instance, files: EnvFile): Promise<void> {
+  const image = files.values.FOLIWAKE_IMAGE || DEFAULT_IMAGE;
+  await writeAndDownload(ctx, instance, files, (extras) => downloadMissing(ctx, [image, ...extras]));
+  await startInstance(ctx, instance.name, { args: ['--remove-orphans'] });
 }
 
 async function imageFacts(ctx: DockerContext, ref: string): Promise<{ id: string; digest: string | null } | null> {
@@ -91,7 +90,8 @@ async function backupBeforeSwitch(ctx: DockerContext, instance: Instance, image:
  */
 async function refreshCaches(ctx: DockerContext, instance: Instance): Promise<void> {
   const exec = ['exec', '-T', 'foliwake', 'foliwake', 'data', 'refresh-caches'];
-  const ran = await ctx.docker.run(composeArgs(ctx.env, instance.name, exec), { env: composeEnv(ctx.env) });
+  const refresh = () => ctx.docker.run(composeArgs(ctx.env, instance.name, exec), { env: composeEnv(ctx.env) });
+  const ran = await step(ctx, { doing: `Refreshing the cached pages of ${instance.name}` }, refresh);
   for (const line of ran.stdout.trim().split('\n').filter(Boolean)) ctx.out(`  cache refresh ${line}`);
   if (ran.code !== 0) {
     ctx.err(`Some caches were not refreshed: ${failureText(ran)}`);
@@ -115,15 +115,11 @@ export async function runUpdate(
   const server = containerOf(instance, 'server');
   if (image !== undefined) files.values.FOLIWAKE_IMAGE = image;
   const ref = files.values.FOLIWAKE_IMAGE as string;
-  const compose = await composeFileOf(ctx, instance, files);
-  const written = await writeVerified(ctx, instance.name, { compose, env: files });
-  try {
-    await pullImage(ctx, instance.name, ref, pull);
-  } catch (error) {
-    // A failed pull changes nothing: both files go back exactly as they were (an --image is not kept).
-    await undoWrite(ctx.env, instance.name, written.previous);
-    throw error;
-  }
+  // A failed pull changes nothing: an --image is not kept.
+  await writeAndDownload(ctx, instance, files, async (extras) => {
+    await pullImage(ctx, ref, pull);
+    await downloadMissing(ctx, extras);
+  });
   const now = await imageFacts(ctx, ref);
   if (!now) throw new DockerFailure(`The image ${ref} is not on this engine after the pull.`);
   if (server && server.imageId === now.id && server.image === ref) {

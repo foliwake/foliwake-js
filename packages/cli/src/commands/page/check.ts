@@ -6,8 +6,7 @@ import { COMMAND } from '../../settings.js';
 const INSTEAD = 'To check the pages of a site on a server: add --server <address>, or link this folder to the site.';
 
 /** Said in a project folder: the files here may be others. */
-const SERVER_COPY =
-  `Checked the server's copy of the pages, not the files in this folder; \`${COMMAND} preview\` sends those.`;
+const SERVER_COPY = `Checked the server's copy of the pages, not the files in this folder; \`${COMMAND} preview\` sends those.`;
 
 export default class PageCheck extends CoreCommand {
   static summary = 'Validate all pages and components/components.json (core content.validate)';
@@ -48,7 +47,8 @@ export default class PageCheck extends CoreCommand {
     const { checkProjectInDocker } = await import('../../dev/project-check.js');
     const request = { args: this.argv, site: flags.site, input: flags.input, json: this.jsonEnabled() };
     try {
-      const { exit, answer } = await checkProjectInDocker(processDockerContext(false), request);
+      const ctx = processDockerContext(false, request.json);
+      const { exit, answer } = await checkProjectInDocker(ctx, request);
       process.exitCode = exit;
       return answer;
     } catch (error) {

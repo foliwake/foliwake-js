@@ -9,9 +9,11 @@ import path from 'node:path';
 
 import { askerOf } from './asker.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
+import { downloadMissing } from './images.js';
 import { type Instance, containerOf, dataVolume } from './instance.js';
-import { failureText } from './runner.js';
+import { type DockerResult, failureText } from './runner.js';
 import { instanceDir, readEnvFile } from './settings-files.js';
+import { step } from './step.js';
 
 const IN_HELPER = '/tmp/foliwake-backup.tar.gz';
 
@@ -33,6 +35,7 @@ interface HelperOptions {
 /** `docker create` of a helper on the data volume running `foliwake <args>`; its name. */
 async function createHelper(ctx: DockerContext, instance: Instance, args: readonly string[], helper: HelperOptions) {
   const { user, image = await helperImage(ctx, instance) } = helper;
+  await downloadMissing(ctx, [image]);
   const name = `${instance.name}-data-${randomBytes(4).toString('hex')}`;
   const volume = `${dataVolume(instance.name)}:/data`;
   const options = ['--name', name, '--network', 'none', '-v', volume, ...(user ? ['--user', user] : [])];
@@ -41,8 +44,12 @@ async function createHelper(ctx: DockerContext, instance: Instance, args: readon
   return name;
 }
 
-async function runHelper(ctx: DockerContext, name: string, what: string): Promise<void> {
-  const ran = await ctx.docker.run(['start', '-a', name]);
+/** `docker cp` as a named step: an archive can be large. */
+const copy = (ctx: DockerContext, doing: string, from: string, to: string): Promise<DockerResult> =>
+  step(ctx, { doing }, () => ctx.docker.run(['cp', from, to]));
+
+async function runHelper(ctx: DockerContext, name: string, what: string, doing: string): Promise<void> {
+  const ran = await step(ctx, { doing }, () => ctx.docker.run(['start', '-a', name]));
   if (ran.code !== 0) throw new DockerFailure(`The ${what} failed: ${failureText(ran)}`);
 }
 
@@ -71,8 +78,8 @@ export async function backupInstance(
   const args = ['data', 'backup', '--data', '/data', '--out', IN_HELPER];
   const helper = await createHelper(ctx, instance, args, { image });
   try {
-    await runHelper(ctx, helper, 'backup');
-    const copied = await ctx.docker.run(['cp', `${helper}:${IN_HELPER}`, file]);
+    await runHelper(ctx, helper, 'backup', `Backing up the data of ${instance.name}`);
+    const copied = await copy(ctx, `Copying the backup to ${file}`, `${helper}:${IN_HELPER}`, file);
     if (copied.code !== 0) throw new DockerFailure(`The backup could not be copied out: ${failureText(copied)}`);
     chmodSync(file, 0o600);
     return file;
@@ -109,9 +116,9 @@ export async function runRestore(ctx: DockerContext, instance: Instance, request
   // As root: the archive's files get back their owner (the image's user); the helper has no network.
   const helper = await createHelper(ctx, instance, args, { user: '0' });
   try {
-    const copied = await ctx.docker.run(['cp', file, `${helper}:${IN_HELPER}`]);
+    const copied = await copy(ctx, `Copying ${file} into Docker`, file, `${helper}:${IN_HELPER}`);
     if (copied.code !== 0) throw new DockerFailure(`The backup could not be copied in: ${failureText(copied)}`);
-    await runHelper(ctx, helper, 'restore');
+    await runHelper(ctx, helper, 'restore', `Restoring the data of ${instance.name}`);
   } finally {
     await removeHelper(ctx, helper);
   }
