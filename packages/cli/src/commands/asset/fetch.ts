@@ -1,9 +1,11 @@
 // `foliwake asset fetch [folder]` (file-layer §6.3): the bytes of every pointer of the folder (or one `--file`) into
-// the user's cache, checked by SHA-256; with --beside also written beside the pointer (and ignored in git).
+// the user's cache, checked by SHA-256; with --beside also written beside the pointer (and ignored in git). With --item:
+// the file of one item of the media catalog, as a new file here (media/fetch-item.ts).
 import { Args, Flags } from '@oclif/core';
 
-import { AssetCommand } from '../../asset-command.js';
+import { AssetCommand, type AssetTargetFlags, UsageError } from '../../asset-command.js';
 import type { AssetFetch as Fetched, FetchedAsset } from '../../files/asset-fetch.js';
+import type { FetchedItem } from '../../media/fetch-item.js';
 
 /** The answer of --json, filled as the command works. */
 interface FetchReport {
@@ -13,9 +15,14 @@ interface FetchReport {
 }
 
 export default class AssetFetch extends AssetCommand {
-  static summary = "Download the files a folder's pointers stand for into the local cache";
+  static summary =
+    "Download the files a folder's pointers stand for into the local cache, or the file of an item of the media catalog";
 
-  static examples = ['<%= config.bin %> asset fetch', '<%= config.bin %> asset fetch --file content/a.mp3 --beside'];
+  static examples = [
+    '<%= config.bin %> asset fetch',
+    '<%= config.bin %> asset fetch --file content/a.mp3 --beside',
+    '<%= config.bin %> asset fetch --item manuals/engine',
+  ];
 
   static args = { folder: Args.string({ description: 'the content folder', default: 'content' }) };
 
@@ -23,10 +30,22 @@ export default class AssetFetch extends AssetCommand {
     ...AssetCommand.targetFlags,
     file: Flags.string({ description: 'only the pointer of this file (the path without .ptr)' }),
     beside: Flags.boolean({ description: 'also write each file beside its pointer (never over an existing file)' }),
+    item: Flags.string({
+      description: 'instead: the current file of this item of the media catalog, written into the folder you are in',
+      exclusive: ['file', 'beside'],
+    }),
+    to: Flags.string({
+      description: 'with --item: the new file to write (default: the last part of its name, with its extension)',
+      dependsOn: ['item'],
+    }),
   };
 
   async run(): Promise<unknown> {
-    const { args, flags } = await this.parse(AssetFetch);
+    const { args, flags, raw } = await this.parse(AssetFetch);
+    if (flags.item !== undefined) {
+      if (raw.some(({ type }) => type === 'arg')) throw new UsageError('--item is of no folder: leave it out.');
+      return this.fetchItem(flags, flags.item);
+    }
     const { emptyFetch, fetchAssets } = await import('../../files/asset-fetch.js');
     const folder = await this.assetPath(args.folder);
     const only = flags.file === undefined ? undefined : await this.pointedFile(flags.file);
@@ -46,6 +65,16 @@ export default class AssetFetch extends AssetCommand {
     if (work.failed.length > 0) this.sayDebugHint();
     if (report.problems.length > 0) process.exitCode = 1;
     return report;
+  }
+
+  private async fetchItem(flags: AssetTargetFlags & { to?: string | undefined }, name: string): Promise<FetchedItem> {
+    const { fetchItem } = await import('../../media/fetch-item.js');
+    const { sizeText } = await import('../../files/transfer-text.js');
+    const catalog = await this.catalog(flags);
+    const fetched = await fetchItem(catalog, name, flags.to).finally(() => this.transfersDone());
+    const { item, version, file, bytes } = fetched;
+    this.log(`${file}: version ${version} of ${item}, ${sizeText(bytes)}`);
+    return fetched;
   }
 
   /** What was fetched and what was not, also before an error that ends the command. */

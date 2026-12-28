@@ -7,6 +7,7 @@ import { type NamedTarget, addCommand } from './add-command.js';
 import { type CatalogAnswer, type CatalogEntry, type VersionFile, type Whom, askCatalog } from './ask-versions.js';
 import { type DraftFile, linkProblem } from './draft-files.js';
 import { DraftUnreachable, type Obstacle, readBelow } from './draft-path.js';
+import { aNounOf } from './item-kinds.js';
 import { pictureFormatOf } from './names.js';
 import { restoreCommand } from './restore-command.js';
 
@@ -61,6 +62,9 @@ function verdictOn(name: string, picture: PictureBytes, answer: CatalogAnswer): 
   }
   if (item !== null && item.path !== name) {
     return invalid(`this is a former name of ${item.path}: rename the file and the reference`);
+  }
+  if (item !== null && item.kind !== 'image') {
+    return invalid(`the media catalog has ${aNounOf(item.kind)} of this name: rename the file and the reference`);
   }
   const verdict: Verdict =
     item === null ? { state: 'new', says: 'the media catalog has no such name' } : besideItem(picture, item);

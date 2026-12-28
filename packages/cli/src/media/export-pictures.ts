@@ -6,9 +6,8 @@
 // were read has as many items as it counts itself, and each at the revision and the name that were read, then the
 // catalog was so at the moment that list was begun. Otherwise what changed is read again.
 import path from 'node:path';
-import { Readable } from 'node:stream';
 
-import { type FilesClient, FilesApiError, request, unexpectedAnswer } from '../files/files-http.js';
+import { type FilesClient, FilesApiError } from '../files/files-http.js';
 import type { Catalog, MediaItem } from './add-item.js';
 import { type ItemRows, allItems } from './all-items.js';
 import {
@@ -23,6 +22,7 @@ import { ExportError, LIST_SCHEMA, type ListedItem, fileFor, requireItems } from
 import { readPatiently } from './requests.js';
 import { eachOf } from './several.js';
 import { toldAsOne } from './transfer-sum.js';
+import { versionFile } from './version-file.js';
 
 const READS_AT_ONCE = 4;
 /** The server keeps at most four originals in memory at once, for everybody. */
@@ -89,16 +89,6 @@ async function readChanged({ core, site }: Catalog, rows: ItemRows, known: Known
   });
 }
 
-async function originalOf(client: FilesClient, { id, version }: ListedItem): Promise<Readable> {
-  const { origin, site } = client;
-  const items = `${origin}/api/sites/${encodeURIComponent(site)}/media/items`;
-  const url = `${items}/${encodeURIComponent(id)}/versions/${version}`;
-  return request(client, url, {}, async (response) => {
-    if (response.body === null) throw unexpectedAnswer(response.status, 'without the bytes of the picture');
-    return Readable.fromWeb(response.body as never);
-  });
-}
-
 /** Whether another try may bring the picture: bytes that broke off, came damaged, or were not read in time. */
 const mayComeAgain = (error: unknown): boolean =>
   error instanceof DamagedPicture ||
@@ -115,7 +105,7 @@ async function fetchPicture(
 ): Promise<void> {
   for (let tried = 1; ; tried += 1) {
     try {
-      return await copy.put(item, await originalOf(client, item), stallMs, onBytes);
+      return await copy.put(item, await versionFile(client, item), stallMs, onBytes);
     } catch (error) {
       if (tried >= TRIES || !mayComeAgain(error)) throw error;
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS * tried));

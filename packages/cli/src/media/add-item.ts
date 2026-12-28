@@ -1,13 +1,16 @@
-// `foliwake asset add` for a picture: the bytes go through the files API, the name into the site's media catalog. The
-// name is asked for first and the bytes are sent only when the server says it does not have them, so adding a stored
-// picture sends nothing.
-import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
+// `foliwake asset add` for an item of the media catalog: the bytes go through the files API, the name into the site's
+// catalog. The name is asked for first and the bytes are sent only when the server says it does not have them, so
+// adding a stored file sends nothing.
+import { lstat } from 'node:fs/promises';
 
 import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
-import { type FilesClient, call, filesUrl, unexpectedAnswer } from '../files/files-http.js';
-import { type Tally, countedPut } from '../files/upload.js';
+import type { FilesClient } from '../files/files-http.js';
+import { fileDigest } from '../files/folder-scan.js';
+import type { Tally } from '../files/upload.js';
+import { type ItemFormat, isLinkable, aNounOf, isSameFile, kindOf, nounOf } from './item-kinds.js';
+import { type ItemFile, namedFile, requireCatalogFiles, sendItemFile } from './item-upload.js';
+import { RefusedFormat, hasWayOut } from './refused-format.js';
 import { restoreCommand } from './restore-command.js';
 import { type MadeRequest, changeOnce, codeOf, isOutdated, readOnce } from './requests.js';
 
@@ -20,13 +23,13 @@ export interface Catalog {
   files: FilesClient;
 }
 
-/** A picture on this computer. */
-export interface Picture {
+/** A file on this computer that is to be shown by an item. */
+export interface ItemSource {
   /** Its path as the report names it. */
   file: string;
   /** Where it is read, when that is another path. */
   source?: string;
-  format: string;
+  format: ItemFormat;
 }
 
 export interface ItemTexts {
@@ -36,19 +39,20 @@ export interface ItemTexts {
 }
 
 export interface AddOptions extends ItemTexts {
-  /** Where the name shows another picture: make this one its new version, and set the texts given. */
+  /** Where the name shows another file: make this one its new version, and set the texts given. */
   update?: boolean | undefined;
-  /** A second item over a picture another item already shows. */
+  /** A second item over a file another item already shows. */
   allowDuplicate?: boolean | undefined;
-  /** Called before an item gets another picture, and before a byte is sent; throws when it must not. */
+  /** Called before an item gets another file, and before a byte is sent; throws when it must not. */
   beforeReplace?: ((item: MediaItem) => Promise<void>) | undefined;
 }
 
-/** What became of one picture. */
+/** What became of one file. */
 export interface AddedItem {
   file: string;
   id: string;
   path: string;
+  kind: string;
   version: number;
   sha256: string;
   bytes: number;
@@ -57,34 +61,23 @@ export interface AddedItem {
   outcome: 'created' | 'changed' | 'unchanged';
   /** Bytes this command sent (0: the server had them). */
   sent: number;
-  /** The Markdown that names the item in a page. */
-  reference: string;
+  /** The Markdown that names the item in a page; null: pages cannot link an item of its kind yet. */
+  reference: string | null;
   /** The texts given that the item keeps others of: it was there already, and nothing said to update it. */
   notSet?: TextName[];
 }
 
-/** A picture that cannot be added as asked; the message says what to do. */
+/** A file that cannot be added as asked; the message says what to do. */
 export class ItemError extends Error {}
 
-/** A picture as it was read, and its name in the store. */
-export interface Bytes {
-  body: Buffer;
-  id: { sha256: string; bytes: number; ext: string };
-}
-
-async function bytesOf({ file, source = file, format }: Picture): Promise<Bytes> {
+/** Reads the file for its SHA-256, in pieces: it may have any size. */
+async function hashed({ files }: Catalog, { file, source = file, format }: ItemSource): Promise<ItemFile> {
   const found = await lstat(source).catch(() => null);
   if (found === null || !found.isFile()) throw new ItemError(`${file} is not a regular file.`);
   if (found.size === 0) throw new ItemError(`${file} is empty.`);
-  const body = await readFile(source);
-  return { body, id: { sha256: createHash('sha256').update(body).digest('hex'), bytes: body.length, ext: format } };
-}
-
-async function send(files: FilesClient, file: string, { body, id }: Bytes, tally: Tally): Promise<void> {
-  const onProgress = (done: number) => files.onTransfer?.({ state: 'sending', file, done, total: id.bytes });
-  const url = `${filesUrl(files)}/${id.sha256}.${id.ext}`;
-  const answer = await countedPut({ tally, bytes: body, onProgress }, (outgoing) => call(files, url, outgoing));
-  if (answer.status !== 'present') throw unexpectedAnswer(200, 'without saying the picture is stored');
+  files.onTransfer?.({ state: 'reading', file });
+  const { sha256, size } = await fileDigest(source);
+  return { path: file, source, sha256, bytes: size, ...format };
 }
 
 /** The item a name means now, or null. */
@@ -99,37 +92,44 @@ export async function findItem({ core, site }: Catalog, name: string): Promise<M
 
 const currentOf = (item: MediaItem) => item.versions.find(({ n }) => n === item.current)!;
 
-const isShown = (item: MediaItem, { id }: Bytes): boolean => {
-  const { sha256, ext } = currentOf(item);
-  return sha256 === id.sha256 && ext === id.ext;
-};
+const isShown = (item: MediaItem, file: ItemFile): boolean => isSameFile(currentOf(item), file);
 
-const nameTaken = (name: string, item: MediaItem): ItemError => {
-  const now = item.path === name ? '' : ` (now "${item.path}")`;
+const nowAt = (name: string, { path }: MediaItem): string => (path === name ? '' : ` (now "${path}")`);
+
+const nameTaken = (name: string, item: MediaItem): ItemError =>
+  new ItemError(
+    `"${name}"${nowAt(name, item)} shows another ${nounOf(item.kind)}. Add --update to make this file its new ` +
+      'version, or name it --as <name>.',
+  );
+
+const kindDiffers = (name: string, item: MediaItem, file: ItemFile): ItemError => {
+  const instead = item.kind === 'file' ? 'Add --as-file to keep this file as a download too, or name' : 'Name';
   return new ItemError(
-    `"${name}"${now} shows another picture. Add --update to make this file its new version, or name it --as <name>.`,
+    `"${name}"${nowAt(name, item)} is ${aNounOf(item.kind)}, and ${aNounOf(kindOf(file))} cannot be a version of ` +
+      `it. ${instead} it --as <name>.`,
   );
 };
 
-const nameTrashed = ({ files }: Catalog, name: string, { path }: MediaItem): ItemError => {
+const nameTrashed = ({ files }: Catalog, name: string, { kind, path }: MediaItem): ItemError => {
   const now = path === name ? '' : ` ("${path}")`;
   return new ItemError(
-    `"${name}" is the name of a picture in the trash${now}. Take it out with ` +
+    `"${name}" is the name of ${aNounOf(kind)} in the trash${now}. Take it out with ` +
       `\`${restoreCommand(path, files)}\`, or name this one --as <name>.`,
   );
 };
 
 /** The change that makes the catalog as asked, given what the name shows now; null when it is so already. */
-function changeFor(catalog: Catalog, name: string, there: MediaItem | null, bytes: Bytes, options: AddOptions) {
+function changeFor(catalog: Catalog, name: string, there: MediaItem | null, adding: ItemFile, options: AddOptions) {
   const { core, site } = catalog;
   const { title, alt, tags, update, allowDuplicate } = options;
-  const file = bytes.id;
+  const file = namedFile(adding);
   if (there === null) {
     const texts = { title, alt, tags, allowDuplicate };
     return (request: string) => core.media.create({ site, request, path: name, file, ...texts });
   }
   if (there.state === 'trashed') throw nameTrashed(catalog, name, there);
-  if (isShown(there, bytes)) return null;
+  if (there.kind !== kindOf(adding)) throw kindDiffers(name, there, adding);
+  if (isShown(there, adding)) return null;
   if (!update) throw nameTaken(name, there);
   return (request: string) => core.media.addVersion({ site, request, item: `~${there.id}`, rev: there.rev, file });
 }
@@ -137,11 +137,16 @@ function changeFor(catalog: Catalog, name: string, there: MediaItem | null, byte
 /** A change of the catalog, sent with the request id it is given. */
 type MediaChange = (request: string) => Promise<CoreOutput<'media.create'>>;
 
+/**
+ * What the catalog says of a file that has to be uploaded first, or whose check has not ended: the uploads have the
+ * server check it, and end once it is accepted.
+ */
+const WANTS_FILE: ReadonlySet<string | null> = new Set(['MEDIA_FILE_NOT_STORED', 'MEDIA_FILE_NOT_VERIFIED']);
+
 /** Sends the change, and before it the bytes when the server says it does not hold them. */
 export async function applied(
   catalog: Catalog,
-  picture: Picture,
-  bytes: Bytes,
+  file: ItemFile,
   change: MediaChange,
   tally: Tally,
   request?: MadeRequest,
@@ -152,8 +157,9 @@ export async function applied(
       try {
         return await change(id);
       } catch (error) {
-        if (codeOf(error) !== 'MEDIA_FILE_NOT_STORED') throw error;
-        await send(catalog.files, picture.file, bytes, tally);
+        await requireCatalogFiles(catalog.files, file, error);
+        if (!WANTS_FILE.has(codeOf(error))) throw error;
+        await sendItemFile(catalog.files, file, tally);
         return change(id); // refused for its file again: no try follows; storage that moved asks for the bytes again
       }
     },
@@ -176,9 +182,9 @@ function textsToSet(item: MediaItem | null, { title, alt, tags }: ItemTexts): Te
 
 /**
  * The texts given with --update, where the item has others. The answer of the version may be older than the item: when
- * somebody else changed it meanwhile, it is read again, and its texts are set as long as it shows this picture.
+ * somebody else changed it meanwhile, it is read again, and its texts are set as long as it shows this file.
  */
-async function withTexts(catalog: Catalog, first: MediaItem, bytes: Bytes, { title, alt, tags }: ItemTexts) {
+async function withTexts(catalog: Catalog, first: MediaItem, file: ItemFile, { title, alt, tags }: ItemTexts) {
   const { core, site } = catalog;
   let item = first;
   for (let tried = 1; textsToSet(item, { title, alt, tags }).length > 0; tried += 1) {
@@ -189,56 +195,74 @@ async function withTexts(catalog: Catalog, first: MediaItem, bytes: Bytes, { tit
     } catch (error) {
       if (!isOutdated(error) || tried >= TEXT_TRIES) throw error;
       item = await readOnce(() => core.media.get({ site, item: `~${id}` }));
-      if (!isShown(item, bytes)) throw new ItemError(`${item.path} shows another picture now; its texts are not set.`);
+      if (!isShown(item, file)) {
+        throw new ItemError(`${item.path} shows another ${nounOf(item.kind)} now; its texts are not set.`);
+      }
     }
   }
   return item === first ? null : item;
 }
 
-/** The Markdown of the item; an alt text in several languages is left to the page's language. */
-export function referenceOf({ alt, path }: Pick<MediaItem, 'alt' | 'path'>): string {
+/**
+ * The Markdown of the item; an alt text in several languages is left to the page's language. Null for an item of a
+ * kind that pages cannot link yet.
+ */
+export function referenceOf({ alt, path, kind }: Pick<MediaItem, 'alt' | 'path' | 'kind'>): string | null {
+  if (!isLinkable(kind)) return null;
   const text = typeof alt === 'string' ? alt.replace(/[\\[\]]/g, '\\$&').replace(/\s+/g, ' ') : '';
   return `![${text}](asset:${path})`;
 }
 
-/** What is told of a picture that is in the catalog as `item`. */
-function addedAs(
-  picture: Picture,
-  { id }: Bytes,
-  item: MediaItem,
-  done: Pick<AddedItem, 'outcome' | 'sent'>,
-): AddedItem {
-  const { sha256, bytes } = id;
-  const added = { file: picture.file, id: item.id, path: item.path, version: item.current, sha256, bytes };
+/** What is told of a file that is in the catalog as `item`. */
+function addedAs(file: ItemFile, item: MediaItem, done: Pick<AddedItem, 'outcome' | 'sent'>): AddedItem {
+  const { path: name, sha256, bytes } = file;
+  const { id, path, kind, current: version } = item;
+  const added = { file: name, id, path, kind, version, sha256, bytes };
   return { ...added, created: done.outcome === 'created', ...done, reference: referenceOf(item) };
 }
 
+/** Runs the change; a refusal of the file as one of its format names the way out: the same file as a download. */
+async function appliedOrAdvised(
+  catalog: Catalog,
+  file: ItemFile,
+  change: MediaChange,
+  tally: Tally,
+  { name, isVersion }: { name: string; isVersion: boolean },
+) {
+  try {
+    return await applied(catalog, file, change, tally);
+  } catch (error) {
+    throw hasWayOut(error, file) ? new RefusedFormat(error, name, isVersion) : error;
+  }
+}
+
 /**
- * Adds a picture under `name`: a new item, a new version with `update`, or nothing when it is there already. An update
+ * Adds a file under `name`: a new item, a new version with `update`, or nothing when it is there already. An update
  * is two changes, the version and then the texts: `progress` has the first one while the second is made.
  */
 export async function addItem(
   catalog: Catalog,
-  picture: Picture,
+  source: ItemSource,
   name: string,
   options: AddOptions,
   progress: Tally & { changed?: AddedItem; notSet?: string[] },
 ): Promise<AddedItem> {
-  const bytes = await bytesOf(picture);
+  const file = await hashed(catalog, source);
   const there = await findItem(catalog, name);
-  const change = changeFor(catalog, name, there, bytes, options);
+  const change = changeFor(catalog, name, there, file, options);
   if (there !== null && change !== null) await options.beforeReplace?.(there);
   if (there !== null && options.update) progress.notSet = textsToSet(there, options);
-  const done = change === null ? null : await applied(catalog, picture, bytes, change, progress);
+  const target = { name, isVersion: there !== null };
+  const done = change === null ? null : await appliedOrAdvised(catalog, file, change, progress, target);
   const item = done?.item ?? there!;
   const outcome = done?.outcome ?? 'unchanged';
-  const added = addedAs(picture, bytes, item, { outcome, sent: progress.sent });
+  const added = addedAs(file, item, { outcome, sent: progress.sent });
   if (outcome === 'created') return added;
   if (!options.update) {
     const notSet = textsToSet(item, options);
     return notSet.length === 0 ? added : { ...added, notSet };
   }
   if (outcome === 'changed') progress.changed = added;
-  const texts = await withTexts(catalog, item, bytes, options);
-  return texts === null ? added : addedAs(picture, bytes, texts, { outcome: 'changed', sent: progress.sent });
+  const texts = await withTexts(catalog, item, file, options);
+  return texts === null ? added : addedAs(file, texts, { outcome: 'changed', sent: progress.sent });
 }

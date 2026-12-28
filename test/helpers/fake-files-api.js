@@ -1,7 +1,8 @@
 // A fake server for the `foliwake asset` commands: the files API of one site (batch, whole-file PUT, upload sessions in
 // parts that are resumed, download), and `sites.status` of core, which a refusal asks. Parts are taken in order and by
 // their SHA-256 only, and a file by its own, as the engine does. Every request is recorded. `api.state.catalog` is its
-// media catalog (fake-catalog.js); null plays a server without one.
+// media catalog (fake-catalog.js); null plays a server without one. The uploads for the catalog have the same routes
+// below `media/files`, with sessions of their own: they take every format by its rule, and `fwdl` with any bytes.
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 
@@ -20,12 +21,37 @@ export function escapedKeyRefusal() {
 
 export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+/** What the catalog refuses of the bytes of a file, as far as this server looks: a file that begins so is broken. */
+export const BROKEN = Buffer.from('broken:');
+
+const PICTURES = new Set(['jpg', 'png', 'webp', 'gif', 'avif']);
+const FORMATS = new Set([...PICTURES, 'mp3', 'csv', 'json', 'txt', 'geojson', 'fwix', 'fwdl']);
+
 const refusal = (code, message, more = {}) => ({ error: { code, message, ...more } });
 
 async function bodyOf(req) {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   return Buffer.concat(chunks);
+}
+
+/** The advice with which the engine ends each refusal of a file as one of its format. */
+const withWayOut = (message, ext) =>
+  `${message} To keep the file as it is, only to be downloaded, upload it with the extension "fwdl" and name it with ` +
+  `ext "fwdl" and original "${ext}".`;
+
+/** Why the uploads for the catalog do not take a file of this format and size; null: they do. */
+function declarationProblem({ ext, bytes }, maxBytes) {
+  if (!FORMATS.has(ext)) {
+    return { code: 'FILE_FORMAT_UNKNOWN', message: withWayOut(`.${ext} is no format the media catalog knows.`, ext) };
+  }
+  if (ext === 'fwdl' || bytes <= maxBytes) return null;
+  return { code: 'CONTENT_DATA_TOO_LARGE', message: withWayOut('The file is too large.', ext) };
+}
+
+function contentProblem(ext, bytes) {
+  const isBroken = ext !== 'fwdl' && bytes.subarray(0, BROKEN.length).equals(BROKEN);
+  return isBroken ? { code: 'CONTENT_DATA_INVALID', message: withWayOut('It is not what its name says.', ext) } : null;
 }
 
 function sendText(res, status, text) {
@@ -55,6 +81,8 @@ const freshState = () => ({
   /** The answer of a completion when the file is not accepted at once. */
   completion: null,
   live: { site_release: 'sr_1' },
+  /** The largest file of a known format that the catalog takes. */
+  maxBytes: 20 * 1024 * 1024,
   catalog: null,
 });
 
@@ -67,32 +95,38 @@ function stateWithCatalog() {
 export async function startFilesApi() {
   const api = { state: stateWithCatalog(), origin: '', reset: () => (api.state = stateWithCatalog()) };
   const base = `/api/sites/${SITE}/files`;
+  const catalogBase = `/api/sites/${SITE}/media/files`;
 
-  function sessionOf(object, key) {
-    const open = [...api.state.sessions].find(([, session]) => session.key === key);
+  function sessionOf(object, key, area) {
+    const open = [...api.state.sessions].find(([, session]) => session.key === key && session.area === area);
     if (open) return open;
     const id = `up_${(api.state.sessionsBegun += 1)}`;
-    const session = { key, bytes: object.bytes, parts: [] };
+    const session = { key, area, bytes: object.bytes, parts: [] };
     api.state.sessions.set(id, session);
     return [id, session];
   }
 
-  function uploadAction(object, key) {
-    if (object.bytes <= PART_BYTES) return { href: `${api.origin}${base}/${key}`, method: 'PUT' };
-    const [id, session] = sessionOf(object, key);
+  function uploadAction(object, key, area) {
+    if (object.bytes <= PART_BYTES) return { href: `${api.origin}${area}/${key}`, method: 'PUT' };
+    const [id, session] = sessionOf(object, key, area);
     const parts = Math.ceil(object.bytes / PART_BYTES);
     const nextPart = session.parts.length + 1;
-    return { href: `${api.origin}${base}/uploads/${id}`, partBytes: PART_BYTES, nextPart, parts };
+    return { href: `${api.origin}${area}/uploads/${id}`, partBytes: PART_BYTES, nextPart, parts };
   }
 
-  function answerFor(object, operation) {
+  function answerFor(object, operation, area) {
     const { sha256, ext } = object;
+    const problem = area === catalogBase ? declarationProblem(object, api.state.maxBytes) : null;
+    if (problem) return { sha256, status: 'refused', ...problem };
     const planned = api.state.batchAnswers.get(sha256)?.shift();
-    if (planned) return { sha256, ...planned };
+    if (planned) {
+      if (planned.status === 'present') api.state.catalog?.unverified.delete(sha256);
+      return { sha256, ...planned };
+    }
     const key = `${sha256}.${ext}`;
     if (api.state.stored.has(key)) return { sha256, status: 'present' };
     if (operation === 'check') return { sha256, status: 'missing' };
-    return { sha256, status: 'missing', upload: uploadAction(object, key) };
+    return { sha256, status: 'missing', upload: uploadAction(object, key, area) };
   }
 
   function complete(res, session) {
@@ -104,6 +138,8 @@ export async function startFilesApi() {
     if (sha256Of(bytes) !== session.key.split('.')[0]) {
       return sendJson(res, 422, refusal('UPLOAD_HASH_MISMATCH', 'The file has another SHA-256.'));
     }
+    const problem = session.area === catalogBase ? contentProblem(session.key.split('.')[1], bytes) : null;
+    if (problem) return sendJson(res, 422, { error: problem });
     api.state.stored.set(session.key, bytes);
     return sendJson(res, 200, api.state.completion ?? { status: 'present', created: true });
   }
@@ -118,9 +154,9 @@ export async function startFilesApi() {
     return sendJson(res, 200, { nextPart: nextPart + 1 });
   }
 
-  function answerSession(req, res, [id, part, isCompletion], body) {
+  function answerSession(req, res, [id, part, isCompletion], body, area) {
     const session = api.state.sessions.get(id);
-    if (!session) return sendJson(res, 410, refusal('UPLOAD_EXPIRED', 'This upload is over.'));
+    if (session?.area !== area) return sendJson(res, 410, refusal('UPLOAD_EXPIRED', 'This upload is over.'));
     if (part) return takePart(req, res, session, Number(part), body);
     if (isCompletion) return complete(res, session);
     return sendJson(res, 200, { nextPart: session.parts.length + 1 });
@@ -134,14 +170,20 @@ export async function startFilesApi() {
   }
 
   function answerFiles(req, res, pathname, body) {
-    if (pathname === `${base}/batch`) {
+    const area = pathname.startsWith(`${catalogBase}/`) ? catalogBase : base;
+    if (area === catalogBase && !api.state.catalog?.takesFiles) {
+      return sendJson(res, 404, refusal('NOT_FOUND', 'No such address.'));
+    }
+    if (pathname === `${area}/batch`) {
       const { operation, objects } = JSON.parse(body.toString('utf8'));
-      return sendJson(res, 200, { objects: objects.map((object) => answerFor(object, operation)) });
+      return sendJson(res, 200, { objects: objects.map((object) => answerFor(object, operation, area)) });
     }
     const session = /\/uploads\/(up_\d+)(?:\/parts\/(\d+)|\/(complete))?$/.exec(pathname);
-    if (session) return answerSession(req, res, session.slice(1), body);
-    const key = pathname.slice(base.length + 1);
+    if (session) return answerSession(req, res, session.slice(1), body, area);
+    const key = pathname.slice(area.length + 1);
     if (req.method === 'GET') return download(res, key);
+    const problem = area === catalogBase ? contentProblem(key.split('.')[1], body) : null;
+    if (problem) return sendJson(res, 422, { error: problem });
     api.state.stored.set(key, body);
     return sendJson(res, 200, { status: 'present', created: true });
   }
@@ -171,7 +213,8 @@ export async function startFilesApi() {
     const url = new URL(req.url, api.origin);
     const { pathname } = url;
     const body = await bodyOf(req);
-    const request = `${req.method} ${pathname.replace(base, '')}`;
+    // Both sections of the uploads are recorded alike, that of the catalog with its name before.
+    const request = `${req.method} ${pathname.replace(catalogBase, '/catalog').replace(base, '')}`;
     api.state.requests.push(request);
     if (pathname.endsWith('/sites.status')) return sendJson(res, 200, { result: { data: { live: api.state.live } } });
     const planned = await api.state.intercept(request, body);

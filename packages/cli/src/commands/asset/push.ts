@@ -122,7 +122,7 @@ export default class AssetPush extends AssetCommand {
     await this.eachFile([...byPath.keys()], report, async (path, progress) => {
       const { file, format, name } = byPath.get(path)!;
       const how = { name, options, allPages, progress, quiet: true };
-      return this.addItem(client, { file: path, source: file.absolute, format }, how);
+      return this.addItem(client, { file: path, source: file.absolute, format: { ext: format } }, how);
     }).finally(() => this.log(`${report.added.length} of ${pictures.length} picture(s) in the media catalog.`));
     this.transfersDone();
     if (report.failed!.length + problems.length > 0) process.exitCode = 1;

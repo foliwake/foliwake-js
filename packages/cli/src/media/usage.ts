@@ -12,11 +12,11 @@ export type UsingPage = ItemUses['pages'][number];
 
 export type SiteUses =
   | ({ state: 'told' } & Pick<ItemUses, 'live' | 'preview' | 'total' | 'pages'>)
-  /** The catalog has no picture of this name. */
+  /** The catalog has no item of this name. */
   | { state: 'unknown-name' }
   | { state: 'untold'; problem: string; code?: string };
 
-export type UsedItem = Pick<MediaItem, 'id' | 'path' | 'aliases' | 'current' | 'state'>;
+export type UsedItem = Pick<MediaItem, 'id' | 'path' | 'kind' | 'aliases' | 'current' | 'state'>;
 
 export interface PictureUsage {
   /** The name asked for. */
@@ -110,6 +110,7 @@ export function usageOf(name: string, item: UsedItem | null, site: SiteUses, nam
   const told = item && {
     id: item.id,
     path: item.path,
+    kind: item.kind,
     aliases: item.aliases,
     current: item.current,
     state: item.state,

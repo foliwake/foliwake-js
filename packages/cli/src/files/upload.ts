@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 
 import { type Pending, type Settled, awaitAcceptance, reasonOf, waitForCheck } from './acceptance.js';
-import { isRefusal } from './file-end.js';
+import { NO_ROOM, isRefusal } from './file-end.js';
 import type { BlobId } from './files-api.js';
 import {
   type FilesClient,
@@ -24,9 +24,12 @@ import {
 } from './files-http.js';
 import type { Wait } from './wait.js';
 
-/** A file on disk, as the batch declares it. */
+/** A file on this computer, as the batch declares it. */
 export interface LocalFile extends BlobId {
+  /** What it is called in messages. */
   path: string;
+  /** Where its bytes are, when not at `path`: at another one, or in memory. */
+  source?: string | Uint8Array;
 }
 
 /** Where the client sends a file: one PUT of the whole body, or the parts of a session. */
@@ -91,8 +94,9 @@ async function callStored(upload: Upload, url: string, outgoing: Outgoing): Prom
   return { ...answer, sha256: upload.file.sha256 } as Pending;
 }
 
-async function readRange(file: string, offset: number, length: number): Promise<Buffer> {
-  const handle = await open(file, 'r');
+async function readRange({ path, source = path }: LocalFile, offset: number, length: number): Promise<Uint8Array> {
+  if (typeof source !== 'string') return source.subarray(offset, offset + length);
+  const handle = await open(source, 'r');
   try {
     const bytes = Buffer.alloc(length);
     const { bytesRead } = await handle.read(bytes, 0, length, offset);
@@ -130,10 +134,16 @@ export async function countedPut<T>(
   }
 }
 
+/** All bytes of a file that is sent in one request; throws when they are others than were hashed. */
+export async function wholeFile(file: LocalFile): Promise<Uint8Array> {
+  const bytes = await readRange(file, 0, file.bytes);
+  if (sha256Of(bytes) !== file.sha256) throw new Error(CHANGED);
+  return bytes;
+}
+
 async function putWhole(upload: Upload, href: string): Promise<Stored> {
   const { file, tally } = upload;
-  const bytes = await readRange(file.path, 0, file.bytes);
-  if (sha256Of(bytes) !== file.sha256) throw new Error(CHANGED);
+  const bytes = await wholeFile(file);
   const counted = { tally, bytes, onProgress: (done: number) => reportSent(upload, done) };
   return countedPut(counted, (outgoing) => callStored(upload, href, outgoing));
 }
@@ -155,7 +165,7 @@ interface Part {
 async function putPart(upload: Upload, href: string, part: Part): Promise<number> {
   const { client, file, wait } = upload;
   const start = (part.n - 1) * part.partBytes;
-  const bytes = await readRange(file.path, start, part.size);
+  const bytes = await readRange(file, start, part.size);
   const headers = { 'x-part-sha256': sha256Of(bytes) };
   const onSent = (sent: number) => reportSent(upload, start + sent);
   const outgoing = { method: 'PUT', headers, file: { bytes, onSent }, wait };
@@ -267,9 +277,10 @@ const isSessionOver = (error: unknown): boolean =>
   error instanceof FilesApiError && !isRefusal(error) && (error.status === 410 || error.code === 'UPLOAD_COMPLETE');
 
 // The answer was lost or is an error of the server: the server may have done its work all the same, so it is asked.
-// A check without a verdict (FILE_CHECK_*) is an answer.
+// A check without a verdict (FILE_CHECK_*) is an answer, and so is a full disk.
 function isAnswerLost(error: unknown): boolean {
   if (!(error instanceof FilesApiError)) return error instanceof TypeError;
+  if (error.code === NO_ROOM) return false;
   return error.code === TIMED_OUT || (error.status >= 500 && !error.code.startsWith('FILE_CHECK_'));
 }
 

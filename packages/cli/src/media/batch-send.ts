@@ -58,11 +58,11 @@ async function sendOne(
   const { file } = draft!;
   const opened = await openDraft(folder, draft!);
   if (typeof opened === 'string') throw new ItemError(`${file}: ${opened}.`);
-  const { picture, body } = opened;
+  const { picture, body: source } = opened;
   if (picture.sha256 !== entry.sha256) throw new ItemError(`${file} changed since it was checked.`);
-  const bytes = { body, id: { sha256: entry.sha256, bytes: entry.bytes, ext: entry.ext } };
+  const { sha256, bytes, ext } = entry;
   const change = changeFor(catalog, entry);
-  const { outcome, item } = await applied(catalog, { file, format: entry.ext }, bytes, change, tally);
+  const { outcome, item } = await applied(catalog, { path: file, source, sha256, bytes, ext }, change, tally);
   // Somebody else put the picture there since the check, with words of their own.
   if (outcome === 'unchanged') return { outcome: 'there', notes: wordsNote(entry, item) };
   return { outcome: 'done', notes: [] };

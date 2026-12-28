@@ -5,11 +5,11 @@ import type { Catalog, MediaItem } from '../../media/add-item.js';
 import type { SiteUses } from '../../media/usage.js';
 
 export default class AssetTrash extends AssetCommand {
-  static summary = 'Put a picture of the media catalog in the trash; asset restore takes it out again';
+  static summary = 'Put an item of the media catalog in the trash; asset restore takes it out again';
 
   static description =
-    'A picture in the trash is in no list and no page can newly show it. Nothing of it is removed: it keeps its ' +
-    'names and versions, and no other picture can have them. The server refuses while a page of the live site or ' +
+    'An item in the trash is in no list and no page can newly show it. Nothing of it is removed: it keeps its ' +
+    'names and versions, and no other item can have them. The server refuses while a page of the live site or ' +
     'the preview shows it, and names pages. Afterwards the working files here that still name it are listed, when ' +
     'the Foliwake engine is on this computer. `asset ls --trash` lists the trash.';
 
@@ -40,7 +40,7 @@ export default class AssetTrash extends AssetCommand {
     return item;
   }
 
-  /** The working files of the project here that still name the picture: the server cannot know them. */
+  /** The working files of the project here that still name the item: the server cannot know them. */
   private async sayWorkingUses({ files, site }: Catalog, item: MediaItem): Promise<void> {
     const { workingNames } = await import('../../media/working-uses.js');
     const { usageOf } = await import('../../media/usage.js');

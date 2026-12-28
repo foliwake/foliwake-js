@@ -70,8 +70,15 @@ const isPassing = (error: unknown): boolean => {
 /** The server's check of a large file may take 3 minutes and 1 more for each 100 MiB; 5 are for the files before it. */
 const checkLimitMs = (bytes: number): number => (8 + bytes / (100 * 1024 * 1024)) * 60_000;
 
-/** Whether the server stores the file first and checks it apart from the upload. */
+/** The extension under which the media catalog keeps a file that nobody checks and that is only downloaded. */
+export const DOWNLOAD_EXT = 'fwdl';
+
+/**
+ * Whether the server may answer for the stored file only after it read all of it, apart from the upload: a large
+ * indexed file always, a large download when the server stopped before it noted that the file is whole.
+ */
 export function isCheckedLater({ bytes, ext }: BlobId): boolean {
+  if (ext === DOWNLOAD_EXT) return bytes > LARGE_FILE_BYTES;
   const format = DATA_KINDS.flatMap((kind) => kind.formats).find((each) => each.ext === `.${ext}`);
   return format?.validate === 'stream' && bytes > LARGE_FILE_BYTES;
 }

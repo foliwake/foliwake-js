@@ -10,7 +10,7 @@ import { Command, Errors, Flags } from '@oclif/core';
 
 import { EndedCommand, type FailedFile, type FileReport, type Progress, problemOf } from './asset-report.js';
 import type { FilesClient } from './files/files-http.js';
-import type { AddOptions, AddedItem, Catalog, MediaItem, Picture } from './media/add-item.js';
+import type { AddOptions, AddedItem, Catalog, ItemSource, MediaItem } from './media/add-item.js';
 import type { ReplaceGuard } from './media/replace-guard.js';
 import { TransferDisplay } from './files/transfer-display.js';
 import { harmless } from './lib/plain-text.js';
@@ -87,23 +87,23 @@ export abstract class AssetCommand extends Command {
   }
 
   /**
-   * Adds one picture to the catalog and says so; `quiet`: nothing is said of one that is there already. A picture that
+   * Adds one file to the catalog and says so; `quiet`: nothing is said of one that is there already. A picture that
    * several pages show is replaced only with `allPages`, or when a person says so (media/replace-guard.ts).
    */
   protected async addItem(
     files: FilesClient,
-    picture: Picture,
+    source: ItemSource,
     how: { name: string; options: AddOptions; allPages: boolean; progress: Progress; quiet?: boolean },
   ): Promise<AddedItem> {
     const { addItem } = await import('./media/add-item.js');
-    const { addedLine } = await import('./render/media.js');
+    const { addedLine, linkLine } = await import('./render/media.js');
     const catalog = await this.catalogOf(files);
     const guard = (this.guard ??= await this.replaceGuard(how.allPages));
     const options = { ...how.options, beforeReplace: (item: MediaItem) => guard.check(catalog, item) };
-    const added = await addItem(catalog, picture, how.name, options, how.progress);
+    const added = await addItem(catalog, source, how.name, options, how.progress);
     if (how.quiet && added.outcome === 'unchanged') return added;
     this.log(addedLine(added));
-    if (!how.quiet) this.log(`  ${added.reference}`);
+    if (!how.quiet) this.log(`  ${linkLine(added)}`);
     return added;
   }
 

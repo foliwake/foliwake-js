@@ -1,19 +1,17 @@
 // `foliwake asset fetch` (file-layer §6.3): the files a folder's pointers stand for, downloaded into the user's cache
 // (checked by SHA-256), optionally also beside their pointers. Ported from the engine's src/files/local/assets.ts
 // (`fetchAssets`, foliwake/foliwake), which this package cannot import. Keep them in step.
-import { createReadStream, rmSync } from 'node:fs';
-import { link, lstat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import path from 'node:path';
-import { Transform, type Readable, pipeline } from 'node:stream';
 
 import { AssetError, type FolderPointer, blobOf, listPointers } from './assets.js';
 import { afterDone, endsCommand } from './file-end.js';
 import { downloadBlob } from './files-api.js';
 import type { FilesClient } from './files-http.js';
 import { fileDigest } from './folder-scan.js';
-import { onInterrupt } from './interrupt.js';
-import { type BlobCache, openBlobCache, writeHashed } from './local/blob-cache.js';
-import { withTemporary } from './local/folder.js';
+import { installNew, toldAsItComes } from './install-new.js';
+import { type BlobCache, openBlobCache } from './local/blob-cache.js';
 import { ignoreInGit } from './local/pointer-files.js';
 
 /** What `asset fetch` did with one pointer. */
@@ -35,42 +33,16 @@ export interface FetchOptions {
 
 const BESIDE_DIFFERS = 'a different file is already there; it was left as it is';
 
-/** The stream as it is, with its progress told. */
-function counted(client: FilesClient, each: FolderPointer, body: Readable): Readable {
-  const total = each.pointer.bytes;
-  let done = 0;
-  client.onTransfer?.({ state: 'receiving', file: each.path, done, total });
-  const tap = new Transform({
-    transform(chunk: Buffer, _encoding, next) {
-      done += chunk.byteLength;
-      client.onTransfer?.({ state: 'receiving', file: each.path, done, total });
-      next(null, chunk);
-    },
-  });
-  return pipeline(body, tap, () => undefined); // a failure of either side ends the other, and its reader hears of it
-}
-
 async function download(client: FilesClient, cache: BlobCache, each: FolderPointer): Promise<void> {
   const body = await downloadBlob(client, blobOf(each));
-  await cache.put(each.pointer.sha256, each.pointer.bytes, counted(client, each, body));
+  const { sha256, bytes } = each.pointer;
+  await cache.put(sha256, bytes, toldAsItComes(client, { file: each.path, total: bytes }, body));
 }
 
-/**
- * The cached file beside its pointer, by way of a temporary file in a folder of its own there, whose SHA-256 is
- * checked: a damaged or partial copy is never installed, and a destination that appeared meanwhile is never overwritten
- * (link fails). Ctrl-C removes that folder too.
- */
-async function installBeside(cached: string, each: FolderPointer): Promise<void> {
-  await withTemporary(each.absolute, async (temporary) => {
-    const release = onInterrupt(() => rmSync(path.dirname(temporary), { recursive: true, force: true }));
-    try {
-      const written = await writeHashed(createReadStream(cached), temporary);
-      if (written.sha256 !== each.pointer.sha256) throw new AssetError(`${each.path}: the cached copy is damaged`);
-      await link(temporary, each.absolute);
-    } finally {
-      release();
-    }
-  });
+/** The cached file beside its pointer; a damaged copy is never installed. */
+async function installBeside(cached: string, { path: file, absolute, pointer }: FolderPointer): Promise<void> {
+  const isWhole = await installNew(absolute, createReadStream(cached), pointer);
+  if (!isWhole) throw new AssetError(`${file}: the cached copy is damaged`);
 }
 
 async function isPointedFile(each: FolderPointer): Promise<boolean> {

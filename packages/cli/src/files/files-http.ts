@@ -9,8 +9,10 @@ export interface FilesClient {
   /** The server's origin, `https://foliwake.example`. */
   origin: string;
   site: string;
-  /** A sign-in key (Bearer) whose grant has `files.write` on the site. */
+  /** A sign-in key (Bearer) whose grant has `files.write` on the site; for the media catalog `media.write`. */
   token: string;
+  /** What the files are for: the data files of sources (absent), or items of the media catalog. */
+  purpose?: 'catalog';
   fetch?: typeof globalThis.fetch;
   /** The limit of one waiting phase (wait.ts); default 30 minutes, and more for the check of a very large file. */
   maxWaitMs?: number;
@@ -42,9 +44,15 @@ const REDACTED = '[redacted]';
 export const unexpectedAnswer = (status: number, what: string): FilesApiError =>
   new FilesApiError(status, 'UPLOAD_UNEXPECTED_ANSWER', `The server answered ${what}, not the files API.`);
 
-/** The files API of the site: `<origin>/api/sites/<site>/files`. */
-export const filesUrl = (client: FilesClient): string =>
-  `${client.origin}/api/sites/${encodeURIComponent(client.site)}/files`;
+/**
+ * The files API of the site, `<origin>/api/sites/<site>/files`; the one for the media catalog, with the same requests
+ * and rules of its own, is below `media/`.
+ */
+export const filesUrl = ({ origin, site, purpose }: FilesClient): string =>
+  `${origin}/api/sites/${encodeURIComponent(site)}/${purpose === 'catalog' ? 'media/files' : 'files'}`;
+
+/** The same server and site, for files that become items of the media catalog. */
+export const forCatalog = (client: FilesClient): FilesClient => ({ ...client, purpose: 'catalog' });
 
 /**
  * The key goes only to the server it belongs to: an address the server names (an upload `href`) on another origin
@@ -248,10 +256,16 @@ export const askAgainMs = (client: FilesClient, retryAfter: number = ASK_AGAIN_S
 /** How long one waiting phase may take. */
 export const maxWaitOf = (client: FilesClient): number => client.maxWaitMs ?? 30 * 60 * 1000;
 
+/** The seconds of a `Retry-After`; undefined without one that is a number. */
+function secondsOf(asked: string | null): number | undefined {
+  const seconds = asked === null ? Number.NaN : Number(asked);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+}
+
 /** The pause the server asks for (`Retry-After` in seconds), else the backoff of this try. */
 function rateLimitPause(asked: string | null, tryIndex: number): number {
-  const seconds = asked === null ? Number.NaN : Number(asked);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  const seconds = secondsOf(asked);
+  if (seconds !== undefined) return seconds * 1000;
   return Math.min(RATE_LIMIT_FIRST_PAUSE_MS * 2 ** tryIndex, RATE_LIMIT_MAX_PAUSE_MS);
 }
 
@@ -263,7 +277,14 @@ const rateLimited = (detail: string, tries: number): FilesApiError =>
       'command again (files stored so far stay stored).',
   );
 
-/** The waits of one request: for the rate limit, and for a server that is busy checking files. */
+/**
+ * What a busy server answers: that the same request may be sent again after `retryAfter` seconds. It checks or receives
+ * other files, sends as many as it can, or its storage asked for fewer requests. What it did of the request before is
+ * safe to ask for again: a stored file is found, and a part is sent anew.
+ */
+const BUSY: ReadonlySet<string> = new Set(['FILE_CHECK_BUSY', 'FILE_UPLOADS_BUSY', 'STORE_BUSY', 'DOWNLOADS_BUSY']);
+
+/** The waits of one request: for the rate limit, and for a busy server. */
 interface Retries {
   limitedTries: number;
   limited: Wait;
@@ -282,9 +303,8 @@ async function waitForRate(refusal: FilesApiError, asked: string | null, retries
 
 async function waitToRetry(client: FilesClient, refusal: FilesApiError, asked: string | null, retries: Retries) {
   if (refusal.status === 429 && refusal.code === 'RATE_LIMITED') return waitForRate(refusal, asked, retries);
-  // The server receives or checks other files and took nothing of this request.
-  if (refusal.code !== 'FILE_CHECK_BUSY' && refusal.code !== 'FILE_UPLOADS_BUSY') throw refusal;
-  if (!(await retries.busy.pause(askAgainMs(client, refusal.retryAfter)))) throw refusal;
+  if (!BUSY.has(refusal.code)) throw refusal;
+  if (!(await retries.busy.pause(askAgainMs(client, refusal.retryAfter ?? secondsOf(asked))))) throw refusal;
 }
 
 /** What one try ended with: what was read of the answer, or a refusal and its `Retry-After`. */
@@ -292,8 +312,8 @@ type Tried<T> = { value: T } | { refusal: FilesApiError; retryAfter: string | nu
 
 /**
  * One request of the files API with the key; a refusal throws FilesApiError. The engine allows 120 batch and
- * whole-file requests a minute per account: a `429 RATE_LIMITED` is waited out and sent again. So is a request that the
- * server had no check thread for.
+ * whole-file requests a minute per account: a `429 RATE_LIMITED` is waited out and sent again. So is a request that a
+ * busy server put off.
  */
 export async function request<T>(
   client: FilesClient,

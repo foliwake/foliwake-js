@@ -105,13 +105,13 @@ class Work {
     const body = await bytesIn(this.root, file!, bytes);
     const isListed = body !== null && createHash('sha256').update(body).digest('hex') === sha256;
     if (!isListed) throw new ItemError(`${file} changed since it was checked.`);
-    const picture = { file: file!, format: ext };
     const words = { ...(alt === null ? {} : { alt }), ...(tags.length === 0 ? {} : { tags }) };
     const id = { sha256, bytes, ext };
     const create = () =>
       core.media.create({ site, request: request.id, path, file: id, title, ...words, allowDuplicate: true });
     const rev = Object.keys(words).length === 0 ? 1 : 2; // the words are a second change of the same request
-    const send = () => applied({ core, site, files }, picture, { body, id }, create, this.tally, request);
+    const send = () =>
+      applied({ core, site, files }, { path: file!, source: body, ...id }, create, this.tally, request);
     await this.change(request, { id: itemIdOf(site, request.id), rev, path }, send);
   }
 
