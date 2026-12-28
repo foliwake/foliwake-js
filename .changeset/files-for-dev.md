@@ -12,8 +12,8 @@ Linked files of the media catalog while you develop.
   only its pictures. These files are passed on as they come, of any size, with byte ranges, and an answer that does not
   fit the request is refused; pictures are sent whole, up to 32 MiB, as before.
   Files and pictures under the asset prefix of a site (`/news/_fw/media/…`) come through too.
-- `foliwake asset add`, `show` and `restore` print the link of a file that is no picture, `[title](asset:<name>)`, instead
-  of saying that pages cannot link it yet; `--json` has it as `reference`, which is never `null` now, also in the answer
+- `foliwake asset add`, `show` and `restore` print the link of a file that is no picture, `[title](asset:<name>)`,
+  instead of saying that pages cannot link it yet; `--json` has it as `reference`, which is never `null` now, also in the answer
   of `restore`. The server needs an engine that links such files; an older one refuses the page.
 - An answer of the media catalog with a SHA-256, an extension or a name that no file can have is refused before anything
   uses it.
