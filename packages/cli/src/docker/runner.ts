@@ -1,7 +1,8 @@
 // How `foliwake docker` runs the docker CLI: execFile without a shell (arguments are never parsed
-// by one), output captured for `--format json`; with the terminal attached for `logs -f` and `exec`; or
-// with its progress shown and its errors captured, for pulls. Tests give their own runner (test/helpers/fake-docker.js).
-import { execFile, spawn } from 'node:child_process';
+// by one), output captured for `--format json`; with the terminal attached for `logs -f` and `exec`;
+// or with its progress shown and its errors captured, for pulls. Tests give their own runner
+// (test/helpers/fake-docker.js).
+import { execFile, spawn, spawnSync } from 'node:child_process';
 
 export interface DockerResult {
   code: number;
@@ -21,6 +22,8 @@ export interface DockerRunner {
   run(args: readonly string[], call?: DockerCall): Promise<DockerResult>;
   /** `docker <args>` with this terminal's input and output; the exit code. */
   attached(args: readonly string[], call?: DockerCall): Promise<number>;
+  /** `docker <args>` while this process waits, for a signal's cleanup: nothing asynchronous runs any more then. */
+  runNow(args: readonly string[]): DockerResult;
   /** `docker <args>` with its stdout on this process's stderr (progress, drawn in a terminal); its stderr captured. */
   shown(args: readonly string[], call?: DockerCall): Promise<DockerResult>;
 }
@@ -28,6 +31,8 @@ export interface DockerRunner {
 /** Docker itself could not be started (not installed, not on PATH). */
 export class DockerMissing extends Error {}
 
+/** The longest a cleanup waits for docker, in ms. */
+const CLEANUP_MS = 30_000;
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
 export const execDocker: DockerRunner = {
@@ -60,6 +65,10 @@ export const execDocker: DockerRunner = {
       );
       child.on('exit', (code, signal) => resolve(code ?? (signal ? 130 : 1)));
     });
+  },
+  runNow(args) {
+    const ended = spawnSync('docker', [...args], { encoding: 'utf8', timeout: CLEANUP_MS });
+    return { code: ended.status ?? 1, stdout: ended.stdout ?? '', stderr: ended.stderr ?? '' };
   },
   shown(args, { env = process.env, signal } = {}) {
     return new Promise((resolve, reject) => {

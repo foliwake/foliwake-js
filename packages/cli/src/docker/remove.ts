@@ -65,13 +65,13 @@ export async function runRemove(ctx: DockerContext, instance: Instance, request:
   }
   if (instance.containers.length) {
     const args = ['compose', '-p', instance.name, 'down', '--remove-orphans'];
-    const run = () => ctx.docker.run(args, { env: composeEnv(ctx.env) });
+    const run = (signal: AbortSignal) => ctx.docker.run(args, { env: composeEnv(ctx.env), signal });
     const down = await step(ctx, { doing: `Stopping and removing ${instance.name}` }, run);
     if (down.code !== 0) throw new DockerFailure(`Could not remove ${instance.name}: ${failureText(down)}`);
   }
   if (deleteData) {
     for (const volume of instance.volumes) {
-      const run = () => ctx.docker.run(['volume', 'rm', volume.name]);
+      const run = (signal: AbortSignal) => ctx.docker.run(['volume', 'rm', volume.name], { signal });
       const removed = await step(ctx, { doing: `Deleting volume ${volume.name}` }, run);
       if (removed.code !== 0)
         throw new DockerFailure(`Could not delete volume ${volume.name}: ${failureText(removed)}`);

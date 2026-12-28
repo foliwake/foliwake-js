@@ -162,9 +162,15 @@ Docker guide describes every command.
 The `docker` commands name each longer step before it starts (`install`: the downloads, the start, reading the
 sign-in link). In a terminal docker shows its own progress of a download, and the other steps count the seconds.
 Without a terminal, plain lines are printed instead: one before a step, one after it or its result, and one now and
-then while it lasts. All of this goes to stderr. A download that fails, or that you stop with Ctrl-C, changes no
-settings: those of a new instance are removed again, those that were there come back. `foliwake dev` and
-`foliwake page check` show the download of their image in the same way when the engine does not have it yet.
+then while it lasts. All of this goes to stderr. `foliwake dev` and `foliwake page check` show the download of their
+image in the same way when the engine does not have it yet.
+
+Images are downloaded for the platform Compose starts them on (`DOCKER_DEFAULT_PLATFORM`, from your environment or the
+instance's `.env`), and the start itself downloads nothing. `docker update` and `docker configure` keep the new
+settings only once the new server runs: when anything before fails, or you stop it with Ctrl-C, the settings that were
+there come back. A download of `docker install` that fails or is stopped leaves no settings of a new instance. Ctrl-C
+during a backup or a restore ends the work and removes its helper container; a restore says whether the data of the
+stopped server may have been changed.
 
 ## dev
 

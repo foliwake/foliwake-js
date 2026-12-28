@@ -72,6 +72,9 @@ function publishedPorts(ports) {
 const substitute = (text, values) =>
   String(text).replace(/\$\{([A-Z0-9_]+)(?::-([^}]*))?\}/g, (_, key, fallback) => values[key] || fallback || '');
 
+/** The platform the fake engine pulls for when none is named. */
+const HOST_PLATFORM = 'linux/arm64';
+
 export class FakeDocker {
   constructor({
     compose = 'v2.29.1',
@@ -95,6 +98,11 @@ export class FakeDocker {
     this.pullFailsFor = null;
     /** `docker pull` never ends (a test stops it with a signal). */
     this.pullHangs = false;
+    /** The verbs of a helper (`start`, `cp`) that never end; `hung`: the signals they got. */
+    this.helperHangs = null;
+    this.hung = [];
+    /** The platform of an image by its id (default: HOST_PLATFORM). */
+    this.platforms = new Map();
     /** Images that `compose up` had to download itself, which nobody would see. */
     this.pulledByUp = [];
     this.upFails = null;
@@ -162,7 +170,12 @@ export class FakeDocker {
     return {
       run: async (args, call = {}) => {
         this.calls.push({ args: [...args], env: call.env ?? null });
+        if (this.helperHangs === args[0]) return this.hang(call.signal);
         return this.handle([...args], call.env);
+      },
+      runNow: (args) => {
+        this.calls.push({ args: [...args], env: null, now: true });
+        return this.handle([...args]);
       },
       attached: async (args, call = {}) => {
         this.calls.push({ args: [...args], env: call.env ?? null, attached: true });
@@ -173,6 +186,11 @@ export class FakeDocker {
         return this.handle([...args], call.env);
       },
     };
+  }
+
+  hang(signal) {
+    this.hung.push(signal);
+    return new Promise(() => {});
   }
 
   matches(labels, filter) {
@@ -192,7 +210,7 @@ export class FakeDocker {
       if (!this.server) return fail('Cannot connect to the Docker daemon');
       return ok(JSON.stringify({ Client: {}, Server: { Version: '29.0.0' } }));
     }
-    if (first === 'pull') return this.pull(args.at(-1));
+    if (first === 'pull') return this.pull(args.at(-1), args.includes('--platform') ? args.at(-2) : HOST_PLATFORM);
     // `foliwake dev` in Docker: the throwaway container of the engine's dev; nothing to model, it ends at once.
     if (first === 'run') return ok();
     if (first === 'ps') {
@@ -225,8 +243,11 @@ export class FakeDocker {
       const id = this.images[ref] ?? (this.seen.has(ref) ? ref : null);
       if (!id) return fail(`No such image: ${ref}`);
       if (!args.includes('json')) return ok(id);
+      if (args.includes('--platform')) return fail('unknown flag: --platform');
+      if (this.inspectFails) return ok('[]');
       const digest = this.digests.get(id);
-      return ok(JSON.stringify([{ Id: id, RepoDigests: digest ? [digest] : [] }]));
+      const [Os, Architecture] = this.platformOf(id).split('/');
+      return ok(JSON.stringify([{ Id: id, Os, Architecture, RepoDigests: digest ? [digest] : [] }]));
     }
     if (first === 'exec') {
       const email = args[args.indexOf('--email') + 1];
@@ -238,16 +259,22 @@ export class FakeDocker {
   }
 
   /** `docker pull <image>`: the image is on the engine afterwards, as `pullTo` when its tag has moved. */
-  pull(image) {
+  pull(image, platform) {
     if (this.pullHangs) return new Promise(() => {});
     if (this.pullFails && (this.pullFailsFor ?? image) === image) return fail(this.pullFails);
-    if (!this.images[image] || (this.pullTo && !image.includes('@'))) this.addImage(image);
+    const isOther = this.images[image] && this.platformOf(this.images[image]) !== platform;
+    if (!this.images[image] || isOther || (this.pullTo && !image.includes('@'))) this.addImage(image);
+    this.platforms.set(this.images[image], platform);
     return ok(image);
+  }
+
+  platformOf(id) {
+    return this.platforms.get(id) ?? HOST_PLATFORM;
   }
 
   addImage(image) {
     const isPinned = image.includes('@');
-    const id = (isPinned ? null : this.pullTo) ?? `sha256:pulled-${Object.keys(this.images).length}`;
+    const id = (isPinned ? null : this.pullTo) ?? `sha256:pulled-${this.seen.size}`;
     this.images[image] = id;
     this.seen.add(id);
     if (!isPinned) this.noteDigest(image, id);
@@ -278,8 +305,9 @@ export class FakeDocker {
       return ok();
     }
     const helper = this.helpers.get(args.at(-1));
-    if (helper) helper.removed = true;
-    return ok();
+    if (!helper || helper.removed) return fail(`No such container: ${args.at(-1)}`);
+    helper.removed = true;
+    return ok(args.at(-1));
   }
 
   compose(args, env) {
@@ -300,7 +328,10 @@ export class FakeDocker {
     }
     if (verb === 'up') {
       if (this.upFails) return fail(this.upFails);
-      return this.up(project, file, parseDotenv(readFileSync(envFile, 'utf8')));
+      const values = parseDotenv(readFileSync(envFile, 'utf8'));
+      const missing = this.missingImage(file, values, env);
+      if (missing && args.includes('never')) return fail(missing);
+      return this.up(project, file, values);
     }
     const mine = this.containers.filter((c) => c.Config.Labels['com.docker.compose.project'] === project);
     if (verb === 'logs') {
@@ -367,6 +398,19 @@ export class FakeDocker {
       Object.assign(env, parseDotenv(readFileSync(path.join(folder, file), 'utf8')));
     for (const [key, value] of Object.entries(spec.environment ?? {})) env[key] = substitute(value, values);
     return Object.entries(env).map(([key, value]) => `${key}=${value}`);
+  }
+
+  /** What `up --pull never` says about an image the engine lacks for the platform; null: it has them all. */
+  missingImage(file, values, env = {}) {
+    const platform = 'DOCKER_DEFAULT_PLATFORM' in env ? env.DOCKER_DEFAULT_PLATFORM : values.DOCKER_DEFAULT_PLATFORM;
+    const { services } = YAML.parse(readFileSync(file, 'utf8'), { merge: true });
+    for (const spec of Object.values(services)) {
+      const image = substitute(spec.image, values);
+      const id = this.images[image] ?? (this.seen.has(image) ? image : null);
+      if (!id) return `No such image: ${image}`;
+      if (platform && this.platformOf(id) !== platform) return `${image} does not match the platform ${platform}`;
+    }
+    return null;
   }
 
   up(project, file, values) {

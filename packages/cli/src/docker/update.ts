@@ -43,23 +43,15 @@ function composeFileOf(ctx: DockerContext, instance: Instance, files: EnvFile): 
   return composeFile({ name: instance.name, traces, cliVersion: ctx.cliVersion, cache: cacheOf(files.values) });
 }
 
-/** Downloads the images an instance needs; when that fails or is stopped, its two files go back as they were. */
-async function writeAndDownload(
-  ctx: DockerContext,
-  instance: Instance,
-  files: EnvFile,
-  download: (extras: readonly string[]) => Promise<void>,
-): Promise<void> {
+/** Writes the settings, within undoUnlessDone; what they need to start. */
+async function writeSettings(ctx: DockerContext, instance: Instance, files: EnvFile) {
   const compose = await composeFileOf(ctx, instance, files);
-  const { previous } = await writeVerified(ctx, instance.name, { compose, env: files });
-  await undoUnlessDone(ctx, instance.name, previous, () => download(extraImages(compose)));
+  const { platform } = await writeVerified(ctx, instance.name, { compose, env: files });
+  return { extras: extraImages(compose), platform };
 }
 
-async function writeAndUp(ctx: DockerContext, instance: Instance, files: EnvFile): Promise<void> {
-  const image = files.values.FOLIWAKE_IMAGE || DEFAULT_IMAGE;
-  await writeAndDownload(ctx, instance, files, (extras) => downloadMissing(ctx, [image, ...extras]));
-  await startInstance(ctx, instance.name, { args: ['--remove-orphans'] });
-}
+const recreate = (ctx: DockerContext, { name }: Instance, hint?: string): Promise<void> =>
+  startInstance(ctx, name, { args: ['--remove-orphans'], hint });
 
 async function imageFacts(ctx: DockerContext, ref: string): Promise<{ id: string; digest: string | null } | null> {
   const result = await ctx.docker.run(['image', 'inspect', '--format', 'json', ref]);
@@ -90,13 +82,63 @@ async function backupBeforeSwitch(ctx: DockerContext, instance: Instance, image:
  */
 async function refreshCaches(ctx: DockerContext, instance: Instance): Promise<void> {
   const exec = ['exec', '-T', 'foliwake', 'foliwake', 'data', 'refresh-caches'];
-  const refresh = () => ctx.docker.run(composeArgs(ctx.env, instance.name, exec), { env: composeEnv(ctx.env) });
+  const refresh = (signal: AbortSignal) =>
+    ctx.docker.run(composeArgs(ctx.env, instance.name, exec), { env: composeEnv(ctx.env), signal });
   const ran = await step(ctx, { doing: `Refreshing the cached pages of ${instance.name}` }, refresh);
   for (const line of ran.stdout.trim().split('\n').filter(Boolean)) ctx.out(`  cache refresh ${line}`);
   if (ran.code !== 0) {
     ctx.err(`Some caches were not refreshed: ${failureText(ran)}`);
     ctx.err(`Run it again: foliwake docker exec ${instance.name} -- data refresh-caches`);
   }
+}
+
+interface Rollback {
+  image: string;
+  command: string;
+}
+
+/**
+ * How to go back to the image the server runs now. A registry image rolls back by its digest (pulled again if need
+ * be); a local build only by its id, which no registry has: that takes --pull missing.
+ */
+async function rollbackOf(ctx: DockerContext, instance: Instance): Promise<Rollback | null> {
+  const server = containerOf(instance, 'server');
+  if (!server) return null;
+  const digest = (await imageFacts(ctx, server.imageId))?.digest;
+  const image = digest ?? server.imageId;
+  const pull = digest ? '' : ' --pull missing';
+  return { image, command: `foliwake docker update ${instance.name} --image ${image}${pull}` };
+}
+
+interface SwitchRequest {
+  ref: string;
+  pull: PullPolicy;
+  backup: boolean;
+}
+
+/**
+ * Downloads the image, backs up the data and recreates the server, within undoUnlessDone: until the new server runs,
+ * whatever fails or stops it leaves the settings as they were.
+ */
+async function switchImage(ctx: DockerContext, instance: Instance, files: EnvFile, request: SwitchRequest) {
+  const { ref, pull, backup } = request;
+  const { extras, platform } = await writeSettings(ctx, instance, files);
+  await pullImage(ctx, ref, platform, pull);
+  await downloadMissing(ctx, extras, platform);
+  const now = await imageFacts(ctx, ref);
+  if (!now) throw new DockerFailure(`The image ${ref} is not on this engine after the pull.`);
+  const server = containerOf(instance, 'server');
+  if (server && server.imageId === now.id && server.image === ref) {
+    // Compose recreates the container only if its settings changed (a line added to .env).
+    await recreate(ctx, instance);
+    return { id: now.id, isSwitched: false, rollback: null };
+  }
+  const rollback = await rollbackOf(ctx, instance);
+  if (rollback) files.values.FOLIWAKE_PREVIOUS_IMAGE = rollback.image;
+  await backupBeforeSwitch(ctx, instance, now.id, backup);
+  await writeSettings(ctx, instance, files);
+  await recreate(ctx, instance, rollback ? `\`${rollback.command}\` goes back to the image before.` : undefined);
+  return { id: now.id, isSwitched: true, rollback };
 }
 
 /**
@@ -112,36 +154,22 @@ export async function runUpdate(
   { backup = true }: { backup?: boolean } = {},
 ): Promise<number> {
   const files = await filesOf(ctx, instance);
-  const server = containerOf(instance, 'server');
   if (image !== undefined) files.values.FOLIWAKE_IMAGE = image;
   const ref = files.values.FOLIWAKE_IMAGE as string;
-  // A failed pull changes nothing: an --image is not kept.
-  await writeAndDownload(ctx, instance, files, async (extras) => {
-    await pullImage(ctx, ref, pull);
-    await downloadMissing(ctx, extras);
-  });
-  const now = await imageFacts(ctx, ref);
-  if (!now) throw new DockerFailure(`The image ${ref} is not on this engine after the pull.`);
-  if (server && server.imageId === now.id && server.image === ref) {
-    // Compose recreates the container only if its settings changed (a line added to .env).
-    await writeAndUp(ctx, instance, files);
-    ctx.out(`${instance.name} is already up to date (${ref} @${short(now.id)}); its settings are applied.`);
+  const { id, isSwitched, rollback } = await undoUnlessDone(ctx, instance.name, () =>
+    switchImage(ctx, instance, files, { ref, pull, backup }),
+  );
+  if (!isSwitched) {
+    ctx.out(`${instance.name} is already up to date (${ref} @${short(id)}); its settings are applied.`);
     return 0;
   }
-  const before = server ? await imageFacts(ctx, server.imageId) : null;
-  // A registry image rolls back by its digest (pulled again if need be); a local build only by its
-  // id, which no registry has: that takes --pull missing.
-  const previous = before?.digest ?? (server ? server.imageId : null);
-  const rollbackPull = before?.digest ? '' : ' --pull missing';
-  if (previous) files.values.FOLIWAKE_PREVIOUS_IMAGE = previous;
-  await backupBeforeSwitch(ctx, instance, now.id, backup);
-  await writeAndUp(ctx, instance, files);
   await refreshCaches(ctx, instance);
+  const server = containerOf(instance, 'server');
   ctx.out(
     `Updated ${instance.name}: ${server ? `${server.image} @${short(server.imageId)}` : '(no container)'} ` +
-      `→ ${ref} @${short(now.id)}. The data volume is unchanged.`,
+      `→ ${ref} @${short(id)}. The data volume is unchanged.`,
   );
-  if (previous) ctx.out(`Roll back: foliwake docker update ${instance.name} --image ${previous}${rollbackPull}`);
+  if (rollback) ctx.out(`Roll back: ${rollback.command}`);
   return 0;
 }
 
@@ -343,7 +371,12 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
     }
     applyTraceUrl(values, request.traceUrlTemplate);
   }
-  await writeAndUp(ctx, instance, files);
+  await undoUnlessDone(ctx, instance.name, async () => {
+    const { extras, platform } = await writeSettings(ctx, instance, files);
+    await downloadMissing(ctx, [values.FOLIWAKE_IMAGE || DEFAULT_IMAGE, ...extras], platform);
+    const back = `\`foliwake docker update ${instance.name} --pull missing\` goes back to the settings before.`;
+    await recreate(ctx, instance, back);
+  });
   const changed = Object.entries(request)
     .filter(([, value]) => value !== undefined)
     .map(([key]) => key);

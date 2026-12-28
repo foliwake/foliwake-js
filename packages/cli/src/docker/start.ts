@@ -6,7 +6,8 @@ import { failureText } from './runner.js';
 import { composeArgs, composeEnv } from './settings-files.js';
 import { step } from './step.js';
 
-const UP = ['up', '-d', '--wait', '--wait-timeout', '180'];
+/** Every Compose from MIN_COMPOSE (engine.ts) on has `up --pull never`: a missing image fails the start. */
+const UP = ['up', '-d', '--wait', '--wait-timeout', '180', '--pull', 'never'];
 
 export interface StartOptions {
   /** More arguments of `up`. */
@@ -22,11 +23,12 @@ export async function startInstance(
   { args = [], hint }: StartOptions = {},
 ): Promise<void> {
   const words = { doing: `Starting ${name} until it is healthy`, done: `Started ${name}, healthy`, stopped: hint };
-  await step(ctx, words, async () => {
-    const up = await ctx.docker.run(composeArgs(ctx.env, name, [...UP, ...args]), { env: composeEnv(ctx.env) });
+  await step(ctx, words, async (signal) => {
+    const call = { env: composeEnv(ctx.env), signal };
+    const up = await ctx.docker.run(composeArgs(ctx.env, name, [...UP, ...args]), call);
     if (up.code === 0) return;
     const reason = translatePortError(failureText(up), name);
-    const log = `See \`foliwake docker logs ${name}\`${hint ? `; ${hint}` : '.'}`;
+    const log = `See \`foliwake docker logs ${name}\`.${hint ? ` ${hint}` : ''}`;
     throw new DockerFailure(`${name} did not start: ${reason}\n${log}`);
   });
 }

@@ -8,4 +8,6 @@ plain lines. The images of Varnish and Jaeger are downloaded in the same visible
 `docker configure`, and `foliwake dev` and `foliwake page check` show the download of their image too.
 
 The question "Install?" is gone: the install starts after the last answer (`--yes` is still accepted). Ctrl-C during a
-download leaves no settings behind, and a failed download of `docker configure` puts the previous settings back.
+download leaves no settings of a new instance behind. `docker update` and `docker configure` keep the new settings only
+once the new server runs; until then a failure or Ctrl-C puts the previous ones back. Ctrl-C during `docker backup` and
+`docker restore` ends the work and removes the helper container.

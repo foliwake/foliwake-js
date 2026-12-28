@@ -29,7 +29,7 @@ const DONE: Record<LifecycleVerb, string> = { start: 'Started', stop: 'Stopped',
 /** `docker compose -p <name> start|stop|restart`. */
 export async function runLifecycle(ctx: DockerContext, instance: Instance, verb: LifecycleVerb): Promise<number> {
   const args = ['compose', '-p', instance.name, verb];
-  const run = () => ctx.docker.run(args, { env: composeEnv(ctx.env) });
+  const run = (signal: AbortSignal) => ctx.docker.run(args, { env: composeEnv(ctx.env), signal });
   const result = await step(ctx, { doing: `${DOING[verb]} ${instance.name}` }, run);
   if (result.code !== 0)
     throw new DockerFailure(

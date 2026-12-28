@@ -27,11 +27,17 @@ export interface InstallOptions {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The ready block of the log once it is printed (or null after the timeout). */
-async function readyLog(ctx: DockerContext, name: string, timeoutMs: number): Promise<string | null> {
+async function readyLog(
+  ctx: DockerContext,
+  name: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<string | null> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const logs = await ctx.docker.run(['compose', '-p', name, 'logs', '--no-log-prefix', 'foliwake'], {
       env: composeEnv(ctx.env),
+      signal,
     });
     const at = logs.stdout.lastIndexOf(READY);
     if (at !== -1) return logs.stdout.slice(at);
@@ -51,17 +57,19 @@ export async function runInstall(
   ctx.err(`Installing ${planSummary(plan)}`);
   const cache = plan.cache?.cache ?? 'none';
   const compose = await composeFile({ name: plan.name, traces: plan.traces, cliVersion: ctx.cliVersion, cache });
-  const { dir, previous } = await writeVerified(ctx, plan.name, { compose, env: { values: planEnv(plan) } });
-  ctx.err(`Its settings are in ${dir}.`);
   // Only a folder this install created is removed; files that were there come back as they were.
-  await undoUnlessDone(ctx, plan.name, previous, async () => {
-    await pullImage(ctx, plan.image, options.pull);
-    await downloadMissing(ctx, extraImages(compose));
+  await undoUnlessDone(ctx, plan.name, async () => {
+    const files = { compose, env: { values: planEnv(plan) } };
+    const { dir, platform } = await writeVerified(ctx, plan.name, files);
+    ctx.err(`Its settings are in ${dir}.`);
+    await pullImage(ctx, plan.image, platform, options.pull);
+    await downloadMissing(ctx, extraImages(compose), platform);
   });
   const remove = `\`foliwake docker remove ${plan.name}\` takes it away again.`;
   await startInstance(ctx, plan.name, { hint: remove });
   const reading = { doing: `Reading the sign-in link from the log of ${plan.name}` };
-  const log = await step(ctx, reading, () => readyLog(ctx, plan.name, options.readyTimeoutMs ?? 30_000));
+  const timeoutMs = options.readyTimeoutMs ?? 30_000;
+  const log = await step(ctx, reading, (signal) => readyLog(ctx, plan.name, timeoutMs, signal));
   const link = log ? LINK.exec(log)?.[1] : undefined;
   ctx.out(`Foliwake is ready at ${plan.publicOrigin}/`);
   if (link) {

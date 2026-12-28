@@ -99,8 +99,15 @@ const shown = (words: StepWords): StepWords => ({
 
 const stoppedLine = ({ doing, stopped }: StepWords): string => `${doing}: stopped.${stopped ? ` ${stopped}` : ''}`;
 
-/** Runs `work` as a named step. A failure is the caller's to report; a signal ends the step's line first. */
-export async function step<T>(ctx: DockerContext, given: StepWords, work: () => Promise<T>): Promise<T> {
+/**
+ * Runs `work` as a named step. A failure is the caller's to report. Ctrl-C and SIGTERM end the docker process that got
+ * `signal`, then the step's line; what else has to be undone is registered by the callers and comes after it.
+ */
+export async function step<T>(
+  ctx: DockerContext,
+  given: StepWords,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const words = shown(given);
   const view = viewOf(ctx, words);
   const now = ctx.progress?.now ?? (() => performance.now());
@@ -108,9 +115,13 @@ export async function step<T>(ctx: DockerContext, given: StepWords, work: () => 
   const elapsedMs = (): number => now() - since;
   view.start();
   const timer = setInterval(() => view.tick(elapsedMs()), TICK_MS);
-  const release = onInterrupt(() => view.end(stoppedLine(words)));
+  const abort = new AbortController();
+  const release = onInterrupt(() => {
+    abort.abort();
+    view.end(stoppedLine(words));
+  });
   try {
-    const result = await work();
+    const result = await work(abort.signal);
     view.end(words.done === undefined ? null : `${words.done}${timeTaken(elapsedMs())}.`);
     return result;
   } catch (error) {

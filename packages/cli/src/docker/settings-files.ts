@@ -2,8 +2,8 @@
 // folder of the sign-ins; 0700) with compose.yaml (0644, variable names only) and .env (0600, every
 // answer of `install`, secrets included). Not a project folder: no command looks at the current
 // directory. In .env the CLI writes only its block (env-block.ts); the operator's lines are kept.
-import { chmodSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { chmod, lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { onInterrupt } from '../files/interrupt.js';
@@ -39,44 +39,66 @@ export async function readEnvFile(env: NodeJS.ProcessEnv, name: string): Promise
   }
 }
 
-/** Writes a file through a temporary one created with `mode`, then renamed into place. */
-function writePrivate(file: string, text: string, mode: number): void {
-  const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, text, { mode });
-  chmodSync(temporary, mode);
-  renameSync(temporary, file);
+interface FileText {
+  file: string;
+  text: string;
+  mode: number;
+}
+
+const filesOf = (dir: string, { env, compose }: FilesSnapshot): FileText[] => [
+  { file: path.join(dir, '.env'), text: env, mode: 0o600 },
+  { file: path.join(dir, 'compose.yaml'), text: compose, mode: 0o644 },
+];
+
+const temporaryOf = (file: string): string => `${file}.${process.pid}.tmp`;
+
+function writeTemporary({ file, text, mode }: FileText): void {
+  writeFileSync(temporaryOf(file), text, { mode });
+  chmodSync(temporaryOf(file), mode);
+}
+
+/**
+ * Writes files as one change: each through a temporary one created with its mode, and none is renamed into place
+ * before all are written. It is synchronous, so no signal is answered between them.
+ */
+function writeTogether(files: readonly FileText[]): void {
+  try {
+    files.forEach(writeTemporary);
+    for (const { file } of files) renameSync(temporaryOf(file), file);
+  } catch (error) {
+    for (const { file } of files) rmSync(temporaryOf(file), { recursive: true, force: true });
+    throw error;
+  }
 }
 
 /** Writes compose.yaml (0644) and .env (0600) into the instance folder (0700). */
-export async function writeInstanceFiles(
+export function writeInstanceFiles(
   env: NodeJS.ProcessEnv,
   name: string,
   files: { compose: string; env: EnvFile },
-): Promise<string> {
+): string {
   const dir = instanceDir(env, name);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  await chmod(dir, 0o700);
-  writePrivate(path.join(dir, '.env'), renderEnv(files.env), 0o600);
-  await writeFile(path.join(dir, 'compose.yaml.tmp'), files.compose, { mode: 0o644 });
-  await rename(path.join(dir, 'compose.yaml.tmp'), path.join(dir, 'compose.yaml'));
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  writeTogether(filesOf(dir, { compose: files.compose, env: renderEnv(files.env) }));
   return dir;
 }
 
 /** The two files of an instance exactly as they are, to put back when a command fails. */
-export interface FilesSnapshot {
+interface FilesSnapshot {
   compose: string;
   env: string;
 }
 
 /** What was there before a write: no folder at all (the write creates it), or both files exactly. */
-export type PreviousFiles = { kind: 'none' } | { kind: 'files'; snapshot: FilesSnapshot };
+type PreviousFiles = { kind: 'none' } | { kind: 'files'; snapshot: FilesSnapshot };
 
 /**
  * The instance's files as they are, to put back if the coming write fails. Refuses (nothing is
  * changed) a folder whose files are missing or unreadable: they are never guessed, replaced or
  * deleted.
  */
-export async function previousFiles(env: NodeJS.ProcessEnv, name: string): Promise<PreviousFiles> {
+async function previousFiles(env: NodeJS.ProcessEnv, name: string): Promise<PreviousFiles> {
   const dir = instanceDir(env, name);
   const exists = await lstat(dir).then(
     () => true,
@@ -97,27 +119,32 @@ export async function previousFiles(env: NodeJS.ProcessEnv, name: string): Promi
   return { kind: 'files', snapshot: { compose: await read('compose.yaml'), env: await read('.env') } };
 }
 
-/** Puts back what was there: the files byte for byte, or, when this write created the folder, no folder. */
+/** Puts back what was there: the files byte for byte, or, when the write created the folder, no folder. */
 function undoWrite(env: NodeJS.ProcessEnv, name: string, previous: PreviousFiles): void {
-  if (previous.kind === 'files') restoreInstanceFiles(env, name, previous.snapshot);
-  else removeFolder(env, name);
+  if (previous.kind === 'none') return removeFolder(env, name);
+  const files = filesOf(instanceDir(env, name), previous.snapshot);
+  writeTogether(files.filter(({ file, text }) => readFileSync(file, 'utf8') !== text));
 }
 
 /**
- * Runs work that needs the files just written. When it fails, or Ctrl-C or SIGTERM ends the process during it, what
- * was there comes back; after a signal `say` tells so. The undo is synchronous: a process that ends by a signal waits
- * for nothing.
+ * Runs `work`, which writes the instance's files (writeInstanceFiles, once or more) and does what they are for. When
+ * it fails, or Ctrl-C or SIGTERM ends the process during it, what was there before comes back; after a signal that is
+ * said. The undo is synchronous: a process that ends by a signal waits for nothing.
  */
-export async function undoUnlessDone<T>(
-  { env, err: say }: Pick<DockerContext, 'env' | 'err'>,
-  name: string,
-  previous: PreviousFiles,
-  work: () => Promise<T>,
-): Promise<T> {
-  const undo = (): void => undoWrite(env, name, previous);
+export async function undoUnlessDone<T>(ctx: DockerContext, name: string, work: () => Promise<T>): Promise<T> {
+  const previous = await previousFiles(ctx.env, name);
+  const undo = (): boolean => {
+    try {
+      undoWrite(ctx.env, name, previous);
+      return true;
+    } catch (error) {
+      ctx.err(`The settings of ${name} could not be put back: ${(error as Error).message}`);
+      return false;
+    }
+  };
   const release = onInterrupt(() => {
-    undo();
-    say(previous.kind === 'files' ? `The settings of ${name} are as they were.` : 'Nothing was installed.');
+    if (!undo()) return;
+    ctx.err(previous.kind === 'files' ? `The settings of ${name} are as they were.` : 'Nothing was installed.');
   });
   try {
     return await work();
@@ -127,13 +154,6 @@ export async function undoUnlessDone<T>(
   } finally {
     release();
   }
-}
-
-/** Writes a snapshot back byte for byte (.env 0600, compose.yaml 0644). */
-function restoreInstanceFiles(env: NodeJS.ProcessEnv, name: string, snapshot: FilesSnapshot): void {
-  const dir = instanceDir(env, name);
-  writePrivate(path.join(dir, '.env'), snapshot.env, 0o600);
-  writePrivate(path.join(dir, 'compose.yaml'), snapshot.compose, 0o644);
 }
 
 const removeFolder = (env: NodeJS.ProcessEnv, name: string): void =>

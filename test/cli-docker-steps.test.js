@@ -3,7 +3,7 @@
 // nothing behind. Against the fake engine; a signal goes to a process of its own.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, mock, test } from 'node:test';
@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { DockerFailure } from '../packages/cli/dist/docker/context.js';
 import { runInstall } from '../packages/cli/dist/docker/install.js';
 import { discoverInstances } from '../packages/cli/dist/docker/instance.js';
+import { isPlatform } from '../packages/cli/dist/docker/platform.js';
 import { step } from '../packages/cli/dist/docker/step.js';
 import { runConfigure, runUpdate } from '../packages/cli/dist/docker/update.js';
 import { BIN, cliHome, runCli } from './helpers/cli.js';
@@ -198,14 +199,16 @@ function readTemplateImage(file) {
   return /^\s+image: (\S+)$/m.exec(text)[1];
 }
 
-describe('configure and update', () => {
-  async function installed() {
-    const made = context();
-    await runInstall(made.ctx, OWNER);
-    const [instance] = await discoverInstances(made.ctx);
-    return { made, instance };
-  }
+async function installed(options) {
+  const made = context(options);
+  await runInstall(made.ctx, OWNER);
+  const [instance] = await discoverInstances(made.ctx);
+  return { made, instance };
+}
 
+const bothFiles = (made) => ['.env', 'compose.yaml'].map((file) => readFileSync(settings(made, file), 'utf8'));
+
+describe('configure and update', () => {
   test('configure downloads what it adds, and only that', async () => {
     const { made, instance } = await installed();
     assert.equal(await runConfigure(made.ctx, instance, { cache: 'varnish' }), 0);
@@ -215,13 +218,12 @@ describe('configure and update', () => {
 
   test('configure with a failed download: the settings are as they were, nothing is recreated', async () => {
     const { made, instance } = await installed();
-    const before = ['.env', 'compose.yaml'].map((file) => readFileSync(settings(made, file), 'utf8'));
+    const before = bothFiles(made);
     const ups = () => made.docker.calls.filter((call) => call.args.includes('up')).length;
     const upsBefore = ups();
     made.docker.pullFails = 'no route to host';
     await assert.rejects(runConfigure(made.ctx, instance, { cache: 'varnish' }), /no route to host/);
-    const now = ['.env', 'compose.yaml'].map((file) => readFileSync(settings(made, file), 'utf8'));
-    assert.deepEqual(now, before);
+    assert.deepEqual(bothFiles(made), before);
     assert.equal(ups(), upsBefore);
   });
 
@@ -245,13 +247,95 @@ describe('configure and update', () => {
   });
 });
 
+describe('the settings are the new ones only once the new server runs', () => {
+  const OTHER = 'example.com/other:1';
+  const BACK = /`foliwake docker update foliwake --image \S+` goes back to the image before\.$/;
+  const failures = {
+    'the inspection of the new image': [{ inspectFails: true }, /is not on this engine after the pull/],
+    'the backup': [{ helperFails: 'disk full' }, /The backup failed: disk full/],
+    'the start': [{ upFails: 'no memory' }, BACK],
+  };
+  for (const [name, [failure, message]] of Object.entries(failures)) {
+    test(`update --image: ${name} fails`, async () => {
+      const { made, instance } = await installed();
+      const before = bothFiles(made);
+      Object.assign(made.docker, failure);
+      await assert.rejects(runUpdate(made.ctx, instance, OTHER), message);
+      assert.deepEqual(bothFiles(made), before);
+    });
+  }
+
+  test('configure: the start fails', async () => {
+    const { made, instance } = await installed();
+    const before = bothFiles(made);
+    made.docker.upFails = 'no memory';
+    const back = /`foliwake docker update foliwake --pull missing` goes back to the settings before\.$/;
+    await assert.rejects(runConfigure(made.ctx, instance, { port: '8099' }), back);
+    assert.deepEqual(bothFiles(made), before);
+  });
+
+  test('a compose.yaml that cannot be written leaves no new .env beside it', async () => {
+    const { made, instance } = await installed();
+    const before = bothFiles(made);
+    for (const name of ['compose.yaml.tmp', `compose.yaml.${process.pid}.tmp`]) mkdirSync(settings(made, name));
+    await assert.rejects(runUpdate(made.ctx, instance, OTHER), { code: 'EISDIR' });
+    assert.deepEqual(bothFiles(made), before);
+    assert.ok(!readdirSync(settings(made, '')).includes(`.env.${process.pid}.tmp`));
+  });
+});
+
+describe('the platform of the containers', () => {
+  const AMD = 'linux/amd64';
+  const asked = (docker) => pulls(docker).map(({ args }) => args.slice(2, -1));
+  const setPlatform = (made) => appendFileSync(settings(made, '.env'), `DOCKER_DEFAULT_PLATFORM=${AMD}\n`);
+
+  test('the one of the .env, as Compose reads it: downloaded, and `up` downloads nothing itself', async () => {
+    const { made, instance } = await installed();
+    setPlatform(made);
+    assert.equal(await runUpdate(made.ctx, instance, undefined), 0);
+    assert.deepEqual(asked(made.docker), [[], ['--platform', AMD]]);
+    assert.ok(made.err.includes(`Downloading ${SERVER} (${AMD}) …`));
+    const ups = made.docker.calls.filter((call) => call.args.includes('up'));
+    assert.ok(ups.every(({ args }) => args[args.indexOf('--pull') + 1] === 'never'));
+    assert.deepEqual(made.docker.pulledByUp, []);
+  });
+
+  test('the environment of the command wins, also when it is empty there', async () => {
+    const { made, instance } = await installed();
+    setPlatform(made);
+    made.ctx.env.DOCKER_DEFAULT_PLATFORM = '';
+    assert.equal(await runUpdate(made.ctx, instance, undefined), 0);
+    made.ctx.env.DOCKER_DEFAULT_PLATFORM = 'linux/arm64';
+    assert.equal(await runUpdate(made.ctx, instance, undefined), 0);
+    assert.deepEqual(asked(made.docker), [[], [], ['--platform', 'linux/arm64']]);
+  });
+
+  test('an image on the engine for another platform counts as missing', async () => {
+    const { made, instance } = await installed();
+    setPlatform(made);
+    assert.equal(await runConfigure(made.ctx, instance, { port: '8099' }), 0);
+    assert.deepEqual(asked(made.docker), [[], ['--platform', AMD]]);
+  });
+
+  test('the forms a platform is written in', () => {
+    const arm = ['linux', 'arm64', ''];
+    for (const same of ['linux/arm64', 'linux/arm64/v8', 'arm64', 'linux/aarch64', 'linux'])
+      assert.ok(isPlatform(same, arm), same);
+    for (const other of ['linux/amd64', 'windows/arm64', 'linux/arm64/v9']) assert.ok(!isPlatform(other, arm), other);
+    assert.ok(isPlatform('linux/arm/v7', ['linux', 'arm', 'v7']));
+    assert.ok(!isPlatform('linux/arm/v7', ['linux', 'arm', 'v6']));
+    assert.ok(isPlatform('linux/x86_64', ['linux', 'amd64', '']));
+  });
+});
+
 const module = (file) => JSON.stringify(new URL(file, import.meta.url).href);
 
 /** A process that installs, and stops itself with a signal during a download. */
 const START = `
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runInstall } from ${module('../packages/cli/dist/docker/install.js')};
+import { runBackup, runRestore } from ${module('../packages/cli/dist/docker/backup.js')};
 import { discoverInstances } from ${module('../packages/cli/dist/docker/instance.js')};
 import { runUpdate } from ${module('../packages/cli/dist/docker/update.js')};
 import { fakeContext } from ${module('./helpers/fake-docker.js')};
@@ -266,6 +350,13 @@ const kill = process.kill.bind(process);
 /** Says what the CLI left, in the moment the process ends by the signal. */
 const onEnd = (look) => {
   process.kill = (...args) => (look(), made.remove(), kill(...args));
+};
+const helpers = () => [...(made.docker.helpers ?? new Map()).values()];
+const work = () => 'ended: ' + made.docker.hung.map((signal) => signal.aborted) +
+  ', helper removed: ' + helpers().map((helper) => helper.removed);
+const stopDuring = (verb, signal) => {
+  made.docker.helperHangs = verb;
+  setTimeout(() => kill(process.pid, signal), 1500);
 };
 const stopDuringPull = (signal) => {
   made.docker.pullHangs = true;
@@ -320,6 +411,84 @@ describe('a signal during the download', () => {
   });
 });
 
+describe('a signal during work in a helper container', () => {
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    test(`${signal} during the backup of an update: ended, removed, the settings as they were`, async () => {
+      const ended = await runScript(`
+        await runInstall(made.ctx, request);
+        const [instance] = await discoverInstances(made.ctx);
+        const before = files();
+        onEnd(() => (say(work()), say('the same: ' + (files() === before))));
+        stopDuring('start', '${signal}');
+        await runUpdate(made.ctx, instance, 'example.com/other:1');`);
+      assert.equal(ended.signal, signal);
+      assert.deepEqual(ended.said.slice(-5), [
+        'Backing up the data of foliwake: stopped.',
+        'No backup was written.',
+        'The settings of foliwake are as they were.',
+        'ended: true, helper removed: true',
+        'the same: true',
+      ]);
+    });
+  }
+
+  test('during the copy of a backup: the part that was written goes', async () => {
+    const ended = await runScript(`
+      await runInstall(made.ctx, request);
+      const [instance] = await discoverInstances(made.ctx);
+      const out = path.join(made.dir, 'part.tar.gz');
+      onEnd(() => (say(work()), say('part: ' + existsSync(out))));
+      stopDuring('cp', 'SIGTERM');
+      setTimeout(() => writeFileSync(out, 'part'), 500);
+      await runBackup(made.ctx, instance, out);`);
+    assert.deepEqual(ended.said.slice(-3), [
+      'No backup was written.',
+      'ended: true, helper removed: true',
+      'part: false',
+    ]);
+  });
+
+  const RESTORE = `
+    await runInstall(made.ctx, request);
+    for (const container of made.docker.containers) container.State.Status = 'exited';
+    const [instance] = await discoverInstances(made.ctx);
+    const from = path.join(made.dir, 'b.tar.gz');
+    writeFileSync(from, 'archive');
+    onEnd(() => say(work()));`;
+  const restore = `await runRestore(made.ctx, instance, { from, replace: false });`;
+
+  test('during a restore: it says that the server is stopped and what its data is', async () => {
+    const copying = await runScript(`${RESTORE} stopDuring('cp', 'SIGTERM'); ${restore}`);
+    assert.deepEqual(copying.said.slice(-2), [
+      'foliwake is stopped, as before; its data is unchanged.',
+      'ended: true, helper removed: true',
+    ]);
+    const restoring = await runScript(`${RESTORE} stopDuring('start', 'SIGTERM'); ${restore}`);
+    assert.equal(restoring.signal, 'SIGTERM');
+    const [line, state] = restoring.said.slice(-2);
+    assert.match(
+      line,
+      /^foliwake is stopped, as before; its data may be restored only in part\. .*restore it again: `.* --replace`\.$/,
+    );
+    assert.equal(state, 'ended: true, helper removed: true');
+  });
+
+  test('while the helper is made: it is removed also when Docker makes it a moment later', async () => {
+    const ended = await runScript(`${RESTORE}
+      const { runNow } = made.ctx.docker;
+      let tries = 0;
+      setInterval(() => {}, 1000); // as the docker process does, which is not there
+      made.ctx.docker.runNow = (args) => {
+        if (++tries === 3) made.docker.helper(['create', '--name', args.at(-1)]);
+        return runNow(args);
+      };
+      stopDuring('create', 'SIGTERM');
+      ${restore}`);
+    assert.equal(ended.signal, 'SIGTERM');
+    assert.equal(ended.said.at(-1), 'ended: true, helper removed: true');
+  });
+});
+
 describe('the real docker command line', () => {
   let home;
   let log;
@@ -350,6 +519,18 @@ describe('the real docker command line', () => {
     assert.deepEqual(good, { result: { code: 0, stdout: '', stderr: '' }, stderr: 'fake progress of x\n' });
     const bad = await shown({ FAKE_DOCKER_PULL_STDERR: 'denied' });
     assert.deepEqual(bad, { result: { code: 1, stdout: '', stderr: 'denied' }, stderr: 'fake progress of x\n' });
+  });
+
+  test('a call of a cleanup waits for its answer', async () => {
+    const runner = module('../packages/cli/dist/docker/runner.js');
+    const source = `import { execDocker } from ${runner};
+      process.stdout.write(JSON.stringify(execDocker.runNow(['pull', 'x'])));`;
+    const options = { env: { ...process.env, ...env, FAKE_DOCKER_PULL_STDERR: 'no' }, timeout: 20_000 };
+    const child = spawn(process.execPath, ['--input-type=module', '--eval', source], options);
+    let stdout = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk));
+    await new Promise((resolve) => child.on('close', resolve));
+    assert.deepEqual(JSON.parse(stdout), { code: 1, stdout: 'fake progress of x\n', stderr: 'no' });
   });
 
   test('dev downloads its image as a step before it runs', async () => {
