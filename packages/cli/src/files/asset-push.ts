@@ -8,7 +8,7 @@ import { type AssetBlob, type AssetOutcome, ensureBlobs, isStored } from './ensu
 import { fileProblem } from './file-end.js';
 import type { FilesClient } from './files-http.js';
 import { ASSET_THRESHOLD_BYTES, planFolder } from './folder-plan.js';
-import { fileDigest } from './folder-scan.js';
+import type { HeldFile } from './held-file.js';
 import { folderFiles } from './local/folder.js';
 import type { HashCache } from './local/hash-cache.js';
 import { hasLineBreak, ignoreInGit } from './local/pointer-files.js';
@@ -38,20 +38,20 @@ export const emptyPush = (): AssetPush => ({ outcomes: [], problems: [], written
 const nameProblem = (file: string): string | null =>
   hasLineBreak(file) ? `${JSON.stringify(file)}: rename the file; its name has a line break` : null;
 
-type LocalBlob = AssetBlob & { local: string };
+type LocalBlob = AssetBlob & { local: HeldFile };
 
 // A durable pointer is written only from bytes read now, never from a cached digest (local/hash-cache.ts): a file that
 // is not the stored blob any more gets no pointer and no ignore rule. The file is ignored in git before its pointer is
 // installed.
 async function pointTo(blob: LocalBlob, push: AssetPush): Promise<void> {
-  const now = await fileDigest(blob.local);
+  const now = await blob.local.digest();
   push.reread += now.size;
   if (now.sha256 !== blob.sha256 || now.size !== blob.bytes) {
     push.problems.push(`${blob.path}: changed since it was hashed; no pointer written, run \`asset push\` again`);
     return;
   }
   const { sha256, bytes, type } = blob;
-  push.written.push((await installPointer(blob.local, { sha256, bytes, type })).pointer);
+  push.written.push((await installPointer(blob.local.place, { sha256, bytes, type })).pointer);
 }
 
 const hasLocalCopy = (blob: AssetBlob): blob is LocalBlob => blob.local !== null;
@@ -69,9 +69,9 @@ export async function pushAssets(
   push: AssetPush = emptyPush(),
 ): Promise<AssetPush> {
   const { cache, thresholdBytes = ASSET_THRESHOLD_BYTES } = options;
-  const hash = (file: string) => {
-    client.onTransfer?.({ state: 'reading', file: path.relative(root, file) });
-    return cache.hash(file);
+  const hash = ({ place }: HeldFile) => {
+    client.onTransfer?.({ state: 'reading', file: path.relative(root, place) });
+    return cache.hash(place);
   };
   const plan = await planFolder(await folderFiles(root), thresholdBytes, { hash, nameProblem });
   push.problems.push(...plan.problems, ...(await pointerFolderProblems(root)));
@@ -79,7 +79,7 @@ export async function pushAssets(
   for (const { blob } of push.outcomes.filter(isStored)) {
     if (!hasLocalCopy(blob)) continue;
     // On every push a pointed file is ignored again: an interrupted one is repaired.
-    const noted = blob.pointed ? ignoreInGit(blob.local) : pointTo(blob, push);
+    const noted = blob.pointed ? ignoreInGit(blob.local.place) : pointTo(blob, push);
     await noted.catch((error: unknown) => push.problems.push(fileProblem(blob.path, error)));
   }
   return push;

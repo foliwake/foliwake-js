@@ -319,7 +319,9 @@ The extension decides what a file becomes; the command never looks at its bytes 
   at most. Parts that wait on its own disk (every part where the storage is a local folder, and those of pictures and data
   files that it checks whole) are lost when it restarts: then the upload begins again. A server older than these uploads
   gets a picture whole each time.
-- The file is read once more after it was sent. When it changed meanwhile, no item is given it. A busy server or storage is waited for, up to 30 minutes at a time. When the server
+- A file that changes while the command works on it is not used: what was read is compared with the state of the file (size,
+  timestamps, inode) before and after each read, so none of the new bytes are sent and no item is given the old ones. Where
+  the timestamps of a file system cannot tell, the file is read once more after it was sent. A busy server or storage is waited for, up to 30 minutes at a time. When the server
   says that its own disk is full (`FILE_SCRATCH_FULL`), its operator has to make room.
 - `asset fetch --item <name>` downloads the current file, compares its SHA-256 and writes it into the folder you are in,
   under the last part of its name and its own extension, or to `--to <file>` inside that folder. It never writes over a file. `--json` answers

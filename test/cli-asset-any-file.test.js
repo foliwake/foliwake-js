@@ -330,7 +330,7 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
             if (last.test(request)) await change(path.join(project.cwd, 'a.zip'));
           };
           const run = await failed(project, ['add', 'a.zip', '--as', 'a']);
-          assert.match(run.stderr, /a\.zip changed since it was read, so no item was given it/);
+          assert.match(run.stderr, /a\.zip changed since it was read, so it was not used/);
           assert.equal(catalog().items.length, 0);
         }
       });

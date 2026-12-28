@@ -7,7 +7,7 @@ import type { DraftsFolder } from '../local-runtime.js';
 import { type Catalog, ItemError, applied } from './add-item.js';
 import { type CheckedEntry, isInPlace, isToBeSent, wordsNote } from './batch-check.js';
 import type { BatchEntry } from './batch-list.js';
-import { readDraft, sourceOfDraft } from './draft-states.js';
+import { failureOfDraft, openDraft } from './draft-states.js';
 import { Unanswered } from './requests.js';
 import { eachOf } from './several.js';
 import { askNames } from './site-names.js';
@@ -56,13 +56,17 @@ async function sendOne(
   tally: Tally,
 ): Promise<Pick<SentEntry, 'outcome' | 'notes'>> {
   const { file } = draft!;
-  const picture = await readDraft(folder, draft!);
-  if (typeof picture === 'string') throw new ItemError(`${file}: ${picture}.`);
+  const opened = await openDraft(folder, draft!);
+  if (typeof opened === 'string') throw new ItemError(`${file}: ${opened}.`);
+  const { picture, held } = opened;
   if (picture.sha256 !== entry.sha256) throw new ItemError(`${file} changed since it was checked.`);
   const { sha256, bytes, ext } = entry;
-  const source = sourceOfDraft(folder, draft!);
   const change = changeFor(catalog, entry);
-  const { outcome, item } = await applied(catalog, { path: file, source, sha256, bytes, ext }, change, tally);
+  const { outcome, item } = await applied(catalog, { path: file, held, sha256, bytes, ext }, change, tally).catch(
+    (error: unknown) => {
+      throw failureOfDraft(file, error);
+    },
+  );
   // Somebody else put the picture there since the check, with words of their own.
   if (outcome === 'unchanged') return { outcome: 'there', notes: wordsNote(entry, item) };
   return { outcome: 'done', notes: [] };

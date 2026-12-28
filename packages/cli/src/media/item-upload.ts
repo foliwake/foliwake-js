@@ -54,9 +54,13 @@ async function sendWhole(files: FilesClient, file: ItemFile, tally: Tally): Prom
   const bytes = await wholeFile(file);
   const answer = await countedPut({ tally, bytes, onProgress }, (outgoing) => call(files, url, outgoing));
   if (answer.status !== 'present') throw unexpectedAnswer(200, 'without saying the picture is stored');
+  await file.held.confirm(sha256);
 }
 
-/** Has the server store and accept the file; what it has already is not sent again. `tally` counts what was sent. */
+/**
+ * Has the server store and accept the file, which still has those bytes then. What the server has already is not sent
+ * again; `tally` counts what was sent.
+ */
 export async function sendItemFile(files: FilesClient, file: ItemFile, tally: Tally): Promise<void> {
   try {
     await uploadFile(forCatalog(files), file, { tally });

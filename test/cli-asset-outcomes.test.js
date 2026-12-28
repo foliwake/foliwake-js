@@ -9,6 +9,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { ensureBlobs, outcomeLine } from '../packages/cli/dist/files/ensure-blobs.js';
 import { folderPointers } from '../packages/cli/dist/files/assets.js';
+import { HeldFile } from '../packages/cli/dist/files/held-file.js';
 import { planFolder } from '../packages/cli/dist/files/folder-plan.js';
 import { pointerBytes } from '../packages/cli/dist/files/pointer.js';
 import { assetHome } from './helpers/asset-project.js';
@@ -36,8 +37,9 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
     root = await mkdtemp(path.join(os.tmpdir(), 'foliwake-outcomes-'));
     for (const [index, name] of ['first', 'middle', 'last', 'small'].entries()) {
       const bytes = bytesOf(name === 'small' ? 1000 : BYTES, index + 1);
-      const local = path.join(root, `${name}.mp3`);
-      await writeFile(local, bytes);
+      const place = path.join(root, `${name}.mp3`);
+      await writeFile(place, bytes);
+      const local = await HeldFile.at(place);
       const sha256 = sha256Of(bytes);
       blobs[name] = { path: `${name}.mp3`, sha256, bytes: bytes.length, ext: 'mp3', local, pointed: false };
     }
@@ -120,7 +122,11 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
 
     test('conflicts that never end, and parts that are always rejected: a bounded number of tries', async () => {
       const conflict = said(409, 'UPLOAD_CONFLICT');
-      for (const [pattern, answer] of [[COMPLETE, conflict], [PART, conflict], [PART, said(422, 'PART_REJECTED')]]) {
+      for (const [pattern, answer] of [
+        [COMPLETE, conflict],
+        [PART, conflict],
+        [PART, said(422, 'PART_REJECTED')],
+      ]) {
         api.reset();
         answerMiddle(pattern, answer);
         const middle = await middleOf();
@@ -188,8 +194,9 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
   describe('the time for the check of a large file runs out', () => {
     const SHA256 = 'a'.repeat(64);
     const PARTS = 7;
-    /** All of its parts are on the server, so its bytes are never read here. */
-    const large = { path: 'large.fwix', sha256: SHA256, bytes: 100 * MIB, ext: 'fwix', local: '/none', pointed: false };
+    /** All of its parts are on the server, so its bytes are never read here, and it stays as it is. */
+    const local = { place: '/none', confirm: async () => undefined };
+    const large = { path: 'large.fwix', sha256: SHA256, bytes: 100 * MIB, ext: 'fwix', local, pointed: false };
     const HREF = '/uploads/up_99';
 
     /** The large file is at its completion; `answers`: what its session and a second batch say. */
@@ -385,7 +392,11 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
       }
       const { pointers, problems } = await folderPointers(listed);
       const plan = await planFolder(listed, 1000);
-      for (const paths of [pointers, plan.blobs]) assert.deepEqual(paths.map((each) => each.path), ['a.mp3', 'c.mp3']);
+      for (const paths of [pointers, plan.blobs])
+        assert.deepEqual(
+          paths.map((each) => each.path),
+          ['a.mp3', 'c.mp3'],
+        );
       for (const lines of [problems, plan.problems]) {
         assert.equal(lines.length, 1);
         assert.match(lines[0], /^b\.mp3\.ptr: ENOENT/);
@@ -410,8 +421,12 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
     assert.equal(middle.state, 'failed');
     assert.equal(outcomeLine(middle), 'middle.mp3: not stored: changed since it was hashed; run the command again');
     api.reset();
-    const gone = await middleOf({ ...changed, local: path.join(root, 'gone.mp3') });
-    assert.match(outcomeLine(gone), /^middle\.mp3: not stored: ENOENT/);
+    const place = path.join(root, 'gone.mp3');
+    await writeFile(place, 'x');
+    const local = await HeldFile.at(place);
+    await rm(place);
+    const gone = await middleOf({ ...changed, local });
+    assert.match(outcomeLine(gone), /^middle\.mp3: not stored: .*gone\.mp3 changed since it was read/);
   });
 
   describe('a question about many files that has no verdict on one', () => {
@@ -463,11 +478,14 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
       assert.match(run.stdout, new RegExp(`; ${3 * size} bytes uploaded`));
       const { json } = await project.asset(['push', '--json']);
       assert.equal(json.sent, size, 'only the refused file is sent again');
-      assert.deepEqual(json.outcomes.map(({ state, sent }) => [state, sent]), [
-        ['present', undefined],
-        ['refused', size],
-        ['present', undefined],
-      ]);
+      assert.deepEqual(
+        json.outcomes.map(({ state, sent }) => [state, sent]),
+        [
+          ['present', undefined],
+          ['refused', size],
+          ['present', undefined],
+        ],
+      );
     });
 
     test('add: the others are added, and the refusal is told with its bytes', async () => {
@@ -475,7 +493,10 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
       const project = await home.folder(files);
       const run = await project.asset(['add', ...Object.keys(files), '--json']);
       assert.equal(run.code, 1);
-      assert.deepEqual(run.json.added.map(({ file }) => file), ['content/a.mp3', 'content/c.mp3']);
+      assert.deepEqual(
+        run.json.added.map(({ file }) => file),
+        ['content/a.mp3', 'content/c.mp3'],
+      );
       const problem = 'content/b.mp3: CONTENT_DATA_INVALID: Said CONTENT_DATA_INVALID.';
       const code = 'CONTENT_DATA_INVALID';
       assert.deepEqual(run.json.failed, [{ file: 'content/b.mp3', problem, code, sent: size }]);
@@ -501,7 +522,10 @@ describe('one file that fails, between two others', { timeout: 180_000 }, () => 
       api.state.intercept = (request) => (isD(request) ? said(409, 'FILE_NOT_VERIFIED') : undefined);
       const run = await project.asset(['fetch', '--json']);
       assert.equal(run.code, 1);
-      assert.deepEqual(run.json.fetched.map((each) => each.path), ['a.mp3', 'c.mp3']);
+      assert.deepEqual(
+        run.json.fetched.map((each) => each.path),
+        ['a.mp3', 'c.mp3'],
+      );
       assert.deepEqual(run.json.problems, [
         'b.mp3: FILE_NOT_STORED: The store does not hold this file.',
         'd.mp3: FILE_NOT_VERIFIED: Said FILE_NOT_VERIFIED.',

@@ -1,13 +1,11 @@
 // `foliwake asset add` for an item of the media catalog: the bytes go through the files API, the name into the site's
 // catalog. The name is asked for first and the bytes are sent only when the server says it does not have them, so
 // adding a stored file sends nothing.
-import { lstat } from 'node:fs/promises';
-
 import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
 import type { FilesClient } from '../files/files-http.js';
-import { fileDigest } from '../files/folder-scan.js';
-import { type Tally, isUnchanged } from '../files/upload.js';
+import { HeldFile } from '../files/held-file.js';
+import type { Tally } from '../files/upload.js';
 import { type ItemFormat, isLinkable, aNounOf, isSameFile, kindOf, nounOf } from './item-kinds.js';
 import { type ItemFile, namedFile, requireCatalogFiles, sendItemFile } from './item-upload.js';
 import { RefusedFormat, hasWayOut } from './refused-format.js';
@@ -72,19 +70,11 @@ export class ItemError extends Error {}
 
 /** Reads the file for its SHA-256, in pieces: it may have any size. */
 async function hashed({ files }: Catalog, { file, source = file, format }: ItemSource): Promise<ItemFile> {
-  const found = await lstat(source).catch(() => null);
-  if (found === null || !found.isFile()) throw new ItemError(`${file} is not a regular file.`);
-  if (found.size === 0) throw new ItemError(`${file} is empty.`);
+  const held = await HeldFile.at(source, file);
+  if (held.size === 0) throw new ItemError(`${file} is empty.`);
   files.onTransfer?.({ state: 'reading', file });
-  const { sha256, size } = await fileDigest(source);
-  return { path: file, source, sha256, bytes: size, ...format };
-}
-
-/** An item is given only the bytes that its file has: throws when they are others by now. */
-async function requireUnchanged({ files }: Catalog, file: ItemFile): Promise<void> {
-  files.onTransfer?.({ state: 'reading', file: file.path });
-  if (await isUnchanged(file)) return;
-  throw new ItemError(`${file.path} changed since it was read, so no item was given it. Run the command again.`);
+  const { sha256, size } = await held.digest();
+  return { path: file, held, sha256, bytes: size, ...format };
 }
 
 /** The item a name means now, or null. */
@@ -150,7 +140,10 @@ type MediaChange = (request: string) => Promise<CoreOutput<'media.create'>>;
  */
 const WANTS_FILE: ReadonlySet<string | null> = new Set(['MEDIA_FILE_NOT_STORED', 'MEDIA_FILE_NOT_VERIFIED']);
 
-/** Sends the change, and before it the bytes when the server says it does not hold them. */
+/**
+ * Sends the change, and before it the bytes when the server says it does not hold them. An item is given only the bytes
+ * that the file has: it is looked at before the change, and by the upload when it is over.
+ */
 export async function applied(
   catalog: Catalog,
   file: ItemFile,
@@ -161,13 +154,13 @@ export async function applied(
   return changeOnce(
     catalog,
     async (id) => {
+      await file.held.confirm(file.sha256);
       try {
         return await change(id);
       } catch (error) {
         await requireCatalogFiles(catalog.files, file, error);
         if (!WANTS_FILE.has(codeOf(error))) throw error;
         await sendItemFile(catalog.files, file, tally);
-        await requireUnchanged(catalog, file);
         return change(id); // refused for its file again: no try follows; storage that moved asks for the bytes again
       }
     },
@@ -258,10 +251,7 @@ export async function addItem(
   const file = await hashed(catalog, source);
   const there = await findItem(catalog, name);
   const change = changeFor(catalog, name, there, file, options);
-  if (there !== null && change !== null && options.beforeReplace !== undefined) {
-    await options.beforeReplace(there);
-    await requireUnchanged(catalog, file); // a person may have taken any time to answer
-  }
+  if (there !== null && change !== null) await options.beforeReplace?.(there);
   if (there !== null && options.update) progress.notSet = textsToSet(there, options);
   const target = { name, isVersion: there !== null };
   const done = change === null ? null : await appliedOrAdvised(catalog, file, change, progress, target);

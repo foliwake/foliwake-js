@@ -1,11 +1,11 @@
 // What each draft picture is beside the media catalog of the site, compared by SHA-256 and extension: the rules of
 // `foliwake dev` (the engine's src/catalog/local/draft-state.ts, foliwake/foliwake). Nothing is decoded here.
-import type { FileSource } from '../files/upload.js';
+import type { HeldFile } from '../files/held-file.js';
 import type { DraftsFolder } from '../local-runtime.js';
 import { type NamedTarget, addCommand } from './add-command.js';
 import { type CatalogAnswer, type CatalogEntry, type VersionFile, type Whom, askCatalog } from './ask-versions.js';
 import { type DraftFile, linkProblem } from './draft-files.js';
-import { DraftUnreachable, type Obstacle, digestBelow, rangeBelow } from './draft-path.js';
+import { DraftUnreachable, type Obstacle, holdDraft } from './draft-path.js';
 import { aNounOf } from './item-kinds.js';
 import { pictureFormatOf } from './names.js';
 import { restoreCommand } from './restore-command.js';
@@ -75,10 +75,11 @@ function verdictOn(name: string, picture: PictureBytes, answer: CatalogAnswer): 
 /** The largest original of a picture (the engine's src/files/upload/originals.ts). */
 const ORIGINAL_MAX_BYTES = 64 * 1024 * 1024;
 
+const TOO_LARGE = `it is too large: a picture has at most ${megabytes(ORIGINAL_MAX_BYTES)}`;
+
 const OBSTACLES: Readonly<Record<Exclude<Obstacle, 'link'>, string>> = {
   gone: 'it is gone',
   'no-file': 'it is not a regular file',
-  'too-large': `it is too large: a picture has at most ${megabytes(ORIGINAL_MAX_BYTES)}`,
   changed: 'it changed while it was read: run the command again',
 };
 
@@ -90,27 +91,32 @@ function obstacleOf(error: unknown): string {
   return `it cannot be read (${code})`;
 }
 
-/** The picture in a file, or why there is none. The file is read in pieces. */
-export async function readDraft(drafts: DraftsFolder, { file, problem }: DraftFile): Promise<PictureBytes | string> {
+/** The picture in a file, with the file as it was then for its upload, or why there is none. */
+export async function openDraft(
+  drafts: DraftsFolder,
+  { file, problem }: DraftFile,
+): Promise<{ picture: PictureBytes; held: HeldFile } | string> {
   if (problem !== null) return problem;
   try {
-    const { size, sha256 } = await digestBelow(drafts, file, ORIGINAL_MAX_BYTES);
-    return size === 0 ? 'it is empty' : { sha256, ext: pictureFormatOf(file)!, bytes: size };
+    const held = await holdDraft(drafts, file);
+    if (held.size > ORIGINAL_MAX_BYTES) return TOO_LARGE;
+    if (held.size === 0) return 'it is empty';
+    const { sha256, size } = await held.digest();
+    return { picture: { sha256, ext: pictureFormatOf(file)!, bytes: size }, held };
   } catch (error) {
     return obstacleOf(error);
   }
 }
 
-/** A draft for its upload: each piece is looked for in the drafts folder anew. */
-export function sourceOfDraft(drafts: DraftsFolder, { file }: DraftFile): FileSource {
-  const orWhy = (error: unknown): never => {
-    throw new Error(`${file}: ${obstacleOf(error)}`);
-  };
-  return {
-    read: (offset, length) => rangeBelow(drafts, file, offset, length).catch(orWhy),
-    digest: () => digestBelow(drafts, file, ORIGINAL_MAX_BYTES).catch(orWhy),
-  };
+/** The same without the file, for a look at many. */
+export async function readDraft(drafts: DraftsFolder, draft: DraftFile): Promise<PictureBytes | string> {
+  const opened = await openDraft(drafts, draft);
+  return typeof opened === 'string' ? opened : opened.picture;
 }
+
+/** The failure of an upload of a draft: when it is the file's, in the words of the listing. */
+export const failureOfDraft = (file: string, error: unknown): unknown =>
+  error instanceof DraftUnreachable ? new Error(`${file}: ${obstacleOf(error)}.`) : error;
 
 export interface DraftsReport {
   drafts: JudgedDraft[];

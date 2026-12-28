@@ -9,6 +9,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { ensureBlobs } from '../packages/cli/dist/files/ensure-blobs.js';
+import { HeldFile } from '../packages/cli/dist/files/held-file.js';
 import { uploadFile } from '../packages/cli/dist/files/upload.js';
 import { PART_BYTES, SITE, TOKEN, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 
@@ -30,6 +31,7 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'foliwake-waits-'));
     file = { path: path.join(root, 'a.mp3'), sha256: SHA256, bytes: BYTES.length, ext: 'mp3' };
     await writeFile(file.path, BYTES);
+    file.held = await HeldFile.at(file.path);
   });
   after(async () => {
     await api?.close();
@@ -107,6 +109,7 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
       before(async () => {
         whole = { path: path.join(root, 'small.mp3'), sha256: sha256Of(small), bytes: small.length, ext: 'mp3' };
         await writeFile(whole.path, small);
+        whole.held = await HeldFile.at(whole.path);
       });
       const busyOnce = (then) => {
         let puts = 0;
@@ -172,15 +175,128 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
       }
     });
 
-    test('the time of sending does not count', async () => {
+    test('each part that the server takes starts the time again', async () => {
       api.state.completion = VERIFYING;
-      api.state.batchAnswers.set(SHA256, [{ status: 'uploading', retryAfter: 0.4 }]);
+      api.state.batchAnswers.set(SHA256, [{ status: 'uploading', retryAfter: 0.1 }]);
       api.state.intercept = async (request) => {
         if (/parts/.test(request)) await sleep(LIMIT_MS / 2);
       };
       const { error, ms } = await timed(upload({ maxWaitMs: LIMIT_MS }));
       assert.equal(error, null);
       assert.ok(ms > LIMIT_MS, 'sending alone took longer than the limit');
+    });
+  });
+
+  describe('one running clock, with answers that are slow', () => {
+    const MINUTE = 60_000;
+    const ANSWER = 4 * MINUTE;
+    const uploading = (received) => ({ status: 'uploading', retryAfter: 5, progress: { received, parts: 3 } });
+    const href = `http://a.example/api/sites/${SITE}/files/uploads/up_1`;
+    const missing = { status: 'missing', upload: { href, partBytes: PART_BYTES, nextPart: 1, parts: 3 } };
+
+    /** Time that passes only here: a timer that is due next fires once nothing else is under way. */
+    function fakeTime(context) {
+      const timers = new Map();
+      let [now, lastId] = [0, 0];
+      context.mock.method(performance, 'now', () => now);
+      const real = globalThis.setTimeout;
+      context.mock.method(globalThis, 'setTimeout', (callback, ms = 0, ...args) => {
+        // Connections that the tests before left open keep their own time.
+        if (new Error().stack.includes('undici')) return real(callback, ms, ...args);
+        timers.set((lastId += 1), { at: now + ms, callback });
+        return lastId;
+      });
+      const { clearTimeout: clearReal } = globalThis;
+      context.mock.method(globalThis, 'clearTimeout', (id) => timers.delete(id) || clearReal(id));
+      const settled = async () => {
+        for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+      };
+      /** Runs the work to its end; how long it took, in minutes, and its error. */
+      async function run(work) {
+        let result = null;
+        work.then(
+          () => (result = { error: null }),
+          (error) => (result = { error }),
+        );
+        for (let steps = 0; result === null && steps < 5000; steps += 1) {
+          await settled();
+          const [id, next] = [...timers].sort(([, a], [, b]) => a.at - b.at)[0] ?? [];
+          if (result !== null || next === undefined) continue;
+          timers.delete(id);
+          now = Math.max(now, next.at);
+          next.callback();
+        }
+        return { ...result, minutes: now / MINUTE };
+      }
+      return { run, pass: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
+    }
+
+    /** A server whose every answer takes four minutes; `answer(request)`: { status, body }. */
+    async function against(context, answer, blob = file) {
+      const { run, pass } = fakeTime(context);
+      const asked = [];
+      const fetch = async (url, { method, body, signal }) => {
+        if (body !== null && typeof body !== 'string') for await (const _piece of body);
+        const request = `${method} ${new URL(url).pathname.split('/files')[1]}`;
+        asked.push(request);
+        const ended = new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+        await Promise.race([pass(ANSWER), ended]);
+        const { status = 200, body: said } = answer(request, asked.length);
+        return new Response(JSON.stringify(said), { status });
+      };
+      return {
+        asked,
+        ...(await run(uploadFile({ origin: 'http://a.example', site: SITE, token: TOKEN, fetch }, blob))),
+      };
+    }
+    const batchOf = (answer) => ({ body: { objects: [{ sha256: SHA256, ...answer }] } });
+
+    const TURNS = [
+      ['uploading and missing', [uploading(1), missing], 'UPLOAD_WAIT_TIMEOUT'],
+      ['verifying and missing', [VERIFYING, missing], 'FILE_CHECK_WAIT_TIMEOUT'],
+      ['uploading, verifying and missing', [uploading(1), VERIFYING, missing], /_WAIT_TIMEOUT$/],
+      ['uploads that begin anew', [uploading(1), uploading(2), missing], 'UPLOAD_WAIT_TIMEOUT'],
+    ];
+    for (const [name, answers, code] of TURNS) {
+      test(`${name} in turn: over after the 30 minutes`, async (context) => {
+        const waited = await against(context, (_request, count) => batchOf(answers[(count - 1) % answers.length]));
+        assert.match(waited.error?.code ?? 'none', new RegExp(code));
+        // The restarts are those of progress that was not seen before, in the first turn.
+        assert.ok(waited.minutes >= 30 && waited.minutes <= 39, `${waited.minutes} minutes`);
+        assert.deepEqual(new Set(waited.asked), new Set(['POST /batch']), 'nothing is sent');
+      });
+    }
+
+    test('parts that the server does not take are no progress', async (context) => {
+      const waited = await against(context, (request) => {
+        if (request === 'POST /batch') return batchOf(missing);
+        if (request.startsWith('GET')) return { body: { nextPart: 1 } };
+        return { status: 422, body: { error: { code: 'PART_REJECTED', message: 'Again.' } } };
+      });
+      assert.equal(waited.error?.code, 'SERVER_TIMEOUT');
+      assert.ok(waited.minutes >= 30 && waited.minutes <= 31, `${waited.minutes} minutes`);
+    });
+
+    test('each part that it takes starts the clock again, however slowly it answers', async (context) => {
+      const parts = 20;
+      const bytes = Buffer.alloc(parts * PART_BYTES, 3);
+      const long = path.join(root, 'long.mp3');
+      await writeFile(long, bytes);
+      const held = await HeldFile.at(long);
+      const blob = { path: long, held, sha256: sha256Of(bytes), bytes: bytes.length, ext: 'mp3' };
+      let next = 1;
+      const waited = await against(
+        context,
+        (request) => {
+          if (request.endsWith('/complete')) return { body: { status: 'present' } };
+          if (request.includes('/parts/')) next += 1;
+          if (request !== 'POST /batch') return { body: { nextPart: next } };
+          return { body: { objects: [{ ...missing, sha256: blob.sha256, upload: { ...missing.upload, parts } }] } };
+        },
+        blob,
+      );
+      assert.equal(waited.error, null);
+      assert.equal(waited.minutes, (parts + 3) * 4);
     });
   });
 

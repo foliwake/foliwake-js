@@ -2,6 +2,7 @@
 // drafts, the catalog or the pages refuses it before the first writing request; a run that failed or stopped is
 // finished by the same command, and no order of late answers overwrites anybody's work.
 import assert from 'node:assert/strict';
+import { renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
@@ -85,7 +86,25 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
     };
     const run = await folder.approve();
     assert.equal(run.code, 1);
-    assert.match(run.stderr, /signs\/new\.png changed since it was read/);
+    assert.match(run.stderr, /signs\/new\.png: it changed while it was read/);
+    assert.equal(site.catalog.find('signs/new'), undefined);
+  });
+
+  test('a draft that is replaced between two parts: none of the new picture leaves', async () => {
+    const OLD = Buffer.alloc(3 * PART_BYTES, 1);
+    await folder.write('signs/new', OLD);
+    await edit((all) => Object.assign(all['signs/new'], { sha256: sha256Of(OLD), bytes: OLD.length }));
+    const place = path.join(folder.cwd, DRAFTS, 'signs/new.png');
+    site.api.state.intercept = (request) => {
+      if (!/\/parts\/1$/.test(request)) return;
+      writeFileSync(`${place}.new`, Buffer.alloc(OLD.length, 2));
+      renameSync(`${place}.new`, place);
+    };
+    const run = await folder.approve();
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /signs\/new\.png: it changed while it was read/);
+    const [{ parts }] = [...site.api.state.sessions.values()];
+    assert.deepEqual(parts, [OLD.subarray(0, PART_BYTES)]);
     assert.equal(site.catalog.find('signs/new'), undefined);
   });
 

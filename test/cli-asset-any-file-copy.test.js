@@ -137,6 +137,22 @@ describe('export and import of files of every kind', { timeout: 280_000 }, () =>
     }
   });
 
+  test('a file that is replaced between two parts: none of the new one leaves', async () => {
+    from.put('film', [LARGE], download('mp4'));
+    await exported();
+    const place = path.join(folder, 'film.mp4');
+    to.api.state.intercept = async (request) => {
+      if (!/\/parts\/1$/.test(request)) return;
+      await writeFile(`${place}.new`, Buffer.alloc(LARGE.length, 2));
+      await rename(`${place}.new`, place);
+    };
+    const run = await imported();
+    assert.match(run.stderr, /film\.mp4 changed while it was read/);
+    const [{ parts }] = [...to.api.state.sessions.values()];
+    assert.deepEqual(parts, [LARGE.subarray(0, PART_BYTES)]);
+    assert.equal(to.catalog.items.length, 0);
+  });
+
   test('a file that changes while it is sent is not imported', async () => {
     from.put('film', [LARGE], download('mp4'));
     await exported();
@@ -144,7 +160,7 @@ describe('export and import of files of every kind', { timeout: 280_000 }, () =>
       if (request.endsWith('/complete')) await appendFile(path.join(folder, 'film.mp4'), 'more');
     };
     const run = await imported();
-    assert.match(run.stderr, /film\.mp4 changed since it was read/);
+    assert.match(run.stderr, /film\.mp4 changed while it was read/);
     assert.equal(to.catalog.items.length, 0);
   });
 
