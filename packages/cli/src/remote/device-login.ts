@@ -34,34 +34,55 @@ export const TOKEN_LIFETIME = '90 days after its last use (30 for an account wit
 
 /** One request is bounded: a server that hangs is a transient failure, not a stuck CLI. */
 const REQUEST_TIMEOUT_MS = 15_000;
+/** How long a request that issues or revokes a token may still take after Ctrl+C. */
+const GRACE_MS = 3000;
 /** Backoff on transient failures while polling (RFC 8628 §3.5): doubled, at most this. */
 const MAX_BACKOFF_S = 60;
 
+/**
+ * Aborts a little after `signal` does, or after now when it already did: for a request whose answer still matters after
+ * Ctrl+C, because an issued token that is not known here cannot be revoked.
+ */
+export function soonAfter(signal: AbortSignal | undefined): AbortSignal | undefined {
+  if (signal === undefined) return undefined;
+  const controller = new AbortController();
+  const abortSoon = (): void => void setTimeout(() => controller.abort(), GRACE_MS).unref();
+  if (signal.aborted) abortSoon();
+  else signal.addEventListener('abort', abortSoon, { once: true });
+  return controller.signal;
+}
+
 type Answer = { status: number; json: Record<string, unknown> };
 
-async function send(origin: string, route: string, body: unknown, headers: Record<string, string>) {
+interface PostOptions {
+  headers?: Record<string, string>;
+  /** Aborting ends the request with SignInCancelled. */
+  signal?: AbortSignal | undefined;
+}
+
+async function send(origin: string, route: string, body: unknown, { headers = {}, signal }: PostOptions) {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(`${origin}${route}`, {
+    const response = await fetch(`${origin}${route}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json', ...headers },
       body: JSON.stringify(body),
       redirect: 'error',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
+    return { status: response.status, text: await response.text() };
   } catch {
+    if (signal?.aborted) throw new SignInCancelled();
     throw new SignInError('SERVER_UNREACHABLE', `The server ${origin} cannot be reached.`);
   }
 }
 
-type HeaderMap = Record<string, string>;
-
-async function post(origin: string, route: string, body: unknown, headers: HeaderMap = {}): Promise<Answer> {
-  const response = await send(origin, route, body, headers);
-  const text = await response.text();
+async function post(origin: string, route: string, body: unknown, options: PostOptions = {}): Promise<Answer> {
+  const { status, text } = await send(origin, route, body, options);
   try {
-    return { status: response.status, json: text ? (JSON.parse(text) as Record<string, unknown>) : {} };
+    return { status, json: text ? (JSON.parse(text) as Record<string, unknown>) : {} };
   } catch {
-    const message = `The server ${origin} did not answer as a Foliwake server (HTTP ${response.status}).`;
+    const message = `The server ${origin} did not answer as a Foliwake server (HTTP ${status}).`;
     throw new SignInError('SERVER_FAILED', message);
   }
 }
@@ -84,8 +105,9 @@ function approvalPages(json: Record<string, unknown>, origin: string): { uri: st
   return { uri, complete: sameSite ? complete : uri };
 }
 
-export async function startDeviceSignIn(origin: string): Promise<DeviceStart> {
-  const { status, json } = await post(origin, '/api/auth/device/code', { client: clientName(), host: os.hostname() });
+export async function startDeviceSignIn(origin: string, signal?: AbortSignal): Promise<DeviceStart> {
+  const body = { client: clientName(), host: os.hostname() };
+  const { status, json } = await post(origin, '/api/auth/device/code', body, { signal });
   if (status !== 200) {
     const error = (json.error ?? {}) as { code?: string; message?: string };
     const reason = error.message ?? `HTTP ${status}`;
@@ -122,9 +144,9 @@ export function abortableSleep(signal: AbortSignal): (ms: number) => Promise<voi
     });
 }
 
-async function poll(origin: string, start: DeviceStart): Promise<Answer> {
+async function poll(origin: string, start: DeviceStart, signal?: AbortSignal): Promise<Answer> {
   try {
-    return await post(origin, '/api/auth/device/token', { device_code: start.deviceCode });
+    return await post(origin, '/api/auth/device/token', { device_code: start.deviceCode }, { signal });
   } catch (error) {
     if (!(error instanceof SignInError && error.code === 'SERVER_UNREACHABLE')) throw error;
     return { status: 503, json: {} };
@@ -149,6 +171,8 @@ function signedIn(json: Record<string, unknown>, origin: string): { token: strin
 
 export interface WaitOptions {
   sleep?: (ms: number) => Promise<unknown>;
+  /** Aborting ends the request that runs (SignInCancelled). */
+  signal?: AbortSignal | undefined;
   now?: () => number;
 }
 
@@ -161,14 +185,14 @@ const realSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, m
 export async function waitForSignIn(
   origin: string,
   start: DeviceStart,
-  { sleep = realSleep, now = Date.now }: WaitOptions = {},
+  { sleep = realSleep, signal, now = Date.now }: WaitOptions = {},
 ): Promise<{ token: string; email: string | null }> {
   let intervalS = start.intervalS;
   let backoffS = 0;
   const deadline = now() + start.expiresInS * 1000;
   while (now() < deadline) {
     await sleep((backoffS || intervalS) * 1000);
-    const answer = await poll(origin, start);
+    const answer = await poll(origin, start, signal);
     if (transient(answer.status) && answer.json.error === undefined) {
       backoffS = Math.min(MAX_BACKOFF_S, Math.max(intervalS, backoffS) * 2);
       continue;
@@ -186,9 +210,10 @@ export async function waitForSignIn(
 }
 
 /** Revokes the token on its server. False when the server could not be asked. */
-export async function revokeToken(origin: string, token: string): Promise<boolean> {
+export async function revokeToken(origin: string, token: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    const { status } = await post(origin, '/api/auth/logout', {}, { authorization: `Bearer ${token}` });
+    const headers = { authorization: `Bearer ${token}` };
+    const { status } = await post(origin, '/api/auth/logout', {}, { headers, signal });
     return status === 204;
   } catch {
     return false;

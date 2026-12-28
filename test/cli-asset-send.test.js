@@ -3,7 +3,6 @@
 // finished by the same command, and no order of late answers overwrites anybody's work.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { DRAFTS, LIST, batchSite, fileOf } from './helpers/batch-project.js';
 import { sha256Of } from './helpers/fake-files-api.js';
@@ -503,9 +502,7 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
         folder = await site.project(drafts);
         assert.equal((await folder.save()).code, 0);
         const args = ['send', '--list', LIST, '--approved', await folder.digest()];
-        // Answers that are still on their way are waited for, so that the moment of the signal is the same each time.
-        const isQuiet = holdAfter(site, step).then(() => setTimeout(300));
-        const { signal } = await folder.interrupt(args, isQuiet);
+        const { signal } = await folder.interrupt(args, holdAfter(site, step));
         assert.equal(signal, 'SIGINT', `step ${step}`);
         const before = site.catalog.items.length;
         site.api.state.intercept = () => undefined;

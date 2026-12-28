@@ -58,19 +58,20 @@ async function download(client: FilesClient, cache: BlobCache, each: FolderPoint
 /**
  * The cached file beside its pointer, by way of a temporary file in a folder of its own there, whose SHA-256 is
  * checked: a damaged or partial copy is never installed, and a destination that appeared meanwhile is never overwritten
- * (link fails). Ctrl-C removes that folder too.
+ * (link fails). Ctrl-C removes that folder too, until it is gone.
  */
 async function installBeside(cached: string, each: FolderPointer): Promise<void> {
-  await withTemporary(each.absolute, async (temporary) => {
-    const release = onInterrupt(() => rmSync(path.dirname(temporary), { recursive: true, force: true }));
-    try {
+  let release = (): void => {};
+  try {
+    await withTemporary(each.absolute, async (temporary) => {
+      release = onInterrupt(() => rmSync(path.dirname(temporary), { recursive: true, force: true }));
       const written = await writeHashed(createReadStream(cached), temporary);
       if (written.sha256 !== each.pointer.sha256) throw new AssetError(`${each.path}: the cached copy is damaged`);
       await link(temporary, each.absolute);
-    } finally {
-      release();
-    }
-  });
+    });
+  } finally {
+    release();
+  }
 }
 
 async function isPointedFile(each: FolderPointer): Promise<boolean> {
