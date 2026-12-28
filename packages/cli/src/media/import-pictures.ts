@@ -8,7 +8,7 @@ import { type ListedItem, formatOf } from './export-list.js';
 import type { Decision } from './import-plan.js';
 import { type ImportRecord, type Left, itemIdOf } from './import-record.js';
 import { namedFile } from './item-upload.js';
-import { digestIn, piecesOf } from './plain-file.js';
+import { digestIn, sourceIn } from './plain-file.js';
 import { type MadeRequest, Unanswered, changeOnce, codeOf, newRequestId } from './requests.js';
 import { eachOf } from './several.js';
 import { sendingAsOne } from './transfer-sum.js';
@@ -106,7 +106,7 @@ class Work {
     const isListed = (await digestIn(this.root, file, bytes))?.sha256 === sha256;
     if (!isListed) throw new ItemError(`${file} changed since it was checked.`);
     const words = { ...(alt === null ? {} : { alt }), ...(tags.length === 0 ? {} : { tags }) };
-    const adding = { path: file, source: piecesOf(this.root, file), sha256, bytes, ...formatOf(item) };
+    const adding = { path: file, source: sourceIn(this.root, file), sha256, bytes, ...formatOf(item) };
     const create = () =>
       core.media.create({
         site,

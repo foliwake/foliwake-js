@@ -202,6 +202,26 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
       assert.equal(requests(/PUT/).length, 0);
     });
 
+    test('answers that go back and forth end with the phase', async () => {
+      const upload1 = { href: `${api.origin}/api/sites/${SITE}/files/uploads/up_1`, partBytes: PART_BYTES };
+      const missing = { status: 'missing', upload: { ...upload1, nextPart: 1, parts: 3 } };
+      const codes = { uploading: 'UPLOAD_WAIT_TIMEOUT', verifying: 'FILE_CHECK_WAIT_TIMEOUT' };
+      for (const [status, code] of Object.entries(codes)) {
+        let asked = 0;
+        api.state.intercept = (request) => {
+          if (!request.endsWith('/batch')) return undefined;
+          asked += 1;
+          if (asked > 60) return refused(400, 'FOR_EVER');
+          const answer = asked % 2 === 1 ? { status, retryAfter: 0 } : missing;
+          return { status: 200, body: { objects: [{ sha256: SHA256, ...answer }] } };
+        };
+        const waited = await timed(upload({ maxWaitMs: LIMIT_MS }));
+        assert.equal(waited.error?.code, code);
+        assertWithinLimit(waited);
+        assert.equal(requests(/parts/).length, 0);
+      }
+    });
+
     test('a session that ended is replaced by a new one; what the server took is counted', async () => {
       api.state.intercept = (request) => {
         if (request.endsWith('up_1/parts/2')) api.state.sessions.delete('up_1');
@@ -285,8 +305,7 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
   });
 
   test('a check without a verdict in a request is an answer: the file is not sent again', async () => {
-    api.state.intercept = (request) =>
-      request.endsWith('/complete') ? refused(503, 'FILE_CHECK_TIMEOUT') : undefined;
+    api.state.intercept = (request) => (request.endsWith('/complete') ? refused(503, 'FILE_CHECK_TIMEOUT') : undefined);
     await assert.rejects(upload(), { code: 'FILE_CHECK_TIMEOUT' });
     assert.equal(requests(/complete$/).length, 1);
   });

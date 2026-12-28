@@ -1,6 +1,8 @@
 // `foliwake asset fetch [folder]` (file-layer §6.3): the bytes of every pointer of the folder (or one `--file`) into
 // the user's cache, checked by SHA-256; with --beside also written beside the pointer (and ignored in git). With
 // --item: the file of one item of the media catalog, as a new file here (media/fetch-item.ts).
+import path from 'node:path';
+
 import { Args, Flags } from '@oclif/core';
 
 import { AssetCommand, type AssetTargetFlags, UsageError } from '../../asset-command.js';
@@ -35,7 +37,8 @@ export default class AssetFetch extends AssetCommand {
       exclusive: ['file', 'beside'],
     }),
     to: Flags.string({
-      description: 'with --item: the new file to write (default: the last part of its name, with its extension)',
+      description:
+        'with --item: the new file, inside this folder (default: the last part of its name, with its extension)',
       dependsOn: ['item'],
     }),
   };
@@ -70,8 +73,9 @@ export default class AssetFetch extends AssetCommand {
   private async fetchItem(flags: AssetTargetFlags & { to?: string | undefined }, name: string): Promise<FetchedItem> {
     const { fetchItem } = await import('../../media/fetch-item.js');
     const { sizeText } = await import('../../files/transfer-text.js');
+    const to = flags.to === undefined ? undefined : await this.newPlace(flags.to);
     const catalog = await this.catalog(flags);
-    const fetched = await fetchItem(catalog, name, flags.to).finally(() => this.transfersDone());
+    const fetched = await fetchItem(catalog, name, to).finally(() => this.transfersDone());
     const { item, version, file, bytes } = fetched;
     this.log(`${file}: version ${version} of ${item}, ${sizeText(bytes)}`);
     return fetched;
@@ -88,6 +92,11 @@ export default class AssetFetch extends AssetCommand {
     for (const { path, error } of work.failed) report.problems.push(await this.sayFailure(error, path));
     if (work.notTried !== undefined) report.notTried = work.notTried;
     this.sayNotTried(report);
+  }
+
+  /** The place of a file that is not there yet: its folder is where it really is, like every path of a command. */
+  private async newPlace(file: string): Promise<string> {
+    return path.join(await this.assetPath(path.dirname(file)), path.basename(file));
   }
 
   /** The file itself may not be there yet, so its place is that of its pointer. */

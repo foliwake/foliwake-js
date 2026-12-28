@@ -3,7 +3,7 @@
 // server would refuse; nothing is sent.
 import type { Catalog } from './add-item.js';
 import { askCreatePlan, whyNotNew } from './create-plan.js';
-import { type ListedItem, formatOf } from './export-list.js';
+import { type ListedItem, formatOf, isUnnamed } from './export-list.js';
 import type { ImportRecord, Known, Left, Sent } from './import-record.js';
 import { isDownload } from './item-kinds.js';
 import { requireCatalogFiles } from './item-upload.js';
@@ -58,6 +58,10 @@ function decideTaken(item: ListedItem, there: SiteItem, names: SiteNames): Decis
   return { item, state: 'there', work: null, notes: [...wordsNote(item, there), ...former] };
 }
 
+const UNNAMED =
+  'it is only downloaded, and the list is of the first version, which does not say what extension its file had. ' +
+  'Export it again with this version of the command, or add the file with `asset add --as <name>`';
+
 function decide(
   catalog: Catalog,
   item: ListedItem,
@@ -66,6 +70,7 @@ function decide(
   damage: string | null,
 ): Decision {
   const refused = (why: string): Decision => ({ item, state: 'refused', work: null, why, notes: [] });
+  if (isUnnamed(item)) return refused(UNNAMED);
   const own = names.get(item.name);
   if (own?.state === 'trashed') return refused(trashedName(catalog, own));
   if (own !== undefined) return decideTaken(item, own, names);

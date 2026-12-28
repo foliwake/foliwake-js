@@ -2,10 +2,11 @@
 // says the kind and the original extension, the first one is still read, a download stays one, and a large file goes
 // to the other site in parts.
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
+import { parseList } from '../packages/cli/dist/media/export-list.js';
 import { LockedFile } from '../packages/cli/dist/media/locked-file.js';
 import { PART_BYTES, SITE, sha256Of } from './helpers/fake-files-api.js';
 import { contentOf, filesIn, listOf, picture, twoSites } from './helpers/media-copy.js';
@@ -102,8 +103,53 @@ describe('export and import of files of every kind', { timeout: 280_000 }, () =>
     assert.deepEqual(contentOf(to), contentOf(from));
   });
 
+  test('a download of a first list is refused by itself: its extension is not known', async () => {
+    from.put('engine', [PDF], download('pdf'));
+    from.put('line', [picture(1)]);
+    await exported();
+    await rename(path.join(folder, 'engine.pdf'), path.join(folder, 'engine.fwdl'));
+    await rewriteList((list) => {
+      list.schema = FIRST;
+      list.items[0].file = 'engine.fwdl';
+      for (const item of list.items) for (const word of ['kind', 'original']) delete item[word];
+    });
+    const run = await imported();
+    assert.equal(run.code, 1);
+    const [engine, line] = run.json.items;
+    assert.deepEqual([engine.state, line.outcome], ['refused', 'done']);
+    assert.match(engine.why, /the first version, which does not say what extension its file had\. Export it again/);
+    assert.deepEqual(Object.keys(contentOf(to)), ['line']);
+  });
+
+  test('no kind goes with the file of another one', async () => {
+    const EXTENSIONS = { image: 'png', audio: 'mp3', text: 'csv', geojson: 'geojson', indexed: 'fwix', file: 'fwdl' };
+    from.put('a', [PDF], { format: { ext: 'png' } });
+    await exported();
+    const list = await listOf(folder);
+    for (const [kind, own] of Object.entries(EXTENSIONS)) {
+      for (const ext of [...Object.values(EXTENSIONS), 'xyz']) {
+        const original = ext === 'fwdl' ? 'pdf' : null;
+        const item = { ...list.items[0], kind, ext, original, file: `a.${original ?? ext}` };
+        const read = () => parseList(Buffer.from(JSON.stringify({ ...list, items: [item] })));
+        if (ext === own) assert.equal(read().items[0].kind, kind);
+        else assert.throws(read, /item 1 has no usable "kind"/, `${kind} with ${ext}`);
+      }
+    }
+  });
+
+  test('a file that changes while it is sent is not imported', async () => {
+    from.put('film', [LARGE], download('mp4'));
+    await exported();
+    to.api.state.intercept = async (request) => {
+      if (request.endsWith('/complete')) await appendFile(path.join(folder, 'film.mp4'), 'more');
+    };
+    const run = await imported();
+    assert.match(run.stderr, /film\.mp4 changed since it was read/);
+    assert.equal(to.catalog.items.length, 0);
+  });
+
   const DAMAGED = [
-    ['a download without its original extension', (item) => (item.original = null), /item 1 has no usable "kind"/],
+    ['a download without its original extension', (item) => (item.original = null), /item 1 has no usable "original"/],
     ['a kind that is not that of the file', (item) => (item.kind = 'audio'), /item 1 has no usable "kind"/],
     ['an extension that is a path', (item) => (item.original = '../x'), /item 1 has no usable "original"/],
     ['a file elsewhere', (item) => (item.file = 'engine.fwdl'), /item 1 has no usable "file"/],

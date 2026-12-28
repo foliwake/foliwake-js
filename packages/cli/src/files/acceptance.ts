@@ -102,10 +102,17 @@ export function reasonOf(file: BlobId, wait: Wait, error: unknown): unknown {
   return isStalled || wait.left() === 0 ? checkOver() : error;
 }
 
-/** The wait of one file: its phase, and the upload batch, which starts the check of a stored file. */
+/** The waiting phase for another caller who uploads the same file. */
+export const waitForOthers = (client: FilesClient): Wait => new Wait(maxWaitOf(client));
+
+/**
+ * The wait of one file: its phases, which the caller keeps over all waits of an upload, and the upload batch, which
+ * starts the check of a stored file.
+ */
 export interface Waiting {
   client: FilesClient;
   wait: Wait;
+  elsewhere: Wait;
   start: (wait: Wait) => Promise<CheckAnswer | Pending | Settled>;
 }
 
@@ -131,15 +138,14 @@ const stateOf = (answer: Pending): 'elsewhere' | 'queued' | 'checking' => {
  * server may have answered, so the wait goes on.
  */
 export async function awaitAcceptance(waiting: Waiting, file: Awaited, first: Pending): Promise<Settled> {
-  const { client, wait, start } = waiting;
-  const otherUpload = new Wait(maxWaitOf(client));
+  const { client, wait, elsewhere, start } = waiting;
   let isChecking = false;
   let last = first;
   for (;;) {
     requireNoEnd(last);
     isChecking ||= last.status === 'verifying';
     client.onTransfer?.({ state: stateOf(last), file: file.label, progress: progressOf(last) });
-    const phase = last.status === 'uploading' ? otherUpload : wait;
+    const phase = last.status === 'uploading' ? elsewhere : wait;
     if (!(await phase.pause(askAgainMs(client, last.retryAfter)))) throw waitOver(last);
     const question = () => (isChecking ? checkBlob(client, file, phase) : start(phase));
     const answer = await askAgain(question, last);

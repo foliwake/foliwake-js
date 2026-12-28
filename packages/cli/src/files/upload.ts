@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 
-import { type Pending, type Settled, awaitAcceptance, reasonOf, waitForCheck } from './acceptance.js';
+import { type Pending, type Settled, awaitAcceptance, reasonOf, waitForCheck, waitForOthers } from './acceptance.js';
 import { NO_ROOM, isRefusal } from './file-end.js';
 import type { BlobId } from './files-api.js';
 import {
@@ -22,6 +22,7 @@ import {
   filesUrl,
   unexpectedAnswer,
 } from './files-http.js';
+import { fileDigest } from './folder-scan.js';
 import type { Wait } from './wait.js';
 
 /** A file on this computer, as the batch declares it. */
@@ -29,11 +30,22 @@ export interface LocalFile extends BlobId {
   /** What it is called in messages. */
   path: string;
   /** Where its bytes are, when they are not read at `path`: another path, or who reads them. */
-  source?: string | ReadRange;
+  source?: string | FileSource;
 }
 
-/** Reads so many bytes from there on; throws when they cannot be had. */
-export type ReadRange = (offset: number, length: number) => Promise<Uint8Array>;
+/** Who reads a file that is not simply opened at a path; it is never held whole. */
+export interface FileSource {
+  /** So many bytes from there on; throws when they cannot be had. */
+  read(offset: number, length: number): Promise<Uint8Array>;
+  /** What the file is now, read again in pieces; null: it is gone. */
+  digest(): Promise<{ size: number; sha256: string | null } | null>;
+}
+
+/** Whether the file still has the bytes it was hashed with, read again. */
+export async function isUnchanged({ path, source = path, sha256, bytes }: LocalFile): Promise<boolean> {
+  const now = await (typeof source === 'string' ? fileDigest(source) : source.digest());
+  return now?.sha256 === sha256 && now.size === bytes;
+}
 
 /** Where the client sends a file: one PUT of the whole body, or the parts of a session. */
 type UploadAction =
@@ -98,7 +110,7 @@ async function callStored(upload: Upload, url: string, outgoing: Outgoing): Prom
 }
 
 async function readRange({ path, source = path }: LocalFile, offset: number, length: number): Promise<Uint8Array> {
-  if (typeof source !== 'string') return source(offset, length);
+  if (typeof source !== 'string') return source.read(offset, length);
   const handle = await open(source, 'r');
   try {
     const bytes = Buffer.alloc(length);
@@ -219,6 +231,7 @@ async function sendParts(upload: Upload, walk: Walk): Promise<void> {
     if (next > n) {
       upload.tally.sent += size;
       upload.wait.restart(); // the time spent sending is no waiting
+      upload.elsewhere.restart();
     }
     walk.n = next;
   }
@@ -306,13 +319,16 @@ export interface Tally {
 }
 
 /**
- * One file on its way: its one waiting phase, the bytes sent, how often it may start over, and what the server said of
- * it already.
+ * One file on its way: its waiting phases, the bytes sent, how often it may start over, and what the server said of it
+ * already. Only bytes that the server took begin a phase anew, so answers that go back and forth end with it.
  */
 interface Upload {
   client: FilesClient;
   file: LocalFile;
+  /** For the server: its check, and other files it is busy with. */
   wait: Wait;
+  /** For another caller who uploads the same file. */
+  elsewhere: Wait;
   tally: Tally;
   triesLeft: number;
   first: Pending | null;
@@ -336,7 +352,7 @@ async function sendMissing(upload: Upload, action: UploadAction): Promise<Stored
 
 /** One question to the batch and what follows from it; whether the file is stored and accepted now. */
 async function step(upload: Upload): Promise<boolean> {
-  const { client, file, wait } = upload;
+  const { client, file, wait, elsewhere } = upload;
   const start = (phase: Wait) => batchUpload(client, file, phase);
   const answer = upload.first ?? (await start(wait));
   upload.first = null;
@@ -344,9 +360,9 @@ async function step(upload: Upload): Promise<boolean> {
   const stored = answer.status === 'missing' ? await sendMissing(upload, answer.upload) : answer;
   if (stored === null) return false;
   if (stored.status === 'present') return true;
-  const settled = await awaitAcceptance({ client, wait, start }, { ...file, label: file.path }, stored);
+  const settled = await awaitAcceptance({ client, wait, elsewhere, start }, { ...file, label: file.path }, stored);
   if (settled.status === 'present') return true;
-  wait.restart(); // nobody is waited for any more: this client sends the file
+  for (const phase of [wait, elsewhere]) phase.stopClock(); // this client sends the file; what was waited stays spent
   return false;
 }
 
@@ -361,7 +377,8 @@ export interface UploadOptions {
 export async function uploadFile(client: FilesClient, file: LocalFile, options: UploadOptions = {}): Promise<Tally> {
   const { tally = { sent: 0 }, first = null } = options;
   const wait = waitForCheck(client, file);
-  const upload: Upload = { client, file, wait, tally, triesLeft: NEW_TRIES, first };
+  const elsewhere = waitForOthers(client);
+  const upload: Upload = { client, file, wait, elsewhere, tally, triesLeft: NEW_TRIES, first };
   try {
     while (!(await step(upload)));
   } catch (error) {
@@ -391,5 +408,9 @@ async function askUntilAccepted(
   const answer = first.status === 'unverified' ? await start(wait) : first;
   if (answer.status === 'refused') throw new FilesApiError(422, answer.code, answer.message);
   if (answer.status === 'present' || answer.status === 'missing') return { status: answer.status };
-  return awaitAcceptance({ client, wait, start }, { ...file, label: file.path }, answer);
+  return awaitAcceptance(
+    { client, wait, elsewhere: waitForOthers(client), start },
+    { ...file, label: file.path },
+    answer,
+  );
 }

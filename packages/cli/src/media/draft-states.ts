@@ -1,12 +1,11 @@
 // What each draft picture is beside the media catalog of the site, compared by SHA-256 and extension: the rules of
 // `foliwake dev` (the engine's src/catalog/local/draft-state.ts, foliwake/foliwake). Nothing is decoded here.
-import { createHash } from 'node:crypto';
-
+import type { FileSource } from '../files/upload.js';
 import type { DraftsFolder } from '../local-runtime.js';
 import { type NamedTarget, addCommand } from './add-command.js';
 import { type CatalogAnswer, type CatalogEntry, type VersionFile, type Whom, askCatalog } from './ask-versions.js';
 import { type DraftFile, linkProblem } from './draft-files.js';
-import { DraftUnreachable, type Obstacle, readBelow } from './draft-path.js';
+import { DraftUnreachable, type Obstacle, digestBelow, rangeBelow } from './draft-path.js';
 import { aNounOf } from './item-kinds.js';
 import { pictureFormatOf } from './names.js';
 import { restoreCommand } from './restore-command.js';
@@ -83,29 +82,34 @@ const OBSTACLES: Readonly<Record<Exclude<Obstacle, 'link'>, string>> = {
   changed: 'it changed while it was read: run the command again',
 };
 
-/** The picture in a file and its bytes, or why there is none. */
-export async function openDraft(
-  drafts: DraftsFolder,
-  { file, problem }: DraftFile,
-): Promise<{ picture: PictureBytes; body: Buffer } | string> {
+/** Why a draft could not be read, in words; any other failure is thrown. */
+function obstacleOf(error: unknown): string {
+  if (error instanceof DraftUnreachable) return error.why === 'link' ? linkProblem(error.at) : OBSTACLES[error.why];
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === undefined) throw error;
+  return `it cannot be read (${code})`;
+}
+
+/** The picture in a file, or why there is none. The file is read in pieces. */
+export async function readDraft(drafts: DraftsFolder, { file, problem }: DraftFile): Promise<PictureBytes | string> {
   if (problem !== null) return problem;
   try {
-    const body = await readBelow(drafts, file, ORIGINAL_MAX_BYTES);
-    if (body.length === 0) return 'it is empty';
-    const sha256 = createHash('sha256').update(body).digest('hex');
-    return { picture: { sha256, ext: pictureFormatOf(file)!, bytes: body.length }, body };
+    const { size, sha256 } = await digestBelow(drafts, file, ORIGINAL_MAX_BYTES);
+    return size === 0 ? 'it is empty' : { sha256, ext: pictureFormatOf(file)!, bytes: size };
   } catch (error) {
-    if (error instanceof DraftUnreachable) return error.why === 'link' ? linkProblem(error.at) : OBSTACLES[error.why];
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === undefined) throw error;
-    return `it cannot be read (${code})`;
+    return obstacleOf(error);
   }
 }
 
-/** The same without the bytes, for many files. */
-export async function readDraft(drafts: DraftsFolder, draft: DraftFile): Promise<PictureBytes | string> {
-  const opened = await openDraft(drafts, draft);
-  return typeof opened === 'string' ? opened : opened.picture;
+/** A draft for its upload: each piece is looked for in the drafts folder anew. */
+export function sourceOfDraft(drafts: DraftsFolder, { file }: DraftFile): FileSource {
+  const orWhy = (error: unknown): never => {
+    throw new Error(`${file}: ${obstacleOf(error)}`);
+  };
+  return {
+    read: (offset, length) => rangeBelow(drafts, file, offset, length).catch(orWhy),
+    digest: () => digestBelow(drafts, file, ORIGINAL_MAX_BYTES).catch(orWhy),
+  };
 }
 
 export interface DraftsReport {

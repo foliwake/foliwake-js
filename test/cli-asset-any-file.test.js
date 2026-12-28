@@ -3,7 +3,8 @@
 // after a stop, busy and older servers, and the download of an item's file. That a data file without `--as` still gets
 // a pointer is test/cli-asset-add.test.js.
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import { appendFile, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
@@ -312,6 +313,49 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
     });
   });
 
+  describe('a file that changes while it is added', () => {
+    const CHANGES = {
+      'gets more bytes': (file) => appendFile(file, 'more'),
+      'gets another first part': (file) => writeFile(file, Buffer.concat([Buffer.from('new'), LARGE.subarray(3)])),
+    };
+    for (const [what, change] of Object.entries(CHANGES)) {
+      test(`${what} after they were sent: no item is given the old ones`, async () => {
+        for (const [bytes, last] of [
+          [LARGE, /^POST .*complete$/],
+          [PDF, /^PUT /],
+        ]) {
+          api.reset();
+          const project = await home.folder({ 'a.zip': bytes });
+          api.state.intercept = async (request) => {
+            if (last.test(request)) await change(path.join(project.cwd, 'a.zip'));
+          };
+          const run = await failed(project, ['add', 'a.zip', '--as', 'a']);
+          assert.match(run.stderr, /a\.zip changed since it was read, so no item was given it/);
+          assert.equal(catalog().items.length, 0);
+        }
+      });
+    }
+
+    test('changes while a person is asked about the pages: the old version stays', async () => {
+      const project = await home.folder({ 'a.mp3': MP3, 'b.mp3': PDF });
+      await done(project, ['add', 'a.mp3', '--as', 'a']);
+      await done(project, ['add', 'b.mp3', '--as', 'b']);
+      catalog().shown = {
+        a: [
+          { id: 'one', live: true },
+          { id: 'two', live: true },
+        ],
+      };
+      catalog().intercept = (name) => {
+        if (name === 'media.uses') writeFileSync(path.join(project.cwd, 'b.mp3'), 'other');
+        return undefined;
+      };
+      const run = await failed(project, ['add', 'b.mp3', '--as', 'a', '--update', '--all-pages']);
+      assert.match(run.stderr, /b\.mp3 changed since it was read/);
+      assert.equal(currentOf('a').n, 1);
+    });
+  });
+
   describe('an older server', () => {
     beforeEach(() => (catalog().takesFiles = false));
 
@@ -388,10 +432,29 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
       const named = await done(project, ['fetch', '--item', 'manuals/engine', '--to', 'content/b.pdf', '--json']);
       const told = { item: 'manuals/engine', kind: 'file', version: 1, sha256: sha256Of(PDF), bytes: PDF.length };
       assert.deepEqual(named.json, { ...told, file: 'content/b.pdf' });
-      assert.match(
-        (await failed(project, ['fetch', '--item', 'manuals/engine', '--to', 'no/b.pdf'])).stderr,
-        /no is not a/,
-      );
+    });
+
+    test('--to goes nowhere but into the folder the command runs in, also by a link in the middle', async () => {
+      const project = await withManual({ 'inside/sub/x': 'x' });
+      const outside = await home.folder({ 'sub/x': 'x' });
+      const at = (file) => path.join(project.cwd, file);
+      await symlink(outside.cwd, at('out'));
+      await symlink(at('inside'), at('in'));
+      api.state.requests.length = 0;
+      const CASES = [
+        ['out/sub/b.pdf', /out\/sub is outside this folder/],
+        ['../b.pdf', /\.\. is outside this folder/],
+        [path.join(outside.cwd, 'b.pdf'), /is outside this folder/],
+        ['no/b.pdf', /no does not exist/],
+      ];
+      for (const [to, message] of CASES) {
+        assert.match((await failed(project, ['fetch', '--item', 'manuals/engine', '--to', to], 2)).stderr, message);
+      }
+      assert.deepEqual(api.state.requests, []);
+      assert.deepEqual(await readdir(path.join(outside.cwd, 'sub')), ['x']);
+      const run = await done(project, ['fetch', '--item', 'manuals/engine', '--to', 'in/sub/b.pdf', '--json']);
+      assert.equal(run.json.file, 'inside/sub/b.pdf', 'told as where it is');
+      assert.deepEqual(await readFile(at('inside/sub/b.pdf')), PDF);
     });
 
     test('other bytes than the catalog names leave nothing', async () => {

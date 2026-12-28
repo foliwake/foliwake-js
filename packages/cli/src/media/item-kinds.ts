@@ -38,7 +38,7 @@ export interface ItemFormat {
   original?: string;
 }
 
-export const isDownload = ({ ext }: ItemFormat): boolean => ext === DOWNLOAD_EXT;
+export const isDownload = ({ ext }: Pick<ItemFormat, 'ext'>): boolean => ext === DOWNLOAD_EXT;
 
 const extensionOf = (file: string): string => path.extname(file).toLowerCase();
 
@@ -65,10 +65,20 @@ export function itemFormatOf(file: string, asDownload = false): ItemFormat {
   return ext === null ? { ext: DOWNLOAD_EXT, original: originalOf(file) } : { ext };
 }
 
+/** The kind of a format that this command does not know. */
+const UNKNOWN_KIND = 'unknown';
+
 /** The kind of the item that a file of this format becomes. */
-export function kindOf({ ext }: ItemFormat): string {
+export function kindOf({ ext }: Pick<ItemFormat, 'ext'>): string {
   if (ext === DOWNLOAD_EXT) return 'file';
-  return DATA_FORMATS.find((format) => format.ext === `.${ext}`)?.kind ?? 'image';
+  if (pictureFormatOf(`file.${ext}`) === ext) return 'image';
+  return DATA_FORMATS.find((format) => format.ext === `.${ext}`)?.kind ?? UNKNOWN_KIND;
+}
+
+/** Whether an item of the kind can have such a file; of a kind and a format that are unknown here the server judges. */
+export function isOfKind(kind: string, format: Pick<ItemFormat, 'ext'>): boolean {
+  const own = kindOf(format);
+  return own === UNKNOWN_KIND ? !Object.hasOwn(NOUNS, kind) : own === kind;
 }
 
 /** The extension of the file as people know it. An older server says nothing of an original one. */

@@ -17,7 +17,7 @@ import {
   isText,
   wrongField,
 } from './field-checks.js';
-import { type ItemFormat, isDownload, kindOf, shownExt } from './item-kinds.js';
+import { type ItemFormat, isDownload, isOfKind, kindOf, shownExt } from './item-kinds.js';
 import { isItemPath } from './names.js';
 
 export const LIST_SCHEMA = 'foliwake-media-export/2';
@@ -42,7 +42,7 @@ export interface ListedItem {
   sha256: string;
   bytes: number;
   ext: string;
-  /** The extension the author's file had, of a file that is only downloaded; null for any other. */
+  /** The extension the author's file had, of a file that is only downloaded; null for any other (see isUnnamed). */
   original: string | null;
   /** Below the folder, with `/`; null: the server had no such file any more, and the export was finished without. */
   file: string | null;
@@ -104,10 +104,14 @@ const LIST: Record<keyof ExportList, Check> = {
 const isInPlace = ({ name, file, ...item }: ListedItem): boolean =>
   file === null || file === fileFor(name, shownExt(item));
 
-/** Whether the item is a download by its kind, its extension and its original one alike, or by none of them. */
-function isOneKind(item: ListedItem): boolean {
-  const { kind, original } = item;
-  return isDownload(formatOf(item)) === (kind === 'file') && (original !== null) === (kind === 'file');
+/** A download of a list of the first version, which does not say what extension its file had. */
+export const isUnnamed = (item: ListedItem): boolean => isDownload(item) && item.original === null;
+
+/** The first field that does not fit the others: the kind has such files, and a download alone has an original one. */
+function unfitField(item: ListedItem, isFirst: boolean): string | null {
+  if (!isOfKind(item.kind, item)) return 'kind';
+  if (isDownload(item) !== (item.original !== null) && !(isFirst && isUnnamed(item))) return 'original';
+  return isInPlace(item) ? null : 'file';
 }
 
 /** An item of a list of the first version, with what that did not say. */
@@ -116,19 +120,14 @@ const fromFirst = (value: unknown): unknown =>
     ? { ...value, kind: kindOf({ ext: value.ext as string }), original: null }
     : value;
 
-function wrongItemField(value: Fields): string | null {
-  const field = wrongField(value, ITEM);
-  if (field !== null) return field;
-  const item = value as unknown as ListedItem;
-  if (!isOneKind(item)) return 'kind';
-  return isInPlace(item) ? null : 'file';
-}
+const wrongItemField = (value: Fields, isFirst: boolean): string | null =>
+  wrongField(value, ITEM) ?? unfitField(value as unknown as ListedItem, isFirst);
 
-/** Throws unless the items are what an export writes, each name given once. */
-export function requireItems(items: readonly unknown[], where: string): void {
+/** Throws unless the items are what an export writes, or wrote first (`isFirst`), each name given once. */
+export function requireItems(items: readonly unknown[], where: string, isFirst = false): void {
   const names = new Set<string>();
   for (const [at, value] of items.entries()) {
-    const field = isObject(value) ? wrongItemField(value) : 'item';
+    const field = isObject(value) ? wrongItemField(value, isFirst) : 'item';
     if (field !== null) throw new ExportError(`${where}: item ${at + 1} has no usable ${JSON.stringify(field)}.`);
     const { name, formerNames } = value as unknown as ListedItem;
     for (const each of [name, ...formerNames]) {
@@ -155,6 +154,6 @@ export function parseList(bytes: Buffer): ExportList {
   const isFirst = value.schema === FIRST_SCHEMA;
   const items = isFirst ? (value.items as unknown[]).map(fromFirst) : value.items;
   const list = { ...value, schema: LIST_SCHEMA, items } as unknown as ExportList;
-  requireItems(list.items, LIST_FILE);
+  requireItems(list.items, LIST_FILE, isFirst);
   return list;
 }

@@ -7,7 +7,7 @@ import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
 import type { FilesClient } from '../files/files-http.js';
 import { fileDigest } from '../files/folder-scan.js';
-import type { Tally } from '../files/upload.js';
+import { type Tally, isUnchanged } from '../files/upload.js';
 import { type ItemFormat, isLinkable, aNounOf, isSameFile, kindOf, nounOf } from './item-kinds.js';
 import { type ItemFile, namedFile, requireCatalogFiles, sendItemFile } from './item-upload.js';
 import { RefusedFormat, hasWayOut } from './refused-format.js';
@@ -78,6 +78,13 @@ async function hashed({ files }: Catalog, { file, source = file, format }: ItemS
   files.onTransfer?.({ state: 'reading', file });
   const { sha256, size } = await fileDigest(source);
   return { path: file, source, sha256, bytes: size, ...format };
+}
+
+/** An item is given only the bytes that its file has: throws when they are others by now. */
+async function requireUnchanged({ files }: Catalog, file: ItemFile): Promise<void> {
+  files.onTransfer?.({ state: 'reading', file: file.path });
+  if (await isUnchanged(file)) return;
+  throw new ItemError(`${file.path} changed since it was read, so no item was given it. Run the command again.`);
 }
 
 /** The item a name means now, or null. */
@@ -160,6 +167,7 @@ export async function applied(
         await requireCatalogFiles(catalog.files, file, error);
         if (!WANTS_FILE.has(codeOf(error))) throw error;
         await sendItemFile(catalog.files, file, tally);
+        await requireUnchanged(catalog, file);
         return change(id); // refused for its file again: no try follows; storage that moved asks for the bytes again
       }
     },
@@ -250,7 +258,10 @@ export async function addItem(
   const file = await hashed(catalog, source);
   const there = await findItem(catalog, name);
   const change = changeFor(catalog, name, there, file, options);
-  if (there !== null && change !== null) await options.beforeReplace?.(there);
+  if (there !== null && change !== null && options.beforeReplace !== undefined) {
+    await options.beforeReplace(there);
+    await requireUnchanged(catalog, file); // a person may have taken any time to answer
+  }
   if (there !== null && options.update) progress.notSet = textsToSet(there, options);
   const target = { name, isVersion: there !== null };
   const done = change === null ? null : await appliedOrAdvised(catalog, file, change, progress, target);

@@ -314,11 +314,15 @@ The extension decides what a file becomes; the command never looks at its bytes 
 - All versions of an item are of one kind: a PDF cannot replace a recording. Which pages show an item is asked before
   `--update`, whatever its kind.
 - `--alt` is for pictures; give another file a `--title`.
-- Files are read, hashed and sent in pieces. One larger than a part (the server decides, 16 MiB) goes on where it stopped when
-  the command runs again within 7 days. A busy server or storage is waited for, up to 30 minutes at a time. When the server
+- Files are read, hashed and sent in pieces. One larger than a part (the server decides, 16 MiB) goes in parts, and after a
+  stop the same command sends what the server does not have. A server keeps an unfinished upload for 7 days
+  at most. Parts that wait on its own disk (every part where the storage is a local folder, and those of pictures and data
+  files that it checks whole) are lost when it restarts: then the upload begins again. A server older than these uploads
+  gets a picture whole each time.
+- The file is read once more after it was sent. When it changed meanwhile, no item is given it. A busy server or storage is waited for, up to 30 minutes at a time. When the server
   says that its own disk is full (`FILE_SCRATCH_FULL`), its operator has to make room.
 - `asset fetch --item <name>` downloads the current file, compares its SHA-256 and writes it into the folder you are in,
-  under the last part of its name and its own extension, or to `--to <file>`. It never writes over a file. `--json` answers
+  under the last part of its name and its own extension, or to `--to <file>` inside that folder. It never writes over a file. `--json` answers
   `{ item, kind, version, sha256, bytes, file }`.
 - The server needs a Foliwake engine that takes such files. An older one is named as such; pictures go on working with it.
   `asset send` and `asset push --images` are for pictures only.
@@ -464,7 +468,8 @@ foliwake asset import ../media-2026-12-27 --site new-site
   in `original` the extension of the file, which its copy in the folder has too; `original` is `null` for the others. A part of a name that Windows keeps for itself (`con`) gets a `_` in
   front in the file name.
 
-**Import** reads lists of the first version (`foliwake-media-export/1`) too; a CLI older than this one does not read the
+**Import** reads lists of the first version (`foliwake-media-export/1`) too, where a download is refused by itself, since they
+do not say what extension its file had; a CLI older than this one does not read the
 second. An item stays of its kind: a download is a download again, also when its extension is a known one. It only adds. It checks the folder and the site, shows a plan and asks; scripts pass `--yes`.
 
 - A name that the site has is left alone, with the same file or another one. So is an item that has the file under
@@ -532,7 +537,8 @@ and, where files were left, `notTried`. A command line that is refused (exit 2) 
   The file is added to the `.gitignore` of its folder unless Git ignores it already. The site needs its first code
   release before it can store files, and its `files` setting must allow the kind.
 - A file larger than one part (the server decides, 16 MiB) is read and sent part by part. After an interruption, also
-  Ctrl-C, run the command again: it goes on from the part the server has, for 7 days.
+  Ctrl-C, run the command again: it goes on from the part the server has. A server keeps an unfinished upload for 7 days at most, and one
+  whose parts wait on its own disk begins again after a restart of the server.
 - An indexed file (`.fwix`) is not checked on this computer. The server checks the whole file before it accepts it, so a
   damaged file is refused only after it was sent.
 - **Indexed files over 64 MiB** are stored first and checked afterwards, which takes minutes for gigabytes. `add`,
@@ -810,7 +816,7 @@ Download the files a folder's pointers stand for into the local cache, or the fi
 - `--file <value>`: only the pointer of this file (the path without .ptr)
 - `--item <value>`: instead: the current file of this item of the media catalog, written into the folder you are in
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
-- `--to <value>`: with --item: the new file to write (default: the last part of its name, with its extension)
+- `--to <value>`: with --item: the new file, inside this folder (default: the last part of its name, with its extension)
 
 ### `foliwake asset import [folder]`
 
