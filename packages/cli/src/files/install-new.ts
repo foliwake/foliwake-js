@@ -26,18 +26,19 @@ export function toldAsItComes(client: FilesClient, { file, total }: { file: stri
 /**
  * Writes the stream as the new file `target`, by way of a temporary file in a folder of its own there; false, and no
  * file, when its bytes do not have the SHA-256. A destination that appeared meanwhile is never overwritten (link fails
- * with EEXIST). Ctrl-C removes the temporary folder too.
+ * with EEXIST). Ctrl-C removes the temporary folder too, until it is gone.
  */
-export function installNew(target: string, body: Readable, { sha256 }: { sha256: string }): Promise<boolean> {
-  return withTemporary(target, async (temporary) => {
-    const release = onInterrupt(() => rmSync(path.dirname(temporary), { recursive: true, force: true }));
-    try {
+export async function installNew(target: string, body: Readable, { sha256 }: { sha256: string }): Promise<boolean> {
+  let release = (): void => {};
+  try {
+    return await withTemporary(target, async (temporary) => {
+      release = onInterrupt(() => rmSync(path.dirname(temporary), { recursive: true, force: true }));
       const written = await writeHashed(body, temporary);
       if (written.sha256 !== sha256) return false;
       await link(temporary, target);
       return true;
-    } finally {
-      release();
-    }
-  });
+    });
+  } finally {
+    release();
+  }
 }

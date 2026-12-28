@@ -1,6 +1,7 @@
 import { Flags } from '@oclif/core';
 
 import { CoreCommand } from '../../core-command.js';
+import { takeInterrupt } from '../../files/interrupt.js';
 import { syncLines } from '../../render/sync.js';
 
 export default class SourceSync extends CoreCommand {
@@ -45,9 +46,11 @@ export default class SourceSync extends CoreCommand {
     }));
     return this.timed('sync', flags.timings, async () => {
       const accepted = await this.core.sources.sync(input);
-      // Ctrl-C asks the sync to stop; it ends with what it has, nothing selected.
-      const cancel = () => void this.core.operations.cancel({ site: accepted.site, id: accepted.id }).catch(() => {});
-      process.once('SIGINT', cancel);
+      // Ctrl-C asks the sync to stop; it ends with what it has, nothing selected. A second one ends the command.
+      const release = takeInterrupt(() => {
+        release();
+        void this.core.operations.cancel({ site: accepted.site, id: accepted.id }).catch(() => {});
+      });
       try {
         const operation = await this.follow(accepted, { wait: false, waitTimeout: undefined });
         if (!this.jsonEnabled())
@@ -55,7 +58,7 @@ export default class SourceSync extends CoreCommand {
         if (operation.state !== 'succeeded') process.exitCode = 1;
         return operation;
       } finally {
-        process.removeListener('SIGINT', cancel);
+        release();
       }
     });
   }

@@ -2,13 +2,15 @@
 // process has at a name that could be foreseen is never written over and never removed, whether the write succeeds or
 // fails. The writers are the engine's (files/local/) and the one of `asset fetch --beside`.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import { fetchAssets } from '../packages/cli/dist/files/asset-fetch.js';
+import { cleanupCount } from '../packages/cli/dist/files/interrupt.js';
 import { openBlobCache } from '../packages/cli/dist/files/local/blob-cache.js';
 import { writeIndex } from '../packages/cli/dist/files/local/hash-index.js';
 import { writePointerFile } from '../packages/cli/dist/files/local/pointer-files.js';
@@ -72,7 +74,25 @@ describe('temporary files', () => {
     await requireIntact(['v2.json']);
   });
 
-  test('a file that fetch puts beside its pointer', async () => {
+  /** Runs `work`; how many cleanups were registered each time something in `folder` was about to be removed. */
+  async function cleanupsAtRemoval(context, folder, work) {
+    const counts = [];
+    const remove = fs.rm;
+    const mocked = context.mock.method(fs, 'rm', (target, options) => {
+      if (path.dirname(target) === folder) counts.push(cleanupCount());
+      return remove(target, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      await work();
+    } finally {
+      mocked.mock.restore();
+      syncBuiltinESMExports();
+    }
+    return counts;
+  }
+
+  test('a file that fetch puts beside its pointer', async (context) => {
     const api = await startFilesApi();
     process.env.FOLIWAKE_CACHE_DIR = path.join(root, 'cache');
     try {
@@ -81,11 +101,20 @@ describe('temporary files', () => {
       const requireIntact = await foreign(path.join(content, `.a.mp3.${process.pid}.tmp`));
       await writeFile(path.join(content, 'a.mp3.ptr'), pointerBytes(POINTER));
       const client = { origin: api.origin, site: SITE, token: TOKEN };
-      const listeners = process.listenerCount('SIGINT');
-      const { fetched } = await fetchAssets(client, content, { beside: true });
-      assert.deepEqual(fetched, [{ path: 'a.mp3', downloaded: true, beside: true }]);
+      const counts = await cleanupsAtRemoval(context, content, async () => {
+        const { fetched } = await fetchAssets(client, content, { beside: true });
+        assert.deepEqual(fetched, [{ path: 'a.mp3', downloaded: true, beside: true }]);
+      });
+      assert.deepEqual(counts, [1], 'Ctrl-C still removes the temporary folder while fetch does');
       await requireIntact(['a.mp3', 'a.mp3.ptr']);
-      assert.equal(process.listenerCount('SIGINT'), listeners);
+      assert.equal(cleanupCount(), 0);
+      const listeners = () => ['SIGINT', 'SIGTERM'].map((signal) => process.listenerCount(signal));
+      const installed = listeners();
+      for (let again = 0; again < 3; again += 1) {
+        await rm(path.join(content, 'a.mp3'));
+        await fetchAssets(client, content, { beside: true });
+      }
+      assert.deepEqual([listeners(), cleanupCount()], [installed, 0]);
     } finally {
       delete process.env.FOLIWAKE_CACHE_DIR;
       await api.close();
