@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -221,6 +221,8 @@ async function startFilesApi() {
     requests: [],
     refuse: new Set(),
     refusal: 'FILE_KIND_NOT_ALLOWED',
+    downAs: 'STORE_DOWN',
+    onRequest: () => undefined,
     elsewhere: '',
     limited: 0,
   };
@@ -256,6 +258,7 @@ async function startFilesApi() {
     const url = new URL(req.url, origin);
     const body = await bodyOf(req);
     state.requests.push(`${req.method} ${url.pathname}`);
+    await state.onRequest(url.pathname, body);
     if (state.mode === 'old') return send(res, 404, { error: { code: 'NOT_FOUND', message: 'no route' } });
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(res, 401, { error: { code: 'TOKEN_INVALID' } });
     if (state.mode === 'forbidden') return send(res, 403, { error: { code: 'ROLE_FORBIDS', message: 'no' } });
@@ -264,7 +267,7 @@ async function startFilesApi() {
       res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0' });
       return res.end(JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'Too many file requests.' } }));
     }
-    if (state.mode === 'down') return send(res, 503, { error: { code: 'STORE_DOWN', message: 'no store' } });
+    if (state.mode === 'down') return send(res, 503, { error: { code: state.downAs, message: 'no store' } });
     if (state.mode === 'malformed') return send(res, 200, { objects: 'not a list' });
     if (state.mode === 'redirect' && req.method === 'PUT') {
       res.writeHead(307, { location: `${state.elsewhere}${url.pathname}` });
@@ -370,9 +373,10 @@ describe('preview of a folder with data files and pointers', () => {
     }
   });
 
-  async function preview(content, fake = fakeCore(), mode = 'ok', code = {}) {
+  async function preview(content, fake = fakeCore(), mode = 'ok', code = {}, onMade = () => undefined) {
     api.state.mode = mode;
     const cwd = await project(root, api.origin, content, code);
+    onMade(cwd);
     const out = [];
     const err = [];
     const io = { out: (text = '') => out.push(text), err: (text = '') => err.push(text), callerFor: () => fake.core };
@@ -502,6 +506,7 @@ describe('preview of a folder with data files and pointers', () => {
       const run = await preview(content, currentCore({ limits: LIMITS }));
       assert.equal(run.outcome.exit, 0, run.err);
       assert.deepEqual(pushedPaths(run.pushes[0]), ['clip.mp4', 'index.md', 'large.mp4.ptr']);
+      assert.equal(run.pushes[0].files[0].data, CLIP.toString('base64'));
       assert.equal(run.err, '');
       assert.deepEqual(run.outcome.notSent, []);
     });
@@ -527,11 +532,34 @@ describe('preview of a folder with data files and pointers', () => {
       }
     });
 
-    test('a server that cannot answer now is not taken for a no', async () => {
-      const run = await preview({ 'index.md': '# Hi\n', 'clip.mp4': CLIP }, fakeCore(), 'down');
-      assert.equal(run.outcome.exit, 1);
-      assert.match(run.err, /STORE_DOWN/);
-      assert.deepEqual(run.pushes, []);
+    for (const code of ['STORE_DOWN', 'FILE_CHECK_TIMEOUT', 'FILE_CHECK_FAILED']) {
+      test(`a server that cannot answer now (${code}) is taken for neither yes nor no`, async () => {
+        api.state.downAs = code;
+        const run = await preview({ 'index.md': '# Hi\n', 'clip.mp4': CLIP }, fakeCore(), 'down');
+        assert.equal(run.outcome.exit, 1);
+        assert.match(run.err, new RegExp(code));
+        assert.deepEqual(run.pushes, []);
+      });
+    }
+
+    test('the bytes that were checked are sent, whatever becomes of the file meanwhile', async () => {
+      const large = bytesOf(300 * KB, 73);
+      let cwd;
+      api.state.onRequest = async (request, body) => {
+        if (request.endsWith('/batch') && body.includes(sha256Of(large))) {
+          await writeFile(path.join(cwd, 'content/clip.mp4'), CLIP.subarray(0, -1));
+        }
+      };
+      try {
+        const content = { 'index.md': '# Hi\n', 'clip.mp4': CLIP, 'a.mp3': large };
+        const run = await preview(content, fakeCore(), 'ok', {}, (made) => (cwd = made));
+        assert.equal(run.outcome.exit, 0, run.err);
+        const sent = run.pushes[0].files.find((file) => file.path === 'clip.mp4');
+        assert.equal(sent.data, CLIP.toString('base64'));
+        assert.equal((await readFile(path.join(cwd, 'content/clip.mp4'))).length, CLIP.length - 1);
+      } finally {
+        api.state.onRequest = () => undefined;
+      }
     });
 
     test('a folder without videos asks nothing', async () => {

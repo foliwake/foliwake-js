@@ -306,8 +306,12 @@ describe('foliwake asset add', { timeout: 180_000 }, () => {
 
     test('a kind, a size, a key, a server', async () => {
       const off = await refusedAdd(inBatch('FILES_NOT_ENABLED'));
-      assert.ok(off.includes(`\`foliwake site set --site docs files '{"allow":["indexed"]}'\``), off);
-      assert.match(await refusedAdd(inBatch('FILE_KIND_NOT_ALLOWED')), /adds "indexed" to the kinds in `files\.allow`/);
+      const notAllowed = await refusedAdd(inBatch('FILE_KIND_NOT_ALLOWED'));
+      for (const text of [off, notAllowed]) {
+        assert.ok(text.includes(`\`foliwake site show --site docs --server ${api.origin}\``), text);
+        assert.match(text, /The list `files\.allow` needs "indexed" beside the kinds it has/);
+        assert.doesNotMatch(text, /site set/, 'the settings are not known, so none is replaced');
+      }
       const large = await refusedAdd(inBatch('CONTENT_DATA_TOO_LARGE'));
       assert.match(large, /Error: content\/b\.fwix: CONTENT_DATA_TOO_LARGE: Said CONTENT_DATA_TOO_LARGE\./);
       assert.match(await refusedAdd(refused(401, 'TOKEN_INVALID')), /Sign in with `foliwake login http/);

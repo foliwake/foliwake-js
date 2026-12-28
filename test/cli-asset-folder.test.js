@@ -103,7 +103,8 @@ describe('the folder commands of foliwake asset', { timeout: 180_000 }, () => {
       assert.match(run.stderr, /^CONTENT_POINTER_MISMATCH: changed\.mp3 is not the file its pointer names/m);
       assert.match(run.stderr, /^gone\.mp3: its pointer names a file the site's store does not hold/m);
       assert.match(run.stderr, /^refused\.mp3: refused \(FILES_NOT_ENABLED\): No data files\./m);
-      assert.match(run.stderr, /`foliwake site set --site docs files '\{\}'`/);
+      assert.match(run.stderr, /`foliwake site show --site docs .*once it has the setting `files`, also an empty one/);
+      assert.doesNotMatch(run.stderr, /site set/);
       assert.match(run.stdout, /^wrote content\/good\.mp3\.ptr\n1 of 3 file\(s\) stored;/);
       assert.equal(await project.has('content/refused.mp3.ptr'), false);
     });

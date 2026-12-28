@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { nounsOf } from '../media/item-kinds.js';
 import { DATA_KINDS } from './data-kinds.js';
 import { laterKindOf } from './data-paths.js';
+import { isWithoutVerdict } from './file-end.js';
 import { type BlobId, type CheckAnswer, checkBlobs } from './files-api.js';
 import { type FilesClient, FilesApiError } from './files-http.js';
 import type { FolderFile } from './folder-scan.js';
@@ -30,6 +31,12 @@ function probeOf(kind: string): BlobId {
 const isFinal = (error: unknown): error is FilesApiError =>
   error instanceof FilesApiError && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
 
+/** A check without a verdict, which the batch tells of the file, is no answer to the question either. */
+function requireAnswer(answer: CheckAnswer): void {
+  if (answer.status !== 'unverified' || !isWithoutVerdict(answer.code)) return;
+  throw new FilesApiError(503, answer.code!, answer.message ?? 'The server did not answer.');
+}
+
 /** The kinds among `files` that the site does not take. Throws when the server cannot answer now. */
 async function kindsNotTaken(client: FilesClient | null, kinds: readonly string[]): Promise<Omit<LeftOut, 'files'>[]> {
   const unasked = (why: string) => kinds.map((kind) => ({ kind, unasked: why }));
@@ -41,6 +48,7 @@ async function kindsNotTaken(client: FilesClient | null, kinds: readonly string[
     if (!isFinal(error)) throw error;
     return unasked(error.code);
   }
+  answers.forEach(requireAnswer);
   return kinds.filter((_, index) => answers[index]!.status === 'refused').map((kind) => ({ kind }));
 }
 

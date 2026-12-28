@@ -25,6 +25,14 @@ export async function checkVideo(source: ByteSource): Promise<void> {
 /** The checks by the extension a file is stored with. */
 const CHECKS: Readonly<Record<string, (source: ByteSource) => Promise<void>>> = { mp4: checkVideo };
 
+/** The same of bytes that are sent as they are. */
+export async function requireSoundBytes(bytes: Uint8Array, ext: string): Promise<void> {
+  const readInto = async (offset: number, target: Uint8Array) => {
+    target.set(bytes.subarray(offset, offset + target.byteLength));
+  };
+  if (isCheckedHere(ext)) await CHECKS[ext]!({ size: bytes.byteLength, readInto });
+}
+
 export const isCheckedHere = (ext: string): boolean => Object.hasOwn(CHECKS, ext);
 
 /** Throws the refusal of a file that the server would refuse too, as far as it can be known here. */

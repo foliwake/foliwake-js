@@ -23,9 +23,12 @@ Videos (`.mp4`) in the media catalog, for a server whose engine knows them.
 - `foliwake preview` and `foliwake asset push` send the `.mp4` files of `content/` to a site that takes videos:
   `preview` all of them, `push` the large ones, with a pointer for each. There a broken file, or one whose path a push
   cannot carry, stops the preview. On a site that does not take videos, and on an older server, they are left out as
-  before, now with a line that names them; `asset push --json` has them as `leftOut`.
+  before, now with a line that names them; `asset push --json` has them as `leftOut`. So they are where the sign-in may
+  not ask the files API which kinds the site takes; when the server cannot answer now, the command stops. A pointer
+  (`<file>.mp4.ptr`) is never left out: a site that does not take videos refuses it.
 - The refusal of kinds of files that the site does not allow has one command to allow all of them, with the kinds the
-  site allows already and the revision it was made for, when your sign-in may read the settings.
+  site allows already and the revision it was made for. Where your sign-in may not read the settings, it says what to
+  look at and what to add, and has no command that replaces a setting.
 - `asset import --json` has the `code` of the server's refusal for an item that it refuses.
 - `@foliwake/site-check`: a `file` field of a model may name the kind `video`.
 - `@foliwake/core-contract`: `media.list` takes the kind `video`.

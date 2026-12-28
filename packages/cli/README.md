@@ -370,12 +370,12 @@ to allow videos first. An older Foliwake engine cannot read a media catalog that
 for the site, so do it in this order:
 
 1. Update every Foliwake engine that writes the site.
-2. Add `video` to the kinds that the site allows. The command replaces the list, so name the others too:
-   `foliwake site set files.allow '["text","video"]'`.
+2. Add `video` to the kinds that the site allows. `foliwake site show` prints the list and its revision. The command
+   replaces the list, so name the others too: `foliwake site set --expect 7 files.allow '["text","video"]'`.
 3. `foliwake asset add turn.mp4 --as video/turn`
 
-- On a site that does not allow videos the file is refused, with the command of step 2 for this site. It never becomes a
-  download by itself: `--as-file` makes it one, on every site.
+- On a site that does not allow videos the file is refused, with the command of step 2 for this site when your sign-in
+  may read its settings. It never becomes a download by itself: `--as-file` makes it one, on every site.
 - A server older than videos is named as that. There, `--as-file` is the way that works.
 - An `.mp4` file that was added before there were videos is a download and stays one. Its new version needs `--as-file`;
   to have it played, add it as a video under another name.
@@ -618,7 +618,7 @@ the same output on stdout.
 | Command | Exit 0 | Exit 1 | The answer of `--json` |
 | --- | --- | --- | --- |
 | `add` | every file is stored and has its pointer | a file was refused, or changed while it was sent | `{ added: [{ file, pointer, sha256, bytes, sent, ignored }], failed?: [{ file, problem, code?, sent }] }` |
-| `push` | every large and pointed file is stored | a file is missing or not stored, or a pointer cannot be used | `{ outcomes: [{ blob, state, code?, message?, sent? }], problems, leftOut, written, sent, reread, hashed }` |
+| `push` | every large and pointed file is stored, but for those in `leftOut` | a file is missing or not stored, or a pointer cannot be used | `{ outcomes: [{ blob, state, code?, message?, sent? }], problems, leftOut, written, sent, reread, hashed }` |
 | `status` | the report was made, also when files are missing or refused | a pointer cannot be read, or the server does not answer | `{ states: [{ path, sha256, bytes, store, code?, cached, unused }], problems }` |
 | `fetch` | every pointer's file is in the cache | a file is not stored, or another file is in its place | `{ fetched: [{ path, downloaded, beside }], problems }` |
 
@@ -755,8 +755,10 @@ name with a space, more than 16 names, more than 400 characters, also once `.ptr
 path; it is never left out. Files of other types and symbolic links are not sent, and the preview names every one of
 them. Names that start with a dot are never sent and not listed. An `.mp4` file is also left out, and named, when the
 site does not take videos, whatever its size and its name. The preview asks the files API for that, which needs a
-sign-in that may write files. When a file was left out for its type and the server has kinds of data files that this
-version does not know, the preview names those kinds; it cannot tell whether the file is one of them.
+sign-in that may write files. Where the sign-in may not ask, they are left out too, and the line says why; when the
+server cannot answer now, the preview stops. A pointer to a video is always sent to be checked, and refused on such a
+site. When a file was left out for its type and the server has kinds of data files that this version does not know, the
+preview names those kinds; it cannot tell whether the file is one of them.
 
 A page that links a data file of a kind the site does not take gets the warning `CONTENT_DATA_NOT_ALLOWED` from the
 server, or an error in a field of a block. With the warning alone the preview is built, the page can be published, and

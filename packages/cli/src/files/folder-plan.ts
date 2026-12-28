@@ -56,7 +56,7 @@ async function pointerBlob(
 }
 
 /** Refuses a data file that is known here to be broken, before all of it is read. */
-export async function requireSoundFile({ absolute, path }: FolderFile, format: DataFormat): Promise<void> {
+async function requireSoundFile({ absolute, path }: FolderFile, format: DataFormat): Promise<void> {
   const ext = extOf(format);
   if (isCheckedHere(ext)) await requireSound({ held: await HeldFile.at(absolute, path), ext });
 }

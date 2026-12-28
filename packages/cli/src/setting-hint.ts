@@ -1,6 +1,6 @@
 // How an admin lets a site take the kinds of files that were refused: one command for all of them. A command replaces
 // the list of kinds, so it repeats those that are allowed, and it names the revision they were read at: run after
-// another change of the site, it is refused and takes nothing back.
+// another change of the site, it is refused and takes nothing back. Without a revision there is no command, only words.
 import { DATA_KINDS, type DataKind } from './files/data-kinds.js';
 import type { FilesClient } from './files/files-http.js';
 import { shellWord } from './lib/shell-word.js';
@@ -73,16 +73,21 @@ async function settingsOf(client: FilesClient) {
   }
 }
 
-/** The advice where the settings are not known. */
-function generalAdvice(site: string, refused: readonly Refused[], kinds: readonly DataKind[]): string {
-  if (refused.every(({ code }) => code === NOT_ENABLED)) {
-    const words = settingWords(turnedOn(kinds));
-    return `An admin turns data files on for the site: \`${C} site set --site ${site} ${words}\`.`;
-  }
-  const named = kinds.map(({ id }) => `"${id}"`).join(' and ') || 'the kind';
+/**
+ * The advice where the settings are not known: what to look at and what to add, in words. No command is given that
+ * replaces a setting nobody has seen: it would take back what another admin set.
+ */
+function generalAdvice(client: FilesClient, kinds: readonly DataKind[]): string {
+  const look = `An admin looks at the settings of the site first, with \`${C} site show ${targetFlagsOf(client)}\`.`;
+  if (kinds.length === 0)
+    return `${look} The site takes data files once it has the setting \`files\`, also an empty one.`;
+  const named = kinds.map(({ id }) => `"${id}"`).join(' and ');
   return (
-    `An admin adds ${named} to the kinds in \`files.allow\` of the site: \`${C} site show --site ${site}\` prints ` +
-    `the list, \`${C} site set --site ${site} files.allow '[…]'\` replaces it.`
+    `${look} The list \`files.allow\` needs ${named} beside the kinds it has. A site with the older setting \`data\` ` +
+    `needs ${kinds
+      .flatMap(extensionsOf)
+      .map((ext) => `"${ext}"`)
+      .join(', ')} in \`data.allow\` instead.`
   );
 }
 
@@ -106,7 +111,7 @@ export async function settingHint(client: FilesClient, refused: readonly Refused
   const site = isKnown ? await settingsOf(client) : null;
   const setting = site === null ? null : settingFor(site.entry, kinds);
   if (site === null || setting === null) {
-    return [generalAdvice(client.site, refused, kinds), ...engineNotes(kinds)].join(' ');
+    return [generalAdvice(client, kinds), ...engineNotes(kinds)].join(' ');
   }
   const command = `${C} site set ${targetFlagsOf(client)} --expect ${site.revision} ${settingWords(setting)}`;
   return [`An admin allows it with \`${command}\`.`, ...engineNotes(kinds)].join(' ');

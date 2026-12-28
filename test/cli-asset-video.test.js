@@ -142,7 +142,12 @@ describe('foliwake asset, videos', { timeout: 300_000 }, () => {
     test('settings that this sign-in may not read, or that name the kind already: how to look', async () => {
       for (const entry of [null, { files: { allow: ['video'] } }]) {
         const text = await refusal(entry);
-        assert.match(text, /An admin adds "video" to the kinds in `files\.allow` .* `foliwake site show --site docs`/);
+        assert.match(
+          text,
+          /with `foliwake site show --site docs --server \S+`\. The list `files\.allow` needs "video"/,
+        );
+        assert.match(text, /older setting `data` needs "\.mp4" in `data\.allow`/);
+        assert.doesNotMatch(text, /site set/);
         assert.match(text, /update every Foliwake engine/);
       }
     });
@@ -247,6 +252,23 @@ describe('foliwake asset, videos', { timeout: 300_000 }, () => {
         api.state.notTaken.set('mp4', 'FILE_KIND_NOT_ALLOWED');
         const run = await ran(project, ['push', '--json'], 1);
         assert.deepEqual([run.json.outcomes[0].state, run.json.leftOut], ['refused', []]);
+      });
+
+      for (const code of ['FILE_CHECK_TIMEOUT', 'FILE_CHECK_FAILED']) {
+        test(`${code} is no answer: the command ends, and nothing is sent`, async () => {
+          const failure = { status: 503, body: { error: { code, message: `Said ${code}.` } } };
+          api.state.intercept = (request) => (request.endsWith('/batch') ? failure : undefined);
+          const project = await home.folder(files);
+          const run = await ran(project, ['push', '--json'], 1);
+          assert.match(run.stderr, new RegExp(`Error: .*${code}`));
+          assert.deepEqual([run.json.leftOut, run.json.written, sent()], [[], [], []]);
+        });
+      }
+
+      test('a folder with the name of a pointer is ignored as before', async () => {
+        api.state.notTaken.set('mp4', 'FILE_KIND_NOT_ALLOWED');
+        const project = await home.folder({ 'content/movie.mp4.ptr/page.md': '# Hi\n' });
+        assert.deepEqual((await ran(project, ['push', '--json'])).json.problems, []);
       });
 
       test('a small broken one is none of the business of push', async () => {
