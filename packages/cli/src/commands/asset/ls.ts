@@ -1,7 +1,7 @@
 import { Flags } from '@oclif/core';
 
 import { AssetCommand } from '../../asset-command.js';
-import type { Catalog } from '../../media/add-picture.js';
+import type { Catalog } from '../../media/add-item.js';
 import type { Filters, ItemRows } from '../../media/all-items.js';
 import { itemRowLines } from '../../render/media.js';
 

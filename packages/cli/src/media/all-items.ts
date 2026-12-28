@@ -1,7 +1,7 @@
 // Every page of `media.list`.
 import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
 
-import type { Catalog } from './add-picture.js';
+import type { Catalog } from './add-item.js';
 import { codeOf, readOnce } from './requests.js';
 
 const PAGE = 200;

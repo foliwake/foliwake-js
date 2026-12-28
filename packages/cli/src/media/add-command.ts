@@ -2,7 +2,7 @@
 import { isPrintable } from '../lib/plain-text.js';
 import { shellWord } from '../lib/shell-word.js';
 import { COMMAND } from '../settings.js';
-import type { PictureTexts } from './add-picture.js';
+import type { ItemTexts } from './add-item.js';
 
 /** What a command line named; what it did not name comes from the folder it runs in again. */
 export interface NamedTarget {
@@ -29,12 +29,7 @@ const pathWord = (file: string): string => shellWord(file.startsWith('-') ? `./$
  * `foliwake asset add <file> --as <name> --update …`; `texts`: also set these. Null when it could not be copied as it
  * is: a terminal is not given every character.
  */
-export function addCommand(
-  file: string,
-  name: string,
-  target: NamedTarget = {},
-  texts: PictureTexts = {},
-): string | null {
+export function addCommand(file: string, name: string, target: NamedTarget = {}, texts: ItemTexts = {}): string | null {
   const { title, alt, tags = [] } = texts;
   const words = [...flag('title', title), ...flag('alt', alt), ...tags.flatMap((tag) => flag('tag', tag))];
   const where = targetWords(target);

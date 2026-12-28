@@ -1,7 +1,7 @@
 import { Args } from '@oclif/core';
 
 import { AssetCommand } from '../../asset-command.js';
-import { referenceOf } from '../../media/add-picture.js';
+import { referenceOf } from '../../media/add-item.js';
 import { itemLines } from '../../render/media.js';
 
 export default class AssetShow extends AssetCommand {

@@ -1,6 +1,6 @@
 // The list of `foliwake asset send --save`: the drafts that the catalog does not have, each with what it would replace
 // and where that is used now.
-import { type Catalog, type MediaItem, findItem } from './add-picture.js';
+import { type Catalog, type MediaItem, findItem } from './add-item.js';
 import type { BatchContext } from './batch-check.js';
 import { BATCH_SCHEMA, BatchError, type BatchEntry, type BatchList } from './batch-list.js';
 import { listedPages, lookAtPages } from './batch-pages.js';

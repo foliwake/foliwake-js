@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 
 import { endsCommand } from '../files/file-end.js';
 import type { Tally } from '../files/upload.js';
-import { type Catalog, type MediaItem, PictureError, applied } from './add-picture.js';
+import { type Catalog, type MediaItem, ItemError, applied } from './add-item.js';
 import type { ListedItem } from './export-list.js';
 import type { Decision } from './import-plan.js';
 import { type ImportRecord, type Left, itemIdOf } from './import-record.js';
@@ -26,9 +26,9 @@ export interface ImportedItem {
   sent: number;
 }
 
-class SomebodyElses extends PictureError {}
+class SomebodyElses extends ItemError {}
 
-const meanwhile = (name: string): PictureError =>
+const meanwhile = (name: string): ItemError =>
   new SomebodyElses(
     `the site has this picture as ${name} since, by somebody else or by an earlier run that got no answer; ` +
       'that item is left alone.',
@@ -38,8 +38,8 @@ const meanwhile = (name: string): PictureError =>
 const isTaken = (error: unknown): boolean =>
   error instanceof SomebodyElses || (!(error instanceof Unanswered) && codeOf(error) === 'CATALOG_NAME_TAKEN');
 
-const touched = (path: string): PictureError =>
-  new PictureError(`it is saved as ${path}, and somebody changed it since; it is left as it is.`);
+const touched = (path: string): ItemError =>
+  new ItemError(`it is saved as ${path}, and somebody changed it since; it is left as it is.`);
 
 /** The work on one item. */
 class Work {
@@ -104,7 +104,7 @@ class Work {
     const { file, sha256, bytes, ext, title, alt, tags } = this.decision.item;
     const body = await bytesIn(this.root, file!, bytes);
     const isListed = body !== null && createHash('sha256').update(body).digest('hex') === sha256;
-    if (!isListed) throw new PictureError(`${file} changed since it was checked.`);
+    if (!isListed) throw new ItemError(`${file} changed since it was checked.`);
     const picture = { file: file!, format: ext };
     const words = { ...(alt === null ? {} : { alt }), ...(tags.length === 0 ? {} : { tags }) };
     const id = { sha256, bytes, ext };

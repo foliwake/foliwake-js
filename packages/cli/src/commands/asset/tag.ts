@@ -1,7 +1,7 @@
 import { Args, Flags } from '@oclif/core';
 
 import { AssetCommand, UsageError } from '../../asset-command.js';
-import type { Catalog, MediaItem } from '../../media/add-picture.js';
+import type { Catalog, MediaItem } from '../../media/add-item.js';
 
 /** How often the tags are worked out again when somebody else changed the item meanwhile. */
 const TRIES = 5;

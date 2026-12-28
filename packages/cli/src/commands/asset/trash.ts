@@ -1,7 +1,7 @@
 import { Args } from '@oclif/core';
 
 import { AssetCommand } from '../../asset-command.js';
-import type { Catalog, MediaItem } from '../../media/add-picture.js';
+import type { Catalog, MediaItem } from '../../media/add-item.js';
 import type { SiteUses } from '../../media/usage.js';
 
 export default class AssetTrash extends AssetCommand {

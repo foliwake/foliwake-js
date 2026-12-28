@@ -3,7 +3,7 @@
 // know.
 import type { CoreOutput } from '@foliwake/core-contract';
 
-import type { Catalog, MediaItem } from './add-picture.js';
+import type { Catalog, MediaItem } from './add-item.js';
 import { codeOf, readPatiently } from './requests.js';
 import { type WorkingNames, type WorkingUse, type WorkingUses, workingUses } from './working-uses.js';
 
@@ -88,9 +88,7 @@ const listedPages = (site: SiteUses): readonly UsingPage[] => (site.state === 't
 
 /** The working uses on pages that the server did not name. */
 export const newUses = ({ site, working }: Pick<PictureUsage, 'site' | 'working'>): WorkingUse[] =>
-  working.state === 'read'
-    ? working.uses.filter((use) => !listedPages(site).some((page) => isPageOf(use, page)))
-    : [];
+  working.state === 'read' ? working.uses.filter((use) => !listedPages(site).some((page) => isPageOf(use, page))) : [];
 
 /** Whether the server named all pages it counted: it names at most 200. */
 const isListedWhole = (site: SiteUses): boolean => site.state === 'told' && site.pages.length === site.total;

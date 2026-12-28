@@ -1,6 +1,6 @@
 // The pages that show a picture of a batch: as the list has them, and which of those there are now the list does not
 // have. Whoever approved the list has not seen the latter.
-import type { Catalog, MediaItem } from './add-picture.js';
+import type { Catalog, MediaItem } from './add-item.js';
 import type { ListedChannel, ListedFile, ListedPage, ListedPages } from './batch-list.js';
 import { type PictureUsage, type UsingPage, askUsesOrNot, shownIn, usageOf } from './usage.js';
 import type { WorkingNames, WorkingUses } from './working-uses.js';

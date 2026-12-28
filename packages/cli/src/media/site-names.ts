@@ -2,7 +2,7 @@
 // anything.
 import type { CoreOutput } from '@foliwake/core-contract';
 
-import type { Catalog, MediaItem } from './add-picture.js';
+import type { Catalog, MediaItem } from './add-item.js';
 import { firstRequest } from './ask-versions.js';
 import { readPatiently } from './requests.js';
 import { restoreCommand } from './restore-command.js';

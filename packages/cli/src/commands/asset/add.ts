@@ -1,7 +1,7 @@
 // `foliwake asset add <file>…` (file-layer §6.3): each file is read and hashed, uploaded unless the site's store has
 // it, and only then is `<file>.ptr` written beside it (and the file ignored in git). An interrupted add leaves no
 // pointer to a blob the store does not hold. A picture goes into the site's media catalog instead, under a name, and
-// nothing is written here (media/add-picture.ts).
+// nothing is written here (media/add-item.ts).
 import path from 'node:path';
 
 import { Flags } from '@oclif/core';
@@ -14,7 +14,7 @@ import type { FilesClient } from '../../files/files-http.js';
 import type { Tally } from '../../files/upload.js';
 import { localRuntime } from '../../local-runtime.js';
 import { type NamedTarget, addCommand } from '../../media/add-command.js';
-import type { AddedPicture, PictureTexts, TextName } from '../../media/add-picture.js';
+import type { AddedItem, ItemTexts, TextName } from '../../media/add-item.js';
 import { itemPathOf, pictureFormatOf } from '../../media/names.js';
 
 const CONTENT = 'content';
@@ -50,7 +50,7 @@ function refuseOneName(files: readonly string[]): void {
 const TEXT_NAMES: Record<TextName, string> = { title: 'title', alt: 'alt text', tags: 'tags' };
 
 /** Says which words given for a picture that is there already were not set, and the command that sets them. */
-function notSetLines({ file, path: name, notSet = [] }: AddedPicture, texts: PictureTexts, target: NamedTarget) {
+function notSetLines({ file, path: name, notSet = [] }: AddedItem, texts: ItemTexts, target: NamedTarget) {
   if (notSet.length === 0) return [];
   const words = Object.fromEntries(notSet.map((each) => [each, texts[each]]));
   const what = notSet.map((each) => TEXT_NAMES[each]).join(', ');
@@ -118,13 +118,13 @@ export default class AssetAdd extends AssetCommand {
     const client = await this.filesClient(flags);
     const { title, alt, tag: tags, update, 'allow-duplicate': allowDuplicate } = flags;
     const options = { title, alt, tags, update, allowDuplicate };
-    const report: FileReport<AddedAsset | AddedPicture> = { added: [] };
+    const report: FileReport<AddedAsset | AddedItem> = { added: [] };
     this.report = report;
     await this.eachFile(paths, report, async (file, progress) => {
       const format = pictureFormatOf(file);
       if (format === null) return this.add(client, file, progress);
       const how = { name: nameOf(file, flags.as), options, allPages: flags['all-pages'] ?? false, progress };
-      const added = await this.addPicture(client, { file, format }, how);
+      const added = await this.addItem(client, { file, format }, how);
       const { server, site, config } = flags;
       for (const line of notSetLines(added, options, { server, site, config })) this.say(line);
       return added;

@@ -4,7 +4,7 @@
 import { endsCommand } from '../files/file-end.js';
 import type { Tally } from '../files/upload.js';
 import type { DraftsFolder } from '../local-runtime.js';
-import { type Catalog, PictureError, applied } from './add-picture.js';
+import { type Catalog, ItemError, applied } from './add-item.js';
 import { type CheckedEntry, isInPlace, isToBeSent, wordsNote } from './batch-check.js';
 import type { BatchEntry } from './batch-list.js';
 import { openDraft } from './draft-states.js';
@@ -57,9 +57,9 @@ async function sendOne(
 ): Promise<Pick<SentEntry, 'outcome' | 'notes'>> {
   const { file } = draft!;
   const opened = await openDraft(folder, draft!);
-  if (typeof opened === 'string') throw new PictureError(`${file}: ${opened}.`);
+  if (typeof opened === 'string') throw new ItemError(`${file}: ${opened}.`);
   const { picture, body } = opened;
-  if (picture.sha256 !== entry.sha256) throw new PictureError(`${file} changed since it was checked.`);
+  if (picture.sha256 !== entry.sha256) throw new ItemError(`${file} changed since it was checked.`);
   const bytes = { body, id: { sha256: entry.sha256, bytes: entry.bytes, ext: entry.ext } };
   const change = changeFor(catalog, entry);
   const { outcome, item } = await applied(catalog, { file, format: entry.ext }, bytes, change, tally);

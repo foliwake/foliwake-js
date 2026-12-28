@@ -7,7 +7,7 @@ import { Args, Flags } from '@oclif/core';
 import { AssetCommand, type Confirm } from '../../asset-command.js';
 import { EndedCommand, type Problem, problemOf } from '../../asset-report.js';
 import { endsCommand } from '../../files/file-end.js';
-import type { Catalog } from '../../media/add-picture.js';
+import type { Catalog } from '../../media/add-item.js';
 import { ExportError, type ExportList, LIST_FILE, LIST_MAX_BYTES, parseList } from '../../media/export-list.js';
 import { type Decision, type State, formerNamesOf, planImport } from '../../media/import-plan.js';
 import { type ImportedItem, importPictures } from '../../media/import-pictures.js';

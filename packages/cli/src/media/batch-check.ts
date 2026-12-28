@@ -3,7 +3,7 @@
 // refused, and nothing here changes the catalog.
 import { sizeText } from '../files/transfer-text.js';
 import type { DraftsFolder } from '../local-runtime.js';
-import { type Catalog, findItem } from './add-picture.js';
+import { type Catalog, findItem } from './add-item.js';
 import { BatchError, type BatchEntry, type BatchList, type ReplacingEntry, isReplacing } from './batch-list.js';
 import { lookAtPages, pagesNotListed } from './batch-pages.js';
 import { type Planned, askCreatePlan, whyNotNew } from './create-plan.js';

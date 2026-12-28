@@ -1,7 +1,7 @@
 // The list of an export of pictures (`foliwake asset export`, `foliwake asset import`): `_media.json` in the folder,
 // for people to read too. No picture can have its name: a segment of an item path never begins with `_`. A list may
 // come from anybody, so nothing of it is used before all of it was looked at.
-import type { MediaItem } from './add-picture.js';
+import type { MediaItem } from './add-item.js';
 import {
   type Check,
   isCount,

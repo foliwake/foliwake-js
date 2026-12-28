@@ -9,12 +9,12 @@ import type { FileReport } from '../../asset-report.js';
 import type { AssetPush as Pushed } from '../../files/asset-push.js';
 import type { AssetOutcome } from '../../files/ensure-blobs.js';
 import type { FilesClient } from '../../files/files-http.js';
-import type { AddOptions, AddedPicture } from '../../media/add-picture.js';
+import type { AddOptions, AddedItem } from '../../media/add-item.js';
 
 /** The answer of --json, filled as the command works. */
 interface PushReport extends Pushed {
   hashed: number;
-  pictures?: FileReport<AddedPicture> & { problems: string[] };
+  pictures?: FileReport<AddedItem> & { problems: string[] };
 }
 
 export default class AssetPush extends AssetCommand {
@@ -122,7 +122,7 @@ export default class AssetPush extends AssetCommand {
     await this.eachFile([...byPath.keys()], report, async (path, progress) => {
       const { file, format, name } = byPath.get(path)!;
       const how = { name, options, allPages, progress, quiet: true };
-      return this.addPicture(client, { file: path, source: file.absolute, format }, how);
+      return this.addItem(client, { file: path, source: file.absolute, format }, how);
     }).finally(() => this.log(`${report.added.length} of ${pictures.length} picture(s) in the media catalog.`));
     this.transfersDone();
     if (report.failed!.length + problems.length > 0) process.exitCode = 1;

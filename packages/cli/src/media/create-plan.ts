@@ -2,7 +2,7 @@
 // whether the name or the picture is there already.
 import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
 
-import type { Catalog } from './add-picture.js';
+import type { Catalog } from './add-item.js';
 import { readPatiently } from './requests.js';
 import { trashedName } from './site-names.js';
 

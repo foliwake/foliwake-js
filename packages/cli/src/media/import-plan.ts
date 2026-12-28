@@ -1,7 +1,7 @@
 // What an import does with each item of a list: `new` ones are made, `unfinished` ones of an earlier run are finished,
 // and every item of the site itself is left alone. Everything is looked at here, the files, the site and what the
 // server would refuse; nothing is sent.
-import type { Catalog } from './add-picture.js';
+import type { Catalog } from './add-item.js';
 import { askCreatePlan, whyNotNew } from './create-plan.js';
 import type { ListedItem } from './export-list.js';
 import type { ImportRecord, Known, Left, Sent } from './import-record.js';

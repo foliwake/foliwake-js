@@ -1,8 +1,8 @@
 // The text of the `foliwake asset` commands about items of the media catalog.
 import type { CoreOutput } from '@foliwake/core-contract';
 
-import type { AddedPicture, MediaItem } from '../media/add-picture.js';
-import { referenceOf } from '../media/add-picture.js';
+import type { AddedItem, MediaItem } from '../media/add-item.js';
+import { referenceOf } from '../media/add-item.js';
 
 type Row = CoreOutput<'media.list'>['items'][number];
 
@@ -60,7 +60,7 @@ export function itemLines(item: MediaItem): string[] {
   ];
 }
 
-export function addedLine({ file, path, version, outcome, sent }: AddedPicture): string {
+export function addedLine({ file, path, version, outcome, sent }: AddedItem): string {
   const bytes = sent === 0 ? 'nothing sent' : `${sizeOf(sent)} sent`;
   const lines = {
     created: `added as ${path}`,

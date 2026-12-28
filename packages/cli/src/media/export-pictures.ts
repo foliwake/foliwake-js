@@ -9,7 +9,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 
 import { type FilesClient, FilesApiError, request, unexpectedAnswer } from '../files/files-http.js';
-import type { Catalog, MediaItem } from './add-picture.js';
+import type { Catalog, MediaItem } from './add-item.js';
 import { type ItemRows, allItems } from './all-items.js';
 import {
   DamagedPicture,

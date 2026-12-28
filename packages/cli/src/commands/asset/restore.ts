@@ -1,7 +1,7 @@
 import { Args } from '@oclif/core';
 
 import { AssetCommand } from '../../asset-command.js';
-import { referenceOf } from '../../media/add-picture.js';
+import { referenceOf } from '../../media/add-item.js';
 
 export default class AssetRestore extends AssetCommand {
   static summary = 'Take a picture out of the trash of the media catalog, with its names and versions';

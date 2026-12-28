@@ -2,7 +2,7 @@
 // person says so, or the command line did. Not knowing where a picture stands counts as several pages, never as one.
 import { failureLines } from '../asset-refusal.js';
 import { notReadLines, usageCount, usedLines } from '../render/usage.js';
-import type { Catalog, MediaItem } from './add-picture.js';
+import type { Catalog, MediaItem } from './add-item.js';
 import { codeOf } from './requests.js';
 import { type PictureUsage, type SiteUses, type UsingPage, askUses, shownIn, usageOf } from './usage.js';
 import { type WorkingNames, workingNames } from './working-uses.js';

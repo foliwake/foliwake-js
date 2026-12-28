@@ -29,13 +29,13 @@ export interface Picture {
   format: string;
 }
 
-export interface PictureTexts {
+export interface ItemTexts {
   title?: string | undefined;
   alt?: string | undefined;
   tags?: string[] | undefined;
 }
 
-export interface AddOptions extends PictureTexts {
+export interface AddOptions extends ItemTexts {
   /** Where the name shows another picture: make this one its new version, and set the texts given. */
   update?: boolean | undefined;
   /** A second item over a picture another item already shows. */
@@ -45,7 +45,7 @@ export interface AddOptions extends PictureTexts {
 }
 
 /** What became of one picture. */
-export interface AddedPicture {
+export interface AddedItem {
   file: string;
   id: string;
   path: string;
@@ -64,7 +64,7 @@ export interface AddedPicture {
 }
 
 /** A picture that cannot be added as asked; the message says what to do. */
-export class PictureError extends Error {}
+export class ItemError extends Error {}
 
 /** A picture as it was read, and its name in the store. */
 export interface Bytes {
@@ -74,8 +74,8 @@ export interface Bytes {
 
 async function bytesOf({ file, source = file, format }: Picture): Promise<Bytes> {
   const found = await lstat(source).catch(() => null);
-  if (found === null || !found.isFile()) throw new PictureError(`${file} is not a regular file.`);
-  if (found.size === 0) throw new PictureError(`${file} is empty.`);
+  if (found === null || !found.isFile()) throw new ItemError(`${file} is not a regular file.`);
+  if (found.size === 0) throw new ItemError(`${file} is empty.`);
   const body = await readFile(source);
   return { body, id: { sha256: createHash('sha256').update(body).digest('hex'), bytes: body.length, ext: format } };
 }
@@ -104,16 +104,16 @@ const isShown = (item: MediaItem, { id }: Bytes): boolean => {
   return sha256 === id.sha256 && ext === id.ext;
 };
 
-const nameTaken = (name: string, item: MediaItem): PictureError => {
+const nameTaken = (name: string, item: MediaItem): ItemError => {
   const now = item.path === name ? '' : ` (now "${item.path}")`;
-  return new PictureError(
+  return new ItemError(
     `"${name}"${now} shows another picture. Add --update to make this file its new version, or name it --as <name>.`,
   );
 };
 
-const nameTrashed = ({ files }: Catalog, name: string, { path }: MediaItem): PictureError => {
+const nameTrashed = ({ files }: Catalog, name: string, { path }: MediaItem): ItemError => {
   const now = path === name ? '' : ` ("${path}")`;
-  return new PictureError(
+  return new ItemError(
     `"${name}" is the name of a picture in the trash${now}. Take it out with ` +
       `\`${restoreCommand(path, files)}\`, or name this one --as <name>.`,
   );
@@ -167,7 +167,7 @@ const TEXT_TRIES = 5;
 export type TextName = 'title' | 'alt' | 'tags';
 
 /** The names of the texts given that the item does not have; an unordered list of tags is the same in any order. */
-function textsToSet(item: MediaItem | null, { title, alt, tags }: PictureTexts): TextName[] {
+function textsToSet(item: MediaItem | null, { title, alt, tags }: ItemTexts): TextName[] {
   const given = { title, alt, tags: tags && [...tags].sort() };
   const has = { title: item?.title, alt: item?.alt, tags: item?.tags };
   const names = ['title', 'alt', 'tags'] as const;
@@ -178,7 +178,7 @@ function textsToSet(item: MediaItem | null, { title, alt, tags }: PictureTexts):
  * The texts given with --update, where the item has others. The answer of the version may be older than the item: when
  * somebody else changed it meanwhile, it is read again, and its texts are set as long as it shows this picture.
  */
-async function withTexts(catalog: Catalog, first: MediaItem, bytes: Bytes, { title, alt, tags }: PictureTexts) {
+async function withTexts(catalog: Catalog, first: MediaItem, bytes: Bytes, { title, alt, tags }: ItemTexts) {
   const { core, site } = catalog;
   let item = first;
   for (let tried = 1; textsToSet(item, { title, alt, tags }).length > 0; tried += 1) {
@@ -189,8 +189,7 @@ async function withTexts(catalog: Catalog, first: MediaItem, bytes: Bytes, { tit
     } catch (error) {
       if (!isOutdated(error) || tried >= TEXT_TRIES) throw error;
       item = await readOnce(() => core.media.get({ site, item: `~${id}` }));
-      if (!isShown(item, bytes))
-        throw new PictureError(`${item.path} shows another picture now; its texts are not set.`);
+      if (!isShown(item, bytes)) throw new ItemError(`${item.path} shows another picture now; its texts are not set.`);
     }
   }
   return item === first ? null : item;
@@ -207,8 +206,8 @@ function addedAs(
   picture: Picture,
   { id }: Bytes,
   item: MediaItem,
-  done: Pick<AddedPicture, 'outcome' | 'sent'>,
-): AddedPicture {
+  done: Pick<AddedItem, 'outcome' | 'sent'>,
+): AddedItem {
   const { sha256, bytes } = id;
   const added = { file: picture.file, id: item.id, path: item.path, version: item.current, sha256, bytes };
   return { ...added, created: done.outcome === 'created', ...done, reference: referenceOf(item) };
@@ -218,13 +217,13 @@ function addedAs(
  * Adds a picture under `name`: a new item, a new version with `update`, or nothing when it is there already. An update
  * is two changes, the version and then the texts: `progress` has the first one while the second is made.
  */
-export async function addPicture(
+export async function addItem(
   catalog: Catalog,
   picture: Picture,
   name: string,
   options: AddOptions,
-  progress: Tally & { changed?: AddedPicture; notSet?: string[] },
-): Promise<AddedPicture> {
+  progress: Tally & { changed?: AddedItem; notSet?: string[] },
+): Promise<AddedItem> {
   const bytes = await bytesOf(picture);
   const there = await findItem(catalog, name);
   const change = changeFor(catalog, name, there, bytes, options);
