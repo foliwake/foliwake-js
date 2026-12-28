@@ -1,0 +1,481 @@
+// `foliwake asset review` without its page: the list it writes is that of `asset send --save` and is sent by the
+// command it prints; a decision holds only for what was shown; and nobody but the browser from the terminal gets in.
+import assert from 'node:assert/strict';
+import { readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
+
+import { pictureTypeOf } from '../packages/cli/dist/review/picture-bytes.js';
+import { Presence } from '../packages/cli/dist/review/presence.js';
+import { DRAFTS, LIST, batchSite, fileOf } from './helpers/batch-project.js';
+import { sha256Of } from './helpers/fake-files-api.js';
+import { JPG, png } from './helpers/pictures.js';
+import { enterReview, rawRequest, startReview } from './helpers/review-page.js';
+
+const [ONE, TWO, THREE, FOUR, FIVE] = [1, 2, 3, 4, 5].map(png);
+
+describe('foliwake asset review', { timeout: 280_000 }, () => {
+  let site;
+  const running = [];
+  before(async () => {
+    site = await batchSite();
+  });
+  after(() => site?.close());
+  beforeEach(() => site.reset());
+  afterEach(async () => {
+    for (const { page, review } of running.splice(0)) {
+      page?.leave();
+      await review.stop();
+    }
+  });
+
+  /** An item whose versions the server can send. */
+  function put(name, versions, more) {
+    for (const bytes of versions) site.api.state.stored.set(`${sha256Of(bytes)}.png`, bytes);
+    const files = versions.map((bytes) => ({ ...fileOf(bytes), bytes: bytes.length }));
+    site.catalog.put(name, files, more);
+  }
+
+  async function open(folder, ...args) {
+    const review = await startReview(folder, ...args);
+    const started = { review };
+    running.push(started);
+    started.page = await enterReview(await review.address());
+    return started;
+  }
+
+  /** A picture that replaces another, on one page, and two new ones. */
+  async function project(more = {}) {
+    put('signs/arm', [ONE]);
+    site.catalog.shown['signs/arm'] = [{ id: 'a', live: true }];
+    return site.project({ 'signs/arm': TWO, 'signs/new': THREE, 'signs/stop': FOUR, ...more });
+  }
+
+  const withoutTime = ({ takenAt: _takenAt, ...list }) => list;
+
+  describe('the list', () => {
+    test('is that of asset send --save, for what was chosen, and the command sends exactly it', async () => {
+      const folder = await project();
+      const { page, review } = await open(folder);
+      assert.deepEqual(
+        page.state().cards.map(({ name, state }) => [name, state]),
+        [
+          ['signs/arm', 'replace'],
+          ['signs/new', 'new'],
+          ['signs/stop', 'new'],
+        ],
+      );
+      for (const name of ['signs/arm', 'signs/new']) assert.equal((await page.choose(name)).status, 200);
+      assert.equal((await page.decide('signs/stop', 'left', { shown: [] })).status, 200);
+      const { written } = (await page.write()).json.state;
+      const { code, stdout } = await review.ended();
+      assert.equal(code, 0);
+
+      const bytes = await readFile(path.join(folder.cwd, LIST));
+      assert.equal(written.digest, sha256Of(bytes));
+      assert.deepEqual(site.writes(), [], 'nothing was sent');
+      const saved = await folder.send('signs/arm', 'signs/new', '--save', 'other.json');
+      assert.equal(saved.code, 0, saved.stderr);
+      const other = JSON.parse(await readFile(path.join(folder.cwd, 'other.json'), 'utf8'));
+      assert.deepEqual(withoutTime(await folder.list()), withoutTime(other));
+
+      assert.ok(stdout.includes(`To send it: ${written.command}\n`), stdout);
+      assert.match(stdout, /does not prove who approved it/);
+      const [, , command, ...args] = written.command.split(' ');
+      assert.equal(command, 'send');
+      const sent = await folder.send(...args, '--json');
+      assert.equal(sent.code, 0, sent.stderr);
+      assert.equal(site.catalog.find('signs/arm').versions.length, 2);
+      assert.equal(site.catalog.find('signs/stop'), undefined);
+    });
+
+    test('can be read by its owner only', { skip: process.platform === 'win32' }, async () => {
+      const folder = await project();
+      const { page } = await open(folder, 'signs/new', '--out', 'mine.json');
+      await page.choose('signs/new');
+      assert.equal((await page.write()).status, 200);
+      const { mode } = await stat(path.join(folder.cwd, 'mine.json'));
+      assert.equal(mode & 0o777, 0o600);
+    });
+
+    test('has the words of a new picture; a wrong word is told at once', async () => {
+      const { page } = await open(await project());
+      const words = { title: ' Arm ', alt: { en: 'An arm', de: 'Ein Arm' }, tags: ['a b', ' '] };
+      const { seal } = page.card('signs/new');
+      const wrong = await page.post('words', { seal, words: { ...words, alt: { 'no language': 'x' } } });
+      assert.deepEqual([wrong.status, wrong.refused], [409, 'words']);
+      assert.equal((await page.post('words', { seal, words })).status, 200);
+      const { seal: replacing } = page.card('signs/arm');
+      assert.equal((await page.post('words', { seal: replacing, words })).status, 400);
+      await page.choose('signs/new');
+      const { pictures } = await written(page);
+      assert.deepEqual(
+        pictures.map(({ title, alt, tags }) => ({ title, alt, tags })),
+        [{ title: 'Arm', alt: { en: 'An arm', de: 'Ein Arm' }, tags: ['a b'] }],
+      );
+    });
+
+    async function written(page) {
+      const { json } = await page.write();
+      assert.equal(json.refused, undefined, JSON.stringify(json.refused));
+      return JSON.parse(await readFile(path.join(page.about().runsIn, json.state.written.file), 'utf8'));
+    }
+
+    test('one of two new drafts with the same bytes can be chosen, both cannot be sent', async () => {
+      const folder = await site.project({ 'signs/a': ONE, 'signs/b': ONE });
+      const { page } = await open(folder);
+      assert.deepEqual(page.card('signs/a').twins, ['signs/b']);
+      for (const name of ['signs/a', 'signs/b']) assert.equal((await page.choose(name)).status, 200);
+      const both = await page.write();
+      assert.equal(both.refused, 'refused');
+      const { proposal } = page.state();
+      assert.ok(proposal.pictures.every(({ state, why }) => state === 'refused' && /same picture/.test(why)));
+      assert.equal(await folder.has(LIST), false);
+      await page.decide('signs/b', 'left');
+      assert.equal((await written(page)).pictures.length, 1);
+    });
+
+    test('keeps the target and the folder in the command; unknown pages need their own consent', async () => {
+      const folder = await project();
+      folder.work(null); // no engine: the working files are not read
+      const { page, review } = await open(folder, '--site', 'docs', '--server', site.api.origin);
+      await page.choose('signs/arm');
+      const refused = await page.write(false);
+      assert.equal(refused.refused, 'unknown-pages');
+      assert.deepEqual(page.state().proposal.unknownPages, ['signs/arm']);
+      assert.equal(await folder.has(LIST), false);
+      const { command, digest } = (await page.write(true)).json.state.written;
+      const target = `--site docs --server ${site.api.origin}`;
+      assert.equal(command, `foliwake asset send --list batch.json --all-pages --approved ${digest} ${target}`);
+      assert.equal((await review.ended()).code, 0);
+    });
+
+    test('without a picture of which a page is unknown the command has no --all-pages', async () => {
+      const { page } = await open(await project());
+      await page.choose('signs/arm');
+      const { command } = (await page.write(true)).json.state.written;
+      assert.doesNotMatch(command, /--all-pages/);
+    });
+
+    test('a file that appears meanwhile is not overwritten, and the review goes on', async () => {
+      const folder = await project();
+      const { page } = await open(folder);
+      await page.choose('signs/new');
+      await writeFile(path.join(folder.cwd, LIST), 'mine');
+      const refused = await page.write();
+      assert.equal(refused.refused, 'failed');
+      assert.match(refused.json.refused.message, /exists and is not overwritten/);
+      assert.equal(await readFile(path.join(folder.cwd, LIST), 'utf8'), 'mine');
+      assert.equal(page.state().written, null);
+    });
+  });
+
+  describe('a decision', () => {
+    test('needs both sides to be shown, as this process and as the page know it', async () => {
+      const { page } = await open(await project());
+      assert.equal((await page.decide('signs/arm', 'chosen')).refused, 'not-seen', 'nothing was loaded');
+      const { seal } = page.card('signs/arm');
+      await page.get(`/files/${seal}/draft`);
+      assert.equal((await page.decide('signs/arm', 'chosen')).refused, 'not-seen', 'the current one was not loaded');
+      const { answers } = await page.look('signs/arm');
+      assert.deepEqual(
+        answers.map(({ bytes }) => bytes),
+        [TWO, ONE],
+      );
+      assert.equal((await page.decide('signs/arm', 'chosen', { shown: ['draft'] })).refused, 'not-seen');
+      assert.equal((await page.decide('signs/arm', 'chosen')).status, 200);
+      assert.equal(page.card('signs/arm').decision, 'chosen');
+    });
+
+    test('is gone when the draft is another file, and the old seal decides nothing', async () => {
+      const folder = await project();
+      const { page } = await open(folder);
+      await page.choose('signs/new');
+      const { seal } = page.card('signs/new');
+      await folder.write('signs/new', FIVE);
+      await page.until(({ cards }) => cards.some((card) => card.isOutdated), 'the mark of the change');
+      assert.equal(page.card('signs/new').decision, null);
+      await page.until(({ cards }) => cards.every((card) => !card.isOutdated && card.seal !== seal), 'another look');
+      assert.equal(page.card('signs/new').isChanged, true);
+      const stale = await page.post('decide', { seal, decision: 'chosen', shown: ['draft'] });
+      assert.equal(stale.refused, 'changed');
+      assert.equal((await page.get(`/files/${seal}/draft`)).status, 409);
+      const { answers } = await page.look('signs/new');
+      assert.deepEqual(answers[0].bytes, FIVE);
+    });
+
+    test('stays when the file was only touched, or another draft came', async () => {
+      const folder = await project();
+      const { page } = await open(folder);
+      await page.choose('signs/new');
+      const { seal } = page.card('signs/new');
+      await utimes(path.join(folder.cwd, `${DRAFTS}/signs/new.png`), new Date(), new Date());
+      await folder.write('signs/other', FIVE);
+      await page.until(({ cards }) => cards.some(({ name }) => name === 'signs/other'), 'the new draft');
+      const { decision, seal: now } = page.card('signs/new');
+      assert.deepEqual([decision, now], ['chosen', seal]);
+    });
+
+    test('does not survive a change right before the list is written', async () => {
+      const folder = await project();
+      const { page } = await open(folder);
+      await page.choose('signs/new');
+      const { json } = await page.post('check');
+      await folder.write('signs/new', FIVE);
+      const refused = await page.post('write', { proposal: json.state.proposal.id });
+      assert.equal(refused.refused, 'changed');
+      assert.equal(await folder.has(LIST), false);
+    });
+
+    test('is about the version that was shown: another one in the catalog is told, and looked at again', async () => {
+      const { page } = await open(await project());
+      await page.choose('signs/arm');
+      const { seal } = page.card('signs/arm');
+      const item = site.catalog.find('signs/arm');
+      site.api.state.stored.set(`${sha256Of(FIVE)}.png`, FIVE);
+      item.versions.push({ ...item.versions[0], n: 2, ...fileOf(FIVE), bytes: FIVE.length });
+      Object.assign(item, { current: 2, rev: item.rev + 1 });
+      assert.equal((await page.write()).refused, 'refused');
+      assert.match(page.state().proposal.pictures[0].why, /somebody changed it/);
+      await page.post('look');
+      const card = page.card('signs/arm');
+      assert.notEqual(card.seal, seal);
+      assert.deepEqual([card.decision, card.isChanged, card.current.version], [null, true, 2]);
+    });
+
+    test('on several pages is asked for once more', async () => {
+      const folder = await project();
+      site.catalog.shown['signs/arm'] = [
+        { id: 'a', live: true },
+        { id: 'b', preview: true },
+      ];
+      const { page } = await open(folder);
+      assert.equal((await page.choose('signs/arm')).refused, 'several-pages');
+      assert.equal((await page.choose('signs/arm', { severalPages: true })).status, 200);
+    });
+
+    test('can be undone, one after the other', async () => {
+      const { page } = await open(await project());
+      await page.choose('signs/new');
+      await page.decide('signs/new', 'left');
+      await page.decide('signs/stop', 'left');
+      const undone = [];
+      for (let step = 0; step < 3; step += 1) {
+        const { json } = await page.post('undo');
+        undone.push(json.state.cards.map(({ decision }) => decision));
+      }
+      assert.deepEqual(undone, [
+        [null, 'left', null],
+        [null, 'chosen', null],
+        [null, null, null],
+      ]);
+      assert.equal(page.state().canUndo, false);
+      assert.equal((await page.post('undo')).status, 400);
+    });
+
+    test('is not possible on what cannot be shown or sent', async () => {
+      site.catalog.put('signs/arm', [{ ...fileOf(ONE), bytes: ONE.length }]);
+      site.api.state.stored.set(`${sha256Of(ONE)}.png`, FIVE); // the server has other bytes
+      const drafts = { 'signs/arm': TWO, 'signs/text': Buffer.from('<script>alert(1)</script>'), 'signs/empty': '' };
+      const { page } = await open(await site.project(drafts));
+      const { answers } = await page.look('signs/arm');
+      assert.deepEqual(
+        answers.map(({ status }) => status),
+        [200, 409],
+      );
+      assert.equal((await page.decide('signs/arm', 'chosen')).refused, 'not-seen');
+      const [text] = (await page.look('signs/text')).answers;
+      assert.deepEqual([text.status, text.headers['content-type']], [415, 'text/plain; charset=utf-8']);
+      assert.equal((await page.decide('signs/text', 'chosen')).refused, 'not-seen');
+      const { state, why, seal } = page.card('signs/empty');
+      assert.deepEqual([state, why, seal], ['refused', 'it is empty', null]);
+    });
+  });
+
+  describe('the way in', () => {
+    test('is a code that works once, for a cookie that no script reads', async () => {
+      const { page, review } = await open(await project());
+      const address = await review.address();
+      assert.match(page.entry.headers['set-cookie'][0], /; HttpOnly; SameSite=Strict; Path=\/$/);
+      assert.ok(!page.entry.text.includes(page.cookie.split('=')[1]));
+      const again = await rawRequest(address);
+      assert.deepEqual([again.status, again.headers['set-cookie']], [403, undefined]);
+      const next = await review.address(2);
+      assert.notEqual(next, address);
+      const other = await enterReview(next);
+      assert.equal(other.state().cards.length, 3);
+      other.leave();
+      const { stderr } = await ending(review);
+      assert.ok(!stderr.includes(page.cookie.split('=')[1]), 'the lasting secret is nowhere in the terminal');
+    });
+
+    async function ending(review) {
+      review.interrupt();
+      return review.ended();
+    }
+
+    test('nothing is read or changed without the cookie', async () => {
+      const { page } = await open(await project());
+      const { cookie: _cookie, ...stranger } = page.own;
+      const { seal } = page.card('signs/new');
+      const paths = ['/', '/review.js', '/review.css', '/events', `/files/${seal}/draft`];
+      for (const wrong of [{}, { cookie: `${page.cookie}x` }]) {
+        for (const each of paths) assert.equal((await page.get(each, wrong)).status, 403, each);
+        for (const change of ['decide', 'undo', 'words', 'look', 'check', 'write']) {
+          const answer = await page.post(change, { seal, decision: 'left' }, { ...stranger, ...wrong });
+          assert.equal(answer.status, 403, change);
+        }
+      }
+      assert.equal(page.card('signs/new').decision, null);
+    });
+
+    test('another name for this computer, another origin and another page are refused', async () => {
+      const { page } = await open(await project());
+      const { port } = new URL(page.origin);
+      for (const host of [`localhost:${port}`, 'evil.example', `evil.example:${port}`, '127.0.0.1']) {
+        assert.equal((await page.get('/', { cookie: page.cookie, host })).status, 421, host);
+      }
+      const { origin: _origin, ...without } = page.own;
+      const change = { seal: page.card('signs/new').seal, decision: 'left', shown: [] };
+      for (const origin of [undefined, 'null', 'http://127.0.0.1:1', `http://localhost:${port}`]) {
+        const headers = origin === undefined ? without : { ...without, origin };
+        assert.equal((await page.post('decide', change, headers)).status, 403, origin);
+      }
+      const types = [{ 'content-type': 'text/plain' }, { 'content-type': undefined }];
+      for (const type of types) {
+        const headers = Object.fromEntries(Object.entries({ ...page.own, ...type }).filter(([, value]) => value));
+        assert.equal((await page.post('decide', change, headers)).status, 415);
+      }
+      for (const from of ['cross-site', 'same-site']) {
+        const headers = { cookie: page.cookie, 'sec-fetch-site': from };
+        assert.equal((await page.get(`/files/${change.seal}/draft`, headers)).status, 403, from);
+      }
+      assert.equal(page.card('signs/new').decision, null);
+    });
+
+    test('a change is a POST, and what is not there is not there', async () => {
+      const { page } = await open(await project());
+      const headers = { cookie: page.cookie };
+      assert.equal((await page.get('/api/decide')).status, 404);
+      for (const method of ['PUT', 'DELETE', 'OPTIONS']) {
+        assert.equal((await rawRequest(`${page.origin}/api/decide`, { method, headers })).status, 405, method);
+      }
+      const missing = ['/index.html', '/../package.json', '/%2e%2e/package.json', '/files/x/draft', '/constructor'];
+      for (const each of missing) {
+        assert.equal((await page.get(each)).status, 404, each);
+      }
+      assert.equal((await page.post('constructor')).status, 404);
+      assert.equal((await page.post('words', { words: 'x'.repeat(300_000) })).status, 400);
+    });
+
+    test('every answer has the headers that keep it to itself', async () => {
+      const { page } = await open(await project());
+      const { seal } = page.card('signs/new');
+      const [index, picture] = [await page.get('/'), await page.get(`/files/${seal}/draft`)];
+      const answers = [page.entry, index, picture, await page.post('undo')];
+      for (const { headers } of [...answers, await page.get('/', {})]) {
+        const policy = headers['content-security-policy'];
+        const rules = ["default-src 'none'", "script-src 'self'", "frame-ancestors 'none'", "form-action 'none'"];
+        for (const rule of rules) assert.ok(policy.includes(rule), rule);
+        assert.ok(!policy.includes('unsafe'));
+        assert.deepEqual(
+          [headers['x-content-type-options'], headers['x-frame-options'], headers['cache-control']],
+          ['nosniff', 'DENY', 'no-store'],
+        );
+        assert.equal(headers['access-control-allow-origin'], undefined);
+      }
+      assert.equal(picture.headers['content-type'], 'image/png');
+    });
+  });
+
+  describe('the command', () => {
+    test('Ctrl-C ends it without a list, with exit code 1', async () => {
+      const folder = await project();
+      const { review } = await open(folder);
+      review.interrupt();
+      const { code, stdout } = await review.ended();
+      assert.equal(code, 1);
+      assert.match(stdout, /The review ended\. No list was written\./);
+      assert.equal(await folder.has(LIST), false);
+      assert.deepEqual(site.writes(), []);
+    });
+
+    test('a list that is there already is refused before anything is asked', async () => {
+      const folder = await project();
+      await folder.writeList('mine');
+      const { code, stderr } = await folder.asset(['review', '--no-open']);
+      assert.equal(code, 1);
+      assert.match(stderr, /batch\.json exists and is not overwritten/);
+      assert.deepEqual(site.api.state.requests, []);
+    });
+
+    test('without anything to review no page is served', async () => {
+      put('signs/arm', [ONE]);
+      const folder = await site.project({ 'signs/arm': ONE });
+      const { code, stdout } = await folder.asset(['review', '--no-open']);
+      assert.equal(code, 1);
+      assert.match(stdout, /nothing to review/);
+    });
+
+    test('a port that is taken is told', async () => {
+      const taken = http.createServer();
+      await new Promise((resolve) => taken.listen(0, '127.0.0.1', resolve));
+      try {
+        const { port } = taken.address();
+        const { code, stderr } = await (await project()).asset(['review', '--no-open', '--port', String(port)]);
+        assert.equal(code, 2);
+        assert.match(stderr, new RegExp(`Port ${port} cannot be used \\(EADDRINUSE\\)`));
+      } finally {
+        await new Promise((resolve) => taken.close(resolve));
+      }
+    });
+
+    test('--json answers with the list, its SHA-256 and the command', async () => {
+      const { page, review } = await open(await project(), '--json');
+      await page.choose('signs/new');
+      const { command, digest } = (await page.write()).json.state.written;
+      const { code, stdout } = await review.ended();
+      assert.equal(code, 0);
+      const { server: _server, ...report } = JSON.parse(stdout);
+      assert.deepEqual(report, { site: 'docs', list: LIST, digest, command, pictures: 1 });
+    });
+  });
+});
+
+test('the review ends some time after its page was closed, and not when it is loaded again', async () => {
+  const times = { openMs: 60, closedMs: 60 };
+  const ends = [];
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const never = new Presence(times, (why) => ends.push(why));
+  never.start();
+  await wait(120);
+  assert.deepEqual(ends.splice(0), ['never-opened']);
+  const presence = new Presence(times, (why) => ends.push(why));
+  presence.start();
+  presence.came();
+  await wait(120);
+  presence.left();
+  presence.came(); // loaded again
+  presence.came(); // a second tab
+  presence.left();
+  await wait(120);
+  assert.deepEqual(ends, []);
+  presence.left();
+  await wait(120);
+  assert.deepEqual(ends, ['closed']);
+});
+
+test('the type of a picture is what its first bytes say', () => {
+  const box = (brands) => Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from(`ftyp${brands}`), Buffer.alloc(20)]);
+  assert.equal(pictureTypeOf(ONE), 'image/png');
+  assert.equal(pictureTypeOf(JPG), 'image/jpeg');
+  assert.equal(pictureTypeOf(Buffer.from('GIF89a…')), 'image/gif');
+  assert.equal(pictureTypeOf(Buffer.from('RIFF\x01\x02\x03\x04WEBPVP8 ', 'latin1')), 'image/webp');
+  assert.equal(pictureTypeOf(box('avif\0\0\0\0')), 'image/avif');
+  assert.equal(pictureTypeOf(box('mif1\0\0\0\0avif')), 'image/avif');
+  for (const other of ['<svg xmlns="http://www.w3.org/2000/svg"/>', '<!doctype html>', '', 'ftyp']) {
+    assert.equal(pictureTypeOf(Buffer.from(other)), null, other);
+  }
+  assert.equal(pictureTypeOf(box('mp42\0\0\0\0isom')), null);
+});

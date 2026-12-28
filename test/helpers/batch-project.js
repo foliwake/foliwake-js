@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { assetHome } from './asset-project.js';
-import { runCli } from './cli.js';
+import { BIN, runCli } from './cli.js';
 import { sha256Of, startFilesApi } from './fake-files-api.js';
 
 const ENGINE_BIN = fileURLToPath(new URL('../fixtures/engine-cli.mjs', import.meta.url));
@@ -34,6 +34,11 @@ export async function batchSite() {
       named === null
         ? folder.asset(['send', ...args])
         : runCli(['asset', 'send', ...args], { cwd: folder.cwd, env: envNow(), bin: ENGINE_BIN });
+    /** Starts `foliwake asset <args>`, which goes on until it is ended; the caller ends it. */
+    const begin = (...args) => {
+      const bin = named === null ? BIN : ENGINE_BIN;
+      return spawn(process.execPath, [bin, 'asset', ...args], { cwd: folder.cwd, env: cleanEnv(envNow()) });
+    };
     const digest = async () => sha256Of(await readFile(at(LIST)));
 
     return {
@@ -42,6 +47,7 @@ export async function batchSite() {
       has: folder.has,
       interrupt: folder.interrupt,
       send,
+      begin,
       digest,
       work: (names) => (named = names),
       write: (name, bytes) => writeFile(draftAt(name), bytes),
@@ -78,12 +84,15 @@ export async function batchSite() {
   };
 }
 
-function typeInto(args, { cwd, env }, key) {
+/** The environment of a command: nothing of the person who runs the tests. */
+function cleanEnv(env) {
   const clean = Object.entries(process.env).filter(([name]) => !name.startsWith('FOLIWAKE_'));
-  const child = spawn(process.execPath, ['--import', AS_TERMINAL, ENGINE_BIN, ...args], {
-    cwd,
-    env: { ...Object.fromEntries(clean), NO_COLOR: '1', ...env },
-  });
+  return { ...Object.fromEntries(clean), NO_COLOR: '1', ...env };
+}
+
+function typeInto(args, { cwd, env }, key) {
+  const command = ['--import', AS_TERMINAL, ENGINE_BIN, ...args];
+  const child = spawn(process.execPath, command, { cwd, env: cleanEnv(env) });
   const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
   let [stdout, stderr, isAsked] = ['', '', false];
   child.stderr.on('data', (chunk) => (stderr += chunk));

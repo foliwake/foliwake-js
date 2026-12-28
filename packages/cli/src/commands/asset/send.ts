@@ -9,13 +9,7 @@ import { endsCommand } from '../../files/file-end.js';
 import type { DraftsFolder } from '../../local-runtime.js';
 import { type NamedTarget, sendCommand } from '../../media/add-command.js';
 import type { Catalog } from '../../media/add-item.js';
-import {
-  type BatchState,
-  type CheckedEntry,
-  checkBatch,
-  isToBeSent,
-  requireTarget,
-} from '../../media/batch-check.js';
+import { type BatchState, type CheckedEntry, checkBatch, isToBeSent, requireTarget } from '../../media/batch-check.js';
 import { BatchError, type ReadBatch, existing, readBatch, writeBatch } from '../../media/batch-list.js';
 import type { Choice } from '../../media/batch-make.js';
 import { type BatchWork, prepareBatch } from '../../media/batch-prepare.js';
