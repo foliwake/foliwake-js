@@ -137,6 +137,17 @@ async function settle(client: FilesClient, id: AssetBlob, answer: CheckAnswer, t
   return answer.status === 'missing' ? { state: 'missing' } : awaitGroup(client, id, answer as Pending);
 }
 
+/** The outcome of one path. Its own copy must still be the file that is stored, also when another copy was sent. */
+async function outcomeOfPath(blob: AssetBlob, sent: AssetBlob, outcome: Outcome): Promise<AssetOutcome> {
+  if (blob === sent || blob.local === null || !isStored({ blob, ...outcome })) return { blob, ...outcome };
+  try {
+    await blob.local.confirm(blob.sha256);
+    return { blob, ...outcome };
+  } catch (error) {
+    return { blob, ...failedOutcome(error, { sent: 0 }) };
+  }
+}
+
 /**
  * Asks which blobs are stored (one `check` batch, one entry per distinct blob) and uploads the missing ones that have
  * a local copy; every path of a blob shares its outcome. `ensured` is filled as the work goes: when a failure that is
@@ -160,7 +171,7 @@ export async function ensureBlobs(
       end: endsCommand(error) ? { error } : null,
     }));
     ensured.sent += tally.sent;
-    for (const blob of group.blobs) ensured.outcomes.push({ blob, ...outcome });
+    for (const blob of group.blobs) ensured.outcomes.push(await outcomeOfPath(blob, group.id, outcome));
     if (end === null) continue;
     ensured.notTried = groups.slice(index + 1).flatMap((left) => left.blobs.map((blob) => blob.path));
     throw end.error;

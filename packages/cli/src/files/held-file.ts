@@ -49,6 +49,8 @@ const NS_PER_MS = 1_000_000n;
 /** A file touched within this time before the look may be edited again without another timestamp. */
 const RACY_MS = 2_001;
 
+const sha256Of = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
 const isSame = (a: BigIntStats, b: BigIntStats | null): boolean =>
   b !== null &&
   a.dev === b.dev &&
@@ -58,6 +60,12 @@ const isSame = (a: BigIntStats, b: BigIntStats | null): boolean =>
   a.ctimeNs === b.ctimeNs;
 
 export class HeldFile {
+  /**
+   * The SHA-256 of each piece of the file as it was hashed first, kept where an edit may leave the state as it was:
+   * then the state alone does not say that a later read has the bytes that were hashed.
+   */
+  private pieces: readonly string[] | null = null;
+
   /** `lookedAtMs`: right before the look that saw the state. */
   private constructor(
     private readonly way: FileWay,
@@ -97,8 +105,43 @@ export class HeldFile {
     if (!isSame(this.state, await this.way.look())) throw this.way.refusal('changed');
   }
 
-  /** `length` bytes from `offset` on. */
+  /** `length` bytes from `offset` on, as they were hashed. */
   read(offset: number, length: number): Promise<Buffer> {
+    if (this.pieces === null) return this.readRange(offset, length);
+    return this.readPieces(this.pieces, offset, length);
+  }
+
+  /** The SHA-256 and size, read in pieces. */
+  async digest(): Promise<{ sha256: string; size: number }> {
+    const isKept = this.pieces === null && !(await this.isStateTrusted());
+    const pieces: string[] = [];
+    const sha256 = await this.reading(async (handle) => {
+      const hash = createHash('sha256');
+      const piece = Buffer.alloc(Math.min(PIECE_BYTES, this.size));
+      for (let at = 0; at < this.size; at += piece.length) {
+        const part = piece.subarray(0, Math.min(piece.length, this.size - at));
+        await this.fill(handle, part, at);
+        hash.update(part);
+        if (isKept) pieces.push(sha256Of(part));
+      }
+      return hash.digest('hex');
+    });
+    if (isKept) this.pieces = pieces;
+    return { sha256, size: this.size };
+  }
+
+  /**
+   * Throws unless the file still has the bytes of `sha256`. Its state says so where an edit always changes it; else,
+   * on a file system with coarse or unknown timestamps and for a file that was touched right before it was looked at,
+   * the bytes are read again. An edit after that is one after the command: the item has the file as it was hashed.
+   */
+  async confirm(sha256: string): Promise<void> {
+    await this.requireSame();
+    if (await this.isStateTrusted()) return;
+    if ((await this.digest()).sha256 !== sha256) throw this.way.refusal('changed');
+  }
+
+  private readRange(offset: number, length: number): Promise<Buffer> {
     return this.reading(async (handle) => {
       const bytes = Buffer.alloc(length);
       await this.fill(handle, bytes, offset);
@@ -106,29 +149,17 @@ export class HeldFile {
     });
   }
 
-  /** The SHA-256 and size, read in pieces. */
-  digest(): Promise<{ sha256: string; size: number }> {
-    return this.reading(async (handle) => {
-      const hash = createHash('sha256');
-      const piece = Buffer.alloc(Math.min(PIECE_BYTES, this.size));
-      for (let at = 0; at < this.size; at += piece.length) {
-        const part = piece.subarray(0, Math.min(piece.length, this.size - at));
-        await this.fill(handle, part, at);
-        hash.update(part);
-      }
-      return { sha256: hash.digest('hex'), size: this.size };
-    });
-  }
-
-  /**
-   * Throws unless the file still has the bytes of `sha256`. Its state says so where an edit always changes it; else,
-   * on a file system with coarse or unknown timestamps and for a file that was touched right before it was looked at,
-   * the bytes are read again.
-   */
-  async confirm(sha256: string): Promise<void> {
-    await this.requireSame();
-    if (await this.isStateTrusted()) return;
-    if ((await this.digest()).sha256 !== sha256) throw this.way.refusal('changed');
+  /** The whole pieces around the range are read, and each must be as it was hashed. */
+  private async readPieces(pieces: readonly string[], offset: number, length: number): Promise<Buffer> {
+    const first = Math.floor(offset / PIECE_BYTES);
+    const start = first * PIECE_BYTES;
+    const end = Math.min(this.size, Math.ceil((offset + length) / PIECE_BYTES) * PIECE_BYTES);
+    const bytes = await this.readRange(start, end - start);
+    for (let at = 0; at < bytes.length; at += PIECE_BYTES) {
+      const piece = bytes.subarray(at, at + PIECE_BYTES);
+      if (sha256Of(piece) !== pieces[first + at / PIECE_BYTES]) throw this.way.refusal('changed');
+    }
+    return bytes.subarray(offset - start, offset - start + length);
   }
 
   private async isStateTrusted(): Promise<boolean> {

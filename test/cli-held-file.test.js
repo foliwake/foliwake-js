@@ -11,10 +11,11 @@ import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { ensureBlobs } from '../packages/cli/dist/files/ensure-blobs.js';
 import { HeldFile, lookAt } from '../packages/cli/dist/files/held-file.js';
 import { cacheableFile } from '../packages/cli/dist/files/local/hash-trust.js';
 import { assetHome } from './helpers/asset-project.js';
-import { PART_BYTES, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+import { PART_BYTES, SITE, TOKEN, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 
 const OLD = Buffer.alloc(16 * PART_BYTES, 1);
 const NEW = Buffer.alloc(OLD.length, 2);
@@ -144,6 +145,67 @@ describe('a held file', { timeout: 30_000 }, () => {
   });
 });
 
+describe('an edit that leaves no trace in the state of the file', { timeout: 30_000 }, () => {
+  const PIECE = 256 * 1024;
+  const bytes = Buffer.alloc(3 * PIECE + 500, 1);
+  let root;
+  let file;
+  let held;
+  beforeEach(async (context) => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'foliwake-held-'));
+    file = path.join(root, 'a.bin');
+    await writeFile(file, bytes);
+    // As a file system with coarse timestamps tells it: the state stays the one of the first look.
+    const state = await stat(file, { bigint: true });
+    const handle = await open(file);
+    context.mock.method(Object.getPrototypeOf(handle), 'stat', async () => state);
+    await handle.close();
+    const refusal = (why) => new Error(why);
+    held = await HeldFile.take({ place: file, look: () => state, refusal });
+  });
+  afterEach(() => rm(root, { recursive: true, force: true }));
+
+  function edit(at) {
+    const handle = openSync(file, 'r+');
+    writeSync(handle, Buffer.from([2]), 0, 1, at);
+    closeSync(handle);
+  }
+
+  test('a read that has the edited bytes, or bytes beside them, is refused', async () => {
+    assert.equal((await held.digest()).sha256, sha256Of(bytes));
+    edit(2 * PIECE + 10);
+    assert.deepEqual(await held.read(0, 2 * PIECE), bytes.subarray(0, 2 * PIECE), 'the pieces before it');
+    assert.deepEqual(await held.read(3 * PIECE, 500), bytes.subarray(3 * PIECE), 'the last, shorter one');
+    for (const [offset, length] of [
+      [2 * PIECE, PIECE],
+      [PIECE + 7, PIECE],
+      [2 * PIECE + 10, 1],
+    ]) {
+      await assert.rejects(held.read(offset, length), /^Error: changed$/, `${length} from ${offset}`);
+    }
+  });
+
+  test('any range of an unchanged file is as it was hashed', async () => {
+    await held.digest();
+    for (const [offset, length] of [
+      [0, 1],
+      [PIECE - 1, 2],
+      [5, 2 * PIECE],
+      [3 * PIECE + 499, 1],
+      [0, bytes.length],
+    ]) {
+      assert.deepEqual(await held.read(offset, length), bytes.subarray(offset, offset + length));
+    }
+  });
+
+  test('it is found when the bytes are confirmed', async () => {
+    await held.digest();
+    edit(10);
+    await assert.rejects(held.confirm(sha256Of(bytes)), /^Error: changed$/);
+    await assert.rejects(held.read(0, 1), /^Error: changed$/, 'the bytes hashed first count, not the edited ones');
+  });
+});
+
 describe('a file that is replaced between two parts', { timeout: 120_000 }, () => {
   let api;
   let home;
@@ -180,6 +242,29 @@ describe('a file that is replaced between two parts', { timeout: 120_000 }, () =
       });
     }
   }
+
+  test('of two copies of one file the other one changes: it is not stored as it is now', async () => {
+    const project = await home.folder({ 'content/a.mp3': OLD, 'content/b.mp3': OLD });
+    const places = ['a', 'b'].map((name) => path.join(project.cwd, `content/${name}.mp3`));
+    const blobs = await Promise.all(
+      places.map(async (place) => {
+        const id = { sha256: sha256Of(OLD), bytes: OLD.length, ext: 'mp3' };
+        return { path: path.basename(place), ...id, local: await HeldFile.at(place), pointed: false };
+      }),
+    );
+    api.state.intercept = (request) => {
+      if (/\/complete$/.test(request)) replace(places[1]);
+    };
+    const { outcomes } = await ensureBlobs({ origin: api.origin, site: SITE, token: TOKEN }, blobs);
+    assert.deepEqual(
+      outcomes.map(({ blob, state }) => [blob.path, state]),
+      [
+        ['a.mp3', 'uploaded'],
+        ['b.mp3', 'failed'],
+      ],
+    );
+    assert.match(outcomes[1].message, CHANGED);
+  });
 
   test('a stored file that changes after it was hashed: a push does not name it', async () => {
     const project = await home.folder({ 'content/a.mp3': OLD });
