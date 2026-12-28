@@ -5,7 +5,8 @@ import http from 'node:http';
 const WAIT_MS = 20_000;
 const ADDRESS = /http:\/\/127\.0\.0\.1:\d+\/start\?code=[\w-]+/g;
 
-function within(promise, what) {
+/** The promise, or a failure that names `what` when it takes too long. */
+export function within(promise, what) {
   let timer;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`waited too long for ${what}`)), WAIT_MS);
@@ -83,8 +84,10 @@ export async function enterReview(address) {
     for (const hear of hearers) hear();
   };
   const get = (path, headers = { cookie }) => rawRequest(`${origin}${path}`, { headers });
+  /** A change made on the state this page has, unless `body` names another revision. */
   async function post(change, body = {}, headers = own) {
-    const answer = await rawRequest(`${origin}/api/${change}`, { method: 'POST', headers, body: JSON.stringify(body) });
+    const text = JSON.stringify({ revision: state?.revision, ...body });
+    const answer = await rawRequest(`${origin}/api/${change}`, { method: 'POST', headers, body: text });
     const json = answer.headers['content-type'] === 'application/json' ? JSON.parse(answer.text) : null;
     if (json !== null) take(json.state);
     return { ...answer, json, refused: json?.refused?.code ?? null };

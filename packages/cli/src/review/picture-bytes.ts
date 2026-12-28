@@ -41,6 +41,13 @@ async function download(files: FilesClient, { item, version, sha256, bytes: size
   throw new OtherPicture(`The server sent other bytes than version ${version} has`);
 }
 
+/** A side of a card: how many bytes it has, and how to get them. */
+export interface SideFile {
+  bytes: number;
+  /** Throws OtherPicture when they are not those of the card. */
+  read(): Promise<Buffer>;
+}
+
 /** So much of what was downloaded is kept in memory, so that going back does not download it again. */
 const KEPT_BYTES = 128 * 1024 * 1024;
 

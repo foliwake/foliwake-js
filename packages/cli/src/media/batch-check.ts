@@ -5,7 +5,7 @@ import { sizeText } from '../files/transfer-text.js';
 import type { DraftsFolder } from '../local-runtime.js';
 import { type Catalog, findItem } from './add-item.js';
 import { BatchError, type BatchEntry, type BatchList, type ReplacingEntry, isReplacing } from './batch-list.js';
-import { lookAtPages, pagesNotListed } from './batch-pages.js';
+import { type LookedAt, lookAtPages, pagesNotListed } from './batch-pages.js';
 import { type Planned, askCreatePlan, whyNotNew } from './create-plan.js';
 import { type DraftFile, listDrafts } from './draft-files.js';
 import { readDraft } from './draft-states.js';
@@ -42,6 +42,8 @@ export interface BatchContext {
   workingNames: () => Promise<WorkingNames>;
   /** Also replace pictures of which not every page is known. */
   allPages: boolean;
+  /** The usage that was looked at already; without it each step looks by itself. */
+  lookedAt?: LookedAt;
 }
 
 const NEW_LIST = 'make a new list';
@@ -128,7 +130,7 @@ function refuseWords(all: readonly CheckedEntry[]): void {
 const SECOND_ITEM = 'To make a second item of it on purpose, use `asset add --allow-duplicate`';
 
 /** Two new items of one picture, or a new one beside a replacement: which of them the catalog takes would be chance. */
-function refuseTwice(all: readonly CheckedEntry[]): void {
+export function refuseTwice(all: readonly CheckedEntry[]): void {
   for (const checked of all.filter(({ state }) => state === 'new')) {
     const { name, sha256 } = checked.entry;
     const other = all.find(({ entry }) => entry.name !== name && entry.sha256 === sha256);
@@ -165,13 +167,13 @@ function someOf(pages: readonly string[]): string {
 
 /** The pages of a replacement: none may be there that the list does not have. */
 async function lookAtUse(context: BatchContext, checked: CheckedEntry, entry: ReplacingEntry): Promise<void> {
-  const { catalog, allPages, workingNames } = context;
+  const { catalog, allPages } = context;
   const { item: id, rev, version } = entry.replaces;
   // Read as a whole: only so are its former names known, by which working files may name it.
   const item = await readPatiently(() => findItem(catalog, `~${id}`));
   const isAsListed = item?.rev === rev && item.current === version && item.path === entry.name;
   if (!isAsListed) return refuse(checked, CHANGED);
-  const usage = await lookAtPages(catalog, item, await workingNames());
+  const usage = await lookAtPages(context, item);
   checked.usage = usage;
   const others = pagesNotListed(entry.pages, usage);
   if (others.length > 0) {

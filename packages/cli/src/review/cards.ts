@@ -7,6 +7,7 @@ import { type BatchEntry, isReplacing } from '../media/batch-list.js';
 import type { PreparedBatch } from '../media/batch-prepare.js';
 import { type JudgedDraft, isInCatalog, isToSend } from '../media/draft-states.js';
 import type { SiteItem, SiteNames } from '../media/site-names.js';
+import { isShared } from '../media/replace-guard.js';
 import { type PictureUsage, newUses, shownIn } from '../media/usage.js';
 import { notReadLines } from '../render/usage.js';
 
@@ -34,6 +35,8 @@ interface UsedPlace {
 
 export interface CardPages {
   count: number;
+  /** Whether a replacement changes more than one page: there are several, or it is in a header or footer. */
+  isShared: boolean;
   /** False: there may be more. */
   isComplete: boolean;
   places: UsedPlace[];
@@ -48,7 +51,10 @@ export interface Card {
   state: 'new' | 'replace' | 'refused';
   /** Why it cannot be chosen. */
   why: string | null;
-  /** What a decision is bound to: another text when anything of the entry is another. Null: there is nothing to see. */
+  /**
+   * What a decision is bound to: another text when the entry of the list or the pages that are shown are others. Null:
+   * there is nothing to see.
+   */
   seal: string | null;
   entry: BatchEntry | null;
   current: CurrentFile | null;
@@ -78,9 +84,9 @@ function placesOf(usage: PictureUsage): UsedPlace[] {
 function pagesOf({ entry, usage }: CheckedEntry): CardPages | null {
   if (usage === undefined || !isReplacing(entry)) return null;
   const site = usage.site.state === 'untold' ? [usage.site.problem] : [];
-  const isComplete = usage.complete && entry.pages.complete;
+  const { pages: count, complete: isComplete } = usage;
   const notRead = [...site, ...notReadLines(usage.working)];
-  return { count: usage.pages, isComplete, places: placesOf(usage), notRead };
+  return { count, isShared: isShared(usage), isComplete, places: placesOf(usage), notRead };
 }
 
 /** The current version as the list means it; null when the catalog has another one by now. */
@@ -93,9 +99,9 @@ function currentOf(entry: BatchEntry, item: SiteItem | undefined): CurrentFile |
 }
 
 /** `session`: a decision of an earlier review is none of this one. */
-const sealOf = (session: string, entry: BatchEntry): string =>
+const sealOf = (session: string, entry: BatchEntry, pages: CardPages | null): string =>
   createHash('sha256')
-    .update(JSON.stringify([session, entry]))
+    .update(JSON.stringify([session, entry, pages]))
     .digest('hex');
 
 const CHANGED_NOW = 'somebody changed it in the catalog just now: look again';
@@ -110,16 +116,17 @@ function listedCard(session: string, checked: CheckedEntry, site: SiteNames): Ca
   const { entry, draft } = checked;
   const current = currentOf(entry, site.get(entry.name));
   const why = whyNot(checked, current);
+  const pages = pagesOf(checked);
   return {
     kind: 'picture',
     name: entry.name,
     file: draft?.file ?? entry.name,
     state: why !== null ? 'refused' : isReplacing(entry) ? 'replace' : 'new',
     why,
-    seal: sealOf(session, entry),
+    seal: sealOf(session, entry, pages),
     entry,
     current,
-    pages: pagesOf(checked),
+    pages,
     twins: [],
   };
 }
@@ -139,12 +146,14 @@ const unlistedCard = ({ name, file, says }: JudgedDraft): Card => ({
 });
 
 /** Names the new drafts that have the same bytes: `asset send` refuses a list with two of them. */
-function findTwins(cards: readonly Card[]): void {
-  const fresh = cards.filter(({ state }) => state === 'new');
-  for (const card of fresh) {
-    const same = cards.filter(({ entry }) => entry !== null && entry.sha256 === card.entry!.sha256);
-    card.twins = same.filter(({ name, state }) => name !== card.name && state !== 'refused').map(({ name }) => name);
-  }
+export function findTwins(cards: readonly Card[]): void {
+  const sendable = cards.filter(({ state }) => state !== 'refused');
+  const twinsOf = ({ name, state, entry }: Card): string[] => {
+    if (state !== 'new') return [];
+    const same = sendable.filter((other) => other.name !== name && other.entry!.sha256 === entry!.sha256);
+    return same.map((other) => other.name);
+  };
+  for (const card of cards) card.twins = twinsOf(card);
 }
 
 export interface CardSet {
@@ -153,7 +162,7 @@ export interface CardSet {
   unchanged: number;
 }
 
-/** The cards of the drafts that `names` mean, sorted by name; without names of every draft. */
+/** The cards of the drafts that `names` mean, in the order that a list has them; without names of every draft. */
 export function cardsOf(
   session: string,
   { drafts, checked }: PreparedBatch,
@@ -163,7 +172,9 @@ export function cardsOf(
   const meant = drafts.filter(({ name }) => names.length === 0 || names.includes(name ?? ''));
   const listed = checked.map((each) => listedCard(session, each, site));
   const others = meant.filter((draft) => !isToSend(draft) && !isInCatalog(draft)).map(unlistedCard);
-  const cards = [...listed, ...others].sort((a, b) => (a.name < b.name ? -1 : 1));
+  const order = new Map(drafts.map(({ file }, at) => [file, at]));
+  const placeOf = ({ file }: Card): number => order.get(file) ?? order.size;
+  const cards = [...listed, ...others].sort((a, b) => placeOf(a) - placeOf(b));
   findTwins(cards);
   return { cards, unchanged: meant.filter(isInCatalog).length };
 }

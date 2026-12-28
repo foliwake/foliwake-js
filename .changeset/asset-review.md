@@ -9,7 +9,7 @@
   get their title, alt text and tags there.
 - The page writes the same list as `asset send --save` and shows the command that sends exactly this list. It sends
   nothing itself.
-- A draft can be chosen only after both sides were shown. When its file, the replaced version or the pages change
-  meanwhile, the decision is gone.
+- A draft can be chosen only after both sides were on the screen. When its file, the replaced version or the pages change
+  meanwhile, also right before the list is written, the decision is gone.
 - The page is on `127.0.0.1` only, opens with an address that works once, and asks nobody but the command.
 - The list of `asset send --save` is now created readable by its owner only.

@@ -24,7 +24,11 @@ export class WordsForm {
   constructor(words, save) {
     this.save = save;
     this.timer = undefined;
-    this.isDirty = false;
+    /** How often something was typed, and how much of it is saved. */
+    this.edits = 0;
+    this.savedEdits = 0;
+    /** The saving that runs, if one does; the next one waits for it. */
+    this.saving = Promise.resolve(true);
     const isByLanguage = words.alt !== null && typeof words.alt === 'object';
     this.title = el('input', { value: words.title ?? '' });
     this.tags = el('input', { value: words.tags.join(', ') });
@@ -40,6 +44,11 @@ export class WordsForm {
     this.element.addEventListener('submit', (event) => event.preventDefault());
     this.element.addEventListener('input', () => this.changed());
     this.element.addEventListener('change', () => void this.flush());
+  }
+
+  /** Also while a saving runs: it may still fail. */
+  get isDirty() {
+    return this.edits !== this.savedEdits;
   }
 
   addLanguage(language = '', text = '') {
@@ -76,7 +85,7 @@ export class WordsForm {
 
   changed() {
     this.showAlt();
-    this.isDirty = true;
+    this.edits += 1;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), SAVE_AFTER_MS);
   }
@@ -98,13 +107,18 @@ export class WordsForm {
     return { title: this.title.value, alt: this.altNow(), tags: this.tags.value.split(',') };
   }
 
-  /** Saves what is not saved yet. Answers false when it was not taken. */
-  async flush() {
+  /** Saves what is not saved yet, after a saving that runs. Answers false when something was not taken. */
+  flush() {
     clearTimeout(this.timer);
+    this.saving = this.saving.then(() => this.saveRest());
+    return this.saving;
+  }
+
+  async saveRest() {
     if (!this.isDirty) return true;
-    this.isDirty = false;
+    const { edits } = this;
     const isSaved = (await this.save(this.words())) !== false;
-    if (!isSaved) this.isDirty = true;
+    if (isSaved) this.savedEdits = edits;
     return isSaved;
   }
 }

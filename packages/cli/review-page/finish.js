@@ -1,6 +1,7 @@
 // The last step: what is about to be written, checked as the one list it will be, and one question. Then the command
 // that sends exactly this list.
 import { el, fill, say } from './dom.js';
+import { nearSight } from './sight.js';
 import { counted, inGroup } from './texts.js';
 import { sidesOf, viewerOf } from './viewers.js';
 
@@ -9,11 +10,11 @@ const isNew = ({ state }) => state === 'new';
 /** What a person should know of the chosen before the list is written. */
 function warningsOf(chosen, { pictures }) {
   const silent = chosen.filter((card) => isNew(card) && card.words.alt === null);
-  const shared = chosen.filter(({ pages }) => pages !== null && pages.count > 1);
+  const shared = chosen.filter(({ pages }) => pages?.isShared);
   const there = pictures.filter(({ state }) => state === 'there');
   return [
     ['No alt text, for people who do not see the picture:', silent],
-    ['Used on several pages, and replaced on all of them:', shared],
+    ['On several pages, or in a header or footer, and replaced wherever it is shown:', shared],
     ['On the site already, so nothing is sent for them:', there],
   ].filter(([, cards]) => cards.length > 0);
 }
@@ -28,26 +29,31 @@ export class FinishView {
     this.main = main;
     this.isAsking = false;
     this.problem = null;
-    this.isAgreed = false;
+    this.pictures = nearSight();
   }
 
   update() {
     const { state, isOver } = this.app;
     if (state.written !== null) return this.showWritten(state.written);
     const chosen = inGroup(state.cards, 'chosen');
+    if (this.isAsking || this.problem !== null) return this.showChecking();
     if (chosen.length === 0) return this.showNothing();
     if (state.proposal !== null) return this.showProposal(chosen, state.proposal);
     this.showChecking();
-    if (!this.isAsking && this.problem === null && !isOver) void this.check();
+    if (!isOver && !state.isLooking) void this.check(); // a look that runs changes what would be checked
   }
 
   async check() {
+    await this.ask('check');
+  }
+
+  /** One question to the command; when it is refused, the reason stays in sight until the person goes on. */
+  async ask(change, body) {
     this.isAsking = true;
     this.problem = null;
-    this.isAgreed = false;
-    const isChecked = await this.app.attempt('check');
+    const isDone = (await this.app.attempt(change, body)) !== false;
     this.isAsking = false;
-    if (isChecked === false) this.problem = 'It could not be checked.';
+    if (!isDone) this.problem = this.app.refusal;
     if (this.app.view === this) this.update();
   }
 
@@ -69,11 +75,12 @@ export class FinishView {
 
   showChecking() {
     const again = el('button', { class: 'main', onclick: () => void this.check() }, 'Check again');
+    const back = el('a', { href: '#' }, 'Back to the overview');
     const text = this.problem ?? 'Checking what you chose against the site…';
     this.draw(`checking ${this.problem}`, () => [
       el('h1', { tabindex: '-1' }, 'Finish'),
-      el('p', { class: 'waiting' }, text),
-      this.problem !== null && again,
+      el('p', { class: this.problem === null ? 'waiting' : 'note' }, text),
+      this.problem !== null && el('div', { class: 'row' }, again, back),
     ]);
   }
 
@@ -168,20 +175,26 @@ export class FinishView {
   /** All that was chosen once more, small. */
   gallery(chosen) {
     const items = chosen.map((card) => {
-      const { url, label } = sidesOf(card).at(-1);
-      const { element, ready } = viewerOf(card).open(url, label);
-      ready.catch(() => undefined); // it was seen before; the name is beside it
-      const open = el('a', { href: `#look/${encodeURIComponent(card.file)}` }, element, el('span', {}, card.name));
+      const place = el('span', { class: 'picture' });
+      this.pictures.watch(place, () => this.load(card, place));
+      const open = el('a', { href: `#look/${encodeURIComponent(card.file)}` }, place, el('span', {}, card.name));
       return el('li', {}, open);
     });
     return el('ul', { class: 'gallery' }, items);
   }
 
+  load(card, place) {
+    const { url, label } = sidesOf(card).at(-1);
+    const { element, ready } = viewerOf(card).open(url, label);
+    ready.catch(() => undefined); // it was seen before; the name is beside it
+    place.append(element);
+  }
+
   async write({ id, unknownPages }, button) {
     button.disabled = true;
     const allPages = unknownPages.length > 0 && this.agree.checked;
-    const isWritten = await this.app.attempt('write', { proposal: id, allPages });
-    if (isWritten === false) button.disabled = false;
+    this.drawn = null; // after a refusal the question is asked anew
+    await this.ask('write', { proposal: id, allPages });
   }
 
   showWritten({ file, digest, command, count }) {
@@ -209,5 +222,7 @@ export class FinishView {
     return false;
   }
 
-  close() {}
+  close() {
+    this.pictures.stop();
+  }
 }

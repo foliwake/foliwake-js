@@ -57,11 +57,11 @@ describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
   }
 
   /** Opens the review of these drafts, and writes down what the browser asked for and complained about. */
-  async function openPage(drafts) {
+  async function openPage(drafts, options = {}) {
     const folder = await site.project(drafts);
     const started = { review: await startReview(folder) };
     open.push(started);
-    started.context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    started.context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
     const page = await started.context.newPage();
     const [requests, problems] = [[], []];
     page.on('request', (request) => requests.push(request.url()));
@@ -116,7 +116,7 @@ describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
       await page.waitForFunction((name) => document.querySelector('h1').textContent === name, nameOf(at), WAIT);
       await press(page, key);
     }
-    await page.waitForSelector('text=Write the list >> nth=-1', WAIT);
+    await page.waitForSelector('.gallery', WAIT);
     assert.match(await title(page), /^Write the list of 48 drafts\?/);
     await page.locator('button', { hasText: 'Write the list' }).press('Enter');
     await page.waitForSelector('.command', WAIT);
@@ -174,6 +174,108 @@ describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
     assert.deepEqual([await title(page), await page.textContent('.mark')], ['signs/a', 'Undecided']);
   });
 
+  test('a header that shows it is asked for too, in a dialog with a name', async () => {
+    put('signs/arm', plain(1), [{ id: 'a', live: true, shared: 'header' }]);
+    const { page } = await openPage({ 'signs/arm': plain(2, 96, 64) });
+    await startLooking(page);
+    assert.match(await page.textContent('.notes'), /More pixels than the current version/);
+    await page.keyboard.press('c');
+    const dialog = page.getByRole('dialog', { name: 'Used on 1 page' });
+    await dialog.waitFor(WAIT);
+    assert.match(await dialog.textContent(), /the site's header, which other pages show/);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('text=in a header or footer, and replaced wherever it is shown', WAIT);
+  });
+
+  test('a card can be chosen once it was in sight, not when it is only loaded', async () => {
+    const drafts = Object.fromEntries([1, 2, 3, 4, 5].map((at) => [nameOf(at), plain(at)]));
+    const { page } = await openPage(drafts, { viewport: { width: 400, height: 600 } });
+    const card = (at) => page.locator('.card').nth(at);
+    const choose = (at) => card(at).getByRole('button', { name: 'Choose' });
+    await page.waitForFunction(() => document.querySelectorAll('.card')[1].querySelector('img')?.complete, null, WAIT);
+    await page.waitForTimeout(300);
+    const { top } = await card(1).evaluate((element) => element.getBoundingClientRect());
+    assert.ok(top > 500, 'the second card is below the window');
+    assert.equal(await choose(1).isDisabled(), true);
+    await card(1).scrollIntoViewIfNeeded();
+    await card(1).locator('.choose, button:not(:disabled)', { hasText: 'Choose' }).waitFor(WAIT);
+    await choose(1).click();
+    await page.waitForSelector('.card[data-decision="chosen"]', WAIT);
+    // What this view showed does not count in the next one.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.goto(`${new URL(page.url()).origin}/#finish`);
+    await page.waitForSelector('main.finish', WAIT);
+    await page.evaluate(() => (location.hash = '#'));
+    await page.waitForFunction(() => document.querySelectorAll('.card')[1]?.querySelector('img')?.complete, null, WAIT);
+    await page.waitForTimeout(300);
+    assert.equal(await choose(1).isDisabled(), true);
+  });
+
+  test('a card that leaves the open group hands the focus to the next one', async () => {
+    const { page } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    await page.click('[data-group="undecided"]');
+    await page.getByRole('button', { name: 'Leave out signs/a' }).click();
+    await page.waitForSelector('.card[data-decision="left"][hidden]', { ...WAIT, state: 'attached' });
+    const label = () => document.activeElement.getAttribute('aria-label');
+    assert.equal(await page.evaluate(label), 'Look at signs/b');
+    await page.getByRole('button', { name: 'Leave out signs/b' }).click();
+    await page.waitForSelector('text=None.', WAIT);
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.group), 'undecided');
+  });
+
+  test('nobody gets past words that are being saved, and none are lost when they are refused', async () => {
+    const { page } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    await startLooking(page);
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await page.route('**/api/words', (route) => held.then(() => route.continue()));
+    const tooLong = 'x'.repeat(2001);
+    const saving = page.waitForRequest('**/api/words', WAIT);
+    await page.getByLabel('Title').fill(tooLong);
+    await saving;
+    const ways = [
+      () => page.click('[aria-label="Next draft"]'),
+      () => page.click('.leave'),
+      () => page.click('nav >> text=Finish'),
+      () => page.click('nav >> text=Overview'),
+    ];
+    for (const go of ways) {
+      await go();
+      assert.equal(await title(page), 'signs/a');
+    }
+    release();
+    await page.waitForSelector('#banner:not([hidden])', WAIT);
+    await page.waitForTimeout(300);
+    assert.match(await page.textContent('#banner'), /title has 2001 characters/);
+    for (const go of ways) {
+      await go();
+      await page.waitForTimeout(100);
+      assert.equal(await title(page), 'signs/a');
+    }
+    assert.equal(await page.inputValue('.words input'), tooLong);
+    assert.equal(await page.textContent('.mark'), 'Undecided');
+    await page.getByLabel('Title').fill('Short');
+    await page.click('nav >> text=Overview');
+    await page.waitForSelector('main.overview', WAIT);
+  });
+
+  test('words of another window are not overwritten unseen', async () => {
+    const { page, context } = await openPage({ 'signs/a': plain(1) });
+    await startLooking(page);
+    const second = await context.newPage();
+    await second.goto(page.url());
+    await canChoose(second);
+    const [mine, other] = [page, second].map((tab) => tab.getByLabel('Title'));
+    await other.fill('Theirs');
+    await other.blur();
+    const isShown = () => document.querySelector('.words input').value === 'Theirs';
+    await page.waitForFunction(isShown, null, WAIT);
+    await page.route('**/api/words', (route) => route.continue());
+    await mine.fill('Mine');
+    await mine.blur();
+    await second.waitForFunction(() => document.querySelector('.words input').value === 'Mine', null, WAIT);
+  });
+
   test('a file that cannot be decoded can be left out, and not chosen', async () => {
     const broken = Buffer.concat([png(1).subarray(0, 8), Buffer.from('no picture at all')]);
     const { page } = await openPage({ 'signs/broken': broken });
@@ -202,6 +304,48 @@ describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => document.querySelector('.pane img')?.naturalWidth === 64, null, WAIT);
     assert.match(await page.textContent('.notes'), /It changed since you last saw it/);
+  });
+
+  test('the last step loads its pictures as they come into sight', async () => {
+    const drafts = Object.fromEntries(Array.from({ length: 40 }, (_, at) => [nameOf(at + 1), plain(at + 1)]));
+    const { page, requests } = await openPage(drafts, { viewport: { width: 1000, height: 400 } });
+    await startLooking(page);
+    for (let at = 1; at <= 40; at += 1) await press(page, 'c');
+    await page.waitForSelector('.gallery', WAIT);
+    requests.length = 0;
+    await page.reload();
+    await page.waitForSelector('.gallery img', WAIT);
+    await page.waitForTimeout(500);
+    const asked = () => requests.filter((url) => url.includes('/files/')).length;
+    assert.ok(asked() < 35, `${asked()} pictures of 40 were loaded at once`);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForFunction(() => document.querySelectorAll('.gallery img').length === 40, null, WAIT);
+  });
+
+  test('the dark scheme is dark, and its texts can be read', async () => {
+    const { page } = await openPage({ 'signs/a': plain(1) }, { colorScheme: 'dark' });
+    await startLooking(page);
+    /** The contrast of the text of an element to its background, as WCAG 2 counts it. */
+    const contrastOf = (selector) =>
+      page.$eval(selector, (element) => {
+        const canvas = document.createElement('canvas').getContext('2d');
+        const lightOf = (color) => {
+          canvas.fillStyle = color;
+          canvas.fillRect(0, 0, 1, 1);
+          const parts = [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).map((part) => part / 255);
+          const [red, green, blue] = parts.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        };
+        let under = element;
+        while (getComputedStyle(under).backgroundColor === 'rgba(0, 0, 0, 0)') under = under.parentElement;
+        const lights = [getComputedStyle(element).color, getComputedStyle(under).backgroundColor].map(lightOf);
+        return { back: lights[1], contrast: (Math.max(...lights) + 0.05) / (Math.min(...lights) + 0.05) };
+      });
+    assert.ok((await contrastOf('aside h1')).back < 0.05);
+    for (const selector of ['aside h1', '.position', '.choose', '.leave', '.facts', '.top strong', '.top a.main']) {
+      const { contrast } = await contrastOf(selector);
+      assert.ok(contrast >= 4.5, `${selector}: ${contrast.toFixed(1)}`);
+    }
   });
 
   test('a letter in a field is a letter, and the words get into the list', async () => {

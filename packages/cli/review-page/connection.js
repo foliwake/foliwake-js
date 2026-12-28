@@ -14,6 +14,8 @@ const NO_ANSWER = { code: 'gone', message: 'The review does not answer. Is it st
 export class Connection {
   constructor({ onAbout, onState, onLost, onOver }) {
     this.revision = 0;
+    /** The requests of this page, one after the other: each is made on the state that the one before it left. */
+    this.turn = Promise.resolve();
     this.onState = onState;
     this.source = new EventSource('/events');
     this.source.addEventListener('about', ({ data }) => onAbout(JSON.parse(data)));
@@ -32,7 +34,14 @@ export class Connection {
     this.onState(state);
   }
 
-  async ask(change, body = {}) {
+  /** `body.revision`: the state that the person decided on, when that may be an earlier one than the page has now. */
+  ask(change, body = {}) {
+    const done = this.turn.then(() => this.send(change, { revision: this.revision, ...body }));
+    this.turn = done.catch(() => undefined);
+    return done;
+  }
+
+  async send(change, body) {
     const headers = { 'Content-Type': 'application/json' };
     const request = { method: 'POST', headers, body: JSON.stringify(body) };
     const answer = await fetch(`/api/${change}`, request).catch(() => null);

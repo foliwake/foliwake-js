@@ -1,16 +1,16 @@
 // Every draft as a card: what it is, what it replaces, and what was decided. A click on a picture opens it large.
 import { el, fill } from './dom.js';
+import { Seen, nearSight } from './sight.js';
 import { GROUPS, counted, decisionText, inGroup, pagesText, stateText } from './texts.js';
 import { sidesOf, viewerOf } from './viewers.js';
 
-/** Pictures begin to load this far below the edge of the window. */
-const AHEAD = '600px';
-
 /** One card. It keeps its pictures as long as they are those of the draft. */
 class CardView {
-  constructor(app, watcher) {
+  /** `near` and `seen` are those of the view (sight.js). */
+  constructor(app, { near, seen }) {
     this.app = app;
-    this.watcher = watcher;
+    this.near = near;
+    this.seen = seen;
     this.seal = undefined;
     this.pictures = el('button', { class: 'pictures', onclick: () => this.app.look(this.card) });
     this.name = el('h2');
@@ -25,7 +25,8 @@ class CardView {
   }
 
   async toggle(decision) {
-    await this.app.decide(this.card, this.card.decision === decision ? null : decision);
+    const { card } = this;
+    await this.app.decide(card, card.decision === decision ? null : decision, this.seen.of(card));
   }
 
   update(card) {
@@ -46,7 +47,7 @@ class CardView {
   showButtons(card) {
     const { decision, state } = card;
     this.buttons.hidden = state === 'refused';
-    this.choose.disabled = !this.app.canChoose(card);
+    this.choose.disabled = !this.app.canChoose(card, this.seen.of(card));
     this.leave.disabled = !this.app.canDecide(card);
     this.choose.setAttribute('aria-pressed', String(decision === 'chosen'));
     this.leave.setAttribute('aria-pressed', String(decision === 'left'));
@@ -63,8 +64,7 @@ class CardView {
     const waiting = card.isOutdated ? 'Changed, reading it again…' : 'Nothing to show';
     fill(this.pictures, sides.length === 0 ? el('span', { class: 'nothing' }, waiting) : places);
     this.pictures.disabled = sides.length === 0;
-    this.watcher.unobserve(this.element);
-    this.watcher.observe(this.element);
+    this.near.watch(this.element, () => this.load());
   }
 
   /** The card is near the window. */
@@ -85,8 +85,7 @@ class CardView {
     }
     const caption = side === 'draft' ? 'Draft' : 'Now';
     fill(place, element, isOneOfTwo && el('span', { class: 'caption' }, caption));
-    this.app.noteShown(card, side);
-    if (this.card.seal === card.seal) this.showButtons(this.card);
+    this.seen.watch(place, card, side, () => this.showButtons(this.card));
   }
 }
 
@@ -97,7 +96,8 @@ export class OverviewView {
     this.app = app;
     this.group = 'all';
     this.views = new Map();
-    this.watcher = new IntersectionObserver((entries) => this.near(entries), { rootMargin: AHEAD });
+    this.near = nearSight();
+    this.seen = new Seen();
     this.head = el('div', { class: 'head' });
     this.groups = el('div', { class: 'groups', role: 'group', 'aria-label': 'Which drafts are shown' });
     this.list = el('ul', { class: 'cards' });
@@ -114,14 +114,6 @@ export class OverviewView {
     const next = this.app.nextUndecided('');
     if (next === null) this.app.go('#finish');
     else this.app.look(next);
-  }
-
-  near(entries) {
-    for (const { isIntersecting, target } of entries) {
-      if (!isIntersecting) continue;
-      this.watcher.unobserve(target);
-      [...this.views.values()].find(({ element }) => element === target)?.load();
-    }
   }
 
   update() {
@@ -162,8 +154,10 @@ export class OverviewView {
     const files = new Set(cards.map(({ file }) => file));
     for (const [file, view] of this.views) if (!files.has(file)) this.remove(file, view);
     const shown = new Set(inGroup(cards, this.group));
+    const active = document.activeElement;
+    const held = cards.find((card) => this.views.get(card.file)?.element.contains(active));
     const elements = cards.map((card) => {
-      const view = this.views.get(card.file) ?? new CardView(this.app, this.watcher);
+      const view = this.views.get(card.file) ?? new CardView(this.app, this);
       this.views.set(card.file, view);
       view.update(card);
       view.element.hidden = !shown.has(card);
@@ -172,8 +166,18 @@ export class OverviewView {
     for (const [at, element] of elements.entries()) {
       if (this.list.children[at] !== element) this.list.insertBefore(element, this.list.children[at] ?? null);
     }
+    if (held && !shown.has(held)) this.focusAfter(held, shown);
     this.empty.textContent = shown.size === 0 ? 'None.' : '';
     this.empty.hidden = shown.size > 0;
+  }
+
+  /** The card with the focus is in another group now: the focus goes on to the next one that is shown. */
+  focusAfter(card, shown) {
+    const { cards } = this.app;
+    const at = cards.indexOf(card);
+    const next = [...cards.slice(at), ...cards.slice(0, at)].find((each) => shown.has(each));
+    const group = this.groups.querySelector(`[data-group="${this.group}"]`);
+    (next ? this.views.get(next.file).pictures : group).focus();
   }
 
   remove(file, view) {
@@ -182,6 +186,7 @@ export class OverviewView {
   }
 
   close() {
-    this.watcher.disconnect();
+    this.near.stop();
+    this.seen.stop();
   }
 }

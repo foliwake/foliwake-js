@@ -35,8 +35,8 @@ const picture = {
   factsText: ({ width, height }) => `${width} × ${height}`,
   differences(draft, current) {
     if (!isSameShape(draft, current)) return ['Another shape than the current version: a page may crop it.'];
-    if (draft.width < current.width) return ['Fewer pixels than the current version.'];
-    return [];
+    if (draft.width === current.width) return [];
+    return [`${draft.width < current.width ? 'Fewer' : 'More'} pixels than the current version.`];
   },
 };
 

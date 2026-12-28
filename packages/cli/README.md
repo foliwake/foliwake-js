@@ -425,9 +425,10 @@ foliwake asset send --list batch.json        # checks the list, shows the plan, 
 ```
 
 The first step sends nothing. It shows what each draft would do and writes the list, a new JSON file
-(`foliwake-picture-batch/1`) that only you can read. `asset review` below makes the same list in your browser. Remove the entries you do not approve. A new picture has `title`, `alt` and `tags` to fill in:
-`alt` is one text or one for each language (`{ "en": "…", "de": "…" }`), and `""` for a decorative picture. A picture that
-replaces another one has no words: those of the item stay, and `asset tag` and `asset add --update` change them.
+(`foliwake-picture-batch/1`) that only you can read. `asset review` below makes the same list in your browser. Remove the
+entries you do not approve. A new picture has `title`, `alt` and `tags` to fill in: `alt` is one text or one for each
+language (`{ "en": "…", "de": "…" }`), and `""` for a decorative picture. A picture that replaces another one has no words:
+those of the item stay, and `asset tag` and `asset add --update` change them.
 
 The second step looks at everything again. When one picture is not as the list says, nothing at all is sent, and each
 refusal is named:
@@ -495,13 +496,15 @@ foliwake asset send --list batch.json --approved <the SHA-256 that the page and 
 | `Z` | the actual pixels, at the same place on both sides |
 | `Esc` | the overview |
 
-- A draft can be chosen once the page has shown it and what it replaces. When its file, the replaced version or the pages
-  change meanwhile, the decision is gone, and the draft is marked as changed. The page notices changed files by itself, and
-  the rest when you finish or press *Read everything again*.
-- A picture that several pages use is asked for once more. When not every page is known, the last step asks for a consent of
-  its own, and only then the command has `--all-pages`.
+- A draft can be chosen once it was on your screen together with what it replaces, large or on its card. When its file, the
+  replaced version or the pages change meanwhile, the decision is gone, and the draft is marked as changed. The page notices
+  changed files by itself. The catalog and the pages are asked again when you finish, once more right before the list is
+  written, and when you press *Read everything again*.
+- A picture that several pages use, or a header or footer, is asked for once more. When not every page is known, the last
+  step asks for a consent of its own, and only then the command has `--all-pages`.
 - A new picture gets its title, alt text and tags on the page. The words of a replaced one stay and are only shown.
-- The last step checks what was chosen as one list, as `asset send` does, and says what cannot be sent together.
+- The last step checks what was chosen and says what cannot be sent together. When something is not as you saw it, no list is
+  written, and the draft waits for another look.
 - The list is a new file, `batch.json` or what `--out` names, in the format of `asset send --save`, and only you can read it.
   Run the command in the same folder.
 - The SHA-256 is that of the bytes of the list. It says which list is meant. It is no proof of who approved it: whoever may
@@ -509,9 +512,10 @@ foliwake asset send --list batch.json --approved <the SHA-256 that the page and 
 
 The page is served on `127.0.0.1` only, so it cannot be opened from a phone or another computer, nor from outside a container.
 The address in the terminal works once and lets that browser in; `--no-open` only prints it. When another browser asks, the
-terminal prints a new address. Decisions are kept while the command runs, also when the page is loaded again. The command
-ends when the list is written, with Ctrl-C, five minutes after the page was closed, or when nobody opened it for half an
-hour. It exits 1 when no list was written.
+terminal prints a new address. Decisions are kept while the command runs, also when the page is loaded again. A second window
+shows the same, and a change that was made on an older state is refused. The command ends when the list is written, with
+Ctrl-C, five minutes after the page was closed, or when nobody opened it for half an hour. It exits 1 when no list was
+written.
 
 Only pictures can be drafts, so recordings and other files are not shown here: `asset add` sends them.
 

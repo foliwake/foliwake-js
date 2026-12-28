@@ -6,12 +6,14 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 
+import { sendCommand } from '../packages/cli/dist/media/add-command.js';
 import { pictureTypeOf } from '../packages/cli/dist/review/picture-bytes.js';
 import { Presence } from '../packages/cli/dist/review/presence.js';
+import { Room } from '../packages/cli/dist/review/room.js';
 import { DRAFTS, LIST, batchSite, fileOf } from './helpers/batch-project.js';
 import { sha256Of } from './helpers/fake-files-api.js';
 import { JPG, png } from './helpers/pictures.js';
-import { enterReview, rawRequest, startReview } from './helpers/review-page.js';
+import { enterReview, rawRequest, startReview, within } from './helpers/review-page.js';
 
 const PAGE_DIR = new URL('../packages/cli/review-page/', import.meta.url);
 const [ONE, TWO, THREE, FOUR, FIVE] = [1, 2, 3, 4, 5].map(png);
@@ -36,6 +38,29 @@ describe('foliwake asset review', { timeout: 280_000 }, () => {
     for (const bytes of versions) site.api.state.stored.set(`${sha256Of(bytes)}.png`, bytes);
     const files = versions.map((bytes) => ({ ...fileOf(bytes), bytes: bytes.length }));
     site.catalog.put(name, files, more);
+  }
+
+  /** Somebody gives the item another version. */
+  function replaceBy(item, bytes) {
+    site.api.state.stored.set(`${sha256Of(bytes)}.png`, bytes);
+    const n = item.versions.length + 1;
+    item.versions.push({ ...item.versions[0], n, ...fileOf(bytes), bytes: bytes.length });
+    Object.assign(item, { current: n, rev: item.rev + 1 });
+  }
+
+  /** Holds the requests of the server that `isHeld` says until `release()`; `begun` counts them. */
+  function hold(isHeld) {
+    const held = { begun: 0, release: () => undefined };
+    const released = new Promise((resolve) => (held.release = resolve));
+    const heard = new Promise((resolve) => (held.hear = resolve));
+    site.api.state.intercept = async (request) => {
+      if (!isHeld(request)) return undefined;
+      held.begun += 1;
+      held.hear();
+      await released;
+      return undefined;
+    };
+    return Object.assign(held, { heard: within(heard, 'the request that is held') });
   }
 
   async function open(folder, ...args) {
@@ -122,6 +147,19 @@ describe('foliwake asset review', { timeout: 280_000 }, () => {
       assert.equal(json.refused, undefined, JSON.stringify(json.refused));
       return JSON.parse(await readFile(path.join(page.about().runsIn, json.state.written.file), 'utf8'));
     }
+
+    test('has the pictures in the order of asset send --save', async () => {
+      const folder = await site.project({ 'signs/a': ONE, 'signs/a-b': TWO });
+      const { page } = await open(folder);
+      for (const name of ['signs/a', 'signs/a-b']) await page.choose(name);
+      const names = (await written(page)).pictures.map(({ name }) => name);
+      await folder.send('--save', 'other.json');
+      const other = JSON.parse(await readFile(path.join(folder.cwd, 'other.json'), 'utf8'));
+      assert.deepEqual(
+        names,
+        other.pictures.map(({ name }) => name),
+      );
+    });
 
     test('one of two new drafts with the same bytes can be chosen, both cannot be sent', async () => {
       const folder = await site.project({ 'signs/a': ONE, 'signs/b': ONE });
@@ -234,15 +272,106 @@ describe('foliwake asset review', { timeout: 280_000 }, () => {
       await page.choose('signs/arm');
       const { seal } = page.card('signs/arm');
       const item = site.catalog.find('signs/arm');
-      site.api.state.stored.set(`${sha256Of(FIVE)}.png`, FIVE);
-      item.versions.push({ ...item.versions[0], n: 2, ...fileOf(FIVE), bytes: FIVE.length });
-      Object.assign(item, { current: 2, rev: item.rev + 1 });
-      assert.equal((await page.write()).refused, 'refused');
-      assert.match(page.state().proposal.pictures[0].why, /somebody changed it/);
-      await page.post('look');
+      replaceBy(item, FIVE);
+      const refused = await page.write();
+      assert.equal(refused.refused, 'changed');
+      assert.match(refused.json.refused.message, /^signs\/arm changed since shown here/);
       const card = page.card('signs/arm');
       assert.notEqual(card.seal, seal);
       assert.deepEqual([card.decision, card.isChanged, card.current.version], [null, true, 2]);
+    });
+
+    test('is about one look at the pages: the card, the decision and the list say the same', async () => {
+      const folder = await project();
+      const isUsedMeanwhile = () => {
+        site.catalog.shown['signs/arm'] = [{ id: 'b', live: true }];
+      };
+      site.at('media.uses', 2, isUsedMeanwhile); // a second question would hear of another page
+      const { page } = await open(folder);
+      const { places, count } = page.card('signs/arm').pages;
+      assert.deepEqual([count, places.map(({ where }) => where)], [1, ['/a']]);
+      assert.equal(site.catalog.requests.filter(({ name }) => name === 'media.uses').length, 1);
+    });
+
+    // [what somebody does after the last check, what the card says then]
+    const MEANWHILE = [
+      ['another page uses it', () => site.catalog.shown['signs/arm'].push({ id: 'b', live: true }), ['/a', '/b'], 1],
+      ['a page stopped using it', () => (site.catalog.shown['signs/arm'] = []), [], 1],
+      ['the item got another version', () => replaceBy(site.catalog.find('signs/arm'), FIVE), ['/a'], 2],
+    ];
+    for (const [what, act, places, version] of MEANWHILE) {
+      test(`is gone when ${what} between the last check and the writing`, async () => {
+        const folder = await project();
+        const { page } = await open(folder);
+        for (const name of ['signs/arm', 'signs/new']) await page.choose(name);
+        const { proposal } = (await page.post('check')).json.state;
+        act();
+        const refused = await page.post('write', { proposal: proposal.id });
+        assert.equal(refused.refused, 'changed');
+        assert.match(refused.json.refused.message, /^signs\/arm changed since shown here/);
+        assert.equal(await folder.has(LIST), false);
+        const { decision, isChanged, pages, current } = page.card('signs/arm');
+        assert.deepEqual([decision, isChanged, current.version], [null, true, version]);
+        assert.deepEqual(
+          pages.places.map(({ where }) => where),
+          places,
+        );
+        assert.equal(page.card('signs/new').decision, 'chosen', 'the others stay');
+        assert.equal((await page.write()).status, 200);
+      });
+    }
+
+    test('and every other change is refused when the page had an older state', async () => {
+      const { page } = await open(await project());
+      const { revision } = page.state();
+      await page.choose('signs/new');
+      const { proposal } = (await page.post('check')).json.state;
+      const words = { title: 'Older', alt: null, tags: [] };
+      const { seal } = page.card('signs/new');
+      const older = [
+        ['decide', { seal, decision: 'left', shown: [] }],
+        ['words', { seal, words }],
+        ['undo', {}],
+        ['check', {}],
+        ['write', { proposal: proposal.id }],
+      ];
+      for (const [change, body] of older) {
+        for (const seen of [revision, undefined, null, 'x']) {
+          const refused = await page.post(change, { ...body, revision: seen ?? 'none' });
+          assert.equal(refused.refused, 'stale', change);
+        }
+      }
+      const { decision, words: saved } = page.card('signs/new');
+      assert.deepEqual([decision, saved.title, page.state().proposal.id], ['chosen', null, proposal.id]);
+    });
+
+    test('that comes while the list is written changes nothing any more', async () => {
+      const folder = await project();
+      const { page, review } = await open(folder);
+      await page.choose('signs/new');
+      const { proposal } = (await page.post('check')).json.state;
+      const held = hold((request) => request.endsWith('/media.resolve'));
+      const writing = page.post('write', { proposal: proposal.id });
+      await held.heard;
+      const deciding = page.decide('signs/new', 'left');
+      held.release();
+      const [written, decided] = await Promise.all([writing, deciding]);
+      assert.equal(written.status, 200);
+      assert.notEqual(decided.status, 200);
+      const [entry] = (await folder.list()).pictures;
+      assert.equal(entry.name, 'signs/new');
+      assert.equal(written.json.state.cards.find(({ name }) => name === 'signs/new').decision, 'chosen');
+      assert.equal((await review.ended()).code, 0);
+    });
+
+    test('on one page that is a header or footer is asked for once more too', async () => {
+      const folder = await project();
+      site.catalog.shown['signs/arm'] = [{ id: 'a', live: true, shared: 'footer' }];
+      const { page } = await open(folder);
+      const { count, isShared } = page.card('signs/arm').pages;
+      assert.deepEqual([count, isShared], [1, true]);
+      assert.equal((await page.choose('signs/arm')).refused, 'several-pages');
+      assert.equal((await page.choose('signs/arm', { severalPages: true })).status, 200);
     });
 
     test('on several pages is asked for once more', async () => {
@@ -413,6 +542,59 @@ describe('foliwake asset review', { timeout: 280_000 }, () => {
       assert.deepEqual(site.writes(), []);
     });
 
+    test('ends with the list also when the page is gone before the answer', async () => {
+      const folder = await project();
+      const { page, review } = await open(folder);
+      await page.choose('signs/new');
+      const { proposal, revision } = (await page.post('check')).json.state;
+      const held = hold((request) => request.endsWith('/media.resolve'));
+      const request = http.request(`${page.origin}/api/write`, { method: 'POST', headers: page.own, agent: false });
+      request.on('error', () => undefined);
+      request.end(JSON.stringify({ revision, proposal: proposal.id }));
+      await held.heard;
+      request.destroy();
+      page.leave();
+      held.release();
+      const { code, stdout } = await review.ended();
+      assert.equal(code, 0);
+      assert.match(stdout, /To send it: foliwake asset send --list batch\.json/);
+      assert.equal((await folder.list()).pictures.length, 1);
+    });
+
+    const BUSY = { error: { code: 'DOWNLOADS_BUSY', message: 'Later.', retryAfter: 600 } };
+    // [what still runs, what the server does with it]
+    const RUNNING = [
+      ['a download that gets no answer', (request) => (request.includes('/media/items/') ? 'hold' : undefined)],
+      [
+        'a wait for a busy server',
+        (request) => (request.includes('/media/items/') ? { status: 503, body: BUSY } : undefined),
+      ],
+      ['a question that gets no answer', (request) => (request.endsWith('/media.resolve') ? 'hold' : undefined)],
+    ];
+    for (const [what, answer] of RUNNING) {
+      test(`Ctrl-C ends ${what} too`, async () => {
+        const folder = await project();
+        const { page, review } = await open(folder);
+        await page.choose('signs/new');
+        let hear;
+        const heard = new Promise((resolve) => (hear = resolve));
+        site.api.state.intercept = (request) => {
+          const planned = answer(request);
+          if (planned !== undefined) hear();
+          return planned;
+        };
+        const { seal } = page.card('signs/arm');
+        const asked = [page.get(`/files/${seal}/current`), page.post('check')];
+        for (const each of asked) each.catch(() => undefined); // the review ends before it answers
+        await within(heard, 'the request that is left open');
+        const began = Date.now();
+        review.interrupt();
+        assert.equal((await review.ended()).code, 1);
+        assert.ok(Date.now() - began < 5_000);
+        assert.equal(await folder.has(LIST), false);
+      });
+    }
+
     test('a list that is there already is refused before anything is asked', async () => {
       const folder = await project();
       await folder.writeList('mine');
@@ -443,6 +625,23 @@ describe('foliwake asset review', { timeout: 280_000 }, () => {
       }
     });
 
+    test('asks the server for a few pictures at a time, however many the page wants', async () => {
+      const drafts = {};
+      for (let at = 1; at <= 12; at += 1) {
+        put(`signs/s${at}`, [png(100 + at)]);
+        drafts[`signs/s${at}`] = png(200 + at);
+      }
+      const { page } = await open(await site.project(drafts));
+      const held = hold((request) => request.includes('/media/items/'));
+      const asking = page.state().cards.map(({ seal }) => page.get(`/files/${seal}/current`));
+      await held.heard;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(held.begun, 4);
+      held.release();
+      assert.ok((await Promise.all(asking)).every(({ status }) => status === 200));
+      assert.equal(held.begun, 12);
+    });
+
     test('--json answers with the list, its SHA-256 and the command', async () => {
       const { page, review } = await open(await project(), '--json');
       await page.choose('signs/new');
@@ -453,6 +652,38 @@ describe('foliwake asset review', { timeout: 280_000 }, () => {
       assert.deepEqual(report, { site: 'docs', list: LIST, digest, command, pictures: 1 });
     });
   });
+});
+
+test('only so many pictures are in memory at once, and a very large one alone', async () => {
+  const room = new Room({ atOnce: 4, bytes: 100 });
+  const [now, most] = [
+    { files: 0, bytes: 0 },
+    { files: 0, bytes: 0 },
+  ];
+  const use = (bytes) =>
+    room.use(bytes, async () => {
+      now.files += 1;
+      now.bytes += bytes;
+      if (bytes <= 100) assert.ok(now.bytes <= 100, `${now.bytes} bytes at once`);
+      else assert.equal(now.files, 1);
+      most.files = Math.max(most.files, now.files);
+      most.bytes = Math.max(most.bytes, now.bytes);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      now.files -= 1;
+      now.bytes -= bytes;
+    });
+  const sizes = Array.from({ length: 60 }, (_, at) => (at === 30 ? 500 : 5 + (at % 5) * 10));
+  await Promise.all(sizes.map(use));
+  assert.deepEqual([now, most.files, most.bytes], [{ files: 0, bytes: 0 }, 4, 500]);
+  await assert.rejects(
+    room.use(100, () => Promise.reject(new Error('no'))),
+    /no/,
+  );
+  assert.equal(await room.use(100, async () => 'free again'), 'free again');
+});
+
+test('a configuration whose path begins with a dash is no flag in the printed command', () => {
+  assert.match(sendCommand('list', 'a.json', { config: '--list' }), / --config \.\/--list$/);
 });
 
 test('the review ends some time after its page was closed, and not when it is loaded again', async () => {

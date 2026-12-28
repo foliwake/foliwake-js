@@ -7,12 +7,14 @@ import { BatchCommand, draftNames } from '../../batch-command.js';
 import { takeInterrupt } from '../../files/interrupt.js';
 import type { NamedTarget } from '../../media/add-command.js';
 import { existing } from '../../media/batch-list.js';
+import type { BatchWork } from '../../media/batch-prepare.js';
 import { infoOf } from '../../media/plain-file.js';
 import { pictures } from '../../render/batch.js';
 import { type ReviewRequest, openSession, serveReview } from '../../review/open-review.js';
 import { PRESENCE_TIMES } from '../../review/presence.js';
 import type { ReviewEnd, ReviewServer } from '../../review/review-server.js';
-import type { WrittenList } from '../../review/session.js';
+import type { ReviewSession, WrittenList } from '../../review/session.js';
+import { untilEnded } from '../../review/until-ended.js';
 import { openBrowser } from '../../settings.js';
 
 interface ReviewReport {
@@ -35,6 +37,9 @@ const ENDS: Readonly<Record<Exclude<ReviewEnd, 'written'>, string>> = {
 };
 
 export default class AssetReview extends BatchCommand {
+  /** Aborted when the review ended: nothing that still runs or waits is of use then. */
+  private readonly ending = new AbortController();
+
   static summary = 'Look at the draft pictures in your browser, choose, and get the list that `asset send` takes';
 
   static description =
@@ -76,8 +81,8 @@ export default class AssetReview extends BatchCommand {
       return report;
     }
     const page = await this.served(serveReview(request, session), port);
-    const how = await this.untilEnded(page, flags.open);
-    if (how === 'written') return this.sayWritten(report, session.result!);
+    const how = await this.waitForEnd(page, session, flags.open);
+    if (how === 'written' || session.result !== null) return this.sayWritten(report, session.result!);
     this.log(ENDS[how]);
     process.exitCode = 1;
     return report;
@@ -88,12 +93,17 @@ export default class AssetReview extends BatchCommand {
     asked: Pick<ReviewRequest, 'names' | 'out' | 'port'>,
   ): Promise<ReviewRequest> {
     const work = await this.work(flags, true); // a page that is not known is asked about on the page
-    const { catalog, folder } = work;
+    const { folder } = work;
+    const catalog = untilEnded(work.catalog, this.ending.signal);
+    const freshWork = (): BatchWork => {
+      const context = { ...this.contextOf(catalog, folder, flags.config, true), lookedAt: new Map() };
+      return { ...work, catalog, context };
+    };
     return {
       ...asked,
-      freshWork: () => ({ ...work, context: this.contextOf(catalog, folder, flags.config, true) }),
+      freshWork,
       times: PRESENCE_TIMES,
-      explain: (error) => this.sayFailure(error, undefined),
+      explain: async (error) => (this.ending.signal.aborted ? 'the review ended' : this.sayFailure(error, undefined)),
       onStranger: (address) => this.say(`A browser without the address asked for the page. This opens it:\n${address}`),
     };
   }
@@ -108,7 +118,7 @@ export default class AssetReview extends BatchCommand {
     }
   }
 
-  private async untilEnded(page: ReviewServer, isOpened: boolean): Promise<ReviewEnd> {
+  private async waitForEnd(page: ReviewServer, session: ReviewSession, isOpened: boolean): Promise<ReviewEnd> {
     const release = takeInterrupt(() => page.interrupt());
     try {
       const address = page.newAddress();
@@ -118,6 +128,8 @@ export default class AssetReview extends BatchCommand {
       return await page.ended;
     } finally {
       release();
+      await session.end();
+      this.ending.abort();
       await page.close();
     }
   }

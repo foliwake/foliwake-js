@@ -1,5 +1,7 @@
 // What the review does not do as asked, with the words for the person at the page.
 export type RefusalCode =
+  /** The page had another state than there is now. */
+  | 'stale'
   /** The card is another one than the page showed. */
   | 'changed'
   /** One of the sides was not shown. */

@@ -3,13 +3,16 @@
 //
 // A decision is bound to the seal of its card (cards.ts): the hash and format of the draft, what it replaces and the
 // pages. When one of these is another, the seal is another, and the decision is gone.
+//
+// What the page asks for runs one after the other, the looks and the writing too. Each change names the revision that
+// the page had: one that was made on an older state is refused, so no tab overwrites what it did not see.
 import { randomBytes } from 'node:crypto';
 
-import type { CheckedEntry } from '../media/batch-check.js';
+import { type CheckedEntry, refuseTwice } from '../media/batch-check.js';
 import { type BatchEntry, type BatchList, isReplacing } from '../media/batch-list.js';
 import type { PreparedBatch } from '../media/batch-prepare.js';
 import type { SiteNames } from '../media/site-names.js';
-import { type Card, type CardSet, cardsOf } from './cards.js';
+import { type Card, type CardSet, cardsOf, findTwins } from './cards.js';
 import { type DraftStates, changedFiles } from './draft-watch.js';
 import { ReviewRefusal } from './refusal.js';
 import { NO_WORDS, type Words } from './words.js';
@@ -26,14 +29,18 @@ export interface WrittenList {
   count: number;
 }
 
+export interface Look {
+  prepared: PreparedBatch;
+  site: SiteNames;
+}
+
 /** What the session needs of the command. */
 export interface ReviewPorts {
-  look(isAgain: boolean): Promise<{ prepared: PreparedBatch; site: SiteNames }>;
+  /** Looks at the drafts of these names (all without one), the catalog and the pages. None is refused for another. */
+  look(names: readonly string[], isAgain: boolean): Promise<Look>;
   draftStates(): DraftStates;
   /** Whether the file still has the bytes and the format of the entry. */
   isStill(file: string, entry: BatchEntry): Promise<boolean>;
-  /** Checks the entries as one list. */
-  check(entries: readonly BatchEntry[]): Promise<CheckedEntry[]>;
   write(list: BatchList, allPages: boolean): Promise<WrittenList>;
   /** Why something failed, in words. */
   explain(error: unknown): Promise<string>;
@@ -44,14 +51,14 @@ export interface Choosing {
   decision: Decision | null;
   /** The sides that the page showed, decoded. */
   shown: readonly Side[];
-  /** The person said that all of the several pages are meant. */
+  /** The person said that all pages that show it are meant. */
   severalPages: boolean;
 }
 
 /** What is about to be written, for the last question. */
 export interface Proposal {
   id: string;
-  pictures: { seal: string; name: string; state: CheckedEntry['state']; why: string | null; notes: string[] }[];
+  pictures: { seal: string; name: string; state: CheckedEntry['state']; why: string | null }[];
   isWhole: boolean;
   /** Not every page is known of these: sending them needs a consent of its own. */
   unknownPages: string[];
@@ -86,15 +93,21 @@ export interface SessionState {
 }
 
 const SEEN_ANEW = 'It changed since it was shown here: look at it again.';
+const STALE = 'Something changed since this page showed it. The page has the new state now: look, and do it again.';
 
-const usesUnknown = ({ entry, usage }: CheckedEntry): boolean =>
-  isReplacing(entry) && !(usage?.complete && entry.pages.complete);
+/** What was chosen, as it was found just now. */
+interface Confirmed {
+  list: BatchList;
+  checked: CheckedEntry[];
+}
+
+const byName = (names: readonly string[], more: string): string =>
+  names.length === 1 ? `${names[0]} ${more}: look at it again.` : `${names.join(', ')} ${more}: look at them again.`;
 
 export class ReviewSession {
   private readonly id = randomBytes(16).toString('hex');
   private revision = 0;
   private set: CardSet = { cards: [], unchanged: 0 };
-  private list: BatchList | null = null;
   private readonly decisions = new Map<string, Decision>();
   private readonly words = new Map<string, Words>();
   /** By seal, the sides whose bytes this process handed out. */
@@ -105,8 +118,10 @@ export class ReviewSession {
   private readonly lastSeals = new Map<string, string>();
   private readonly changed = new Set<string>();
   private steps: Step[] = [];
-  private proposal: { shown: Proposal; list: BatchList } | null = null;
+  private proposal: Proposal | null = null;
   private written: WrittenList | null = null;
+  private writing: Promise<WrittenList> | null = null;
+  private isOver = false;
   private problem: string | null = null;
   private isLooking = false;
   private states: DraftStates = new Map();
@@ -138,6 +153,13 @@ export class ReviewSession {
     return this.written;
   }
 
+  /** Nothing is begun after this. Answers the list when one was written, also at the last moment. */
+  async end(): Promise<WrittenList | null> {
+    this.isOver = true;
+    await this.writing?.catch(() => null);
+    return this.written;
+  }
+
   state(): SessionState {
     return {
       revision: this.revision,
@@ -146,7 +168,7 @@ export class ReviewSession {
       canUndo: this.lastStep() !== undefined,
       isLooking: this.isLooking,
       problem: this.problem,
-      proposal: this.proposal?.shown ?? null,
+      proposal: this.proposal,
       written: this.written,
     };
   }
@@ -162,44 +184,47 @@ export class ReviewSession {
     this.handedOut.set(seal, (this.handedOut.get(seal) ?? new Set<Side>()).add(side));
   }
 
-  decide(choosing: Choosing): void {
-    this.requireOpen();
-    const { seal, decision } = choosing;
-    const card = this.cardOf(seal);
-    if (card === null) throw new ReviewRefusal('changed', SEEN_ANEW);
-    if (decision === 'chosen') this.requireChoosable(card, choosing);
-    const before = this.decisions.get(seal) ?? null;
-    if (before === decision) return;
-    this.steps.push({ seal, before });
-    this.setDecision(seal, decision);
-    this.changed.delete(card.file);
-    this.touch();
+  decide(seen: number, choosing: Choosing): Promise<void> {
+    return this.change(seen, () => {
+      const { seal, decision } = choosing;
+      const card = this.cardOf(seal);
+      if (card === null) throw new ReviewRefusal('changed', SEEN_ANEW);
+      if (decision === 'chosen') this.requireChoosable(card, choosing);
+      const before = this.decisions.get(seal) ?? null;
+      if (before === decision) return;
+      this.steps.push({ seal, before });
+      this.setDecision(seal, decision);
+      this.changed.delete(card.file);
+      this.touch();
+    });
   }
 
   /** Takes the last decision back. Answers the seal of its card. */
-  undo(): string {
-    this.requireOpen();
-    const step = this.lastStep();
-    if (step === undefined) throw new ReviewRefusal('invalid', 'There is nothing to undo.');
-    this.steps = this.steps.slice(0, this.steps.indexOf(step));
-    this.setDecision(step.seal, step.before);
-    this.touch();
-    return step.seal;
+  undo(seen: number): Promise<string> {
+    return this.change(seen, () => {
+      const step = this.lastStep();
+      if (step === undefined) throw new ReviewRefusal('invalid', 'There is nothing to undo.');
+      this.steps = this.steps.slice(0, this.steps.indexOf(step));
+      this.setDecision(step.seal, step.before);
+      this.touch();
+      return step.seal;
+    });
   }
 
-  setWords(seal: string, words: Words): void {
-    this.requireOpen();
-    const card = this.cardOf(seal);
-    if (card === null) throw new ReviewRefusal('changed', SEEN_ANEW);
-    if (card.state !== 'new') throw new ReviewRefusal('invalid', 'Only a new picture gets its words here.');
-    this.words.set(card.name, words);
-    this.touch();
+  setWords(seen: number, seal: string, words: Words): Promise<void> {
+    return this.change(seen, () => {
+      const card = this.cardOf(seal);
+      if (card === null) throw new ReviewRefusal('changed', SEEN_ANEW);
+      if (card.state !== 'new') throw new ReviewRefusal('invalid', 'Only a new picture gets its words here.');
+      this.words.set(card.name, words);
+      this.touch();
+    });
   }
 
   /** Looks at everything again: the drafts, the catalog and the pages. */
   lookAgain(): Promise<void> {
-    this.requireOpen();
     return this.inTurn(async () => {
+      this.requireOpen();
       this.isLooking = true;
       this.tell();
       try {
@@ -217,48 +242,78 @@ export class ReviewSession {
   /** Called again and again: finds drafts that were changed, and looks again once they stay as they are. */
   watch(): Promise<void> {
     return this.inTurn(async () => {
-      if (this.written !== null) return;
+      if (this.written !== null || this.isOver) return;
       const isMoving = await this.findChanged();
       if (isMoving || !this.needsLook) return;
       this.needsLook = false; // a look that fails is not repeated by itself: the page has a button for it
-      void this.lookAgain();
+      this.lookAgain().catch(() => undefined); // only that the review is over: any other failure is shown
     });
   }
 
   /** Checks what was chosen as the one list it will be, for the last question. */
-  propose(): Promise<void> {
-    this.requireOpen();
-    return this.inTurn(async () => {
-      await this.findChanged();
-      const { revision } = this;
-      const entries = this.chosenEntries();
-      if (entries.length === 0) throw new ReviewRefusal('nothing-chosen', 'Nothing is chosen yet.');
-      const checked = await this.attempt(() => this.ports.check(entries));
-      if (this.revision !== revision) throw new ReviewRefusal('changed', 'Something changed meanwhile: check again.');
-      this.proposal = this.proposalOf(entries, checked);
+  propose(seen: number): Promise<void> {
+    return this.change(seen, async () => {
+      this.proposal = this.proposalOf(await this.confirm());
       this.tell();
     });
   }
 
-  /** Writes the list that was proposed, and nothing else. */
-  write({ proposal: id, allPages }: { proposal: string; allPages: boolean }): Promise<WrittenList> {
-    this.requireOpen();
-    return this.inTurn(async () => {
-      this.requireOpen();
-      await this.findChanged();
-      const { proposal } = this;
-      if (proposal === null || proposal.shown.id !== id) {
-        throw new ReviewRefusal('changed', 'Something changed since the last check: check again.');
-      }
-      const { isWhole, unknownPages } = proposal.shown;
+  /** Writes the list that was proposed, and nothing else, once it was seen that nothing of it changed. */
+  write(seen: number, { proposal: id, allPages }: { proposal: string; allPages: boolean }): Promise<WrittenList> {
+    return this.change(seen, async () => {
+      if (this.proposal?.id !== id) throw new ReviewRefusal('stale', STALE);
+      const { isWhole, unknownPages } = this.proposal;
       if (!isWhole) throw new ReviewRefusal('refused', 'Some of the chosen cannot be sent: leave them out.');
       if (unknownPages.length > 0 && !allPages) {
         throw new ReviewRefusal('unknown-pages', 'Not every page is known: say that they are replaced all the same.');
       }
-      this.written = await this.attempt(() => this.ports.write(proposal.list, unknownPages.length > 0));
+      const { list } = await this.confirm();
+      this.requireOpen(); // it may have been ended meanwhile
+      this.writing = this.ports.write(list, unknownPages.length > 0);
+      this.written = await this.attempt(() => this.writing!);
       this.touch();
       return this.written;
     });
+  }
+
+  private chosenCards(): Card[] {
+    return this.set.cards.filter(({ seal }) => seal !== null && this.decisions.get(seal) === 'chosen');
+  }
+
+  /**
+   * Looks at the chosen drafts anew, with their catalog items and pages, and makes the list of them. When one is not as
+   * it was shown, it is undecided again and shown as it is now, and there is no list.
+   */
+  private async confirm(): Promise<Confirmed> {
+    const chosen = this.chosenCards();
+    if (chosen.length === 0) throw new ReviewRefusal('nothing-chosen', 'Nothing is chosen yet.');
+    const names = chosen.map(({ name }) => name);
+    const { prepared, site } = await this.attempt(() => this.ports.look(names, true));
+    const now = new Map(cardsOf(this.id, prepared, site, names).cards.map((card) => [card.file, card]));
+    const isAsShown = ({ file, seal }: Card): boolean => {
+      const found = now.get(file);
+      return found?.seal === seal && found?.state !== 'refused' && !this.outdated.has(seal!);
+    };
+    const others = chosen.filter((card) => !isAsShown(card));
+    if (others.length > 0) {
+      for (const card of others) this.putAnew(card, now.get(card.file));
+      findTwins(this.set.cards);
+      this.touch();
+      const told = others.map(({ name }) => name);
+      throw new ReviewRefusal('changed', byName(told, 'changed since shown here, and is undecided'));
+    }
+    const checked = prepared.checked.map((each) => ({ ...each, entry: this.withWords(each.entry) }));
+    refuseTwice(checked);
+    return { list: { ...prepared.list!, pictures: checked.map(({ entry }) => entry) }, checked };
+  }
+
+  /** Puts a card in the place of one that is not so any more; `now` undefined: there is no draft of it to send. */
+  private putAnew(card: Card, now: Card | undefined): void {
+    if (now === undefined) return this.markOutdated(card.seal!);
+    this.decisions.delete(card.seal!);
+    this.set.cards[this.set.cards.indexOf(card)] = now;
+    this.changed.add(card.file);
+    if (now.seal !== null) this.lastSeals.set(card.file, now.seal);
   }
 
   /** A failure of the server or the disk, in the words that the terminal has for it. */
@@ -271,7 +326,7 @@ export class ReviewSession {
   }
 
   private requireOpen(): void {
-    if (this.written !== null) throw new ReviewRefusal('ended', 'The list is written, and this review is over.');
+    if (this.written !== null || this.isOver) throw new ReviewRefusal('ended', 'This review is over.');
   }
 
   private requireChoosable(card: Card, { shown, severalPages }: Choosing): void {
@@ -282,8 +337,8 @@ export class ReviewSession {
     if (!sides.every(isSeen)) {
       throw new ReviewRefusal('not-seen', 'It can be chosen once this page has shown it, and what it replaces.');
     }
-    if (pages !== null && pages.count > 1 && !severalPages) {
-      throw new ReviewRefusal('several-pages', `It is used on ${pages.count} pages: say that all of them are meant.`);
+    if (pages?.isShared && !severalPages) {
+      throw new ReviewRefusal('several-pages', 'More than one page shows it: say that all of them are meant.');
     }
   }
 
@@ -312,34 +367,29 @@ export class ReviewSession {
     else this.decisions.set(seal, decision);
   }
 
-  private chosenEntries(): BatchEntry[] {
-    const chosen = this.set.cards.filter(({ seal }) => seal !== null && this.decisions.get(seal) === 'chosen');
-    return chosen.map(({ name, entry }) => {
-      const words = isReplacing(entry!) ? undefined : this.words.get(name);
-      return { ...entry!, ...words } as BatchEntry;
-    });
+  private withWords(entry: BatchEntry): BatchEntry {
+    return isReplacing(entry) ? entry : { ...entry, ...this.words.get(entry.name) };
   }
 
-  private proposalOf(entries: BatchEntry[], checked: readonly CheckedEntry[]) {
-    const sealOf = (name: string): string => this.set.cards.find((card) => card.entry?.name === name)!.seal!;
-    const pictures = checked.map(({ entry: { name }, state, why = null, notes }) => {
-      return { seal: sealOf(name), name, state, why, notes };
+  private proposalOf({ checked }: Confirmed): Proposal {
+    const cards = new Map(this.chosenCards().map((card) => [card.name, card]));
+    const pictures = checked.map(({ entry: { name }, state, why = null }) => {
+      return { seal: cards.get(name)!.seal!, name, state, why };
     });
-    const shown: Proposal = {
+    const unknown = checked.filter(({ entry }) => isReplacing(entry) && !entry.pages.complete);
+    return {
       id: randomBytes(16).toString('hex'),
       pictures,
       isWhole: !checked.some(({ state }) => state === 'refused'),
-      unknownPages: checked.filter(usesUnknown).map(({ entry }) => entry.name),
+      unknownPages: unknown.map(({ entry }) => entry.name),
     };
-    return { shown, list: { ...this.list!, pictures: entries } };
   }
 
   private async takeLook(isAgain: boolean): Promise<void> {
     const states = this.ports.draftStates(); // before the look, so that a change during it is found after it
-    const { prepared, site } = await this.ports.look(isAgain);
+    const { prepared, site } = await this.ports.look(this.names, isAgain);
     this.states = states;
     this.needsLook = false;
-    this.list = prepared.list;
     this.set = cardsOf(this.id, prepared, site, this.names);
     this.outdated.clear();
     const seals = new Set(this.set.cards.map(({ seal }) => seal));
@@ -388,6 +438,15 @@ export class ReviewSession {
   private tell(): void {
     this.revision += 1;
     for (const listener of this.listeners) listener();
+  }
+
+  /** Runs what a page asked for, when it is its turn and the page still has the present state. */
+  private change<T>(seen: number, act: () => T | Promise<T>): Promise<T> {
+    return this.inTurn(async () => {
+      this.requireOpen();
+      if (seen !== this.revision) throw new ReviewRefusal('stale', STALE);
+      return act();
+    });
   }
 
   private inTurn<T>(task: () => Promise<T>): Promise<T> {

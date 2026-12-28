@@ -50,9 +50,13 @@ export async function prepareBatch(
   names: readonly string[],
   { onChoice, isAgain = false, isOneList = true }: PrepareOptions = {},
 ): Promise<PreparedBatch> {
-  const { origin, site, token } = catalog.files;
+  const { origin, site, token, fetch } = catalog.files;
   const whom = async (): Promise<SignIn> => ({ origin, site, token });
-  const { drafts, pictures, answer } = await judgeDrafts(folder, listDrafts(folder), { whom, named });
+  const { drafts, pictures, answer } = await judgeDrafts(folder, listDrafts(folder), {
+    whom,
+    named,
+    ...(fetch === undefined ? {} : { fetch }),
+  });
   if (answer?.kind === 'untold') throw answer.error;
   const meant = isAgain ? namedAgain(drafts, names) : names;
   const isNoneLeft = names.length > 0 && meant.length === 0;

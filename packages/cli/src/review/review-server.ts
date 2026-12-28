@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url';
 
 import { isObject } from '../media/field-checks.js';
 import { Access, type Denied, START_PATH } from './access.js';
-import { OtherPicture, pictureTypeOf } from './picture-bytes.js';
+import { OtherPicture, type SideFile, pictureTypeOf } from './picture-bytes.js';
 import { Presence, type PresenceTimes } from './presence.js';
 import { ReviewRefusal } from './refusal.js';
+import { Room } from './room.js';
 import type { Choosing, Decision, ReviewSession, Side } from './session.js';
 import { wordsOf } from './words.js';
 
@@ -19,7 +20,7 @@ const PAGE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../
 
 const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript' } as const;
 /** The only files that are sent, by their address. */
-const PAGE_FILES: Readonly<Record<string, string>> = {
+export const PAGE_FILES: Readonly<Record<string, string>> = {
   '/': 'index.html',
   '/review.css': 'review.css',
   '/review.js': 'review.js',
@@ -28,6 +29,7 @@ const PAGE_FILES: Readonly<Record<string, string>> = {
   '/finish.js': 'finish.js',
   '/look.js': 'look.js',
   '/overview.js': 'overview.js',
+  '/sight.js': 'sight.js',
   '/texts.js': 'texts.js',
   '/top.js': 'top.js',
   '/viewers.js': 'viewers.js',
@@ -75,8 +77,8 @@ export type ReviewEnd = 'written' | 'closed' | 'never-opened' | 'interrupted';
 export interface ReviewServerOptions {
   session: ReviewSession;
   about: ReviewAbout;
-  /** The bytes of a side; throws OtherPicture when they are not those of the card. */
-  bytesOf: (seal: string, side: Side) => Promise<Buffer>;
+  /** A side of the card that has the seal; throws OtherPicture when there is none. */
+  sideOf: (seal: string, side: Side) => SideFile;
   /** 0: any free one. */
   port: number;
   times: PresenceTimes;
@@ -84,7 +86,9 @@ export interface ReviewServerOptions {
   onStranger: (address: string) => void;
 }
 
-type ChangeOf = (body: Record<string, unknown>) => object | void | Promise<void>;
+type Body = Record<string, unknown>;
+/** `seen`: the revision of the state that the page had. */
+type ChangeOf = (seen: number, body: Body) => Promise<object | void>;
 
 /** Browsers ask for it by themselves; there is none. */
 const ICON_PATH = '/favicon.ico';
@@ -111,7 +115,11 @@ const LET_IN =
   '<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/">' +
   '<title>Foliwake review</title><p><a href="/">Open the review</a></p></html>';
 
-async function bodyOf(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** The page has the answer, or is gone. */
+const gone = (res: ServerResponse): Promise<void> =>
+  new Promise((resolve) => (res.destroyed ? resolve() : res.once('close', () => resolve())));
+
+async function bodyOf(req: IncomingMessage): Promise<Body> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
@@ -135,7 +143,7 @@ function parsed(text: string): unknown {
 const isDecision = (value: unknown): value is Decision | null =>
   value === null || value === 'chosen' || value === 'left';
 
-function choosingOf({ seal, decision, shown, severalPages }: Record<string, unknown>): Choosing {
+function choosingOf({ seal, decision, shown, severalPages }: Body): Choosing {
   if (typeof seal !== 'string' || !isDecision(decision) || !Array.isArray(shown)) {
     throw new ReviewRefusal('invalid', 'That is no decision of this page.');
   }
@@ -150,6 +158,8 @@ export class ReviewServer {
   private readonly presence: Presence;
   private readonly streams = new Set<ServerResponse>();
   private readonly timers: NodeJS.Timeout[] = [];
+  private readonly room = new Room();
+  private isWatching = false;
   private access!: Access;
 
   private constructor(private readonly options: ReviewServerOptions) {
@@ -192,14 +202,16 @@ export class ReviewServer {
     });
     this.access = new Access((this.http.address() as AddressInfo).port);
     this.presence.start();
-    this.options.session.onChange(() => this.tellAll());
+    this.options.session.onChange(() => this.heard());
     this.timers.push(setInterval(() => void this.watch(), WATCH_MS));
     this.timers.push(setInterval(() => this.keepAlive(), ALIVE_MS));
   }
 
   private async watch(): Promise<void> {
-    if (this.streams.size === 0) return;
+    if (this.streams.size === 0 || this.isWatching) return;
+    this.isWatching = true;
     await this.options.session.watch().catch(() => undefined); // the next one looks again
+    this.isWatching = false;
   }
 
   private keepAlive(): void {
@@ -271,12 +283,19 @@ export class ReviewServer {
   }
 
   private async sendSide(res: ServerResponse, seal: string, side: Side): Promise<void> {
-    const { session, bytesOf } = this.options;
-    const bytes = await bytesOf(seal, side);
+    const file = this.options.sideOf(seal, side);
+    await this.room.use(file.bytes, async () => {
+      if (res.destroyed) return; // the page went on meanwhile
+      this.sendPicture(res, seal, side, await file.read());
+      await gone(res); // until then the bytes are in memory
+    });
+  }
+
+  private sendPicture(res: ServerResponse, seal: string, side: Side, bytes: Buffer): void {
     const type = pictureTypeOf(bytes);
     if (type === null) return sendText(res, 415, 'This is no picture that a page can show.');
     // Before the last byte, so that the page can never be ahead of this process.
-    session.handOut(seal, side);
+    this.options.session.handOut(seal, side);
     send(res, 200, type, bytes);
   }
 
@@ -297,28 +316,29 @@ export class ReviewServer {
     res.write(`event: state\ndata: ${JSON.stringify(this.options.session.state())}\n\n`);
   }
 
-  private tellAll(): void {
+  /** The session has another state. That the list is written ends the review, whoever is still there to hear it. */
+  private heard(): void {
     for (const stream of this.streams) this.tell(stream);
+    if (this.options.session.result !== null) this.end('written');
   }
 
-  private async change(pathname: string, body: Record<string, unknown>, res: ServerResponse): Promise<void> {
+  private async change(pathname: string, body: Body, res: ServerResponse): Promise<void> {
     const { session } = this.options;
     const work = Object.hasOwn(this.changes, pathname) ? this.changes[pathname] : undefined;
     if (work === undefined) return sendText(res, 404, 'There is nothing here.');
-    const answer = await work(body);
-    if (session.result !== null) res.on('close', () => this.end('written'));
+    const answer = await work(Number(body.revision), body);
     sendJson(res, 200, { ...answer, state: session.state() });
   }
 
   /** What the page can do, by address. Each may answer something besides the new state. */
   private readonly changes: Readonly<Record<string, ChangeOf | undefined>> = {
-    '/api/decide': (body) => this.options.session.decide(choosingOf(body)),
-    '/api/undo': () => ({ seal: this.options.session.undo() }),
-    '/api/words': ({ seal, words }) => this.options.session.setWords(String(seal), wordsOf(words)),
+    '/api/decide': async (seen, body) => this.options.session.decide(seen, choosingOf(body)),
+    '/api/undo': async (seen) => ({ seal: await this.options.session.undo(seen) }),
+    '/api/words': async (seen, { seal, words }) => this.options.session.setWords(seen, String(seal), wordsOf(words)),
     '/api/look': () => this.options.session.lookAgain(),
-    '/api/check': () => this.options.session.propose(),
-    '/api/write': async ({ proposal, allPages }) => {
-      await this.options.session.write({ proposal: String(proposal), allPages: allPages === true });
+    '/api/check': (seen) => this.options.session.propose(seen),
+    '/api/write': async (seen, { proposal, allPages }) => {
+      await this.options.session.write(seen, { proposal: String(proposal), allPages: allPages === true });
     },
   };
 }

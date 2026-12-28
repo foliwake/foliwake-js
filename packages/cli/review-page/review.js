@@ -25,9 +25,11 @@ class App {
   state = null;
   isOver = false;
   view = null;
-  /** By seal, the sides that this page showed: decoded, and in sight. */
-  shown = new Map();
   isDeciding = false;
+  /** The address of the open view. */
+  hash = '';
+  /** Why the last change was refused. */
+  refusal = null;
 
   constructor() {
     this.top = new TopBar(this, document.getElementById('top'));
@@ -37,7 +39,7 @@ class App {
       onLost: () => this.tellLost(),
       onOver: () => this.end(),
     });
-    window.addEventListener('hashchange', () => this.open());
+    window.addEventListener('hashchange', () => void this.follow());
     window.addEventListener('keydown', (event) => this.press(event));
   }
 
@@ -59,8 +61,28 @@ class App {
     this.view.update();
   }
 
+  /** Whether the open view may be left: all that was typed is saved. Nothing can be saved once the review is over. */
+  async mayLeave() {
+    const isClosed = this.isOver || this.state?.written !== null;
+    return isClosed || (await (this.view?.mayLeave?.() ?? true));
+  }
+
+  /** The address is another one. When the view cannot be left, the old one is put back. */
+  async follow() {
+    if (location.hash === this.hash) return;
+    if (await this.mayLeave()) this.open();
+    else this.moveTo(this.hash);
+  }
+
+  /** Another address for the view that is open. */
+  moveTo(hash) {
+    this.hash = hash;
+    history.replaceState(null, '', hash || '#');
+  }
+
   /** Builds the view that the address names. */
   open() {
+    this.hash = location.hash;
     const { view: View, file } = routeNow();
     this.view?.close();
     this.view = null;
@@ -90,42 +112,34 @@ class App {
     return inGroup(inTurn, 'undecided')[0] ?? null;
   }
 
-  noteShown(card, side) {
-    this.shown.set(card.seal, (this.shown.get(card.seal) ?? new Set()).add(side));
-  }
-
-  /** Whether this page showed all that is to be compared. */
-  isSeen(card) {
-    const seen = this.shown.get(card.seal);
-    const sides = sidesOf(card);
-    return sides.length > 0 && sides.every(({ side }) => seen?.has(side));
-  }
-
   canDecide(card) {
     return !this.isOver && card.state !== 'refused' && !card.isOutdated;
   }
 
-  canChoose(card) {
-    return this.canDecide(card) && this.isSeen(card);
+  /** `seen`: the sides that the view had in sight; all that is to be compared has to be among them. */
+  canChoose(card, seen) {
+    const sides = sidesOf(card);
+    return this.canDecide(card) && sides.length > 0 && sides.every(({ side }) => seen.includes(side));
   }
 
   /** Answers whether it was decided: a person may take it back when several pages are concerned. */
-  async decide(card, decision) {
-    const mayDecide = decision === 'chosen' ? this.canChoose(card) : this.canDecide(card);
+  async decide(card, decision, seen) {
+    const { revision } = this.state;
+    const mayDecide = decision === 'chosen' ? this.canChoose(card, seen) : this.canDecide(card);
     if (this.isDeciding || !mayDecide) return false;
     this.isDeciding = true;
     try {
-      const isSeveral = decision === 'chosen' && card.pages !== null && card.pages.count > 1;
-      if (isSeveral && !(await this.askSeveral(card))) return false;
-      const shown = [...(this.shown.get(card.seal) ?? [])];
-      return await this.attempt('decide', { seal: card.seal, decision, shown, severalPages: isSeveral });
+      const severalPages = decision === 'chosen' && card.pages?.isShared === true;
+      if (severalPages && !(await this.askSeveral(card))) return false;
+      const choosing = { seal: card.seal, decision, shown: seen, severalPages };
+      return await this.attempt('decide', { revision, ...choosing });
     } finally {
       this.isDeciding = false;
     }
   }
 
   async undo() {
-    if (!this.state.canUndo || this.isDeciding) return;
+    if (!this.state.canUndo || this.isDeciding || !(await this.mayLeave())) return;
     const { seal } = (await this.attempt('undo')) || {};
     const card = this.cards.find((each) => each.seal === seal);
     if (!card) return;
@@ -141,6 +155,7 @@ class App {
       return answer;
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
+      this.refusal = error.message;
       this.tell(error.message);
       return false;
     }
@@ -174,10 +189,17 @@ class App {
       el('button', { value: 'yes', class: 'main', autofocus: true }, 'Choose for all pages'),
       el('button', { value: 'no' }, 'Back'),
     );
-    const what = el('p', {}, `The draft replaces ${name} on all of them.`);
-    const heading = el('h2', {}, pagesText(pages));
+    const what = el('p', {}, `The draft replaces ${name} wherever it is shown.`);
+    const heading = el('h2', { id: 'question' }, pagesText(pages));
     // An element of its own for each question, so that a late event of an earlier one answers nothing.
-    const dialog = el('dialog', { class: 'ask' }, heading, what, el('ul', { class: 'places' }, places), form);
+    const dialog = el(
+      'dialog',
+      { class: 'ask', 'aria-labelledby': 'question' },
+      heading,
+      what,
+      el('ul', { class: 'places' }, places),
+      form,
+    );
     document.body.append(dialog);
     dialog.showModal();
     dialog.addEventListener('close', () => dialog.remove());

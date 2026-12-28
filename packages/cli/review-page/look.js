@@ -1,6 +1,7 @@
 // One draft large, beside the version it replaces, with all that helps to decide. A decision leads on to the next draft
 // that waits for one.
-import { el, fill, keyed, outside, painted, say } from './dom.js';
+import { el, fill, keyed, outside, say } from './dom.js';
+import { Seen } from './sight.js';
 import { decisionText, inGroup, pagesText, sharedText, sizeText, stateText } from './texts.js';
 import { sidesOf, viewerOf } from './viewers.js';
 import { WordsForm } from './words.js';
@@ -84,7 +85,7 @@ export class LookView {
     this.seal = undefined;
     this.panes = [];
     this.isActual = false;
-    this.isShown = false;
+    this.seen = new Seen();
     this.words = null;
     this.title = el('h1', { tabindex: '-1' });
     this.position = el('p', { class: 'position' });
@@ -113,6 +114,7 @@ export class LookView {
     const { card } = this;
     if (card === null) return this.app.go('#');
     if (this.seal !== card.seal || this.isOutdated !== card.isOutdated) this.showCard(card);
+    this.refreshWords(card);
     const { cards } = this.app;
     const { decision, state } = card;
     const waiting = inGroup(cards, 'undecided').length;
@@ -130,9 +132,8 @@ export class LookView {
     this.leave.disabled = !this.app.canDecide(card);
   }
 
-  /** What was seen small in the overview is not enough here: this view has to show it too. */
   canChoose(card) {
-    return this.isShown && this.app.canChoose(card);
+    return this.app.canChoose(card, this.seen.of(card));
   }
 
   /** Another draft in the view, or the same after its file was changed. */
@@ -156,7 +157,8 @@ export class LookView {
 
   async showSides(card) {
     this.isActual = false;
-    this.isShown = false;
+    this.seen.stop();
+    this.seen = new Seen(); // a draft that is opened again has to be in sight again
     this.zoomer.setAttribute('aria-pressed', 'false');
     const panes = sidesOf(card).map((side) => new Pane(card, side));
     this.panes = panes;
@@ -164,13 +166,12 @@ export class LookView {
     fill(this.stage, panes.length === 0 ? el('p', { class: 'nothing' }, waiting) : panes.map(({ element }) => element));
     this.showNotes(card, []);
     const areShown = await Promise.all(panes.map((pane) => pane.show(card)));
-    await painted();
     if (this.panes !== panes) return; // another draft is open by now
-    for (const [at, pane] of panes.entries()) if (areShown[at]) this.app.noteShown(card, pane.side.side);
+    for (const [at, { frame, side }] of panes.entries()) {
+      if (areShown[at]) this.seen.watch(frame, card, side.side, () => this.showButtons());
+    }
     for (const pane of panes) this.follow(pane);
-    this.isShown = areShown.every(Boolean);
-    if (this.isShown) this.compare(card);
-    this.showButtons();
+    if (areShown.every(Boolean)) this.compare(card);
   }
 
   compare(card) {
@@ -233,22 +234,47 @@ export class LookView {
   }
 
   showWords(card) {
+    const isSameDraft = this.words?.file === card.file && card.words !== null && card.state === 'new';
+    if (isSameDraft && this.words.isDirty) return; // only its file changed: what was typed stays
     this.words = null;
     if (card.words === null || card.state !== 'new') return fill(this.wordsPlace);
-    const save = (words) => this.app.attempt('words', { seal: card.seal, words });
-    this.words = new WordsForm(card.words, save);
+    this.words = new WordsForm(card.words, (words) => this.saveWords(words));
+    this.words.file = card.file;
+    this.words.basis = textOf(card.words);
     fill(this.wordsPlace, el('h2', {}, 'Words of the new picture'), this.words.element);
+  }
+
+  /** Another window may have saved other words since this form was filled: they are not overwritten unasked. */
+  async saveWords(words) {
+    const form = this.words;
+    const { seal, words: saved } = this.card;
+    const isOverwriting = textOf(saved) !== form.basis;
+    form.basis = textOf(saved);
+    if (isOverwriting) {
+      this.app.tell('Another window changed these words meanwhile. What you typed is still here: go on to save it.');
+      return false;
+    }
+    const isSaved = await this.app.attempt('words', { seal, words });
+    if (isSaved !== false) form.basis = textOf(this.card.words);
+    return isSaved;
+  }
+
+  /** Shows words that another window saved, unless something is typed here. */
+  refreshWords(card) {
+    const form = this.words;
+    if (form === null || form.isDirty || card.words === null || form.basis === textOf(card.words)) return;
+    this.showWords(card);
   }
 
   /** The same decision again takes it back. */
   async decide(decision) {
-    const { card } = this;
-    if (this.isMoving || (decision === 'chosen' && !this.canChoose(card))) return;
+    if (this.isMoving || (decision === 'chosen' && !this.canChoose(this.card))) return;
     this.isMoving = true;
     try {
-      if (this.words !== null && !(await this.words.flush())) return;
+      if (!(await this.mayLeave())) return;
+      const { card } = this;
       const isBack = card.decision === decision;
-      if (!(await this.app.decide(card, isBack ? null : decision))) return;
+      if (!(await this.app.decide(card, isBack ? null : decision, this.seen.of(card)))) return;
       if (isBack) return say(`${card.name} is undecided again.`);
       this.goOn(card, decision);
     } finally {
@@ -267,12 +293,12 @@ export class LookView {
   open(card) {
     if (card === null) return this.app.go('#finish');
     this.file = card.file;
-    history.replaceState(null, '', `#look/${encodeURIComponent(card.file)}`);
+    this.app.moveTo(`#look/${encodeURIComponent(card.file)}`);
     this.update();
   }
 
   async step(by) {
-    if (this.words !== null && !(await this.words.flush())) return;
+    if (!(await this.mayLeave())) return;
     const { cards } = this.app;
     const next = cards[(cards.indexOf(this.card) + by + cards.length) % cards.length];
     this.open(next);
@@ -291,11 +317,18 @@ export class LookView {
     return true;
   }
 
+  /** Whether the person may go on: what was typed is saved. A draft that is gone has nothing to save. */
+  async mayLeave() {
+    return this.words === null || this.card === null || this.words.flush();
+  }
+
   close() {
-    void this.words?.flush();
+    this.seen.stop();
     this.panes = [];
   }
 }
+
+const textOf = (words) => JSON.stringify(words);
 
 /** What stays as it is when the picture is replaced. */
 function currentWords({ title, alt, tags }) {
