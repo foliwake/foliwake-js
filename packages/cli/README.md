@@ -51,7 +51,8 @@ Each command calls one operation of the server and prints the same text and `--j
 - `preview`, `publish [paths]` (= `project preview | publish` in a folder linked to a site), `project unpublish`
 - `source list | sync | pending | plugins | adopt-pages | add | check | mappings check`
 - `page check | changes | replace | unpreview | unpublish`
-- `code prepare | release | deploy | rollback`, `release rollback`, `migration prepare | commit`
+- `code prepare | release | deploy | rollback`, `release diff | rollback`, `migration prepare | commit`
+  (see [Before you publish](#before-you-publish))
 - `branch list | history | update | delete | bootstrap`
 - `operation get | list | cancel | recover`
 - `credential set | list | rm`
@@ -560,6 +561,48 @@ and, where files were left, `notTried`. A command line that is refused (exit 2) 
 - `asset status` calls a pointer unused when no page of the folder has a link to its file. Links inside code examples
   count as links. When a page cannot be read, no pointer is called unused.
 
+## Before you publish
+
+`foliwake release diff` shows how the current preview differs from live. It reads only. First come the warnings, above
+all the pages that would lose pictures or files, then both releases with their code, the pages, and how to publish:
+
+```
+Warnings
+  Pictures of Media at fewer places than on live, or gone (1 page):
+    /guides/setup (setup): guides/left-arm
+```
+
+- Pages are in groups: changed, moved, new, header or footer on one side only, only on live. Each has its addresses in
+  the preview and on live, and its pictures and files by name and version (`replaced, version 2 → 3 at 1 place`).
+- Pictures that lie beside the pages in a source have no names in a release. For them the command says only whether the
+  stored files differ. What cannot be known is said as `Not known`; it does not mean that nothing differs.
+- Pages only on live stay there after `foliwake publish`. When a migration made the preview, `foliwake migration commit`
+  of that preview takes them off live, and the command says so.
+- At the end stands the `foliwake publish --expect sr_…` that publishes the preview you saw, with `--with-code` when it
+  has new code. There is no command, and the reason instead, when a release moved meanwhile, when something is known
+  against a publication, when there is nothing to publish, or when this folder is not linked to the site. `--expect`
+  names the preview and not live: the list holds for live as it was read. No command is a promise that the server
+  accepts the publication.
+- `--page <address or id>` shows one page alone. An address on live that another page has in the preview shows both.
+- The text cuts long lists and says how many entries are left; `--json` and `--page` cut nothing.
+
+Exit codes: 0, everything was compared; 1, it was not, or only in part (`detail.complete` is `false`). With
+`--exit-code`, 2 when everything was compared and there are warnings. With `--page` they are about that page.
+
+`--json` answers the server's own comparison (`preview`, `live`, `pages`, `onlyLive`, and `detail` with every page and
+warning), and besides it:
+
+- `site`, and `addresses`: where the preview and live are open, each `null` when it is not known;
+- `page`: with `--page`, `{ "asked", "ids" }`; `ids` is empty when the page does not differ. `detail.pages` and
+  `detail.warnings` are then about that page, and everything else is still about the whole preview;
+- `publish`: `{ "commands": [{ "command", "code" }], "reason" }`. `code` is the new code that goes live with the pages,
+  or `null`. Without a command, `reason` is `NOTHING_LIVE`, `PREVIEW_MOVED`, `LIVE_MOVED`, `BLOCKED`,
+  `NOTHING_TO_PUBLISH` or `FOLDER_NOT_LINKED`.
+
+When nothing was compared, `error.code` says why: `NO_PREVIEW`, `PAGE_UNKNOWN`, `RELEASES_MOVED` (the preview or live
+changed each of the three times they were read), `DETAIL_UNSUPPORTED` (the server is older than this command), or the
+server's own code.
+
 ## publish --json
 
 `foliwake publish --json` (and `project publish --json`) answers one object, also when nothing was published, and
@@ -752,6 +795,9 @@ in Docker is updated with `foliwake docker update`.
   (`/`), it prints the `site set … owns` to run first. `--allow-private-host` is accepted only from the
   installation's owner, and only by a server that takes a new source's `operator` settings (older ones refuse
   it at the field).
+- `release diff` does not compare the texts of a page, also not with `--page`: it says that something else differs, and
+  the dashboard shows the two texts. It names neither the changed files of the code nor what they change on pages, and
+  it compares the current preview with live only, not a branch and not any two releases.
 - `preview` hashes every large and pointed file of `content/` on each run: the engine's hash cache (file-layer
   §8.4) is not ported, which costs time on large folders, not correctness.
 - One push carries at most 500 KB of files sent as they are (pages, images, records and the data files that still
@@ -1417,6 +1463,16 @@ Take the pages of the given files and folders off live
 
 - `--expect <value>`: the live release you saw (sr_…); default: live as it is now
 - `--yes`: do not ask (scripts)
+
+### `foliwake release diff`
+
+How the current preview differs from live, before you publish it: first what pages would lose, then the pages that are
+new, changed, moved or only on live, with their pictures and files, and how to publish. Changes nothing. Exit 1 when it
+could not be compared, or only in part (core channels.changes)
+
+- `--exit-code`: exit 2 when everything was compared and there are warnings (default: exit 0 then)
+- `--page <address|id>`: only this page: its address in the preview or on live (/lessons/signs), or its id
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 
 ### `foliwake release rollback [to]`
 

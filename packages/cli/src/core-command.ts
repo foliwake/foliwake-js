@@ -287,7 +287,9 @@ export abstract class CoreCommand extends Command {
     return { site: sites[0].id };
   }
 
-  private async linkedSite(): Promise<string | null> {
+  /** The site this folder is linked to on the server of this command; null: none there, or it runs locally. */
+  protected async linkedSite(): Promise<string | null> {
+    if (this.local) return null;
     const { readConnection } = await import('./remote/connection.js');
     const { nameOrigin } = await import('./remote/servers.js');
     const connection = readConnection(process.cwd());
