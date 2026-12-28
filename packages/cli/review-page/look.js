@@ -2,9 +2,9 @@
 // that waits for one.
 import { el, fill, keyed, outside, say } from './dom.js';
 import { Seen } from './sight.js';
-import { decisionText, inGroup, pagesText, sharedText, sizeText, stateText } from './texts.js';
+import { decisionText, inGroup, pagesText, sharedText, sizeText, stateText, wordRows } from './texts.js';
 import { sidesOf, viewerOf } from './viewers.js';
-import { WordsForm } from './words.js';
+import { WordsForm, textOf } from './words.js';
 
 /** So many drafts that come next are loaded ahead. */
 const AHEAD = 2;
@@ -167,8 +167,8 @@ export class LookView {
     this.showNotes(card, []);
     const areShown = await Promise.all(panes.map((pane) => pane.show(card)));
     if (this.panes !== panes) return; // another draft is open by now
-    for (const [at, { frame, side }] of panes.entries()) {
-      if (areShown[at]) this.seen.watch(frame, card, side.side, () => this.showButtons());
+    for (const [at, { loading, side }] of panes.entries()) {
+      if (areShown[at]) this.seen.watch(loading.element, card, side.side, () => this.showButtons());
     }
     for (const pane of panes) this.follow(pane);
     if (areShown.every(Boolean)) this.compare(card);
@@ -234,49 +234,70 @@ export class LookView {
   }
 
   showWords(card) {
-    const isSameDraft = this.words?.file === card.file && card.words !== null && card.state === 'new';
-    if (isSameDraft && this.words.isDirty) return; // only its file changed: what was typed stays
-    this.words = null;
-    if (card.words === null || card.state !== 'new') return fill(this.wordsPlace);
-    this.words = new WordsForm(card.words, (words) => this.saveWords(words));
-    this.words.file = card.file;
-    this.words.basis = textOf(card.words);
+    const isNew = card.words !== null && card.state === 'new';
+    if (isNew && this.words?.file === card.file && this.words.isDirty) {
+      this.words.seal = card.seal; // only its file changed: what was typed stays, and is about the draft shown now
+      return;
+    }
+    this.words?.stop();
+    this.words = isNew ? new WordsForm(card, (form, words) => this.saveWords(form, words)) : null;
+    if (this.words === null) return fill(this.wordsPlace);
     fill(this.wordsPlace, el('h2', {}, 'Words of the new picture'), this.words.element);
   }
 
-  /** Another window may have saved other words since this form was filled: they are not overwritten unasked. */
-  async saveWords(words) {
-    const form = this.words;
-    const { seal, words: saved } = this.card;
-    const isOverwriting = textOf(saved) !== form.basis;
-    form.basis = textOf(saved);
-    if (isOverwriting) {
-      this.app.tell('Another window changed these words meanwhile. What you typed is still here: go on to save it.');
+  /** Saves the words of a form for its own draft, whichever is open by the time of the answer. */
+  async saveWords(form, words) {
+    const card = this.app.cardOf(form.file);
+    if (card === null) return false;
+    if (textOf(card.words) !== form.basis) {
+      this.showConflict(form, card);
+      this.app.tell('Another window saved other words for this picture. Choose which ones stay.');
       return false;
     }
-    const isSaved = await this.app.attempt('words', { seal, words });
-    if (isSaved !== false) form.basis = textOf(this.card.words);
-    return isSaved;
+    const answer = await this.app.attempt('words', { seal: form.seal, words });
+    if (answer === false) return false;
+    form.basis = textOf(answer.state.cards.find(({ file }) => file === form.file)?.words);
+    return true;
   }
 
-  /** Shows words that another window saved, unless something is typed here. */
+  showConflict(form, card) {
+    form.askWhich(card.words, () => {
+      if (this.words !== form) return;
+      form.stop();
+      this.words = null;
+      this.showWords(this.card);
+    });
+  }
+
+  /** Shows words that another window saved; what is typed here is not taken away for them. */
   refreshWords(card) {
     const form = this.words;
-    if (form === null || form.isDirty || card.words === null || form.basis === textOf(card.words)) return;
-    this.showWords(card);
+    if (form === null || card.words === null || form.basis === textOf(card.words)) return;
+    if (form.conflict !== null) this.showConflict(form, card);
+    else if (!form.isDirty) this.showWords(card);
+  }
+
+  /** Whether the person is still at the draft on which they acted, and did not open another view. */
+  isStillAt({ file }) {
+    return this.app.view === this && this.app.isHere && this.file === file;
   }
 
   /** The same decision again takes it back. */
   async decide(decision) {
-    if (this.isMoving || (decision === 'chosen' && !this.canChoose(this.card))) return;
+    const { card } = this;
+    if (this.isMoving || (decision === 'chosen' && !this.canChoose(card))) return;
+    const isBack = card.decision === decision;
+    const choosing = {
+      card,
+      decision: isBack ? null : decision,
+      seen: this.seen.of(card),
+      revision: this.app.revision,
+    };
     this.isMoving = true;
     try {
-      if (!(await this.mayLeave())) return;
-      const { card } = this;
-      const isBack = card.decision === decision;
-      if (!(await this.app.decide(card, isBack ? null : decision, this.seen.of(card)))) return;
+      if (!(await this.mayLeave()) || !(await this.app.decide(choosing))) return;
       if (isBack) return say(`${card.name} is undecided again.`);
-      this.goOn(card, decision);
+      if (this.isStillAt(card)) this.goOn(card, decision);
     } finally {
       this.isMoving = false;
     }
@@ -298,7 +319,8 @@ export class LookView {
   }
 
   async step(by) {
-    if (!(await this.mayLeave())) return;
+    const { card } = this;
+    if (!(await this.mayLeave()) || !this.isStillAt(card)) return;
     const { cards } = this.app;
     const next = cards[(cards.indexOf(this.card) + by + cards.length) % cards.length];
     this.open(next);
@@ -317,26 +339,21 @@ export class LookView {
     return true;
   }
 
-  /** Whether the person may go on: what was typed is saved. A draft that is gone has nothing to save. */
+  /** Whether the person may go on: all that was typed is saved. A draft that is gone has nothing to save. */
   async mayLeave() {
-    return this.words === null || this.card === null || this.words.flush();
+    const form = this.words;
+    return form === null || this.app.cardOf(form.file) === null || form.flush();
   }
 
   close() {
+    this.words?.stop();
     this.seen.stop();
     this.panes = [];
   }
 }
 
-const textOf = (words) => JSON.stringify(words);
-
 /** What stays as it is when the picture is replaced. */
-function currentWords({ title, alt, tags }) {
-  const texts = alt === null || typeof alt === 'string' ? [['Alt text', alt]] : languageTexts(alt);
-  const rows = [['Title', title], ...texts, ['Tags', tags.join(', ') || null]];
-  const shown = (value) => (value === null ? 'none' : value === '' ? 'decorative' : value);
-  const list = rows.flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, shown(value))]);
+function currentWords(current) {
+  const list = wordRows(current).flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)]);
   return [el('h2', {}, 'Words, which stay as they are'), el('dl', { class: 'kept' }, list)];
 }
-
-const languageTexts = (alt) => Object.entries(alt).map(([language, text]) => [`Alt text (${language})`, text]);

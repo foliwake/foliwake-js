@@ -101,6 +101,9 @@ interface Confirmed {
   checked: CheckedEntry[];
 }
 
+/** So long a look may take before the person is asked; a server that never answers must not hold the review. */
+const LOOK_MS = 2 * 60_000;
+
 const byName = (names: readonly string[], more: string): string =>
   names.length === 1 ? `${names[0]} ${more}: look at it again.` : `${names.join(', ')} ${more}: look at them again.`;
 
@@ -133,6 +136,7 @@ export class ReviewSession {
   constructor(
     private readonly ports: ReviewPorts,
     private readonly names: readonly string[],
+    private readonly lookMs = LOOK_MS,
   ) {}
 
   /** The first look. Its failure is the command's. */
@@ -231,7 +235,7 @@ export class ReviewSession {
         await this.takeLook(true);
         this.problem = null;
       } catch (error) {
-        this.problem = await this.ports.explain(error);
+        this.problem = error instanceof ReviewRefusal ? error.message : await this.ports.explain(error);
       } finally {
         this.isLooking = false;
         this.touch();
@@ -270,7 +274,11 @@ export class ReviewSession {
       const { list } = await this.confirm();
       this.requireOpen(); // it may have been ended meanwhile
       this.writing = this.ports.write(list, unknownPages.length > 0);
-      this.written = await this.attempt(() => this.writing!);
+      try {
+        this.written = await this.attempt(() => this.writing!);
+      } finally {
+        this.writing = null;
+      }
       this.touch();
       return this.written;
     });
@@ -288,7 +296,7 @@ export class ReviewSession {
     const chosen = this.chosenCards();
     if (chosen.length === 0) throw new ReviewRefusal('nothing-chosen', 'Nothing is chosen yet.');
     const names = chosen.map(({ name }) => name);
-    const { prepared, site } = await this.attempt(() => this.ports.look(names, true));
+    const { prepared, site } = await this.attempt(() => this.lookInTime(names));
     const now = new Map(cardsOf(this.id, prepared, site, names).cards.map((card) => [card.file, card]));
     const isAsShown = ({ file, seal }: Card): boolean => {
       const found = now.get(file);
@@ -321,6 +329,7 @@ export class ReviewSession {
     try {
       return await run();
     } catch (error) {
+      if (error instanceof ReviewRefusal) throw error;
       throw new ReviewRefusal('failed', await this.ports.explain(error));
     }
   }
@@ -385,9 +394,23 @@ export class ReviewSession {
     };
   }
 
+  /** Another look, given up when the server takes too long: a look reads only, so nothing is left half done. */
+  private async lookInTime(names: readonly string[]): Promise<Look> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      const why = 'The server did not answer in time. Nothing was written and your decisions are kept: try again.';
+      timer = setTimeout(() => reject(new ReviewRefusal('failed', why)), this.lookMs);
+    });
+    try {
+      return await Promise.race([this.ports.look(names, true), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async takeLook(isAgain: boolean): Promise<void> {
     const states = this.ports.draftStates(); // before the look, so that a change during it is found after it
-    const { prepared, site } = await this.ports.look(this.names, isAgain);
+    const { prepared, site } = await (isAgain ? this.lookInTime(this.names) : this.ports.look(this.names, false));
     this.states = states;
     this.needsLook = false;
     this.set = cardsOf(this.id, prepared, site, this.names);
@@ -422,7 +445,7 @@ export class ReviewSession {
 
   /** The draft of the card is another file: nothing that was decided on it counts any more. */
   markOutdated(seal: string): void {
-    if (this.cardOf(seal) === null) return;
+    if (this.writing !== null || this.cardOf(seal) === null) return; // what is being written was approved
     this.outdated.add(seal);
     this.decisions.delete(seal);
     this.needsLook = true;

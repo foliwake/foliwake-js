@@ -26,7 +26,9 @@ class CardView {
 
   async toggle(decision) {
     const { card } = this;
-    await this.app.decide(card, card.decision === decision ? null : decision, this.seen.of(card));
+    const { revision } = this.app;
+    const choice = card.decision === decision ? null : decision;
+    await this.app.decide({ card, decision: choice, seen: this.seen.of(card), revision });
   }
 
   update(card) {
@@ -85,7 +87,7 @@ class CardView {
     }
     const caption = side === 'draft' ? 'Draft' : 'Now';
     fill(place, element, isOneOfTwo && el('span', { class: 'caption' }, caption));
-    this.seen.watch(place, card, side, () => this.showButtons(this.card));
+    this.seen.watch(element, card, side, () => this.showButtons(this.card));
   }
 }
 

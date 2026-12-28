@@ -10,6 +10,7 @@ import { sendCommand } from '../packages/cli/dist/media/add-command.js';
 import { pictureTypeOf } from '../packages/cli/dist/review/picture-bytes.js';
 import { Presence } from '../packages/cli/dist/review/presence.js';
 import { Room } from '../packages/cli/dist/review/room.js';
+import { ReviewSession } from '../packages/cli/dist/review/session.js';
 import { DRAFTS, LIST, batchSite, fileOf } from './helpers/batch-project.js';
 import { sha256Of } from './helpers/fake-files-api.js';
 import { JPG, png } from './helpers/pictures.js';
@@ -651,6 +652,73 @@ describe('foliwake asset review', { timeout: 280_000 }, () => {
       const { server: _server, ...report } = JSON.parse(stdout);
       assert.deepEqual(report, { site: 'docs', list: LIST, digest, command, pictures: 1 });
     });
+  });
+});
+
+describe('a review with one new draft', () => {
+  const entry = {
+    name: 'a',
+    sha256: sha256Of(ONE),
+    bytes: 1,
+    ext: 'png',
+    replaces: null,
+    title: null,
+    alt: null,
+    tags: [],
+  };
+  const LOOK = {
+    prepared: {
+      drafts: [{ name: 'a', file: 'a.png', state: 'new', says: '', command: null }],
+      list: { pictures: [entry] },
+      checked: [{ entry, state: 'new', notes: [], draft: { file: 'a.png', name: 'a', problem: null } }],
+    },
+    site: new Map(),
+  };
+
+  /** The draft is chosen; `ports` are those of the command, as far as the test needs others. */
+  async function chosen(ports) {
+    const plainPorts = {
+      look: async () => LOOK,
+      draftStates: () => new Map(),
+      isStill: async () => true,
+      write: async () => ({ file: LIST, digest: '', command: '', count: 1 }),
+      explain: async (error) => String(error),
+    };
+    const session = new ReviewSession({ ...plainPorts, ...ports }, [], 50);
+    await session.start();
+    const [{ seal }] = session.state().cards;
+    session.handOut(seal, 'draft');
+    await session.decide(session.state().revision, { seal, decision: 'chosen', shown: ['draft'], severalPages: false });
+    return { session, seal };
+  }
+
+  test('goes on when the last look gets no answer: nothing is lost, and it can be tried again', async () => {
+    let isAnswering = true;
+    const look = () => (isAnswering ? Promise.resolve(LOOK) : new Promise(() => undefined));
+    const { session } = await chosen({ look });
+    isAnswering = false;
+    const asking = session.propose(session.state().revision);
+    await assert.rejects(within(asking, 'the refusal'), { code: 'failed', message: /did not answer in time/ });
+    await session.lookAgain();
+    assert.match(session.state().problem, /did not answer in time/);
+    assert.equal(session.state().cards[0].decision, 'chosen');
+    isAnswering = true;
+    await session.propose(session.state().revision);
+    assert.equal(session.state().proposal.isWhole, true);
+  });
+
+  test('a file that changes while the list is written does not undo what the list says', async () => {
+    let written;
+    const write = () => new Promise((resolve) => (written = resolve));
+    const { session, seal } = await chosen({ write });
+    await session.propose(session.state().revision);
+    const { revision, proposal } = session.state();
+    const writing = session.write(revision, { proposal: proposal.id, allPages: false });
+    while (written === undefined) await new Promise((resolve) => setImmediate(resolve));
+    session.markOutdated(seal);
+    written({ file: LIST, digest: '', command: '', count: 1 });
+    await writing;
+    assert.equal(session.state().cards[0].decision, 'chosen');
   });
 });
 

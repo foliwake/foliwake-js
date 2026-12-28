@@ -43,3 +43,13 @@ export const GROUPS = [
 ];
 
 export const inGroup = (cards, id) => cards.filter(GROUPS.find((group) => group.id === id).has);
+
+/** Title, alt text and tags of a picture, each with its name, for people. */
+export function wordRows({ title, alt, tags }) {
+  const isByLanguage = alt !== null && typeof alt === 'object';
+  const alts = isByLanguage
+    ? Object.entries(alt).map(([code, text]) => [`Alt text (${code})`, text])
+    : [['Alt text', alt]];
+  const shown = (value) => (value === null ? 'none' : value === '' ? 'decorative' : value);
+  return [['Title', title], ...alts, ['Tags', tags.join(', ') || null]].map(([name, value]) => [name, shown(value)]);
+}

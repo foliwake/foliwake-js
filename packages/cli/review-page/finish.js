@@ -74,7 +74,7 @@ export class FinishView {
   }
 
   showChecking() {
-    const again = el('button', { class: 'main', onclick: () => void this.check() }, 'Check again');
+    const again = el('button', { class: 'main', onclick: () => void this.check() }, 'Try again');
     const back = el('a', { href: '#' }, 'Back to the overview');
     const text = this.problem ?? 'Checking what you chose against the site…';
     this.draw(`checking ${this.problem}`, () => [

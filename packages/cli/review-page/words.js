@@ -1,5 +1,8 @@
 // Title, alt text and tags of a new picture. They are saved as they are typed; the command says what it does not take.
+//
+// A form belongs to one draft for good. Whoever goes on waits until nothing in it is unsaved.
 import { el, fill } from './dom.js';
+import { wordRows } from './texts.js';
 
 const SAVE_AFTER_MS = 600;
 
@@ -19,16 +22,24 @@ function languageRow(language, text, onChange) {
   return row;
 }
 
+export const textOf = (words) => JSON.stringify(words);
+
 export class WordsForm {
-  /** `save(words)` answers false when they were not taken. */
-  constructor(words, save) {
+  /** `save(form, words)` answers false when they were not taken. */
+  constructor({ file, seal, words }, save) {
+    this.file = file;
+    this.seal = seal;
     this.save = save;
+    /** The saved words that what is typed here was made from. */
+    this.basis = textOf(words);
+    /** What another window saved meanwhile. Nothing is saved until the person chose between the two. */
+    this.conflict = null;
     this.timer = undefined;
     /** How often something was typed, and how much of it is saved. */
     this.edits = 0;
     this.savedEdits = 0;
-    /** The saving that runs, if one does; the next one waits for it. */
-    this.saving = Promise.resolve(true);
+    /** The saving that runs; null: none does. */
+    this.saving = null;
     const isByLanguage = words.alt !== null && typeof words.alt === 'object';
     this.title = el('input', { value: words.title ?? '' });
     this.tags = el('input', { value: words.tags.join(', ') });
@@ -39,6 +50,7 @@ export class WordsForm {
     this.languages = el('div', { class: 'languages' });
     const rows = isByLanguage ? Object.entries(words.alt) : [['', '']];
     for (const [language, text] of rows) this.addLanguage(language, text);
+    this.conflictPlace = el('div', { class: 'conflict' });
     this.element = el('form', { class: 'words' });
     this.draw();
     this.element.addEventListener('submit', (event) => event.preventDefault());
@@ -66,6 +78,7 @@ export class WordsForm {
     );
     fill(
       this.element,
+      this.conflictPlace,
       field('Title', this.title, 'Without one, the last part of the name.'),
       this.altField,
       this.altFields,
@@ -107,18 +120,48 @@ export class WordsForm {
     return { title: this.title.value, alt: this.altNow(), tags: this.tags.value.split(',') };
   }
 
-  /** Saves what is not saved yet, after a saving that runs. Answers false when something was not taken. */
+  /** Saves until nothing is left, also what is typed meanwhile. Answers false when something was not taken. */
   flush() {
     clearTimeout(this.timer);
-    this.saving = this.saving.then(() => this.saveRest());
+    this.saving ??= this.saveAll().finally(() => (this.saving = null));
     return this.saving;
   }
 
-  async saveRest() {
-    if (!this.isDirty) return true;
-    const { edits } = this;
-    const isSaved = (await this.save(this.words())) !== false;
-    if (isSaved) this.savedEdits = edits;
-    return isSaved;
+  async saveAll() {
+    while (this.isDirty) {
+      const { edits } = this;
+      if (!(await this.save(this, this.words()))) return false;
+      this.savedEdits = edits;
+    }
+    return true;
+  }
+
+  /** Shows the words of the other window beside what is typed here, and asks which stay. */
+  askWhich(theirs, takeTheirs) {
+    if (this.conflict === textOf(theirs)) return;
+    this.conflict = textOf(theirs);
+    const keepMine = () => {
+      this.basis = this.conflict;
+      this.conflict = null;
+      fill(this.conflictPlace);
+      void this.flush();
+    };
+    const rows = wordRows(theirs).flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)]);
+    fill(
+      this.conflictPlace,
+      el('p', { class: 'note' }, 'Another window saved other words for this picture:'),
+      el('dl', { class: 'kept' }, rows),
+      el(
+        'div',
+        { class: 'row' },
+        el('button', { type: 'button', onclick: keepMine }, 'Save mine'),
+        el('button', { type: 'button', onclick: takeTheirs }, 'Take theirs'),
+      ),
+    );
+  }
+
+  /** Nothing is saved from here any more. */
+  stop() {
+    clearTimeout(this.timer);
   }
 }

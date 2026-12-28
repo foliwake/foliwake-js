@@ -259,6 +259,127 @@ describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
     await page.waitForSelector('main.overview', WAIT);
   });
 
+  /** Holds the requests of the page for this address until `release()`; `begun` settles with the first. */
+  async function holdRequests(page, address) {
+    let release;
+    const released = new Promise((resolve) => (release = resolve));
+    const begun = page.waitForRequest(address, WAIT);
+    await page.route(address, (route) => released.then(() => route.continue()));
+    return { begun, release };
+  }
+
+  const isAt = (page, name) =>
+    page.waitForFunction((wanted) => document.querySelector('h1').textContent === wanted, name, WAIT);
+  const titleField = (page) => page.getByLabel('Title');
+
+  test('what is typed while a save runs is saved for its own picture before the next one opens', async () => {
+    const { page } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    await startLooking(page);
+    const save = await holdRequests(page, '**/api/words');
+    await titleField(page).fill('One');
+    await page.evaluate(() => document.querySelector('[aria-label="Next draft"]').click()); // the field keeps the focus
+    await save.begun;
+    await titleField(page).pressSequentially(' two'); // while the save that Next waits for is under way
+    assert.equal(await title(page), 'signs/a');
+    save.release();
+    await isAt(page, 'signs/b');
+    await page.waitForTimeout(1_000); // longer than words wait to be saved
+    await page.reload();
+    await canChoose(page);
+    assert.deepEqual([await title(page), await titleField(page).inputValue()], ['signs/b', '']);
+    await page.click('[aria-label="Previous draft"]');
+    await isAt(page, 'signs/a');
+    assert.equal(await titleField(page).inputValue(), 'One two');
+  });
+
+  test('an undo that waited behind a refused check undoes nothing of another window', async () => {
+    const { page, context } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2), 'signs/c': plain(3) });
+    const second = await context.newPage();
+    await second.goto(page.url());
+    await startLooking(page);
+    await press(page, 'c');
+    await press(page, 'c');
+    const check = await holdRequests(page, '**/api/check');
+    await page.click('nav >> text=Finish');
+    await check.begun;
+    await page.keyboard.press('u');
+    await second.waitForSelector('.card[data-decision="chosen"] >> nth=1', WAIT);
+    await second.getByRole('button', { name: 'Leave out signs/b' }).click();
+    await second.waitForSelector('.card[data-decision="left"]', WAIT);
+    await page.waitForFunction(() => document.querySelector('.counts').textContent.includes('1 left out'), null, WAIT);
+    const checked = page.waitForResponse('**/api/check', WAIT);
+    check.release();
+    await checked;
+    await page.waitForTimeout(800); // for whatever waited behind it
+    const decisions = await second.$$eval('.card', (cards) => cards.map(({ dataset }) => dataset.decision));
+    assert.deepEqual(decisions, ['chosen', 'left', 'none']);
+    assert.match(await page.textContent('#banner'), /Something changed/);
+  });
+
+  test('an undo right after a decision of this page still undoes it, and not the one before', async () => {
+    const { page } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2), 'signs/c': plain(3) });
+    await startLooking(page);
+    await press(page, 'x');
+    const save = await holdRequests(page, '**/api/words');
+    await titleField(page).fill('One');
+    await page.click('.leave');
+    await save.begun;
+    await page.keyboard.press('u');
+    save.release();
+    const isUndone = () => document.querySelector('#said').textContent.startsWith('Undone for signs/b');
+    await page.waitForFunction(isUndone, null, WAIT);
+    await isAt(page, 'signs/b');
+    assert.equal(await page.textContent('.mark'), 'Undecided');
+    assert.match(await page.textContent('.counts'), /1 left out/);
+    assert.equal(await page.isHidden('#banner'), true);
+  });
+
+  for (const [choice, kept] of [
+    ['Save mine', 'Mine'],
+    ['Take theirs', 'Theirs'],
+  ]) {
+    test(`after a conflict of words nothing is saved until the person chooses: ${choice}`, async () => {
+      const { page, context } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+      await startLooking(page);
+      const second = await context.newPage();
+      await second.goto(page.url());
+      await canChoose(second);
+      await titleField(second).fill('Theirs');
+      await titleField(page).fill('Mine');
+      await titleField(second).dispatchEvent('change');
+      await second.waitForFunction(() => document.querySelector('#banner').hidden, null, WAIT);
+      // Leaving the field and pressing Next come at once: the second must not get through since the first one failed.
+      const leaveFieldAndGoOn = () =>
+        page.evaluate(() => {
+          document.querySelector('.words input').dispatchEvent(new Event('change', { bubbles: true }));
+          document.querySelector('[aria-label="Next draft"]').click();
+        });
+      await page.waitForTimeout(300); // the words of the other window are here
+      for (let time = 0; time < 2; time += 1) {
+        await leaveFieldAndGoOn();
+        await page.waitForTimeout(500);
+        assert.equal(await titleField(second).inputValue(), 'Theirs', 'their words were overwritten');
+        assert.equal(await title(page), 'signs/a');
+        assert.equal(await titleField(page).inputValue(), 'Mine');
+        assert.match(await page.textContent('.conflict'), /Theirs/);
+      }
+      await page.getByRole('button', { name: choice }).click();
+      for (const tab of [page, second]) {
+        const has = (wanted) => document.querySelector('.words input').value === wanted;
+        await tab.waitForFunction(has, kept, WAIT);
+      }
+      await page.click('[aria-label="Next draft"]');
+      await isAt(page, 'signs/b');
+    });
+  }
+
+  test('a tall picture can be chosen in a narrow window, below a line on top that wraps', async () => {
+    const { page } = await openPage({ 'signs/a': plain(1, 60, 2400) }, { viewport: { width: 380, height: 500 } });
+    const { height } = await page.$eval('#top', (element) => element.getBoundingClientRect());
+    assert.ok(height > 70, 'the line on top wraps');
+    await startLooking(page);
+  });
+
   test('words of another window are not overwritten unseen', async () => {
     const { page, context } = await openPage({ 'signs/a': plain(1) });
     await startLooking(page);

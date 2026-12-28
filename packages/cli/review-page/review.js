@@ -43,6 +43,16 @@ class App {
     window.addEventListener('keydown', (event) => this.press(event));
   }
 
+  /** The revision in sight: each change is bound to the one the person acted on. */
+  get revision() {
+    return this.connection.revision;
+  }
+
+  /** Whether the open view is the one that the address names. */
+  get isHere() {
+    return location.hash === this.hash;
+  }
+
   get cards() {
     return this.state.cards;
   }
@@ -69,7 +79,7 @@ class App {
 
   /** The address is another one. When the view cannot be left, the old one is put back. */
   async follow() {
-    if (location.hash === this.hash) return;
+    if (this.isHere) return;
     if (await this.mayLeave()) this.open();
     else this.moveTo(this.hash);
   }
@@ -123,8 +133,7 @@ class App {
   }
 
   /** Answers whether it was decided: a person may take it back when several pages are concerned. */
-  async decide(card, decision, seen) {
-    const { revision } = this.state;
+  async decide({ card, decision, seen, revision }) {
     const mayDecide = decision === 'chosen' ? this.canChoose(card, seen) : this.canDecide(card);
     if (this.isDeciding || !mayDecide) return false;
     this.isDeciding = true;
@@ -132,25 +141,26 @@ class App {
       const severalPages = decision === 'chosen' && card.pages?.isShared === true;
       if (severalPages && !(await this.askSeveral(card))) return false;
       const choosing = { seal: card.seal, decision, shown: seen, severalPages };
-      return await this.attempt('decide', { revision, ...choosing });
+      return await this.attempt('decide', choosing, revision);
     } finally {
       this.isDeciding = false;
     }
   }
 
   async undo() {
+    const { view, revision } = this;
     if (!this.state.canUndo || this.isDeciding || !(await this.mayLeave())) return;
-    const { seal } = (await this.attempt('undo')) || {};
+    const { seal } = (await this.attempt('undo', {}, revision)) || {};
     const card = this.cards.find((each) => each.seal === seal);
     if (!card) return;
     say(`Undone for ${card.name}.`);
-    if (this.view instanceof LookView) this.view.open(card);
+    if (view instanceof LookView && this.view === view && this.isHere) view.open(card);
   }
 
   /** Asks the command for a change; false when it was refused, which is told. */
-  async attempt(change, body) {
+  async attempt(change, body, revision) {
     try {
-      const answer = await this.connection.ask(change, body);
+      const answer = await this.connection.ask(change, body, revision);
       if (this.state.problem === null) banner.hidden = true;
       return answer;
     } catch (error) {
