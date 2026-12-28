@@ -1,7 +1,6 @@
 // The text about where a picture of the media catalog is used: `foliwake asset usage`, and what is said before a
 // picture that several pages show is replaced.
 import { type PictureUsage, type ShownIn, type UsingPage, newUses, shownIn } from '../media/usage.js';
-import { isLinkable, aNounOf } from '../media/item-kinds.js';
 import type { WorkingNames, WorkingUse, WorkingUses } from '../media/working-uses.js';
 
 const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
@@ -108,7 +107,5 @@ export function usageLines(usage: PictureUsage, where: string): string[] {
   const aliases = usage.item?.aliases ?? [];
   const former = aliases.length === 0 ? [] : [`Former names, which count too: ${aliases.join(', ')}`];
   const trash = usage.item?.state === 'trashed' ? ['It is in the trash: no page can newly show it.'] : [];
-  const kind = usage.item?.kind;
-  const link = kind === undefined || isLinkable(kind) ? [] : [`Pages cannot link ${aNounOf(kind)} yet.`];
-  return [summary(usage), ...link, ...trash, ...former, '', ...siteLines(usage, where), '', ...workingLines(usage)];
+  return [summary(usage), ...trash, ...former, '', ...siteLines(usage, where), '', ...workingLines(usage)];
 }

@@ -3,8 +3,7 @@ import type { CoreOutput } from '@foliwake/core-contract';
 
 import type { AddedItem, MediaItem } from '../media/add-item.js';
 import { referenceOf } from '../media/add-item.js';
-import { aNounOf, shownExt } from '../media/item-kinds.js';
-import { COMMAND } from '../settings.js';
+import { shownExt } from '../media/item-kinds.js';
 
 type Row = CoreOutput<'media.list'>['items'][number];
 
@@ -15,13 +14,6 @@ function sizeOf(bytes: number): string {
   if (bytes < KB * KB) return `${(bytes / KB).toFixed(1)} KB`;
   if (bytes < KB ** 3) return `${(bytes / KB / KB).toFixed(1)} MB`;
   return `${(bytes / KB ** 3).toFixed(1)} GB`;
-}
-
-/** The Markdown that names an item in a page; for an item that pages cannot link yet, that, and how to get its file. */
-export function linkLine({ reference, path, kind }: Pick<AddedItem, 'reference' | 'path' | 'kind'>): string {
-  if (reference !== null) return reference;
-  const download = `\`${COMMAND} asset fetch --item ${path}\` downloads it`;
-  return `No reference: pages cannot link ${aNounOf(kind)} of the media catalog yet. ${download}.`;
 }
 
 const altLines = (alt: Row['alt']): string[] => {
@@ -63,7 +55,6 @@ const versionLine = (item: MediaItem, version: MediaItem['versions'][number]): s
 
 export function itemLines(item: MediaItem): string[] {
   const former = item.aliases.length > 0 ? [`Former names: ${item.aliases.join(', ')}`] : [];
-  const reference = referenceOf(item);
   const hasAlt = item.kind === 'image' || item.alt !== null;
   return [
     `${item.path} (${item.kind}, ${item.id})`,
@@ -74,7 +65,7 @@ export function itemLines(item: MediaItem): string[] {
     ...former,
     'Versions:',
     ...item.versions.map((version) => versionLine(item, version)),
-    reference === null ? linkLine({ ...item, reference }) : `Reference: ${reference}`,
+    `Reference: ${referenceOf(item)}`,
   ];
 }
 

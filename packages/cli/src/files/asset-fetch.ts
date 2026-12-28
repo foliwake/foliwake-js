@@ -1,7 +1,6 @@
 // `foliwake asset fetch` (file-layer §6.3): the files a folder's pointers stand for, downloaded into the user's cache
 // (checked by SHA-256), optionally also beside their pointers. Ported from the engine's src/files/local/assets.ts
 // (`fetchAssets`, foliwake/foliwake), which this package cannot import. Keep them in step.
-import { createReadStream } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -10,7 +9,7 @@ import { afterDone, endsCommand } from './file-end.js';
 import { downloadBlob } from './files-api.js';
 import type { FilesClient } from './files-http.js';
 import { fileDigest } from './folder-scan.js';
-import { installNew, toldAsItComes } from './install-new.js';
+import { installCopy, keepApart, receiveIntoCache, toldAsItComes } from './install-new.js';
 import { type BlobCache, openBlobCache } from './local/blob-cache.js';
 import { ignoreInGit } from './local/pointer-files.js';
 
@@ -35,13 +34,13 @@ const BESIDE_DIFFERS = 'a different file is already there; it was left as it is'
 
 async function download(client: FilesClient, cache: BlobCache, each: FolderPointer): Promise<void> {
   const body = await downloadBlob(client, blobOf(each));
-  const { sha256, bytes } = each.pointer;
-  await cache.put(sha256, bytes, toldAsItComes(client, { file: each.path, total: bytes }, body));
+  const told = toldAsItComes(client, { file: each.path, total: each.pointer.bytes }, body);
+  await receiveIntoCache(cache, each.pointer, told);
 }
 
 /** The cached file beside its pointer; a damaged copy is never installed. */
 async function installBeside(cached: string, { path: file, absolute, pointer }: FolderPointer): Promise<void> {
-  const isWhole = await installNew(absolute, createReadStream(cached), pointer);
+  const isWhole = await installCopy(absolute, cached, pointer);
   if (!isWhole) throw new AssetError(`${file}: the cached copy is damaged`);
 }
 
@@ -49,16 +48,18 @@ async function isPointedFile(each: FolderPointer): Promise<boolean> {
   return (await fileDigest(each.absolute)).sha256 === each.pointer.sha256;
 }
 
-// The real file beside the pointer: installed when none is there; an existing one is only compared.
-async function placeBeside(cached: string, each: FolderPointer): Promise<{ beside: boolean; problem?: string }> {
+// The real file beside the pointer: installed when none is there; an existing one is only compared, and never the one
+// of the cache by another name.
+async function placeBeside(cache: BlobCache, each: FolderPointer): Promise<{ beside: boolean; problem?: string }> {
   const existing = await lstat(each.absolute).catch(() => null);
   if (existing === null) {
-    await installBeside(cached, each);
+    await installBeside(cache.pathOf(each.pointer.sha256), each);
     await afterDone('the file is written beside its pointer', () => ignoreInGit(each.absolute));
     return { beside: true };
   }
   const isSame = existing.isFile() && (await isPointedFile(each));
   if (!isSame) return { beside: false, problem: `${each.path}: ${BESIDE_DIFFERS}` };
+  await keepApart(cache, each.pointer, each.absolute);
   await ignoreInGit(each.absolute); // an earlier fetch may have stopped before its ignore rule
   return { beside: false };
 }
@@ -86,7 +87,7 @@ async function fetchOne(client: FilesClient, cache: BlobCache, each: FolderPoint
   const { sha256, bytes } = each.pointer;
   const isKnown = await cache.verified(sha256, bytes);
   if (!isKnown) await download(client, cache, each);
-  const place = () => placeBeside(cache.pathOf(sha256), each);
+  const place = () => placeBeside(cache, each);
   const placed = beside ? await (isKnown ? place() : afterDone('the file is in the cache now', place)) : NOT_PLACED;
   return { one: { path: each.path, downloaded: !isKnown, beside: placed.beside }, problem: placed.problem };
 }
