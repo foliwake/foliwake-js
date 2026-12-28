@@ -21,6 +21,8 @@ const WHITELIST = [
   /^bin\/foliwake\.js$/,
   // @foliwake/cli: the Compose templates of `foliwake docker`.
   /^config\/docker\/compose(\.[\w-]+)?\.yaml$/,
+  // @foliwake/cli: the page of `foliwake asset review`, shipped as it is written.
+  /^review-page\/[\w-]+\.(html|css|js)$/,
 ];
 
 /** Files every published tarball must hold. */

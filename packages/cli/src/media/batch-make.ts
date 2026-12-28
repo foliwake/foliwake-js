@@ -65,13 +65,13 @@ async function itemOf(catalog: Catalog, { name, picture }: ChosenDraft): Promise
   return item;
 }
 
-async function entryOf({ catalog, workingNames }: BatchContext, draft: ChosenDraft): Promise<BatchEntry> {
+async function entryOf(context: BatchContext, draft: ChosenDraft): Promise<BatchEntry> {
   const { name, isNew } = draft;
   const { sha256, bytes, ext } = draft.picture;
   const listed = { name, sha256, bytes, ext };
   if (isNew) return { ...listed, replaces: null, title: null, alt: null, tags: [] };
-  const item = await itemOf(catalog, draft);
-  const pages = listedPages(await lookAtPages(catalog, item, await workingNames()));
+  const item = await itemOf(context.catalog, draft);
+  const pages = listedPages(await lookAtPages(context, item));
   return { ...listed, replaces: { item: item.id, rev: item.rev, version: item.current }, pages };
 }
 

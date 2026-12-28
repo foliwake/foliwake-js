@@ -21,6 +21,8 @@ export interface FilesClient {
   /** How long to wait before asking again; default what the server says (`retryAfter`). */
   pollMs?: number;
   onTransfer?(event: TransferEvent): void;
+  /** Ends requests and pauses that are under way; none is begun after it. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -144,7 +146,8 @@ function streamOf(file: NonNullable<Outgoing['file']>, onAllSent: () => void): R
 function initOf(client: FilesClient, outgoing: Outgoing, limit: RequestLimit): RequestInit {
   const { method = 'GET', json, file } = outgoing;
   const headers: Record<string, string> = { authorization: `Bearer ${client.token}`, ...outgoing.headers };
-  const init = { method, headers, signal: limit.signal, redirect: 'manual' as const };
+  const signal = client.signal === undefined ? limit.signal : AbortSignal.any([limit.signal, client.signal]);
+  const init = { method, headers, signal, redirect: 'manual' as const };
   if (json !== undefined) headers['content-type'] = 'application/json';
   if (file === undefined) return { ...init, body: json ?? null };
   headers['content-length'] = String(file.bytes.length);
@@ -292,19 +295,25 @@ interface Retries {
 }
 
 /** A `429 RATE_LIMITED`: waited out, a bounded number of times; throws when it was tried enough. */
-async function waitForRate(refusal: FilesApiError, asked: string | null, retries: Retries): Promise<void> {
+async function waitForRate(
+  { signal }: FilesClient,
+  refusal: FilesApiError,
+  asked: string | null,
+  retries: Retries,
+): Promise<void> {
   const pause = rateLimitPause(asked, retries.limitedTries);
   retries.limitedTries += 1;
   if (retries.limitedTries >= RATE_LIMIT_TRIES) throw rateLimited(refusal.detail, retries.limitedTries);
   // Within a waiting phase the pause is no longer than the phase has left.
-  const isInTime = await retries.limited.pause(Math.min(pause, retries.busy.left()));
+  const isInTime = await retries.limited.pause(Math.min(pause, retries.busy.left()), signal);
   if (!isInTime) throw rateLimited(refusal.detail, retries.limitedTries);
 }
 
 async function waitToRetry(client: FilesClient, refusal: FilesApiError, asked: string | null, retries: Retries) {
-  if (refusal.status === 429 && refusal.code === 'RATE_LIMITED') return waitForRate(refusal, asked, retries);
+  if (refusal.status === 429 && refusal.code === 'RATE_LIMITED') return waitForRate(client, refusal, asked, retries);
   if (!BUSY.has(refusal.code)) throw refusal;
-  if (!(await retries.busy.pause(askAgainMs(client, refusal.retryAfter ?? secondsOf(asked))))) throw refusal;
+  const pause = askAgainMs(client, refusal.retryAfter ?? secondsOf(asked));
+  if (!(await retries.busy.pause(pause, client.signal))) throw refusal;
 }
 
 /** What one try ended with: what was read of the answer, or a refusal and its `Retry-After`. */

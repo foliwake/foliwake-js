@@ -4,32 +4,22 @@ import { Args, Flags } from '@oclif/core';
 
 import { type Confirm, UsageError } from '../../asset-command.js';
 import { EndedCommand, type Problem, problemOf } from '../../asset-report.js';
-import { DraftsCommand } from '../../drafts-command.js';
+import { BatchCommand, draftNames } from '../../batch-command.js';
 import { endsCommand } from '../../files/file-end.js';
 import type { DraftsFolder } from '../../local-runtime.js';
 import { type NamedTarget, sendCommand } from '../../media/add-command.js';
 import type { Catalog } from '../../media/add-item.js';
-import type { SignIn } from '../../media/ask-versions.js';
-import {
-  type BatchContext,
-  type BatchState,
-  type CheckedEntry,
-  checkBatch,
-  isToBeSent,
-  requireTarget,
-} from '../../media/batch-check.js';
+import { type BatchState, type CheckedEntry, checkBatch, isToBeSent, requireTarget } from '../../media/batch-check.js';
 import { BatchError, type ReadBatch, existing, readBatch, writeBatch } from '../../media/batch-list.js';
-import { chooseDrafts, makeBatch } from '../../media/batch-make.js';
+import type { Choice } from '../../media/batch-make.js';
+import { type BatchWork, prepareBatch } from '../../media/batch-prepare.js';
 import { type InPlace, type Outcome, type SentEntry, lookInPlace, sendBatch, settled } from '../../media/batch-send.js';
-import { listDrafts } from '../../media/draft-files.js';
-import { type JudgedDraft, judgeDrafts } from '../../media/draft-states.js';
+import type { JudgedDraft } from '../../media/draft-states.js';
 import { infoOf } from '../../media/plain-file.js';
 import { ALL_PAGES } from '../../media/replace-guard.js';
 import { Unanswered, failureBehind } from '../../media/requests.js';
 import type { PictureUsage } from '../../media/usage.js';
-import { type WorkingNames, workingNames } from '../../media/working-uses.js';
 import { batchLines, endLines, passedOverLine, pictures, sentLine } from '../../render/batch.js';
-import { notReadLines } from '../../render/usage.js';
 
 /** One picture of the answer of --json; `outcome` is there when something was sent. */
 interface ItemReport {
@@ -60,19 +50,8 @@ interface SendReport {
   passedOver?: JudgedDraft[];
 }
 
-/** What both steps work with. */
-interface Work {
-  catalog: Catalog;
-  folder: DraftsFolder;
-  /** What the next command has to name. */
-  named: NamedTarget;
-  context: BatchContext;
-}
-
 const NOT_ASKED =
   'Not a terminal: look at the list with --dry-run, which prints its SHA-256, and pass that with --approved.';
-
-const SCHEME = /^asset:/;
 
 const itemOf = ({ entry, state, why, notes, usage }: CheckedEntry): ItemReport => ({
   name: entry.name,
@@ -84,7 +63,7 @@ const itemOf = ({ entry, state, why, notes, usage }: CheckedEntry): ItemReport =
 
 const isRefused = ({ state }: CheckedEntry): boolean => state === 'refused';
 
-export default class AssetSend extends DraftsCommand {
+export default class AssetSend extends BatchCommand {
   static summary = 'Send the draft pictures that you approved together: first a list of them, then exactly that list';
 
   static description =
@@ -109,7 +88,7 @@ export default class AssetSend extends DraftsCommand {
   };
 
   static flags = {
-    ...DraftsCommand.draftsFlags,
+    ...BatchCommand.draftsFlags,
     save: Flags.string({
       description: 'write the list to this new file; nothing is sent',
       exactlyOne: ['save', 'list'],
@@ -129,7 +108,7 @@ export default class AssetSend extends DraftsCommand {
 
   async run(): Promise<SendReport> {
     const { argv, flags } = await this.parse(AssetSend);
-    const names = (argv as string[]).map((name) => name.replace(SCHEME, ''));
+    const names = draftNames(argv);
     if (flags.save !== undefined) return this.save(flags.save, names, flags);
     if (names.length > 0) throw new UsageError('A list names its pictures itself: names go with --save.');
     const { list: file = '', approved, 'dry-run': dryRun = false, 'all-pages': allPages = false } = flags;
@@ -143,48 +122,23 @@ export default class AssetSend extends DraftsCommand {
     return this.sendList(file, read, await this.work(flags, allPages), { dryRun, confirm });
   }
 
-  private async work(flags: NamedTarget, allPages: boolean): Promise<Work> {
-    const project = await this.projectOf(flags);
-    const { drafts: folder } = project;
-    const target = this.targetOf(flags, project);
-    const catalog = await this.catalog(target);
-    let names: Promise<WorkingNames> | null = null;
-    const context: BatchContext = {
-      catalog,
-      folder,
-      workingNames: () => (names ??= this.readNames(catalog, flags.config)),
-      allPages,
-    };
-    return { catalog, folder, named: this.batchNamedAgain(target, folder, flags.config), context };
-  }
-
-  private async readNames({ files, site }: Catalog, config: string | undefined): Promise<WorkingNames> {
-    const names = await workingNames({ origin: files.origin, site }, { config, content: undefined });
-    for (const line of notReadLines(names)) this.say(line);
-    return names;
-  }
-
   private async save(file: string, names: readonly string[], flags: NamedTarget): Promise<SendReport> {
     if ((await infoOf(file)) !== null) throw existing(file);
     const work = await this.work(flags, true); // a page that is not known stops the sending, not the list
-    const { catalog, folder, named, context } = work;
-    const { origin: server, site } = catalog.files;
+    const { origin: server, site } = work.catalog.files;
     const report: SendReport = { site, server, list: null, items: [] };
     this.report = report;
-    const whom = async (): Promise<SignIn> => ({ origin: server, site, token: catalog.files.token });
-    const { drafts, pictures: read, answer } = await judgeDrafts(folder, listDrafts(folder), { whom, named });
-    if (answer?.kind === 'untold') throw answer.error;
-    const { chosen, passedOver } = chooseDrafts(drafts, read, names);
-    report.passedOver = passedOver;
-    for (const draft of passedOver) this.say(passedOverLine(draft));
-    if (chosen.length === 0) return this.nothingListed(report, folder);
-    const list = await makeBatch(context, chosen);
-    const checked = await checkBatch(context, list.pictures);
+    const onChoice = ({ passedOver }: Choice): void => {
+      report.passedOver = passedOver;
+      for (const draft of passedOver) this.say(passedOverLine(draft));
+    };
+    const { list, checked } = await prepareBatch(work, names, { onChoice });
+    if (list === null) return this.nothingListed(report, work.folder);
     await writeBatch(file, list);
     report.list = file;
     report.items = checked.map(itemOf);
     for (const line of batchLines(list, checked)) this.log(line);
-    this.sayNext(file, checked, named);
+    this.sayNext(file, checked, work.named);
     if (checked.some(isRefused)) process.exitCode = 1;
     return report;
   }
@@ -208,7 +162,7 @@ export default class AssetSend extends DraftsCommand {
   private async sendList(
     file: string,
     { list, digest }: ReadBatch,
-    work: Work,
+    work: BatchWork,
     { dryRun, confirm }: { dryRun: boolean; confirm: Confirm },
   ): Promise<SendReport> {
     const { catalog, context } = work;
@@ -233,7 +187,7 @@ export default class AssetSend extends DraftsCommand {
   }
 
   private async sendAll(
-    { catalog, folder }: Work,
+    { catalog, folder }: BatchWork,
     checked: readonly CheckedEntry[],
     report: SendReport,
     confirm: Confirm,

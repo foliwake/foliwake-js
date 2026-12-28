@@ -425,9 +425,10 @@ foliwake asset send --list batch.json        # checks the list, shows the plan, 
 ```
 
 The first step sends nothing. It shows what each draft would do and writes the list, a new JSON file
-(`foliwake-picture-batch/1`). Remove the entries you do not approve. A new picture has `title`, `alt` and `tags` to fill in:
-`alt` is one text or one for each language (`{ "en": "…", "de": "…" }`), and `""` for a decorative picture. A picture that
-replaces another one has no words: those of the item stay, and `asset tag` and `asset add --update` change them.
+(`foliwake-picture-batch/1`) that only you can read. `asset review` below makes the same list in your browser. Remove
+the entries you do not approve. A new picture has `title`, `alt` and `tags` to fill in: `alt` is one text or one for
+each language (`{ "en": "…", "de": "…" }`), and `""` for a decorative picture. A picture that replaces another one has
+no words: those of the item stay, and `asset tag` and `asset add --update` change them.
 
 The second step looks at everything again. When one picture is not as the list says, nothing at all is sent, and each
 refusal is named:
@@ -472,6 +473,55 @@ since they are invalid or not verified) and `digest` and `dryRun` for `--list`. 
 `confirmed` (whether the catalog was seen to show the picture in the end), `sent?` and `error?`. `lastLookError` says why the
 catalog could not be asked in the end. `list` is `null` when no draft was to be listed; `--save` exits 1 then, and when a
 listed picture is refused.
+
+### Review drafts in your browser
+
+`asset review` opens a page on this computer with the drafts that `asset send` would list, each beside the version it
+replaces. You choose; the page writes the list and shows the command that sends it. The page itself sends nothing.
+
+```sh
+foliwake asset review                                  # every draft that is new or different
+foliwake asset review signs/stop signs/arm             # only these
+foliwake asset send --list batch.json --approved <the SHA-256 that the page and the terminal show>
+```
+
+- The overview has a card for each draft: new, a replacement, or one that cannot be sent, with the reason. *Start looking*
+  opens the first one large. A decision leads on to the next undecided one.
+
+| Key | |
+| --- | --- |
+| `C`, `X` | choose, leave out; the same key again on a decided draft takes the decision back |
+| `U` | undo the last decision |
+| `←`, `→` | the draft before, the next one |
+| `Z` | the actual pixels, at the same place on both sides |
+| `Esc` | the overview |
+
+- A draft can be chosen once it was on your screen together with what it replaces, large or on its card. When its file,
+  the replaced version or the pages change meanwhile, the decision is gone, and the draft is marked as changed. The page
+  notices changed files by itself. The catalog and the pages are asked again when you finish, once more right before the
+  list is written, and when you press *Read everything again*.
+- A picture that several pages use, or a header or footer, is asked for once more. When not every page is known, the
+  last step asks for a consent of its own, and only then the command has `--all-pages`.
+- A new picture gets its title, alt text and tags on the page. The words of a replaced one stay and are only shown.
+- The last step checks what was chosen and says what cannot be sent together. When something is not as you saw it, no
+  list is written, and the draft waits for another look.
+- The list is a new file, `batch.json` or what `--out` names, in the format of `asset send --save`, and only you can
+  read it. Run the command in the same folder.
+- The SHA-256 is that of the bytes of the list. It says which list is meant. It is no proof of who approved it: whoever
+  may run commands here can compute it too.
+
+The page is served on `127.0.0.1` only, so it cannot be opened from a phone or another computer, nor from outside a
+container. The address in the terminal works once and lets that browser in; `--no-open` only prints it. When another
+browser asks, the terminal prints a new address. Decisions are kept while the command runs, also when the page is loaded
+again. A second window shows the same. A change that was made on an older state is left undone, and the page says so;
+when two windows give one picture other words, you choose which ones stay. The command ends when the list is written,
+with Ctrl-C, five minutes after the page was closed, or when nobody opened it for half an hour. It exits 1 when no list
+was written.
+
+Only pictures can be drafts, so recordings and other files are not shown here: `asset add` sends them.
+
+`asset review --json` answers `{ site, server, list, digest?, command?, pictures? }`: `list` is `null` when none was
+written, and `command` is `null` when it has characters a terminal is not given.
 
 ### Export and import
 
@@ -954,6 +1004,15 @@ What became of a change of the media catalog whose answer was lost
 
 Take an item out of the trash of the media catalog, with its names and versions
 
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset review [names]`
+
+Look at the draft pictures in your browser, choose, and get the list that `asset send` takes
+
+- `--open` / --no-open: open the page in your browser
+- `--out <value>`: write the list to this new file
+- `--port <value>`: the port of the page (default: a free one)
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake asset send [names]`
