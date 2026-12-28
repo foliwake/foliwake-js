@@ -1,7 +1,7 @@
 // Files that are put in their place whole or not at all, by way of a temporary file beside it that Ctrl-C removes too:
 // into the user's cache, from a stream or from a file here, and from there to a place where no file is yet.
 import { rmSync } from 'node:fs';
-import { link, mkdir, rename } from 'node:fs/promises';
+import { link, mkdir, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { type Readable, Transform, pipeline } from 'node:stream';
 
@@ -73,6 +73,17 @@ export const copyIntoCache = (cache: BlobCache, file: StoredFile, source: string
     await cloneOrCopy(source, temporary);
     return fileDigest(temporary);
   });
+
+/** Whether both names are of one file: by a hard link, an edit of the one would change the other. */
+async function isOneFile(a: string, b: string): Promise<boolean> {
+  const [one, other] = await Promise.all([a, b].map((name) => stat(name, { bigint: true })));
+  return one!.dev === other!.dev && one!.ino === other!.ino;
+}
+
+/** Replaces the file of the cache by a copy when it is the one at `source` too, by a hard link. */
+export async function keepApart(cache: BlobCache, file: StoredFile, source: string): Promise<void> {
+  if (await isOneFile(source, cache.pathOf(file.sha256))) await copyIntoCache(cache, file, source);
+}
 
 /**
  * Puts the bytes of `source` at the new file `target` (clone-file.ts); false, and no file, when they do not have the

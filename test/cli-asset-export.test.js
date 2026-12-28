@@ -395,7 +395,7 @@ describe('foliwake asset export', { timeout: 280_000 }, () => {
       sites.reset();
       folder = await sites.newFolder();
       site.put(name, [ONE]);
-      await refused(/item 1 has no usable "name"/);
+      await refused(/an item of the media catalog that has no usable "path"/);
       assert.equal(originals(), 0);
     }
   });

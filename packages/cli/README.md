@@ -184,11 +184,15 @@ names, at start, and is never printed. That variable is one of the site's own: F
 as `FOLIWAKE_TOKEN`, are refused before anything is read or sent. Each page is fetched when the browser asks
 for it: only its `<main>`, `<title>`, description and language are kept and wrapped in a local page shell
 with the import map of the block kit (`@foliwake/block-kit`, served from this package's installed copy).
-Deployed JavaScript and CSS are never loaded. Pictures and the other files that pages link (recordings, data files,
-indexed files, downloads) come from the deployed site, whatever their size, with the byte ranges a player or a reader
-asks for; an answer that does not fit the request is refused, and the terminal says why. With `--watch`, open
-pages reload after a change to the local code and show the problems the platform's checks (`@foliwake/site-check`)
-find in it.
+Deployed JavaScript and CSS are never loaded. With `--watch`, open pages reload after a change to the local code and
+show the problems the platform's checks (`@foliwake/site-check`) find in it.
+
+The files of the pages come from the deployed site too:
+
+- **Pictures** are sent whole, up to 32 MiB each. Byte ranges are not answered.
+- **Other files that pages link** (recordings, data files, indexed files, downloads) are passed on as they come, whatever
+  their size, with the one byte range a player or a reader asks for. An answer that does not fit the request is refused,
+  and the terminal says why.
 
 ## Inside the engine
 

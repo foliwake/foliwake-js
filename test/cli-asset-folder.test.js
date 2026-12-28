@@ -1,7 +1,7 @@
 // `foliwake asset push`, `status` and `fetch` of @foliwake/cli against a fake files API: pointers beside large files,
 // the hash cache, what the store has of each pointer, and the files back from the store, checked.
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -173,6 +173,18 @@ describe('the folder commands of foliwake asset', { timeout: 180_000 }, () => {
       assert.match(run.stderr, /the downloaded file is not [0-9a-f]{64} of \d+ bytes; nothing was kept/);
       assert.equal(await project.has('content/a.mp3'), false);
       await assert.rejects(readFile(cachedPath(audio)), { code: 'ENOENT' });
+    });
+
+    test('a file beside its pointer that is the one of the cache by a hard link becomes another one', async () => {
+      store(audio);
+      const project = await home.folder({ 'content/a.mp3.ptr': pointerOf(audio) });
+      await project.asset(['fetch']);
+      const beside = path.join(project.cwd, 'content/a.mp3');
+      await link(cachedPath(audio), beside);
+      const run = await project.asset(['fetch', '--beside']);
+      assert.equal(run.code, 0, run.stderr);
+      await writeFile(beside, 'edited');
+      assert.deepEqual(await readFile(cachedPath(audio)), audio);
     });
 
     test('--file takes one; a different file beside the pointer is left as it is', async () => {

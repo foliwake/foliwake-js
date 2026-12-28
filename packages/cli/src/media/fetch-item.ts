@@ -7,12 +7,18 @@ import path from 'node:path';
 import { afterDone } from '../files/file-end.js';
 import type { FilesClient } from '../files/files-http.js';
 import { fileDigest } from '../files/folder-scan.js';
-import { OtherBytes, copyIntoCache, installCopy, receiveIntoCache, toldAsItComes } from '../files/install-new.js';
+import {
+  OtherBytes,
+  copyIntoCache,
+  installCopy,
+  keepApart,
+  receiveIntoCache,
+  toldAsItComes,
+} from '../files/install-new.js';
 import { type BlobCache, openBlobCache } from '../files/local/blob-cache.js';
 import { type Catalog, ItemError, type MediaItem } from './add-item.js';
 import { fileFor } from './export-list.js';
-import { originalOf, shownExt } from './item-kinds.js';
-import { isItemPath } from './names.js';
+import { shownExt } from './item-kinds.js';
 import { readOnce } from './requests.js';
 import { versionFile } from './version-file.js';
 
@@ -30,11 +36,9 @@ export interface FetchedItem {
 
 type Version = MediaItem['versions'][number];
 
-/** `manuals/engine` with a PDF: `engine.pdf`. What the server says is used only as far as it can be such a name. */
-function fileNameOf({ path: name }: MediaItem, version: Version): string {
-  if (!isItemPath(name)) throw new ItemError('The server gave the item a name that no file can have: use --to <file>.');
-  return path.posix.basename(fileFor(name, originalOf(`file.${shownExt(version)}`)));
-}
+/** `manuals/engine` with a PDF: `engine.pdf`. */
+const fileNameOf = ({ path: name }: MediaItem, version: Version): string =>
+  path.posix.basename(fileFor(name, shownExt(version)));
 
 const isThere = (file: string): ItemError =>
   new ItemError(`${file} is there already, and nothing is written over it. Name another place with --to <file>.`);
@@ -69,9 +73,11 @@ async function download(
   });
 }
 
-/** Puts a copy of the file that is here already into the cache. */
+/** Sees that the cache has the file that is here already, as a file of its own. */
 async function keep(cache: BlobCache, file: string, version: Version): Promise<void> {
-  await copyIntoCache(cache, version, file).catch((error: unknown) => {
+  const isCached = await cache.verified(version.sha256, version.bytes);
+  const put = isCached ? keepApart : copyIntoCache;
+  await put(cache, version, file).catch((error: unknown) => {
     throw error instanceof OtherBytes ? new ItemError(`${file} changed as it was read: run the command again.`) : error;
   });
 }
@@ -87,7 +93,7 @@ async function place(cached: string, file: string, version: Version): Promise<vo
 
 /**
  * Brings the file of the item's current version into the cache and to `to`, by default its name in the folder the
- * command runs in. It is downloaded only when it is at neither place.
+ * command runs in. It is downloaded only when it is at neither place, and each place gets a file of its own.
  */
 export async function fetchItem({ core, site, files }: Catalog, name: string, to?: string): Promise<FetchedItem> {
   const item = await readOnce(() => core.media.get({ site, item: name }));
@@ -97,9 +103,10 @@ export async function fetchItem({ core, site, files }: Catalog, name: string, to
   const file = to ?? fileNameOf(item, version);
   const isPlaced = await isHere(file, version);
   const cache = openBlobCache();
-  const isCached = await cache.verified(sha256, bytes);
-  if (!isCached && isPlaced) await keep(cache, file, version);
-  if (!isCached && !isPlaced) await download(files, cache, item, version, file);
-  if (!isPlaced) await afterDone('the file is in the cache now', () => place(cache.pathOf(sha256), file, version));
+  if (isPlaced) await keep(cache, file, version);
+  else {
+    if (!(await cache.verified(sha256, bytes))) await download(files, cache, item, version, file);
+    await afterDone('the file is in the cache now', () => place(cache.pathOf(sha256), file, version));
+  }
   return { item: named, kind, version: current, sha256, bytes, file, written: !isPlaced };
 }

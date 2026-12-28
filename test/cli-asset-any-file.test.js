@@ -4,14 +4,38 @@
 // a pointer is test/cli-asset-add.test.js.
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
-import { appendFile, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, link, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import { referenceOf } from '../packages/cli/dist/media/add-item.js';
 import { itemFormatOf, kindOf } from '../packages/cli/dist/media/item-kinds.js';
 import { assetHome } from './helpers/asset-project.js';
 import { BROKEN, PART_BYTES, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+
+// The parser the engine reads pages with, of a package that has it: CommonMark and tables.
+const parserOf = createRequire(new URL('../packages/create-foliwake/package.json', import.meta.url));
+const parserModule = (name) => import(pathToFileURL(parserOf.resolve(name)).href);
+const { unified } = await parserModule('unified');
+const { default: remarkParse } = await parserModule('remark-parse');
+const { gfmTable } = await parserModule('micromark-extension-gfm-table');
+const { gfmTableFromMarkdown } = await parserModule('mdast-util-gfm-table');
+
+/** The links and pictures of a text, with nothing but plain text in each. */
+function readBack(markdown) {
+  const data = { micromarkExtensions: [gfmTable()], fromMarkdownExtensions: [gfmTableFromMarkdown()] };
+  const found = [];
+  const visit = ({ type, url, alt, children = [] }) => {
+    if (type === 'image') found.push({ type, url, text: alt });
+    if (type !== 'link') return children.forEach(visit);
+    assert.deepEqual([...new Set(children.map((child) => child.type))], ['text']);
+    found.push({ type, url, text: children.map(({ value }) => value).join('') });
+  };
+  visit(unified().use(remarkParse).data(data).parse(markdown));
+  return found;
+}
 
 const PDF = Buffer.from('%PDF-1.7 the manual');
 const MP3 = Buffer.from('ID3 a recording');
@@ -51,14 +75,44 @@ describe('what a file becomes in the catalog', () => {
   });
 });
 
-test('the Markdown of an item: a picture is shown, any other file is linked by its title', () => {
+describe('the Markdown of an item', () => {
   const linked = (title, more = {}) => referenceOf({ path: 'docs/a-b', kind: 'file', alt: null, title, ...more });
-  for (const kind of ['audio', 'text', 'geojson', 'indexed', 'file', 'video']) {
-    assert.equal(linked('The manual', { kind }), '[The manual](asset:docs/a-b)', kind);
+
+  test('a picture is shown, any other file is linked by its title', () => {
+    for (const kind of ['audio', 'text', 'geojson', 'indexed', 'file', 'video']) {
+      assert.equal(linked('The manual', { kind }), '[The manual](asset:docs/a-b)', kind);
+    }
+    assert.equal(linked(' '), '[a-b](asset:docs/a-b)', 'a link always has a text');
+    assert.equal(linked('The arm', { kind: 'image' }), '![](asset:docs/a-b)', 'a title is no alt text');
+  });
+
+  const TEXTS = [
+    'A [new] manual ]( x',
+    'Terms &copy; 2026 &amp; more &#42;',
+    'left | right || end|',
+    'a back\\slash, \\| \\] and one at the end\\',
+    '`code` and ``more',
+    '*a* _b_ **c** __d__',
+    '<b>bold</b> <https://a.example> <!-- x -->',
+    '![x](asset:y) [z](https://a.example)',
+    '# 1. - > ~~~ ~~no~~',
+  ];
+  for (const text of TEXTS) {
+    test(`read back by the parser of pages, alone and in a table: ${text}`, () => {
+      const table = (reference) => `| a | b |\n| - | - |\n| ${reference} | last |\n`;
+      for (const at of [(reference) => reference, table]) {
+        const link = { type: 'link', url: 'asset:docs/a-b', text };
+        assert.deepEqual(readBack(at(linked(text))), [link]);
+        const image = { type: 'image', url: 'asset:docs/a-b', text };
+        assert.deepEqual(readBack(at(linked('', { kind: 'image', alt: text }))), [image]);
+      }
+    });
   }
-  assert.equal(linked(' A [new]\n`b` *c* <i> '), '[A \\[new\\] \\`b\\` \\*c\\* \\<i>](asset:docs/a-b)');
-  assert.equal(linked(' '), '[a-b](asset:docs/a-b)', 'a link always has a text');
-  assert.equal(linked('The arm', { kind: 'image' }), '![](asset:docs/a-b)', 'a title is no alt text');
+
+  test('line breaks and spaces around the title do not break it', () => {
+    const [{ text }] = readBack(linked('  one\n\n# two\r\n\tthree \u2028 four  '));
+    assert.equal(text, 'one # two three four');
+  });
 });
 
 describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
@@ -403,7 +457,10 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
     assert.equal((await done(project, ['show', 'docs/a', '--json'])).json.reference, '[a](asset:docs/a)');
     const usage = await done(project, ['usage', 'music/a', '--json']);
     assert.deepEqual([usage.json.item.kind, usage.json.pages], ['audio', 0]);
-    assert.doesNotMatch((await done(project, ['usage', 'music/a'])).stdout, /cannot link/);
+    const told = (await done(project, ['usage', 'music/a'])).stdout;
+    assert.match(told, /^No page that uses asset:music\/a was found, but not everything was looked at\.\n\n/);
+    assert.match(told, /^No page of .* shows it, live or in the preview\.$/m);
+    assert.doesNotMatch(told, /cannot link/);
     await done(project, ['trash', 'docs/a']);
     const trashed = await failed(project, ['add', 'a.pdf', '--as', 'docs/a']);
     assert.match(trashed.stderr, /"docs\/a" is the name of a download in the trash/);
@@ -477,6 +534,56 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
       assert.equal(run.stdout, `engine.pdf: version 1 of manuals/engine, ${PDF.length} B, was here already\n`);
       assert.deepEqual(await readFile(cached(PDF)), PDF);
       assert.equal(downloads(), 0);
+    });
+
+    test('a file here that is the one of the cache by a hard link: each place gets a file of its own', async () => {
+      const project = await withManual();
+      const here = path.join(project.cwd, 'engine.pdf');
+      await done(project, ['fetch', '--item', 'manuals/engine']);
+      await rm(here);
+      await link(cached(PDF), here);
+      const run = await done(project, ['fetch', '--item', 'manuals/engine', '--json']);
+      assert.equal(run.json.written, false);
+      await writeFile(here, 'edited');
+      assert.deepEqual(await readFile(cached(PDF)), PDF);
+      assert.deepEqual(await filesOfCache(), [sha256Of(PDF)]);
+      assert.equal(downloads(), 1);
+    });
+
+    describe('an answer of the server that names a file elsewhere', () => {
+      /** The names, from the place of the cache or from here, lead to `victim` in the folder of all tests. */
+      const ANSWERS = {
+        sha256: (item) => (item.versions[0].sha256 = '../../victim'),
+        ext: (item) => (item.versions[0].ext = '/../../victim'),
+        original: (item) => (item.versions[0].original = 'x/../../victim'),
+        path: (item) => (item.path = '../victim'),
+      };
+      for (const [field, change] of Object.entries(ANSWERS)) {
+        for (const more of [[], ['--to', 'b.pdf']]) {
+          test(`${field} ${more.join(' ')}: refused before anything is looked at`, async () => {
+            const project = await withManual();
+            await mkdir(path.dirname(path.dirname(cached(PDF))), { recursive: true });
+            const victim = path.join(home.root, 'victim');
+            await writeFile(victim, Buffer.alloc(PDF.length, 1));
+            const [item] = catalog().items;
+            change(item);
+            const run = await failed(project, ['fetch', '--item', `~${item.id}`, ...more]);
+            assert.match(run.stderr, new RegExp(`item of the media catalog that has no usable "${field}"`));
+            assert.deepEqual(await readFile(victim), Buffer.alloc(PDF.length, 1));
+            assert.deepEqual(await names(project), ['content']);
+            assert.equal(downloads(), 0);
+          });
+        }
+      }
+
+      test('every command that hears of it refuses it, not `fetch` alone', async () => {
+        const project = await withManual();
+        const [item] = catalog().items;
+        item.versions[0].sha256 = 'A'.repeat(64);
+        for (const args of [['ls'], ['show', `~${item.id}`], ['export', 'copy']]) {
+          assert.match((await failed(project, args)).stderr, /no usable "sha256"/, args[0]);
+        }
+      });
     });
 
     test('a damaged file of the cache is downloaded anew', async () => {

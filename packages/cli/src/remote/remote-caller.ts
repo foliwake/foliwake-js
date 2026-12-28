@@ -8,6 +8,7 @@ import { PROCEDURES, type CoreCaller } from '@foliwake/core-contract';
 import { notingFetch } from '../update/notices.js';
 import { clientName } from '../version.js';
 import { type CoreError, CoreFailure } from './core-failure.js';
+import { wrongMediaField } from './media-answers.js';
 import { RpcError, RpcTransportError, rpcCall } from './rpc-wire.js';
 
 export const RPC_PATH = '/api/rpc';
@@ -29,6 +30,17 @@ function failureOf(error: unknown, origin: string): CoreFailure {
   }
   const message = `The server ${origin} answered unexpectedly.`;
   return new CoreFailure({ code: 'SERVER_FAILED', category: 'internal', retryable: false, message }, error);
+}
+
+/**
+ * The answer of the media catalog when all it says of files can be used (media-answers.ts). Any other is a failure of
+ * the server under way: a change it answers so may be saved.
+ */
+function checkedMedia(answer: unknown, origin: string): unknown {
+  const field = wrongMediaField(answer);
+  if (field === null) return answer;
+  const message = `The server ${origin} answered with an item of the media catalog that has no usable "${field}".`;
+  throw new CoreFailure({ code: 'SERVER_ANSWER_INVALID', category: 'internal', retryable: false, message });
 }
 
 export interface RemoteCallerOptions {
@@ -54,11 +66,10 @@ export function createRemoteCaller(options: RemoteCallerOptions): CoreCaller {
     const type = Object.hasOwn(manifest, path) ? manifest[path] : undefined;
     if (type === undefined) throw new TypeError(`core has no procedure ${path}`);
     const url = `${origin}${RPC_PATH}/${path}`;
-    try {
-      return await rpcCall({ url, type, input, headers, fetch: sending });
-    } catch (error) {
+    const answer = await rpcCall({ url, type, input, headers, fetch: sending }).catch((error: unknown) => {
       throw failureOf(error, origin);
-    }
+    });
+    return path.startsWith('media.') ? checkedMedia(answer, origin) : answer;
   };
 
   const node = (path: string[]): unknown =>

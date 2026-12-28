@@ -204,21 +204,19 @@ async function withTexts(catalog: Catalog, first: MediaItem, file: ItemFile, { t
   return item === first ? null : item;
 }
 
-/** A title as the text of a link, on one line; an empty one gives way to the last part of the item's name. */
-const linkText = (title: string, path: string): string =>
-  title
-    .replace(/[\\[\]`*_<]/g, '\\$&')
-    .replace(/\s+/g, ' ')
-    .trim() || path.split('/').at(-1)!;
+/** Characters that Markdown may read as more than themselves in the brackets of a link or a picture, also in a table. */
+const SPECIAL = /[\\[\]`*_<&|]/g;
+
+/** A text for these brackets, on one line. */
+const inBrackets = (text: string): string => text.replace(/\s+/g, ' ').trim().replace(SPECIAL, '\\$&');
 
 /**
- * The Markdown of the item in a page: a picture is shown, a file of any other kind is linked by its title. An alt text
- * in several languages is left to the page's language.
+ * The Markdown of the item in a page: a picture is shown, a file of any other kind is linked by its title, or by the
+ * last part of its name when that is empty. An alt text in several languages is left to the page's language.
  */
 export function referenceOf({ alt, path, kind, title }: Pick<MediaItem, 'alt' | 'path' | 'kind' | 'title'>): string {
-  if (kind !== 'image') return `[${linkText(title, path)}](asset:${path})`;
-  const text = typeof alt === 'string' ? alt.replace(/[\\[\]]/g, '\\$&').replace(/\s+/g, ' ') : '';
-  return `![${text}](asset:${path})`;
+  if (kind === 'image') return `![${typeof alt === 'string' ? inBrackets(alt) : ''}](asset:${path})`;
+  return `[${inBrackets(title) || path.split('/').at(-1)}](asset:${path})`;
 }
 
 /** What is told of a file that is in the catalog as `item`. */

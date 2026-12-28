@@ -112,6 +112,8 @@ describe('over a site', T, () => {
         route(MP3, 'mp3', 'audio/mpeg'),
         route(LARGE, 'mp3', 'audio/mpeg'),
         route(LARGE, 'fwix', 'application/vnd.foliwake.fwix', { partsOnly: true }),
+        route(MP3, 'png', 'image/png'),
+        route(LARGE, 'png', 'image/png'),
         route(DOWNLOAD, 'fwdl', 'application/octet-stream'),
         route(DOWNLOAD, 'zip', 'application/zip'),
       ]),
@@ -157,6 +159,14 @@ describe('over a site', T, () => {
     const answer = await get(pathOf(LARGE, 'mp3'));
     assert.equal(answer.status, 200);
     assert.ok(Buffer.from(await answer.arrayBuffer()).equals(LARGE));
+  });
+
+  test('a picture is sent whole, whatever range is asked for, and refused above its limit', async () => {
+    const { get } = await start(site.origin);
+    const answer = await get(pathOf(MP3, 'png'), { headers: { Range: 'bytes=0-9' } });
+    assert.deepEqual([answer.status, answer.headers.get('content-length')], [200, String(MP3.length)]);
+    const large = await get(pathOf(LARGE, 'png'));
+    assert.deepEqual([large.status, await large.text()], [502, 'Media file too large.\n']);
   });
 
   test('a file that is only downloaded has the whole policy in every answer', async () => {
