@@ -1,5 +1,45 @@
 # @foliwake/cli
 
+## 0.26.0
+
+### Minor Changes
+
+- 4bc3360: `foliwake asset send` sends draft pictures that were approved together. `--save <file>` writes a list of the drafts that are
+  new or different, or of those named, with what each replaces and the pages that use it, and sends nothing. `--list <file>`
+  checks the list against the drafts, the catalog and the pages, shows the plan and asks, then sends exactly the list; when
+  one picture is not as listed, nothing is sent. Without a terminal `--dry-run` prints the SHA-256 of the list, and
+  `--approved` takes it. After a stop the same command sends the rest.
+  
+  `foliwake asset drafts` prints the command that lists them when two or more drafts can be sent.
+- e4c09dc: `foliwake asset trash <name>` puts a picture of the media catalog in the trash, `foliwake asset restore <name>` takes it out,
+  and `foliwake asset ls --trash` lists what is there. The server refuses while a page of the live site or the preview shows
+  the picture. Nothing is removed, and the names stay taken. Needs a server whose engine has a trash; an older one is named as
+  such.
+  
+  Every change of the catalog (`add`, `mv`, `tag`, `trash`, `restore`, `import`) that is refused after a try without an answer
+  asks what became of the request when the refusal does not settle it, and reports it as unknown until something does.
+  
+  `asset add`, `push --images`, `drafts` and `import` say when a name belongs to a picture in the trash, `asset show` and
+  `usage` when the picture itself is there. `asset usage --json` has the `state` of the item.
+  
+  The core contract follows the engine: `media.trash`, `media.restore`, `state` and `trashed` of an item, `trashed` of
+  `media.list`, and the outcome `trashed` of `media.createPlan`.
+
+### Patch Changes
+
+- 49ea928: `foliwake dev --remote --watch` can be open in many browser tabs. Each tab kept a connection of its own for the reload,
+  and a browser opens only about six to one address, so a further tab loaded nothing. The tabs share one now; in a browser
+  without shared workers each keeps its own, with that limit. A page opened just as the server restarts reloads too.
+- 8992ff5: `foliwake asset export` goes on after it was killed while it wrote its own notes. It used to end with "attempt to write
+  a readonly database" until the unfinished folder was removed.
+- Updated dependencies [e4c09dc]
+  - @foliwake/core-contract@0.26.0
+  - create-foliwake@0.26.0
+  - @foliwake/block-kit@0.26.0
+  - @foliwake/blocks-contract@0.26.0
+  - @foliwake/server@0.26.0
+  - @foliwake/site-check@0.26.0
+
 ## 0.25.0
 
 ### Minor Changes
