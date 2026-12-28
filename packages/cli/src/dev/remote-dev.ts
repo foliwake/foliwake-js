@@ -30,12 +30,11 @@ import { COMMAND } from '../settings.js';
 import { createLiveCodeWatcher } from './code-watcher.js';
 import { createDevChecker, descriptorDiagnostics, toProblem } from './dev-checks.js';
 import {
-  DEV_CLIENT_PATH,
-  DEV_CLIENT_SCRIPT,
   DEV_EVENTS_PATH,
   type DevProblem,
   type ReloadHub,
   createReloadHub,
+  devScript,
   formatProblem,
   injectDevClient,
 } from './dev-reload.js';
@@ -563,6 +562,12 @@ export function createRemoteDevServer({
     );
   }
 
+  function serveDevScript(res: ServerResponse, rawPath: string, method: Method): void {
+    const script = reload && devScript(rawPath);
+    if (script === undefined) throw new NotFound();
+    send(res, 200, { 'Content-Type': 'text/javascript; charset=utf-8' }, script, method);
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = req.method;
     if (reload) generations.set(res, reload.generation());
@@ -600,9 +605,7 @@ export function createRemoteDevServer({
           ) {
             return sendHtml(res, 501, blockCatalogStub(), method);
           }
-          if (reload && rawPath === DEV_CLIENT_PATH)
-            return send(res, 200, { 'Content-Type': 'text/javascript; charset=utf-8' }, DEV_CLIENT_SCRIPT, method);
-          throw new NotFound();
+          return serveDevScript(res, rawPath, method);
         case 'page':
           return await withUpstreamSignal(res, (signal, cancelled) =>
             servePage(req, res, route.path, query, method, signal, cancelled),
