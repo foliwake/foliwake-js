@@ -1,4 +1,6 @@
 // A sign-in in the middle of another command (`create`, `connect`).
+import { takeInterrupt } from '../files/interrupt.js';
+
 export interface SignInHereOptions {
   /** Keep the token in the 0600 file even when a system keychain works (`--insecure-storage`). */
   insecureStorage: boolean;
@@ -14,8 +16,7 @@ const withoutStop = (message: string) => message.replace(/\.+$/, '');
 export async function signInHere(origin: string, { insecureStorage }: SignInHereOptions): Promise<boolean> {
   const { deviceSignIn } = await import('./sign-in.js');
   const controller = new AbortController();
-  const onInterrupt = () => controller.abort();
-  process.on('SIGINT', onInterrupt);
+  const release = takeInterrupt(() => controller.abort());
   try {
     const signed = await deviceSignIn(origin, {
       browser: true,
@@ -34,6 +35,6 @@ export async function signInHere(origin: string, { insecureStorage }: SignInHere
     process.stderr.write(`The sign-in to ${origin} ${why}.\n`);
     return false;
   } finally {
-    process.off('SIGINT', onInterrupt);
+    release();
   }
 }

@@ -9,6 +9,7 @@ import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import { fetchAssets } from '../packages/cli/dist/files/asset-fetch.js';
+import { cleanupCount } from '../packages/cli/dist/files/interrupt.js';
 import { openBlobCache } from '../packages/cli/dist/files/local/blob-cache.js';
 import { writeIndex } from '../packages/cli/dist/files/local/hash-index.js';
 import { writePointerFile } from '../packages/cli/dist/files/local/pointer-files.js';
@@ -81,11 +82,11 @@ describe('temporary files', () => {
       const requireIntact = await foreign(path.join(content, `.a.mp3.${process.pid}.tmp`));
       await writeFile(path.join(content, 'a.mp3.ptr'), pointerBytes(POINTER));
       const client = { origin: api.origin, site: SITE, token: TOKEN };
-      const listeners = process.listenerCount('SIGINT');
+      const registered = cleanupCount();
       const { fetched } = await fetchAssets(client, content, { beside: true });
       assert.deepEqual(fetched, [{ path: 'a.mp3', downloaded: true, beside: true }]);
       await requireIntact(['a.mp3', 'a.mp3.ptr']);
-      assert.equal(process.listenerCount('SIGINT'), listeners);
+      assert.equal(cleanupCount(), registered);
     } finally {
       delete process.env.FOLIWAKE_CACHE_DIR;
       await api.close();
