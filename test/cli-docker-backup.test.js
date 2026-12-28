@@ -1,7 +1,7 @@
 // `docker backup|restore` and the backup and cache refresh of `docker update` (src/docker/backup.ts,
 // src/docker/update.ts) against the fake engine. The real thing is test/docker/docker-backup-it.test.js.
 import assert from 'node:assert/strict';
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
@@ -46,8 +46,11 @@ test('backup: a helper of the server image on the data volume, no network; the a
     '--out',
     '/tmp/foliwake-backup.tar.gz',
   ]);
-  const file = made.docker.copied.at(-1).to;
-  assert.ok(file.startsWith(path.join(made.dir, 'docker', 'foliwake', 'backups')), file);
+  const folder = path.join(made.dir, 'docker', 'foliwake', 'backups');
+  const names = readdirSync(folder);
+  assert.equal(names.length, 1, 'the archive alone');
+  const file = path.join(folder, names[0]);
+  assert.equal(path.dirname(path.dirname(made.docker.copied.at(-1).to)), folder, 'copied to a folder beside it');
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.match(made.out.join('\n'), /Backed up the data of foliwake to /);
   await assert.rejects(runBackup(made.ctx, instance, file), /exists already/);

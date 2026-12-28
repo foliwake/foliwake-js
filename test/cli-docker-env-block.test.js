@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 
 import { DockerUsageError } from '../packages/cli/dist/docker/context.js';
 import { BLOCK_BEGIN, BLOCK_END, envLine, parseEnv, renderEnv } from '../packages/cli/dist/docker/env-block.js';
-import { differingKeys } from '../packages/cli/dist/docker/env-verify.js';
+import { differingKeys, serverEnvironment } from '../packages/cli/dist/docker/env-verify.js';
 import { discoverInstances } from '../packages/cli/dist/docker/instance.js';
 import { runInstall } from '../packages/cli/dist/docker/install.js';
 import { runConfigure, runUpdate } from '../packages/cli/dist/docker/update.js';
@@ -132,7 +132,7 @@ test(
     );
     assert.match(text, /^FOLIWAKE_DOMAIN=example\.test$/m);
     const values = parseEnv(text).values;
-    assert.deepEqual(await differingKeys(made.ctx, 'foliwake', values), []);
+    assert.deepEqual(differingKeys(await serverEnvironment(made.ctx, 'foliwake'), values), []);
     [instance] = await discoverInstances(made.ctx);
     assert.equal(instance.containers.length > 0, true);
   },
@@ -152,7 +152,8 @@ test(
     assert.equal(await runConfigure(made.ctx, instance, { domain: 'mine.example' }), 0);
     const values = parseEnv(readFileSync(envPath(made), 'utf8')).values;
     assert.equal(values.FOLIWAKE_DOMAIN, 'mine.example');
-    assert.deepEqual(await differingKeys(made.ctx, 'foliwake', values), [], 'Compose reads mine.example');
+    const environment = await serverEnvironment(made.ctx, 'foliwake');
+    assert.deepEqual(differingKeys(environment, values), [], 'Compose reads mine.example');
   },
 );
 

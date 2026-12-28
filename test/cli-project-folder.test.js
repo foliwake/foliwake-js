@@ -163,6 +163,21 @@ describe('a project folder, signed in to a server with one other site', () => {
     assert.match(run.stderr, /The check did not run: Docker ended with exit code 125/);
   });
 
+  test('an image that is not on the engine: the download is said on stderr, the answer alone on stdout', async () => {
+    const cwd = await project('download');
+    const env = { ...answering(PAGES), FAKE_DOCKER_NO_IMAGE: '1' };
+    const fine = await runCli(['page', 'check', '--json'], { env, cwd });
+    assert.equal(fine.code, 0, fine.stderr);
+    assert.match(fine.stderr, /^Downloading (\S+) …\nDownloaded \1\.$/m);
+    assert.ok(fine.json, fine.stdout);
+    const denied = await runCli(['page', 'check', '--json'], {
+      env: { ...env, FAKE_DOCKER_PULL_STDERR: 'denied' },
+      cwd,
+    });
+    assert.equal(denied.code, 1);
+    assert.match(denied.json.error.message, /^Could not pull .*docker login ghcr\.io/);
+  });
+
   const runsOf = async (run) => {
     const before = (await dockerRuns()).length;
     const result = await run();

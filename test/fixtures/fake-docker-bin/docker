@@ -3,11 +3,18 @@
 // with FAKE_DOCKER_DOWN=1), there are no instances, and `run` records its arguments as one JSON line in
 // $FAKE_DOCKER_LOG, prints $FAKE_DOCKER_RUN_OUTPUT
 // (and $FAKE_DOCKER_RUN_STDERR on stderr) and exits with $FAKE_DOCKER_RUN_EXIT (default 0). Nothing is
-// started.
+// started. The image is on the engine unless FAKE_DOCKER_NO_IMAGE=1; then `pull` prints a line of progress, and fails
+// with $FAKE_DOCKER_PULL_STDERR when it is set, or with
+// FAKE_DOCKER_PULL_HANGS=1 writes its process id to $FAKE_DOCKER_LOG and hangs.
 import { appendFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const [command] = args;
+
+function hang() {
+  setInterval(() => {}, 1000);
+  appendFileSync(process.env.FAKE_DOCKER_LOG, `${JSON.stringify({ pulling: process.pid })}\n`);
+}
 
 if (command === 'version') {
   if (process.env.FAKE_DOCKER_DOWN === '1') process.exit(1);
@@ -17,6 +24,14 @@ if (command === 'version') {
   process.stdout.write(process.env.FAKE_DOCKER_RUN_OUTPUT ?? 'fake dev: started and stopped\n');
   process.stderr.write(process.env.FAKE_DOCKER_RUN_STDERR ?? '');
   process.exit(Number(process.env.FAKE_DOCKER_RUN_EXIT ?? 0));
+} else if (command === 'image') {
+  if (process.env.FAKE_DOCKER_NO_IMAGE === '1') process.exit(1);
+  process.stdout.write(`${JSON.stringify([{ Id: 'sha256:fake', Os: 'linux', Architecture: 'amd64' }])}\n`);
+} else if (command === 'pull') {
+  process.stdout.write(`fake progress of ${args.at(-1)}\n`);
+  process.stderr.write(process.env.FAKE_DOCKER_PULL_STDERR ?? '');
+  if (process.env.FAKE_DOCKER_PULL_HANGS === '1') hang();
+  else process.exitCode = process.env.FAKE_DOCKER_PULL_STDERR ? 1 : 0;
 } else if (command !== 'ps' && !(command === 'volume' && args[1] === 'ls')) {
   process.stderr.write(`fake docker: unexpected call: ${args.join(' ')}\n`);
   process.exit(125);

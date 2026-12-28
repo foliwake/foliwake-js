@@ -143,11 +143,7 @@ test('install without a terminal: files with labels, .env 0600 in a 0700 folder,
     'no Jaeger service, configs or volume without Jaeger traces',
   );
   const verbs = made.docker.calls.map((call) => call.args.join(' '));
-  assert.ok(
-    verbs.some((v) =>
-      /^compose -p foliwake -f .* --env-file .*\.env --project-directory .* pull --quiet foliwake$/.test(v),
-    ),
-  );
+  assert.ok(verbs.includes('pull --quiet ghcr.io/foliwake/foliwake:main'));
   assert.ok(verbs.some((v) => / up -d --wait /.test(v)));
   assert.ok(made.out.includes('Foliwake is ready at http://localhost:8080/'));
   assert.ok(
@@ -279,14 +275,14 @@ test('install in a terminal: the questions, a taken port offers the next, Jaeger
     'jaeger',
     'badger',
     true,
-    true,
   ];
   const made = context({ docker, interactive: true, answers });
   assert.equal(await runInstall(made.ctx, {}), 0);
   assert.deepEqual(answers, [], 'every answer used');
   assert.ok(!made.asked.some((message) => /^Image/.test(message)), 'the image is never asked');
-  const ready = made.asked.find((message) => message.startsWith('Ready: '));
-  assert.match(ready, / · ghcr\.io\/foliwake\/foliwake:main\. Install\?$/, 'the summary names the image');
+  assert.ok(!made.asked.some((message) => /Install\?/.test(message)), 'the install itself is not asked again');
+  const summary = made.err.find((line) => line.startsWith('Installing '));
+  assert.match(summary, / · ghcr\.io\/foliwake\/foliwake:main$/, 'the summary names the image');
   assert.match(made.asked.join('\n'), /Port 8080 is used by instance foliwake; use 8081\?/);
   const env = parseEnv(read(made, 'staging', '.env')).values;
   assert.equal(env.FOLIWAKE_HOST_PORT, '8081');
@@ -621,7 +617,7 @@ test('remove: refused without a terminal unless --yes; keeps the data volume by 
 test('remove in a terminal: deleting the data needs the name typed; a wrong name keeps it', async () => {
   const made = context({
     interactive: true,
-    answers: ['foliwake', '127.0.0.1', '', '', 'a@example.com', 'volume', 'none', true, false],
+    answers: ['foliwake', '127.0.0.1', '', '', 'a@example.com', 'volume', 'none', false],
   });
   await runInstall(made.ctx, {});
   let [instance] = await discoverInstances(made.ctx);

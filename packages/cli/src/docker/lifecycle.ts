@@ -6,6 +6,7 @@ import { DockerFailure, DockerUsageError } from './context.js';
 import { type Instance, containerOf } from './instance.js';
 import { failureText } from './runner.js';
 import { composeEnv } from './settings-files.js';
+import { step } from './step.js';
 
 /** Compose's "port is already allocated" in words that say what to do. */
 export function translatePortError(text: string, name: string): string {
@@ -22,11 +23,14 @@ export function translatePortError(text: string, name: string): string {
 
 export type LifecycleVerb = 'start' | 'stop' | 'restart';
 
+const DOING: Record<LifecycleVerb, string> = { start: 'Starting', stop: 'Stopping', restart: 'Restarting' };
 const DONE: Record<LifecycleVerb, string> = { start: 'Started', stop: 'Stopped', restart: 'Restarted' };
 
 /** `docker compose -p <name> start|stop|restart`. */
 export async function runLifecycle(ctx: DockerContext, instance: Instance, verb: LifecycleVerb): Promise<number> {
-  const result = await ctx.docker.run(['compose', '-p', instance.name, verb], { env: composeEnv(ctx.env) });
+  const args = ['compose', '-p', instance.name, verb];
+  const run = (signal: AbortSignal) => ctx.docker.run(args, { env: composeEnv(ctx.env), signal });
+  const result = await step(ctx, { doing: `${DOING[verb]} ${instance.name}` }, run);
   if (result.code !== 0)
     throw new DockerFailure(
       `Could not ${verb} ${instance.name}: ${translatePortError(failureText(result), instance.name)}`,
