@@ -199,9 +199,13 @@ describe('signInHere (create, connect)', () => {
   const written = { out: '', err: '' };
   const EARLIER = 'an-earlier-token';
   let interruptAt = null;
+  let held = [];
   before(async () => {
     // The server runs in this process, so a Ctrl-C comes while the request is on its way.
-    const onRequest = (at) => at === interruptAt && process.emit('SIGINT', 'SIGINT');
+    const onRequest = (at) => {
+      if (at === interruptAt) process.emit('SIGINT', 'SIGINT');
+      return held.includes(at) ? 'hold' : undefined;
+    };
     fake = await startFakeCoreServer({ onRequest, tokens: [FAKE_TOKEN, EARLIER] });
     h = await storageHome('works');
     saved.config = process.env.FOLIWAKE_CONFIG_DIR;
@@ -270,6 +274,65 @@ describe('signInHere (create, connect)', () => {
       await assert.rejects(readFile(h.credentials), { code: 'ENOENT' });
     });
   }
+
+  const CODE = '/api/auth/device/code';
+  const TOKEN_POLL = '/api/auth/device/token';
+  const WHOAMI = '/api/rpc/whoami';
+  const LOGOUT = '/api/auth/logout';
+  const IN_TIME = { timeout: 30_000 };
+  const stalled = [
+    { requests: [CODE], last: CODE },
+    { requests: [TOKEN_POLL], last: TOKEN_POLL },
+    { requests: [WHOAMI], last: LOGOUT },
+    { requests: [WHOAMI, LOGOUT], last: LOGOUT },
+  ];
+  for (const { requests, last } of stalled) {
+    test(`Ctrl-C while ${requests.join(' and ')} never answers: it ends soon, and no site`, IN_TIME, async () => {
+      await rm(h.config, { recursive: true, force: true });
+      held = requests;
+      const since = performance.now();
+      try {
+        const { exit, paths } = await connectInterrupted(requests[0]);
+        assert.equal(exit, null);
+        assert.equal(paths.at(-1), last);
+        assert.ok(!paths.includes('/api/rpc/sites.create'), paths.join('\n'));
+      } finally {
+        held = [];
+      }
+      assert.ok(performance.now() - since < 10_000, 'not held up until a request times out');
+      assert.match(written.err, /The sign-in to .* was cancelled\.\n$/);
+      if (requests.includes(LOGOUT)) assert.match(written.err, /could not revoke its new token/);
+      await assert.rejects(readFile(h.credentials), { code: 'ENOENT' });
+    });
+  }
+
+  test('Ctrl-C while an earlier sign-in is revoked elsewhere: the new token is not kept', IN_TIME, async () => {
+    await rm(h.config, { recursive: true, force: true });
+    let isStalled = false;
+    const onRequest = (at) => {
+      if (!isStalled || at !== LOGOUT) return undefined;
+      process.emit('SIGINT', 'SIGINT');
+      return 'hold';
+    };
+    const elsewhere = await startFakeCoreServer({ onRequest });
+    const signInAs = async (cloud, origin) => {
+      process.env.FOLIWAKE_CLOUD_ORIGIN = cloud;
+      return signInHere(origin, { insecureStorage: true });
+    };
+    try {
+      assert.equal(await signInAs(elsewhere.origin, elsewhere.origin), true); // kept as "cloud"
+      assert.equal(await signInAs(fake.origin, elsewhere.origin), true); // and by its address
+      isStalled = true;
+      written.err = '';
+      assert.equal(await signInAs(fake.origin, fake.origin), false);
+      assert.equal(fake.requests.at(-1).path, LOGOUT);
+      assert.match(written.err, /was cancelled\.\n$/);
+      assert.doesNotMatch(written.err, /replaced/);
+    } finally {
+      delete process.env.FOLIWAKE_CLOUD_ORIGIN;
+      await elsewhere.close();
+    }
+  });
 
   test('Ctrl-C after the token was kept: the sign-in stays, and the command does not go on', async () => {
     assert.equal(await signInHere(fake.origin, { insecureStorage: true }), true);

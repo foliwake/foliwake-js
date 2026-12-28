@@ -47,7 +47,7 @@ async function inputOf(req, url) {
 
 /**
  * `handlers`: procedure → (input, { token, request }) => answer, or a thrown `{ coreError }` for a failure.
- * `onRequest`: told the path of each request before it is answered.
+ * `onRequest`: told the path of each request before it is answered; `'hold'` leaves it without an answer.
  * `manifest`: the procedures this server has (default: the contract's), to play an older server.
  */
 export async function startFakeCoreServer({
@@ -120,7 +120,7 @@ export async function startFakeCoreServer({
     const url = new URL(req.url, 'http://fake');
     const request = { method: req.method, path: url.pathname, headers: { ...req.headers } };
     requests.push(request);
-    onRequest(url.pathname);
+    if (onRequest(url.pathname) === 'hold') return undefined;
     if (url.pathname === '/api/version')
       return send(res, 200, { api: CORE_API, engine: '0.0.0-fake', build: null, contract: CONTRACT_DIGEST });
     if (url.pathname.startsWith('/api/rpc/')) return rpc(req, res, url, request);
