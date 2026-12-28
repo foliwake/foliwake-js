@@ -83,6 +83,9 @@ const freshState = () => ({
   live: { site_release: 'sr_1' },
   /** The settings of the site, for `sites.get`; null: the server does not say. */
   entry: null,
+  revision: 7,
+  /** Extension → the code with which the uploads for sources refuse its files. */
+  notTaken: new Map(),
   /** The largest file of a known format that the catalog takes. */
   maxBytes: 20 * 1024 * 1024,
   catalog: null,
@@ -120,6 +123,8 @@ export async function startFilesApi() {
     const { sha256, ext } = object;
     const problem = area === catalogBase ? declarationProblem(object, api.state.maxBytes) : null;
     if (problem) return { sha256, status: 'refused', ...problem };
+    const code = area === base ? api.state.notTaken.get(ext) : undefined;
+    if (code !== undefined) return { sha256, status: 'refused', code, message: `Said ${code}.` };
     const planned = api.state.batchAnswers.get(sha256)?.shift();
     if (planned) {
       if (planned.status === 'present') api.state.catalog?.unverified.delete(sha256);
@@ -220,7 +225,9 @@ export async function startFilesApi() {
     api.state.requests.push(request);
     if (pathname.endsWith('/sites.status')) return sendJson(res, 200, { result: { data: { live: api.state.live } } });
     if (pathname.endsWith('/sites.get') && api.state.entry !== null) {
-      return sendJson(res, 200, { result: { data: { site: SITE, entry: api.state.entry } } });
+      return sendJson(res, 200, {
+        result: { data: { site: SITE, revision: api.state.revision, entry: api.state.entry } },
+      });
     }
     const planned = await api.state.intercept(request, body);
     if (planned === 'destroy') return req.socket.destroy();

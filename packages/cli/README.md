@@ -380,8 +380,8 @@ for the site, so do it in this order:
 - An `.mp4` file that was added before there were videos is a download and stays one. Its new version needs `--as-file`;
   to have it played, add it as a video under another name.
 - Before a byte is sent, the structure of the file is checked on this computer, by the headers of its parts: a file that
-  was cut off, or that is no MP4 file, is refused at once, whatever its size. The server checks it again. Neither says
-  whether a browser can play it.
+  was cut off, or that is no MP4 file, is refused without being read whole or sent, whatever its size. The server checks
+  it again. Neither says whether a browser can play it.
 - `asset add` notes, and sends the file all the same, when the index stands after the pictures, so that the video starts
   late (with the `ffmpeg` command that moves it), and when the pictures are not H.264, which some browsers do not play.
 
@@ -568,7 +568,7 @@ the same output on stdout.
 | Command | Exit 0 | Exit 1 | The answer of `--json` |
 | --- | --- | --- | --- |
 | `add` | every file is stored and has its pointer | a file was refused, or changed while it was sent | `{ added: [{ file, pointer, sha256, bytes, sent, ignored }], failed?: [{ file, problem, code?, sent }] }` |
-| `push` | every large and pointed file is stored | a file is missing or not stored, or a pointer cannot be used | `{ outcomes: [{ blob, state, code?, message?, sent? }], problems, written, sent, reread, hashed }` |
+| `push` | every large and pointed file is stored | a file is missing or not stored, or a pointer cannot be used | `{ outcomes: [{ blob, state, code?, message?, sent? }], problems, leftOut, written, sent, reread, hashed }` |
 | `status` | the report was made, also when files are missing or refused | a pointer cannot be read, or the server does not answer | `{ states: [{ path, sha256, bytes, store, code?, cached, unused }], problems }` |
 | `fetch` | every pointer's file is in the cache | a file is not stored, or another file is in its place | `{ fetched: [{ path, downloaded, beside }], problems }` |
 
@@ -611,6 +611,8 @@ and, where files were left, `notTried`. A command line that is refused (exit 2) 
 - `asset fetch` keeps the files in the user's cache (`~/Library/Caches/foliwake`, `$XDG_CACHE_HOME/foliwake` or
   `%LOCALAPPDATA%\foliwake\cache`; `FOLIWAKE_CACHE_DIR` names another), each checked against its pointer. It never
   writes over an existing file. A download that broke off starts again.
+- `asset push` leaves large `.mp4` files alone, with a line that names them, when the site does not take videos. One
+  with a pointer is refused then.
 - `asset push` remembers the hashes of files that did not change; `--verify`, `FOLIWAKE_HASH_CACHE=off` or `CI` read
   every file.
 - `asset status` calls a pointer unused when no page of the folder has a link to its file. Links inside code examples
@@ -702,13 +704,13 @@ must be a real folder, not a symbolic link. A file of these types whose path the
 name with a space, more than 16 names, more than 400 characters, also once `.ptr` is added) stops the preview with its
 path; it is never left out. Files of other types and symbolic links are not sent, and the preview names every one of
 them. Names that start with a dot are never sent and not listed. An `.mp4` file is also left out, and named, when the
-server does not say that it knows videos: an older engine would refuse the whole push for it. When a file was left out
-for its type and the server has kinds of data files that this version does not know, the preview names those kinds; it
-cannot tell whether the file is one of them.
+site does not take videos, whatever its size and its name. The preview asks the files API for that, which needs a
+sign-in that may write files. When a file was left out for its type and the server has kinds of data files that this
+version does not know, the preview names those kinds; it cannot tell whether the file is one of them.
 
-**Known gap:** a page that links a small data file of a kind the site does not take gets no error and no warning from
-the server. The preview is built, the page can be published, and its link leads nowhere. Until the engine reports it,
-check `files.allow` of the site (`foliwake site show`) when a page links a new kind of file.
+A page that links a data file of a kind the site does not take gets the warning `CONTENT_DATA_NOT_ALLOWED` from the
+server, or an error in a field of a block. With the warning alone the preview is built, the page can be published, and
+its link leads nowhere: check `files.allow` of the site (`foliwake site show`). An older engine does not warn.
 
 `preview --json` answers one object, also when it is refused (exit 1):
 

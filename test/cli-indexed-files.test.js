@@ -16,7 +16,6 @@ import { publishProject } from '../packages/cli/dist/project-publish.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
 import { kindsModule } from '../tools/data-kinds-sync.mjs';
 import { operation } from './fixtures/cli-answers.js';
-import { goodVideo } from './helpers/video.js';
 
 const run = promisify(execFile);
 const SITE = 'my-site';
@@ -170,44 +169,6 @@ describe('preview and publish of a linked folder', () => {
       ...others.map((file) => ({ path: file, reason: 'type' })),
     ];
     assert.deepEqual(result.outcome.notSent, expected);
-  });
-
-  describe('a file of a kind that not every server has', () => {
-    const CLIP = goodVideo('a turn');
-    const files = { 'index.md': '# Home\n', 'clip.mp4': CLIP, 'my clip.mp4': CLIP };
-
-    test('is left out, whatever its name, where the server names no such kind; the pages are sent', async () => {
-      for (const limits of [LIMITS, undefined]) {
-        const fake = fakeCore();
-        const status = { live: { site_release: RELEASE }, preview: null, previewVersion: null };
-        fake.core.sites.status = async () => ({ ...status, files: limits === undefined ? null : { limits } });
-        const result = await preview(await project(files), fake);
-        assert.equal(result.outcome.exit, 0, result.err);
-        assert.deepEqual(
-          fake.pushes[0].files.map((file) => file.path),
-          ['index.md'],
-        );
-        assert.match(result.err, /names no such kind of files for the site: [^\n]*:\n {2}clip\.mp4\n {2}my clip\.mp4/);
-        assert.deepEqual(result.outcome.notSent, [
-          { path: 'clip.mp4', reason: 'type' },
-          { path: 'my clip.mp4', reason: 'type' },
-        ]);
-      }
-    });
-
-    test('is a data file like any other where the server names it', async () => {
-      const served = { limits: { ...LIMITS, video: {} } };
-      const fake = fakeCore(served);
-      const result = await preview(await project({ 'index.md': '# Home\n', 'a/clip.mp4': CLIP }), fake);
-      assert.equal(result.outcome.exit, 0, result.err);
-      const sent = fake.pushes[0].files.map((file) => [file.path, file.data]);
-      assert.deepEqual(sent[0], ['a/clip.mp4', CLIP.toString('base64')]);
-      assert.deepEqual([sent.length, result.outcome.notSent], [2, []]);
-
-      const named = await preview(await project(files), fakeCore(served));
-      assert.equal(named.outcome.exit, 1);
-      assert.match(named.err, /my clip\.mp4: the push cannot carry this path/);
-    });
   });
 
   test('kinds only the server knows: a fact, no promise, and nothing when only a link was left out', async () => {

@@ -15,6 +15,7 @@ import { ImportRecord } from '../../media/import-record.js';
 import { bytesIn } from '../../media/plain-file.js';
 import { Unanswered, failureBehind } from '../../media/requests.js';
 import { doneLine, planLines } from '../../render/media-copy.js';
+import type { Refused } from '../../setting-hint.js';
 
 /** One item of the answer of --json: what the plan said, and what became of it when there was work. */
 interface ItemReport extends Partial<Omit<ImportedItem, 'name'>> {
@@ -41,6 +42,10 @@ const isInSite = ({ state, outcome }: ItemReport): boolean => state === 'there' 
 const willBe = ({ state }: ItemReport): boolean => ['there', 'new', 'unfinished'].includes(state);
 
 const NOT_ASKED = 'Not a terminal: pass --yes to import without being asked, or --dry-run to see the plan.';
+
+/** What the server refuses in the plan. */
+const refusedOf = (decisions: readonly Decision[]): Refused[] =>
+  decisions.flatMap(({ code, item }) => (code === undefined ? [] : [{ code, file: `${item.name}.${item.ext}` }]));
 
 export default class AssetImport extends AssetCommand {
   static summary = 'Add the files of an export to the media catalog of a site, under the same names';
@@ -84,23 +89,13 @@ export default class AssetImport extends AssetCommand {
         return { name: item.name, ...said, formerNames: formerNamesOf(decision) };
       });
       for (const line of planLines(list, decisions)) this.log(line);
-      await this.sayHints(catalog, decisions);
+      await this.sayHints(refusedOf(decisions));
       if (!dryRun) await this.importAll(catalog, root, decisions, record, report.items, confirm);
     } finally {
       record.close();
     }
     if (!report.items.every(dryRun ? willBe : isInSite)) process.exitCode = 1;
     return report;
-  }
-
-  /** The next steps for what the server refuses, each once. */
-  private async sayHints({ files }: Catalog, decisions: readonly Decision[]): Promise<void> {
-    const { refusalHint } = await import('../../asset-refusal.js');
-    const refused = new Map(decisions.flatMap(({ code, item }) => (code === undefined ? [] : [[code, item] as const])));
-    for (const [code, { ext }] of refused) {
-      const hint = await refusalHint(files, code, `file.${ext}`);
-      if (hint !== null) this.say(hint);
-    }
   }
 
   private async importAll(

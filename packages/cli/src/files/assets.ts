@@ -15,6 +15,7 @@ import { HeldFile } from './held-file.js';
 import { openBlobCache } from './local/blob-cache.js';
 import { folderFiles } from './local/folder.js';
 import { hasLineBreak, ignoreInGit, writePointerFile } from './local/pointer-files.js';
+import { requireSound } from './local-check.js';
 import { linkedPaths } from './page-links.js';
 import { pointerFolderProblems } from './pointer-folders.js';
 import { type Pointer, readPointerFor } from './pointer.js';
@@ -57,6 +58,7 @@ export async function installPointer(file: string, blob: Pointer): Promise<{ ign
 export async function addAsset(client: FilesClient, file: string, tally: Tally): Promise<AddedAsset> {
   const format = addableFormat(file);
   const held = await HeldFile.at(file);
+  await requireSound({ held, ext: format.ext.slice(1) }); // before all of it is read
   client.onTransfer?.({ state: 'reading', file });
   const { sha256, size } = await held.digest();
   await uploadFile(client, { path: file, held, sha256, bytes: size, ext: format.ext.slice(1) }, { tally });

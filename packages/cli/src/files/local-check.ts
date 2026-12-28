@@ -9,7 +9,8 @@ import { FTYP_MAX_BYTES, NotAVideo, checkBoxes, checkFileType } from './mp4/mp4-
 /** What the engine advises for a refused video (its src/files/video.ts, foliwake/foliwake). Keep it in step. */
 const VIDEO_FIX = 'Export the video as MP4 again; the file is cut off, damaged or another format renamed to .mp4.';
 
-async function checkVideo(source: ByteSource): Promise<void> {
+/** Throws the refusal of a video whose boxes are not as the engine wants them. */
+export async function checkVideo(source: ByteSource): Promise<void> {
   const head = new Uint8Array(Math.min(FTYP_MAX_BYTES, source.size));
   await source.readInto(0, head);
   try {

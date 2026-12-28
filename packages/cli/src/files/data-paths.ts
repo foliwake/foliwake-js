@@ -103,7 +103,7 @@ const FIRST_KINDS: ReadonlySet<string> = new Set(['geojson', 'audio', 'text', 'i
 
 /**
  * The kind of a data file that not every such engine has; null for any other file. An engine without the kind refuses
- * the whole push for one such file, so it is sent only to a server that names the kind (`served`, see unknownKinds).
+ * the whole push for one such file, so it is sent only to a site that takes the kind (site-kinds.ts).
  */
 export function laterKindOf(file: string): string | null {
   const id = kindForAny(path.posix.extname(file).toLowerCase())?.id;

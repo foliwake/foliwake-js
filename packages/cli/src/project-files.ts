@@ -13,7 +13,8 @@ import { dataExtensions, isPageOrImage } from './files/data-paths.js';
 import { type AssetOutcome, FilesApiMissing } from './files/ensure-blobs.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FolderPushError, pushFolder } from './files/folder-push.js';
-import { type FolderScan, FolderRootError, type SkippedPath, scanFolder } from './files/folder-scan.js';
+import { type FolderScan, FolderRootError, type SkippedPath, scanFolder, settleLater } from './files/folder-scan.js';
+import { filesNotTaken, leftOutLine } from './files/site-kinds.js';
 import { readCollectionTexts } from './project-file.js';
 import { COMMAND } from './settings.js';
 import { cliVersion } from './version.js';
@@ -89,6 +90,25 @@ function filesApiRefusal(error: FilesApiError): ConnectRefused {
   return new ConnectRefused(line);
 }
 
+const didNotAnswer = ({ origin, site }: FilesTarget): string =>
+  `${origin} did not answer which kinds of files site ${site} takes. Preview again. ${NOTHING_PUSHED}`;
+
+/**
+ * Asks which of the later files of the scan the site takes, and puts those among the files. The others are left out,
+ * with a line for each kind. Nothing is asked when there are none.
+ */
+export async function settleKinds(scan: FolderScan, target: FilesTarget, io: ConnectIO): Promise<SkippedPath[]> {
+  const client = target.token === null ? null : filesClientOf(target, io)();
+  const leftOut = await filesNotTaken(client, scan.later).catch((error: unknown) => {
+    if (error instanceof FilesApiError) throw filesApiRefusal(error);
+    throw error instanceof TypeError ? new ConnectRefused(didNotAnswer(target)) : error;
+  });
+  for (const each of leftOut) io.err(leftOutLine(`${CONTENT}/`, target.site, each));
+  const files = leftOut.flatMap((each) => each.files);
+  settleLater(scan, new Set(files));
+  return files.map((file) => ({ path: file, reason: 'type' }));
+}
+
 /**
  * The tables the collections of `commit` (`collections/` of the code that is sent) read from the source `sourceId` of
  * content/: a push carries them inline, whatever their size. The folder's own changes to collections/ do not count.
@@ -135,15 +155,6 @@ export function skippedLines(skipped: readonly SkippedPath[]): string[] {
     `Not sent from ${CONTENT}/ (a preview takes pages (.md), images and data files: ${dataExtensions().join(', ')}; ` +
     'symbolic links are never followed):';
   return [lead, ...skipped.map(skippedLine)];
-}
-
-/** Every file left out since the server does not name its kind; no line when there is none. */
-export function laterLines(leftOut: readonly SkippedPath[]): string[] {
-  if (leftOut.length === 0) return [];
-  const lead =
-    `Not sent from ${CONTENT}/, since this server names no such kind of files for the site: its Foliwake engine is ` +
-    'older than this command, or the site takes no data files (its `files` setting):';
-  return [lead, ...leftOut.map(skippedLine)];
 }
 
 /**

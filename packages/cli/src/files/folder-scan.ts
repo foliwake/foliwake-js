@@ -47,7 +47,7 @@ export interface SkippedPath {
 export interface FolderScan {
   files: FolderFile[];
   problems: string[];
-  /** Files of kinds that an older server lacks: neither among the files nor left out before the server is asked. */
+  /** Files of kinds that not every site and engine has: decided once the server is asked (settleLater). */
   later: FolderFile[];
   /** Every path left out, once; hidden names (starting with ".") are not listed. */
   skipped: SkippedPath[];
@@ -77,18 +77,12 @@ function placeFile(scan: FolderScan, file: FolderFile): void {
   else scan.problems.push(unpushableLine(file.path));
 }
 
-/**
- * Decides about the later files by the kinds the server names: one of a kind it has is like any other file, any other
- * is left out. Answers those that are left out.
- */
-export function settleLater(scan: FolderScan, served: readonly string[]): SkippedPath[] {
-  const leftOut: SkippedPath[] = [];
+/** Puts the later files among the others, but those the site does not take (`notTaken`), which are left out. */
+export function settleLater(scan: FolderScan, notTaken: ReadonlySet<string>): void {
   for (const file of scan.later.splice(0)) {
-    if (served.includes(laterKindOf(file.path)!)) placeFile(scan, file);
-    else leftOut.push({ path: file.path, reason: 'type' });
+    if (notTaken.has(file.path)) scan.skipped.push({ path: file.path, reason: 'type' });
+    else placeFile(scan, file);
   }
-  scan.skipped.push(...leftOut);
-  return leftOut;
 }
 
 /** Thrown when the root itself may not be walked (a symbolic link, not a folder). */

@@ -19,8 +19,16 @@ import { open } from 'node:fs/promises';
 import { pointedFormatOf, pointerPathOf } from './data-paths.js';
 import type { DataFormat } from './data-kinds.js';
 import { type AssetBlob, type AssetOutcome, ensureBlobs, isStored, outcomeLine } from './ensure-blobs.js';
+import { fileProblem } from './file-end.js';
 import type { FilesClient } from './files-http.js';
-import { ASSET_THRESHOLD_BYTES, type FolderPlan, dataBlob, planFolder, pointerFits } from './folder-plan.js';
+import {
+  ASSET_THRESHOLD_BYTES,
+  type FolderPlan,
+  dataBlob,
+  planFolder,
+  pointerFits,
+  requireSoundFile,
+} from './folder-plan.js';
 import type { FolderFile } from './folder-scan.js';
 import { type Pointer, pointerBytes } from './pointer.js';
 
@@ -201,11 +209,23 @@ export interface PushScan {
   tables?: readonly string[];
 }
 
+/** Names the data files among the inline ones that are known here to be broken: no upload checks those. */
+async function checkInline(plan: FolderPlan): Promise<void> {
+  for (const file of plan.inline) {
+    const format = pointedFormatOf(file.path);
+    if (format === null) continue;
+    await requireSoundFile(file, format).catch((error: unknown) => {
+      plan.problems.push(fileProblem(file.path, error));
+    });
+  }
+}
+
 /** The plan of a push, refused whole before any upload when anything in it cannot be carried. */
 async function plannedPush(scan: PushScan, thresholdBytes: number) {
   const tables = scan.tables ?? [];
   const plan = await planFolder(scan.files, thresholdBytes, { tables });
   plan.problems.unshift(...scan.problems);
+  if (plan.problems.length === 0) await checkInline(plan);
   if (plan.problems.length === 0) await fitInline(plan, tables);
   if (plan.problems.length === 0) plan.problems.push(...sameNameLines(plan));
   if (plan.problems.length > 0) throw new FolderPushError(plan.problems);

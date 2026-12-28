@@ -5,6 +5,7 @@ import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
 import type { FilesClient } from '../files/files-http.js';
 import { HeldFile } from '../files/held-file.js';
+import { requireSound } from '../files/local-check.js';
 import type { Tally } from '../files/upload.js';
 import { type ItemFormat, aNounOf, isSameFile, kindOf, nounOf } from './item-kinds.js';
 import { type ItemFile, namedFile, requireCatalogFiles, sendItemFile } from './item-upload.js';
@@ -68,10 +69,22 @@ export interface AddedItem {
 /** A file that cannot be added as asked; the message says what to do. */
 export class ItemError extends Error {}
 
+/** Refuses a file that is known here to be broken, with the way out, before all of it is read. */
+async function requireSoundItem(catalog: Catalog, held: HeldFile, format: ItemFormat, name: string): Promise<void> {
+  try {
+    await requireSound({ held, ext: format.ext });
+  } catch (error) {
+    if (!hasWayOut(error, format)) throw error;
+    throw new RefusedFormat(error, name, (await findItem(catalog, name)) !== null, format);
+  }
+}
+
 /** Reads the file for its SHA-256, in pieces: it may have any size. */
-async function hashed({ files }: Catalog, { file, source = file, format }: ItemSource): Promise<ItemFile> {
+async function hashed(catalog: Catalog, { file, source = file, format }: ItemSource, name: string): Promise<ItemFile> {
+  const { files } = catalog;
   const held = await HeldFile.at(source, file);
   if (held.size === 0) throw new ItemError(`${file} is empty.`);
+  await requireSoundItem(catalog, held, format, name);
   files.onTransfer?.({ state: 'reading', file });
   const { sha256, size } = await held.digest();
   return { path: file, held, sha256, bytes: size, ...format };
@@ -259,7 +272,7 @@ export async function addItem(
   options: AddOptions,
   progress: Tally & { changed?: AddedItem; notSet?: string[] },
 ): Promise<AddedItem> {
-  const file = await hashed(catalog, source);
+  const file = await hashed(catalog, source, name);
   const there = await findItem(catalog, name);
   const change = changeFor(catalog, name, there, file, options);
   if (there !== null && change !== null) await options.beforeReplace?.(there);

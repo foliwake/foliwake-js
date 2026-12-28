@@ -58,7 +58,7 @@ export function kindsModule(kinds, largeFileBytes) {
     '',
     '/**',
     " * One data kind of the engine's registry (no images). `allow`: only a site that names it takes it in its pages,",
-    ' * and, where `isAskedOfCatalog` says so, in its media catalog too: no older engine can read the first item of it.',
+    ' * and, where `isAskedOfCatalog` says so, in its media catalog too: no older engine can read the first item.',
     ' */',
     'export interface DataKind {',
     '  readonly id: string;',

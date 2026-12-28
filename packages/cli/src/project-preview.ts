@@ -10,7 +10,7 @@ import { COMMAND } from './settings.js';
 import { ConnectRefused, type ConnectIO, projectCommit, signedInTo } from './connect.js';
 import { newCodeOf } from './publish-code.js';
 import { unknownKinds } from './files/data-paths.js';
-import { type FolderScan, type SkippedPath, settleLater } from './files/folder-scan.js';
+import type { FolderScan, SkippedPath } from './files/folder-scan.js';
 import { type Problem, problemOf } from './lib/problems.js';
 import {
   type FilesTarget,
@@ -19,9 +19,9 @@ import {
   contentTables,
   contentScan,
   kindsNotKnownLine,
-  laterLines,
   olderEngineRefusal,
   requirePage,
+  settleKinds,
   skippedLines,
 } from './project-files.js';
 import { operationProblemLines, operationProblems } from './render/operation-problems.js';
@@ -188,21 +188,17 @@ interface ContentToSend {
   target: FilesTarget;
   source: { id: string; snapshot: string | null };
   commit: string;
-  /** The kinds of files the server names for the site. */
-  served: readonly string[];
 }
 
 /** Sends content/ to the source of the site and waits until the server has read it. */
 async function sendContent(
   run: PreviewRun,
-  { scan, target, source, commit, served }: ContentToSend,
+  { scan, target, source, commit }: ContentToSend,
 ): Promise<void> {
   const { core, site, io } = run;
   // Before anything is stored or pushed, so that a refusal of either does not hide it.
   await reportUnknownKinds(run, scan);
-  const leftOut = settleLater(scan, served);
-  run.outcome.notSent.push(...leftOut);
-  for (const line of laterLines(leftOut)) io.err(line);
+  run.outcome.notSent.push(...(await settleKinds(scan, target, io)));
   const tables = await contentTables(run.cwd, source.id, commit);
   const { files } = await contentPush(scan, target, io, tables);
   io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${site} on ${target.origin}…`);
@@ -304,8 +300,7 @@ export async function previewProject(
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
     const run = { core, cwd, site: connection.site, io, outcome };
     const selected = { id: source.id, snapshot: source.selected?.snapshot ?? null };
-    const served = servedKinds(before);
-    await sendContent(run, { scan, target, source: selected, commit: commit.commit, served });
+    await sendContent(run, { scan, target, source: selected, commit: commit.commit });
     const siteRelease = await buildPreview(run, commit);
     await saveLastPreview(cwd, {
       server: connection.server,

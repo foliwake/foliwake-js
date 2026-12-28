@@ -9,6 +9,7 @@ import type { FileReport } from '../../asset-report.js';
 import type { AssetPush as Pushed } from '../../files/asset-push.js';
 import type { AssetOutcome } from '../../files/ensure-blobs.js';
 import type { FilesClient } from '../../files/files-http.js';
+import type { Refused } from '../../setting-hint.js';
 import type { AddOptions, AddedItem } from '../../media/add-item.js';
 
 /** The answer of --json, filled as the command works. */
@@ -16,6 +17,9 @@ interface PushReport extends Pushed {
   hashed: number;
   pictures?: FileReport<AddedItem> & { problems: string[] };
 }
+
+const refusedOf = (outcomes: readonly AssetOutcome[]): Refused[] =>
+  outcomes.flatMap(({ blob, code }) => (code === undefined ? [] : [{ code, file: blob.path }]));
 
 export default class AssetPush extends AssetCommand {
   static summary = 'Upload the large files and the missing pointed files of a folder; write their pointers';
@@ -61,6 +65,7 @@ export default class AssetPush extends AssetCommand {
     const { isStored } = await import('../../files/ensure-blobs.js');
     const folder = await this.assetPath(args.folder);
     const client = await this.filesClient(flags);
+    const where = { folder: `${folder}/`, site: client.site };
     const cache = await openHashCache({ trust: hashCacheTrusted(process.env, flags.verify ?? false) });
     const options = { cache, thresholdBytes: flags['assets-over'] };
     const report: PushReport = { ...emptyPush(), hashed: 0 };
@@ -73,11 +78,11 @@ export default class AssetPush extends AssetCommand {
     try {
       await pushAssets(client, folder, options, report).finally(settled);
     } catch (error) {
-      await this.sayEnded(report, flags.images ?? false);
+      await this.sayEnded(report, flags.images ?? false, where);
       throw error;
     }
-    await this.sayProblems(report);
-    for (const hint of await hintsOf(client, report.outcomes)) this.say(hint);
+    await this.sayProblems(report, where);
+    await this.sayHints(refusedOf(report.outcomes));
     this.sayPushed(report);
     const isWhole = report.outcomes.every(isStored) && report.problems.length === 0;
     if (!isWhole) process.exitCode = 1;
@@ -88,9 +93,13 @@ export default class AssetPush extends AssetCommand {
   }
 
   /** What was done before an error that ends the command; the reason follows. */
-  private async sayEnded(report: PushReport, wantsImages: boolean): Promise<void> {
+  private async sayEnded(
+    report: PushReport,
+    wantsImages: boolean,
+    where: { folder: string; site: string },
+  ): Promise<void> {
     if (report.outcomes.length > 0) {
-      await this.sayProblems(report);
+      await this.sayProblems(report, where);
       this.sayPushed(report);
     }
     this.sayNotTried(report);
@@ -128,20 +137,11 @@ export default class AssetPush extends AssetCommand {
     if (report.failed!.length + problems.length > 0) process.exitCode = 1;
   }
 
-  private async sayProblems(pushed: Pushed): Promise<void> {
+  private async sayProblems(pushed: Pushed, { folder, site }: { folder: string; site: string }): Promise<void> {
+    const { leftOutLine } = await import('../../files/site-kinds.js');
+    for (const each of pushed.leftOut) this.say(leftOutLine(folder, site, each));
     const { isStored, outcomeLine } = await import('../../files/ensure-blobs.js');
     const failed = pushed.outcomes.filter((outcome) => !isStored(outcome));
     for (const line of [...failed.map(outcomeLine), ...pushed.problems]) this.say(line);
   }
-}
-
-/** The next steps for the refused files, each once. */
-async function hintsOf(client: FilesClient, outcomes: readonly AssetOutcome[]): Promise<Set<string>> {
-  const { refusalHint } = await import('../../asset-refusal.js');
-  const hints = new Set<string>();
-  for (const { blob, code } of outcomes) {
-    const hint = code === undefined ? null : await refusalHint(client, code, blob.path);
-    if (hint !== null) hints.add(hint);
-  }
-  return hints;
 }

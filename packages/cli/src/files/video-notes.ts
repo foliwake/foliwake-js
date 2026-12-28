@@ -3,8 +3,9 @@
 // the headers of a few boxes are read, with the engine's reader of them (files/mp4/).
 import { isPrintable } from '../lib/plain-text.js';
 import { shellWord } from '../lib/shell-word.js';
+import { FilesApiError } from './files-http.js';
 import { type ByteSource, HeldFile } from './held-file.js';
-import { requireSound } from './local-check.js';
+import { checkVideo } from './local-check.js';
 import { boxHeaderAt } from './mp4/iso-boxes.js';
 
 /** A place in the file, from `start` up to `end`. */
@@ -86,17 +87,20 @@ export async function videoTraits(source: ByteSource): Promise<VideoTraits> {
 /** The names of H.264 in a file. */
 const H264: ReadonlySet<string> = new Set(['avc1', 'avc3']);
 
+/** The file as ffmpeg takes it for a path: a name alone such as `file:a.mp4` or `-a.mp4` is something else to it. */
+const pathWord = (file: string): string => (/^(?:\/|\.\.?\/|[a-z]:[\\/])/i.test(file) ? file : `./${file}`);
+
 /** The command that moves the index to the start and changes nothing else; null when it cannot be copied as it is. */
 function fastStartCommand(file: string): string | null {
-  const place = file.startsWith('-') ? `./${file}` : file;
+  const place = pathWord(file);
   const result = `${place.replace(/\.mp4$/i, '')}.faststart.mp4`;
-  const command = `ffmpeg -i ${shellWord(place)} -c copy -movflags +faststart ${shellWord(result)}`;
+  const command = `ffmpeg -i ${shellWord(place)} -map 0 -c copy -movflags +faststart ${shellWord(result)}`;
   return isPrintable(command) ? command : null;
 }
 
 function indexNote(file: string): string {
   const command = fastStartCommand(file);
-  const way = command === null ? 'ffmpeg with -c copy -movflags +faststart' : `\`${command}\``;
+  const way = command === null ? 'ffmpeg with -map 0 -c copy -movflags +faststart' : `\`${command}\``;
   const late = `${file}: its index (moov) stands after the pictures, so it starts late.`;
   return `${late} ${way} makes a copy that starts at once.`;
 }
@@ -105,15 +109,45 @@ const codecNote = (file: string, codec: string): string =>
   `${file}: its pictures are not H.264 but ${JSON.stringify(codec)}, which some browsers do not play. Export it with ` +
   'H.264 pictures to have it play everywhere.';
 
-/** What to say of the video `file` before it is sent; nothing of one that is broken, which is refused later. */
+/** So many places of the file are read for the notes, the check included; a usual video needs some dozens. */
+export const NOTE_READS = 5_000;
+
+class ReadsUsedUp extends Error {}
+
+/** The same file, for at most `reads` reads. */
+function limited({ size, readInto }: ByteSource, reads: number): ByteSource {
+  let left = reads;
+  return {
+    size,
+    async readInto(offset, target) {
+      if (left === 0) throw new ReadsUsedUp();
+      left -= 1;
+      await readInto(offset, target);
+    },
+  };
+}
+
+/** The traits of a video that passes its check; null of any other, and when the reads are used up. */
+const traitsOf = (held: HeldFile): Promise<VideoTraits | null> =>
+  held.look(async (file) => {
+    const source = limited(file, NOTE_READS);
+    try {
+      await checkVideo(source);
+      return await videoTraits(source);
+    } catch (error) {
+      if (error instanceof ReadsUsedUp || error instanceof FilesApiError) return null;
+      throw error;
+    }
+  });
+
+/**
+ * What to say of the video `file` before it is sent. Nothing of one that is broken, which is refused later, nor of one
+ * with so many boxes that looking further would hold its upload up.
+ */
 export async function videoNotes(file: string): Promise<string[]> {
-  const held = await HeldFile.at(file);
-  const isSound = await requireSound({ held, ext: 'mp4' }).then(
-    () => true,
-    () => false,
-  );
-  if (!isSound) return [];
-  const { isIndexLast, codec } = await held.look(videoTraits);
+  const traits = await traitsOf(await HeldFile.at(file));
+  if (traits === null) return [];
+  const { isIndexLast, codec } = traits;
   return [
     ...(isIndexLast ? [indexNote(file)] : []),
     ...(codec === null || H264.has(codec) ? [] : [codecNote(file, codec)]),

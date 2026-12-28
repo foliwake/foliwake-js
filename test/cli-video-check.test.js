@@ -10,7 +10,7 @@ import { after, before, describe, test } from 'node:test';
 
 import { HeldFile } from '../packages/cli/dist/files/held-file.js';
 import { isCheckedHere, requireSound } from '../packages/cli/dist/files/local-check.js';
-import { videoNotes } from '../packages/cli/dist/files/video-notes.js';
+import { NOTE_READS, videoNotes } from '../packages/cli/dist/files/video-notes.js';
 import { original, sha256 } from '../tools/indexed-file-sync.mjs';
 import { MODULES, MP4_DIR, REWRITES, changedModules, readRecord } from '../tools/video-check-sync.mjs';
 import { box, cutVideo, ftyp, goodVideo, lateVideo, longHeader, moov, track } from './helpers/video.js';
@@ -104,7 +104,10 @@ describe('a video on this computer', () => {
     const [note, ...more] = await videoNotes(file);
     assert.deepEqual(more, []);
     assert.match(note, /its index \(moov\) stands after the pictures, so it starts late\. `ffmpeg -i '/);
-    assert.match(note, /turn'\\''s\.MP4' -c copy -movflags \+faststart '.*turn'\\''s\.faststart\.mp4'` makes a copy/);
+    assert.match(
+      note,
+      /turn'\\''s\.MP4' -map 0 -c copy -movflags \+faststart '.*turn'\\''s\.faststart\.mp4'` makes a copy/,
+    );
   });
 
   test('other pictures than H.264, by the first video track', async () => {
@@ -112,6 +115,30 @@ describe('a video on this computer', () => {
     const [note, ...more] = await videoNotes(await placed('hevc.mp4', hevc));
     assert.deepEqual(more, []);
     assert.match(note, /its pictures are not H\.264 but "hvc1", which some browsers do not play/);
+  });
+
+  test('no note of a video with very many boxes: the look at it ends after so many reads', async () => {
+    const many = Buffer.concat(Array(100_000).fill(box('free')));
+    const inTheTable = box('stbl', [many, box('stsd', [Buffer.alloc(8), box('hvc1', Buffer.alloc(78))])]);
+    const handler = box('hdlr', [Buffer.alloc(8), 'vide', Buffer.alloc(12)]);
+    const index = moov(box('trak', [box('mdia', [handler, box('minf', [inTheTable])])]));
+    const CASES = {
+      'below its index, which the check passes': Buffer.concat([ftyp(), box('mdat'), index]),
+      'in the file, which the check looks at': Buffer.concat([
+        ftyp(),
+        box('mdat'),
+        many.subarray(0, 8 * 50_000),
+        moov(track()),
+      ]),
+    };
+    for (const [what, bytes] of Object.entries(CASES)) {
+      const file = await placed('many.mp4', bytes);
+      await checked(file);
+      const began = performance.now();
+      assert.deepEqual(await videoNotes(file), [], what);
+      assert.ok(performance.now() - began < 5_000, what);
+    }
+    assert.ok(NOTE_READS <= 5_000);
   });
 
   test('a track that does not describe its pictures is not judged', async () => {

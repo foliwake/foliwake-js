@@ -6,6 +6,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
+import { pointerBytes } from '../packages/cli/dist/files/pointer.js';
 import { assetHome } from './helpers/asset-project.js';
 import { PART_BYTES, SITE, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 import { contentOf, listOf, twoSites } from './helpers/media-copy.js';
@@ -13,6 +14,7 @@ import { cutVideo, goodVideo, lateVideo } from './helpers/video.js';
 
 const VIDEO = goodVideo('a turn');
 const OTHER = goodVideo('another turn');
+const pointerOf = (bytes, type) => pointerBytes({ sha256: sha256Of(bytes), bytes: bytes.length, type });
 const AS_FILE = 'To keep the file as it is, unchecked and only to be downloaded, add it with';
 
 describe('foliwake asset, videos', { timeout: 300_000 }, () => {
@@ -81,7 +83,10 @@ describe('foliwake asset, videos', { timeout: 300_000 }, () => {
       const project = await home.folder({ 'turn.mp4': lateVideo() });
       const run = await ran(project, add);
       assert.match(run.stderr, /^Note: turn\.mp4: its index \(moov\) stands after the pictures, so it starts late\./m);
-      assert.match(run.stderr, /`ffmpeg -i turn\.mp4 -c copy -movflags \+faststart turn\.faststart\.mp4`/);
+      assert.match(
+        run.stderr,
+        /`ffmpeg -i \.\/turn\.mp4 -map 0 -c copy -movflags \+faststart \.\/turn\.faststart\.mp4`/,
+      );
       assert.equal(catalog().find('video/turn').kind, 'video');
       const asFile = await ran(project, ['add', 'turn.mp4', '--as', 'file/turn', '--as-file']);
       assert.doesNotMatch(asFile.stderr, /Note:/, 'a download plays nowhere');
@@ -110,8 +115,9 @@ describe('foliwake asset, videos', { timeout: 300_000 }, () => {
       assert.doesNotMatch(run.stderr, /fwdl/);
       return run.stderr;
     }
-    const commandWith = (list) =>
-      `An admin allows it with \`foliwake site set --site ${SITE} --server ${api.origin} files.allow '${list}'\`.`;
+    const settingTo = (list) =>
+      `foliwake site set --site ${SITE} --server ${api.origin} --expect 7 files.allow '${list}'`;
+    const commandWith = (list) => `An admin allows it with \`${settingTo(list)}\`.`;
 
     test('the setting with the kinds it has, what to update first, and the other way', async () => {
       const text = await refusal({ files: { allow: ['text', 'indexed'] } });
@@ -125,8 +131,12 @@ describe('foliwake asset, videos', { timeout: 300_000 }, () => {
       assert.equal(advice, `${AS_FILE} --as video/turn --as-file.`);
     });
 
-    test('a site without the setting', async () => {
-      assert.ok((await refusal({})).includes(commandWith('["video"]')));
+    test('a site without the setting, and one that has it under its older name', async () => {
+      const command = `foliwake site set --site ${SITE} --server ${api.origin} --expect 7`;
+      const none = await refusal({});
+      assert.ok(none.includes(`\`${command} files '{"allow":["video"]}'\``), none);
+      const older = await refusal({ data: { allow: ['.csv'] } });
+      assert.ok(older.includes(`\`${command} data.allow '[".csv",".mp4"]'\``), older);
     });
 
     test('settings that this sign-in may not read, or that name the kind already: how to look', async () => {
@@ -205,13 +215,76 @@ describe('foliwake asset, videos', { timeout: 300_000 }, () => {
       ]);
     });
 
+    describe('push to a site that takes no videos', () => {
+      const LARGE = goodVideo(Buffer.alloc(300 * 1024, 5));
+      const MP3 = Buffer.alloc(300 * 1024, 6);
+      const files = {
+        'content/large.mp4': LARGE,
+        'content/my large.mp4': LARGE,
+        'content/cut.mp4': LARGE.subarray(0, -1),
+        'content/small.mp4': cutVideo(),
+        'content/song.mp3': MP3,
+      };
+
+      for (const code of ['FILE_KIND_NOT_ALLOWED', 'FILES_NOT_ENABLED']) {
+        test(`${code}: they stay as they are, with one line, and the others are stored`, async () => {
+          api.state.notTaken.set('mp4', code);
+          const project = await home.folder(files);
+          const run = await ran(project, ['push', '--json']);
+          assert.deepEqual(run.json.leftOut, [{ kind: 'video', files: ['cut.mp4', 'large.mp4', 'my large.mp4'] }]);
+          const names = 'cut.mp4, large.mp4, my large.mp4';
+          const line = `Left out of content/, since site ${SITE} does not take videos: ${names}\n`;
+          assert.equal(run.stderr.split(line).length, 2, run.stderr);
+          assert.doesNotMatch(run.stderr, /files\.allow|small/);
+          assert.deepEqual([run.json.written, run.json.problems], [['content/song.mp3.ptr'], []]);
+          assert.deepEqual(sent().length > 0 && [...api.state.stored.keys()], [`${sha256Of(MP3)}.mp3`]);
+        });
+      }
+
+      test('one with a pointer is wanted in the store, and refused as before', async () => {
+        const project = await home.folder({ 'content/large.mp4': LARGE });
+        await ran(project, ['add', 'content/large.mp4']);
+        api.state.notTaken.set('mp4', 'FILE_KIND_NOT_ALLOWED');
+        const run = await ran(project, ['push', '--json'], 1);
+        assert.deepEqual([run.json.outcomes[0].state, run.json.leftOut], ['refused', []]);
+      });
+
+      test('a small broken one is none of the business of push', async () => {
+        const project = await home.folder({ 'content/small.mp4': cutVideo() });
+        const run = await ran(project, ['push', '--json']);
+        assert.deepEqual([run.json.problems, run.json.leftOut], [[], []]);
+        assert.deepEqual(
+          api.state.requests.filter((request) => /batch/.test(request)),
+          [],
+        );
+      });
+    });
+
+    test('several refused kinds: one command for all, after the last file', async () => {
+      api.state.entry = { files: { allow: ['text'] } };
+      for (const ext of ['mp4', 'fwix']) api.state.notTaken.set(ext, 'FILE_KIND_NOT_ALLOWED');
+      const project = await home.folder({ 'content/a.mp4': VIDEO, 'content/b.fwix': 'x', 'content/c.mp4': OTHER });
+      const run = await ran(project, ['add', 'content/a.mp4', 'content/b.fwix', 'content/c.mp4'], 1);
+      const command = `foliwake site set --site ${SITE} --server ${api.origin} --expect 7`;
+      assert.equal(run.stderr.split('site set').length, 2, run.stderr);
+      assert.ok(run.stderr.includes(`\`${command} files.allow '["text","indexed","video"]'\``), run.stderr);
+      assert.ok(run.stderr.indexOf('site set') > run.stderr.indexOf('c.mp4: FILE_KIND'), 'after the last one');
+
+      const pointed = { 'content/a.mp4.ptr': pointerOf(VIDEO, 'video/mp4') };
+      const pushing = await home.folder({ ...pointed, 'content/b.fwix': Buffer.alloc(300 * 1024, 1) });
+      const pushed = await ran(pushing, ['push'], 1);
+      assert.equal(pushed.stderr.split('site set').length, 2, pushed.stderr);
+      assert.ok(pushed.stderr.includes('["text","indexed","video"]'), pushed.stderr);
+    });
+
     test('a broken one gets no pointer, and add and push send none of it', async () => {
       const broken = goodVideo(Buffer.alloc(300 * 1024, 5)).subarray(0, -1);
       const project = await home.folder({ 'content/turn.mp4': broken });
       const added = await ran(project, ['add', 'content/turn.mp4'], 1);
       assert.match(added.stderr, /CONTENT_DATA_INVALID: The file is cut off or damaged/);
       const pushed = await ran(project, ['push', '--json'], 1);
-      assert.deepEqual([pushed.json.outcomes[0].state, pushed.json.written], ['refused', []]);
+      assert.match(pushed.json.problems[0], /^turn\.mp4: CONTENT_DATA_INVALID: The file is cut off/);
+      assert.deepEqual([pushed.json.outcomes, pushed.json.written], [[], []]);
       assert.deepEqual(await readdir(path.join(project.cwd, 'content')), ['turn.mp4']);
       assert.deepEqual(sent(), []);
     });

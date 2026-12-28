@@ -14,16 +14,19 @@ Videos (`.mp4`) in the media catalog, for a server whose engine knows them.
   does not allow videos, on an older server, and under a name that is a download already; the refusal says what helps.
   It never becomes a download by itself.
 - A video is checked on this computer before a byte is sent, by the headers of its parts, so a large file that was cut
-  off is refused at once. `asset add` notes an index after the pictures, with the `ffmpeg` command that moves it, and
-  pictures that are not H.264.
+  off is refused without being sent. `asset add` notes an index after the pictures, with the `ffmpeg` command that moves
+  it, and pictures that are not H.264.
 - `asset ls --type video`, `show`, `fetch`, `push`, `status`, `export`, `import` and `release diff` know videos, and
   `foliwake dev --remote` passes them on with byte ranges.
-- `foliwake preview` sends the `.mp4` files of `content/`, and leaves them out, named, when the server does not say that
-  it knows videos. A large one stops the preview on a site that does not allow videos, as other kinds do.
-- `foliwake asset push` sends the large `.mp4` files of the folder and writes pointers for them. It ends with exit code
-  1 when the site does not take them; before, it left them alone.
-- The refusal of a kind of files that the site does not allow has the whole command to allow it, with the kinds the site
-  allows already, when your sign-in may read them.
+- Without `--as`, `asset add content/turn.mp4` uploads the file and writes a pointer for it, as for other data files. It
+  was refused before.
+- `foliwake preview` and `foliwake asset push` send the `.mp4` files of `content/` to a site that takes videos:
+  `preview` all of them, `push` the large ones, with a pointer for each. There a broken file, or one whose path a push
+  cannot carry, stops the preview. On a site that does not take videos, and on an older server, they are left out as
+  before, now with a line that names them; `asset push --json` has them as `leftOut`.
+- The refusal of kinds of files that the site does not allow has one command to allow all of them, with the kinds the
+  site allows already and the revision it was made for, when your sign-in may read the settings.
+- `asset import --json` has the `code` of the server's refusal for an item that it refuses.
 - `@foliwake/site-check`: a `file` field of a model may name the kind `video`.
 - `@foliwake/core-contract`: `media.list` takes the kind `video`.
 - `create-foliwake`: the skill for coding agents names `.mp4` files.
