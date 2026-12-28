@@ -1,5 +1,31 @@
 # @foliwake/core-contract
 
+## 0.27.0
+
+### Minor Changes
+
+- 17904c7: The media catalog takes files of any type. `foliwake asset add manual.pdf --as manuals/engine` makes a download of it; an
+  mp3, geojson, csv, json, txt or fwix file named with `--as` becomes an item of its kind, which the server checks, and
+  `--as-file` keeps a file as a download that nobody checks. Without `--as` a data file still gets a pointer. Large files go
+  in parts and go on after a stop, large pictures too. Pages cannot link such files yet.
+  
+  - `asset fetch --item <name>` downloads the current file of an item, checked and never over a file that is there.
+  - `asset ls --type` knows every kind; `show`, `usage`, `trash` and `restore` speak of all of them.
+  - `asset export` writes the kind and the original extension into a second version of its list. `asset import` reads both
+    versions, reads files in pieces and sends large ones in parts; an older CLI does not read the second version.
+  - `--json`: an added item has its `kind`, and `reference` is `null` for one that pages cannot link.
+  - A server whose storage or downloads are busy (`STORE_BUSY`, `DOWNLOADS_BUSY`) is asked again when it says so.
+  
+  Files other than pictures need a server whose engine takes them; an older one is named as such, and pictures work with it.
+- 412520d: `foliwake release diff` shows before a publication how the current preview differs from live: first the pages that would
+  lose pictures or files, then every page that is new, changed, moved or only on live, with its pictures and files by name
+  and version, what happens to new code, and the `publish --expect` command for exactly this preview.
+  
+  - `--page <address or id>` shows one page alone. `--json` has everything, with stable codes.
+  - Exit 0 when everything was compared, 1 when not or only in part; with `--exit-code`, 2 when there are warnings.
+  
+  It needs a server whose engine answers `channels.changes` with `detail`; an older one is named as such.
+
 ## 0.26.0
 
 ### Minor Changes
