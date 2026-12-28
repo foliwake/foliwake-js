@@ -112,7 +112,7 @@ const fileLines = ({ files }: Difference): NamedLine[] =>
     line: `data file ${file.name}${besides(file)}: ${fileText(file)}`,
   }));
 
-const FILES_NOT_COMPARED = { unreadable: 'the record of one is damaged' };
+const FILES_NOT_COMPARED = { unreadable: 'their list or the record of one is damaged' };
 
 function fileNotes({ files }: Difference): string[] {
   const withheld = withheldNotes(files, 'data file', 'data files');

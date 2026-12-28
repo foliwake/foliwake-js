@@ -577,7 +577,8 @@ Warnings
   name and version (`replaced, version 2 → 3 at 1 place`).
 - A preview can go live in up to three ways: its pages on live's code, its pages with the new code, or, when a migration
   made it, as it is. A public address can go in one of them and stay in another, so each such warning says when. It is
-  about a page that becomes a header or footer, a query index, the sitemap or the site icon.
+  about a page that becomes a header or footer, a query index, the sitemap or the site icon. Such an address is gone, or
+  it asks for a token because of the access rules of the code.
 - Pictures that lie beside the pages in a source have no names in a release. For them the command says only whether the
   stored files differ. What cannot be known is said as `Not known`; it does not mean that nothing differs.
 - Pages only on live stay there after `foliwake publish`. When a migration made the preview, `foliwake migration commit`

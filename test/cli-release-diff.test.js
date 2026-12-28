@@ -178,8 +178,10 @@ describe('release diff: the pages', () => {
 
   test('what becomes of public addresses, for each way the preview can go live', async () => {
     const addressesGone = [
-      { path: '/sitemap.xml', kind: 'sitemap', when: ['new-code', 'migration'] },
-      { path: '/favicon.ico', kind: 'icon', when: ['pages'] },
+      { path: '/sitemap.xml', kind: 'sitemap', how: 'removed', when: ['new-code', 'migration'] },
+      { path: '/favicon.ico', kind: 'icon', how: 'removed', when: ['pages'] },
+      { path: '/query-index.json', kind: 'index', how: 'closed', when: ['pages'] },
+      { path: '/later.json', kind: 'index', how: 'paused', when: ['pages'] },
     ];
     const warnings = [
       { code: 'PAGE_BECOMES_PART', page: 'note', when: ['new-code'] },
@@ -189,14 +191,17 @@ describe('release diff: the pages', () => {
     ];
     const run = await diffOf([pageOf('note', 'role')], { addressesGone, warnings });
     const withCode = 'when they are published together with the new code';
+    const alone = "when the pages are published on live's code";
     const migrated = 'when `foliwake migration commit` takes this preview live';
     assertLines(run, [
       `/note (note): ${withCode}`,
       `/note (note): ${migrated}`,
-      'Public addresses of live, besides its pages, that go:',
-      `/sitemap.xml (sitemap): ${withCode}, and ${migrated}`,
-      "/favicon.ico (site icon): when the pages are published on live's code",
-      `The access rules are not those of live, so addresses may close or open; which is not told: ${withCode}`,
+      'Public addresses of live, besides its pages, that go or close:',
+      `/sitemap.xml (sitemap), gone: ${withCode}, and ${migrated}`,
+      `/favicon.ico (site icon), gone: ${alone}`,
+      `/query-index.json (query index), asks for a token, by the access rules of the code: ${alone}`,
+      `/later.json (query index), paused (this command does not know it: update the CLI): ${alone}`,
+      `The access rules are not those of live, so pages may close or open; which ones is not told: ${withCode}`,
     ]);
   });
 
@@ -343,7 +348,7 @@ describe('release diff: pictures and files of a page', () => {
       ...Object.values(lines),
       `${lines.fewer} (1 page):`,
       'Headers and footers of live that become pages of their own: they get a public address (1 page):',
-      'Not known: changes of data files (the record of one is damaged)',
+      'Not known: changes of data files (their list or the record of one is damaged)',
     ]);
   });
 

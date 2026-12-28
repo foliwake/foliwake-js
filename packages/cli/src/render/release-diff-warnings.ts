@@ -66,18 +66,29 @@ function linesOfCode(diff: ReleaseDiff, code: Warning['code'], heading: string):
   return [`  ${heading} (${counted(own.length, 'page')}):`, ...cut(lines, mostOf(diff, MOST_LINES), '    ')];
 }
 
-const ADDRESS_KINDS: Readonly<Record<NonNullable<Detail['addressesGone']>[number]['kind'], string>> = {
+type AddressGone = NonNullable<Detail['addressesGone']>[number];
+
+const ADDRESS_KINDS: Readonly<Record<AddressGone['kind'], string>> = {
   index: 'query index',
   sitemap: 'sitemap',
   icon: 'site icon',
   plain: 'plain HTML of the home page',
 };
 
+const GONE_HOW: Readonly<Record<AddressGone['how'], string>> = {
+  removed: 'gone',
+  closed: 'asks for a token, by the access rules of the code',
+};
+
 function addressesGoneLines(diff: ReleaseDiff): string[] {
   const lines = (diff.detail.addressesGone ?? []).map(
-    ({ path, kind, when }) => `    ${path} (${textOf(ADDRESS_KINDS, kind)})${whenText(when)}`,
+    ({ path, kind, how, when }) =>
+      `    ${path} (${textOf(ADDRESS_KINDS, kind)}), ${textOf(GONE_HOW, how)}${whenText(when)}`,
   );
-  return ['  Public addresses of live, besides its pages, that go:', ...cut(lines, mostOf(diff, MOST_LINES), '    ')];
+  return [
+    '  Public addresses of live, besides its pages, that go or close:',
+    ...cut(lines, mostOf(diff, MOST_LINES), '    '),
+  ];
 }
 
 type GeneralText = (warning: Warning, diff: ReleaseDiff) => string[];
@@ -85,7 +96,7 @@ type GeneralText = (warning: Warning, diff: ReleaseDiff) => string[];
 const GENERAL: Readonly<Record<string, GeneralText>> = {
   PUBLIC_ADDRESS_GONE: (_warning, diff) => addressesGoneLines(diff),
   ACCESS_RULES_DIFFER: ({ when }) => [
-    `  The access rules are not those of live, so addresses may close or open; which is not told${whenText(when)}`,
+    `  The access rules are not those of live, so pages may close or open; which ones is not told${whenText(when)}`,
   ],
   PAGES_ONLY_ON_LIVE: (_warning, { onlyLive }) => [
     `  Live has ${counted(onlyLive.length, 'page')} that the preview does not have`,
