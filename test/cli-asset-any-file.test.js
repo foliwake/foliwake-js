@@ -12,8 +12,10 @@ import { pathToFileURL } from 'node:url';
 
 import { referenceOf } from '../packages/cli/dist/media/add-item.js';
 import { itemFormatOf, kindOf } from '../packages/cli/dist/media/item-kinds.js';
+import { newRequestId } from '../packages/cli/dist/media/requests.js';
+import { createRemoteCaller } from '../packages/cli/dist/remote/remote-caller.js';
 import { assetHome } from './helpers/asset-project.js';
-import { BROKEN, PART_BYTES, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
+import { BROKEN, PART_BYTES, SITE, TOKEN, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 
 // The parser the engine reads pages with, of a package that has it: CommonMark and tables.
 const parserOf = createRequire(new URL('../packages/create-foliwake/package.json', import.meta.url));
@@ -108,6 +110,12 @@ describe('the Markdown of an item', () => {
       }
     });
   }
+
+  test('an alt text of spaces alone stays a space, by which a page says that a picture is decorative', () => {
+    for (const alt of [' ', '  \n ']) assert.equal(linked('', { kind: 'image', alt }), '![ ](asset:docs/a-b)');
+    assert.equal(linked('', { kind: 'image', alt: '' }), '![](asset:docs/a-b)');
+    assert.equal(linked('', { kind: 'image', alt: ' An arm ' }), '![An arm](asset:docs/a-b)');
+  });
 
   test('line breaks and spaces around the title do not break it', () => {
     const [{ text }] = readBack(linked('  one\n\n# two\r\n\tthree \u2028 four  '));
@@ -575,6 +583,55 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
           });
         }
       }
+
+      /** What becomes of each answer that speaks of the item: `taken`, or the code of its refusal. */
+      async function answersOf(item) {
+        const site = SITE;
+        const caller = createRemoteCaller({ origin: api.origin, token: TOKEN });
+        const file = { sha256: sha256Of(PDF), bytes: PDF.length, ext: 'fwdl', original: 'pdf' };
+        const reads = {
+          get: { site, item: `~${item.id}` },
+          list: { site },
+          resolve: { site, names: [`~${item.id}`], versions: true },
+          createPlan: { site, files: [{ path: 'other', file }] },
+          uses: { site, item: `~${item.id}` },
+        };
+        const said = {};
+        for (const [name, input] of Object.entries(reads)) {
+          said[name] = await caller.media[name](input).then(
+            () => 'taken',
+            (error) => error.coreError.code,
+          );
+        }
+        const edit = { site, request: newRequestId(), item: `~${item.id}`, rev: item.rev, title: 'New' };
+        const edited = await caller.media.edit(edit).catch((error) => error.coreError);
+        return { ...said, edit: edited.code ?? 'taken' };
+      }
+
+      test('a translation map with the words of the contract as languages is no item, in no answer', async () => {
+        await withManual();
+        const [item] = catalog().items;
+        item.alt = { current: 'Now', path: 'A road', sha256: 'x', ext: '../x', versions: 'y' };
+        const answers = await answersOf(item);
+        assert.deepEqual([...new Set(Object.values(answers))], ['taken'], JSON.stringify(answers));
+      });
+
+      test('an item is looked at in every answer that has one', async () => {
+        await withManual();
+        const [item] = catalog().items;
+        item.path = '../victim';
+        const wrong = 'SERVER_ANSWER_INVALID';
+        const expected = { get: wrong, list: wrong, resolve: wrong, createPlan: wrong, uses: 'taken', edit: wrong };
+        assert.deepEqual(await answersOf(item), expected);
+      });
+
+      test('an older version of an item is looked at too', async () => {
+        await withManual();
+        const [item] = catalog().items;
+        item.versions.unshift({ ...item.versions[0], n: 0, sha256: '../x' });
+        const { get, resolve } = await answersOf(item);
+        assert.deepEqual([get, resolve], ['SERVER_ANSWER_INVALID', 'SERVER_ANSWER_INVALID']);
+      });
 
       test('every command that hears of it refuses it, not `fetch` alone', async () => {
         const project = await withManual();

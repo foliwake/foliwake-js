@@ -210,12 +210,15 @@ const SPECIAL = /[\\[\]`*_<&|]/g;
 /** A text for these brackets, on one line. */
 const inBrackets = (text: string): string => text.replace(/\s+/g, ' ').trim().replace(SPECIAL, '\\$&');
 
+/** An alt text of spaces alone stays one space: with it a page says that the picture is decorative. */
+const altInBrackets = (alt: string): string => (/^\s+$/.test(alt) ? ' ' : inBrackets(alt));
+
 /**
  * The Markdown of the item in a page: a picture is shown, a file of any other kind is linked by its title, or by the
  * last part of its name when that is empty. An alt text in several languages is left to the page's language.
  */
 export function referenceOf({ alt, path, kind, title }: Pick<MediaItem, 'alt' | 'path' | 'kind' | 'title'>): string {
-  if (kind === 'image') return `![${typeof alt === 'string' ? inBrackets(alt) : ''}](asset:${path})`;
+  if (kind === 'image') return `![${typeof alt === 'string' ? altInBrackets(alt) : ''}](asset:${path})`;
   return `[${inBrackets(title) || path.split('/').at(-1)}](asset:${path})`;
 }
 

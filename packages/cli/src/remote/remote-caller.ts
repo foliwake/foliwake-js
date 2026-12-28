@@ -33,11 +33,11 @@ function failureOf(error: unknown, origin: string): CoreFailure {
 }
 
 /**
- * The answer of the media catalog when all it says of files can be used (media-answers.ts). Any other is a failure of
+ * The answer, when all it says of files of the media catalog can be used (media-answers.ts). Any other is a failure of
  * the server under way: a change it answers so may be saved.
  */
-function checkedMedia(answer: unknown, origin: string): unknown {
-  const field = wrongMediaField(answer);
+function checkedMedia(procedure: string, answer: unknown, origin: string): unknown {
+  const field = wrongMediaField(procedure, answer);
   if (field === null) return answer;
   const message = `The server ${origin} answered with an item of the media catalog that has no usable "${field}".`;
   throw new CoreFailure({ code: 'SERVER_ANSWER_INVALID', category: 'internal', retryable: false, message });
@@ -69,7 +69,7 @@ export function createRemoteCaller(options: RemoteCallerOptions): CoreCaller {
     const answer = await rpcCall({ url, type, input, headers, fetch: sending }).catch((error: unknown) => {
       throw failureOf(error, origin);
     });
-    return path.startsWith('media.') ? checkedMedia(answer, origin) : answer;
+    return checkedMedia(path, answer, origin);
   };
 
   const node = (path: string[]): unknown =>
