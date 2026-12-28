@@ -28,6 +28,9 @@ export function pagesText({ count, isComplete }) {
   return `Used on ${isComplete ? '' : 'at least '}${counted(count, 'page')}`;
 }
 
+/** A header or footer reaches more people than one page does. */
+export const sharedText = (shared) => `the site's ${shared}, which other pages show`;
+
 const isWaiting = (card) => card.state !== 'refused' && card.decision === null;
 
 /** The groups of the overview, and which cards are in each. */

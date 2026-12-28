@@ -1,7 +1,7 @@
 // One draft large, beside the version it replaces, with all that helps to decide. A decision leads on to the next draft
 // that waits for one.
 import { el, fill, keyed, outside, painted, say } from './dom.js';
-import { decisionText, inGroup, pagesText, sizeText, stateText } from './texts.js';
+import { decisionText, inGroup, pagesText, sharedText, sizeText, stateText } from './texts.js';
 import { sidesOf, viewerOf } from './viewers.js';
 import { WordsForm } from './words.js';
 
@@ -84,6 +84,7 @@ export class LookView {
     this.seal = undefined;
     this.panes = [];
     this.isActual = false;
+    this.isShown = false;
     this.words = null;
     this.title = el('h1', { tabindex: '-1' });
     this.position = el('p', { class: 'position' });
@@ -125,8 +126,13 @@ export class LookView {
 
   showButtons() {
     const { card } = this;
-    this.choose.disabled = !this.app.canChoose(card);
+    this.choose.disabled = !this.canChoose(card);
     this.leave.disabled = !this.app.canDecide(card);
+  }
+
+  /** What was seen small in the overview is not enough here: this view has to show it too. */
+  canChoose(card) {
+    return this.isShown && this.app.canChoose(card);
   }
 
   /** Another draft in the view, or the same after its file was changed. */
@@ -150,6 +156,7 @@ export class LookView {
 
   async showSides(card) {
     this.isActual = false;
+    this.isShown = false;
     this.zoomer.setAttribute('aria-pressed', 'false');
     const panes = sidesOf(card).map((side) => new Pane(card, side));
     this.panes = panes;
@@ -161,7 +168,8 @@ export class LookView {
     if (this.panes !== panes) return; // another draft is open by now
     for (const [at, pane] of panes.entries()) if (areShown[at]) this.app.noteShown(card, pane.side.side);
     for (const pane of panes) this.follow(pane);
-    if (areShown.every(Boolean)) this.compare(card);
+    this.isShown = areShown.every(Boolean);
+    if (this.isShown) this.compare(card);
     this.showButtons();
   }
 
@@ -203,7 +211,7 @@ export class LookView {
       ...(twins.length === 0 ? [] : [`The same picture as ${twins.join(', ')}: choose one of them.`]),
       ...differences,
     ];
-    const words = current === null ? null : currentWords(current);
+    const words = current === null ? [] : currentWords(current);
     const notes = told.map((note) => el('p', { class: 'note' }, note));
     fill(this.notes, el('p', { class: 'what' }, stateText(card)), notes, words);
   }
@@ -211,7 +219,7 @@ export class LookView {
   showPages({ pages }) {
     if (pages === null) return fill(this.pages);
     const places = pages.places.map(({ where, title, shared, links }) => {
-      const what = shared === null ? title : `the site's ${shared}, which other pages show`;
+      const what = shared === null ? title : sharedText(shared);
       const open = links.flatMap(({ channel, url }) => [' ', outside(url, channel)]);
       return el('li', {}, el('span', { class: 'where' }, where), what && ` ${what}`, ...open);
     });
@@ -235,7 +243,7 @@ export class LookView {
   /** The same decision again takes it back. */
   async decide(decision) {
     const { card } = this;
-    if (this.isMoving) return;
+    if (this.isMoving || (decision === 'chosen' && !this.canChoose(card))) return;
     this.isMoving = true;
     try {
       if (this.words !== null && !(await this.words.flush())) return;
@@ -295,7 +303,7 @@ function currentWords({ title, alt, tags }) {
   const rows = [['Title', title], ...texts, ['Tags', tags.join(', ') || null]];
   const shown = (value) => (value === null ? 'none' : value === '' ? 'decorative' : value);
   const list = rows.flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, shown(value))]);
-  return el('dl', { class: 'kept' }, list);
+  return [el('h2', {}, 'Words, which stay as they are'), el('dl', { class: 'kept' }, list)];
 }
 
 const languageTexts = (alt) => Object.entries(alt).map(([language, text]) => [`Alt text (${language})`, text]);

@@ -51,32 +51,30 @@ export class FinishView {
     if (this.app.view === this) this.update();
   }
 
-  /** Drawn again only for another content, so that a tick, the focus and the pictures stay. */
-  draw(id, ...children) {
+  /** `make` is only called for another content, so that a tick, the focus and the pictures stay. */
+  draw(id, make) {
     if (this.drawn === id) return;
     this.drawn = id;
-    fill(this.main, ...children);
+    fill(this.main, make());
     this.main.querySelector('h1').focus({ preventScroll: true });
   }
 
   showNothing() {
-    this.draw(
-      'nothing',
+    this.draw('nothing', () => [
       el('h1', { tabindex: '-1' }, 'Nothing is chosen yet'),
       el('p', {}, 'The list is made of the drafts you choose.'),
       el('p', {}, el('a', { href: '#' }, 'Back to the overview')),
-    );
+    ]);
   }
 
   showChecking() {
     const again = el('button', { class: 'main', onclick: () => void this.check() }, 'Check again');
     const text = this.problem ?? 'Checking what you chose against the site…';
-    this.draw(
-      `checking ${this.problem}`,
+    this.draw(`checking ${this.problem}`, () => [
       el('h1', { tabindex: '-1' }, 'Finish'),
       el('p', { class: 'waiting' }, text),
       this.problem !== null && again,
-    );
+    ]);
   }
 
   showProposal(chosen, proposal) {
@@ -88,8 +86,7 @@ export class FinishView {
       ['Not in the list', this.othersText()],
       ['The list', `${out} in ${runsIn}`],
     ];
-    this.draw(
-      proposal.id,
+    this.draw(proposal.id, () => [
       el('h1', { tabindex: '-1' }, `Write the list of ${counted(chosen.length, 'draft')}?`),
       el(
         'dl',
@@ -98,7 +95,7 @@ export class FinishView {
       ),
       proposal.isWhole ? this.question(chosen, proposal) : this.refusals(proposal),
       this.gallery(chosen),
-    );
+    ]);
   }
 
   othersText() {
@@ -148,7 +145,13 @@ export class FinishView {
     const refused = pictures.filter(({ state }) => state === 'refused');
     const rows = refused.map(({ seal, name, why }) => {
       const leave = () => void this.app.attempt('decide', { seal, decision: 'left', shown: [] });
-      return el('li', {}, el('strong', {}, name), ` ${why} `, el('button', { onclick: leave }, `Leave out ${name}`));
+      return el(
+        'li',
+        {},
+        el('strong', {}, name),
+        el('span', {}, why),
+        el('button', { onclick: leave }, `Leave out ${name}`),
+      );
     });
     const lookAgain = () => void this.app.attempt('look');
     const again = el('button', { class: 'main', onclick: lookAgain }, 'Read everything again');
@@ -190,8 +193,7 @@ export class FinishView {
       copy.textContent = 'Copied';
       say('The command is copied.');
     });
-    this.draw(
-      'written',
+    this.draw('written', () => [
       el('h1', { tabindex: '-1' }, `The list of ${counted(count, 'draft')} is written`),
       el('p', {}, `Nothing was sent yet. The list is ${file} in ${runsIn}. This command, run there, sends it:`),
       command === null
@@ -200,7 +202,7 @@ export class FinishView {
       el('p', { class: 'small' }, `SHA-256 of the list: `, el('code', {}, digest)),
       el('p', { class: 'small' }, 'The number names this very list. It does not prove who approved it.'),
       el('p', {}, 'The review is over. You can close this page.'),
-    );
+    ]);
   }
 
   press() {

@@ -398,7 +398,7 @@ small,
 /* One draft */
 .look {
   display: grid;
-  flex: 1;
+  flex: none;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 320px;
   height: calc(100vh - 57px);
 }
@@ -422,6 +422,7 @@ small,
   flex: 1 1 0;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 
 .pane figcaption {
@@ -502,6 +503,10 @@ small,
   display: grid;
   gap: 4px;
   overflow-wrap: anywhere;
+}
+
+.where {
+  font-weight: 600;
 }
 
 .kept,
@@ -604,8 +609,14 @@ small,
 
 .refusals {
   display: grid;
-  gap: 10px;
+  gap: 16px;
   overflow-wrap: anywhere;
+}
+
+.refusals li {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
 }
 
 .gallery {

@@ -1,0 +1,273 @@
+// The page of `foliwake asset review` in a real browser (system Chrome through playwright-core), with as many drafts as
+// a person looks at in one go: by keys alone from the first draft to the written list, and what must not happen on the
+// way. Without Chrome these tests are skipped, but never in CI.
+import assert from 'node:assert/strict';
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
+
+import { batchSite, fileOf } from './helpers/batch-project.js';
+import { launchBrowser } from './helpers/browser.js';
+import { sha256Of } from './helpers/fake-files-api.js';
+import { drawing, png } from './helpers/pictures.js';
+import { startReview } from './helpers/review-page.js';
+
+const COUNT = 60;
+const WAIT = { timeout: 15_000 };
+
+/** A small picture that is another one for each number. */
+const plain = (number, width = 48, height = 32) => drawing(width, height, (x, y) => [number * 4, x * 5, y * 7]);
+
+const nameOf = (at) => `signs/sign-${String(at).padStart(2, '0')}`;
+
+async function chromeOrNull() {
+  try {
+    return await launchBrowser();
+  } catch (error) {
+    if (process.env.CI) throw error;
+    return null;
+  }
+}
+
+describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
+  let browser;
+  let site;
+  const open = [];
+  before(async () => {
+    browser = await chromeOrNull();
+    site = await batchSite();
+  });
+  after(async () => {
+    await browser?.close();
+    await site?.close();
+  });
+  beforeEach((context) => {
+    if (browser === null) context.skip('there is no Google Chrome on this computer');
+    site.reset();
+  });
+  afterEach(async () => {
+    for (const { context, review } of open.splice(0)) {
+      await context?.close();
+      await review.stop();
+    }
+  });
+
+  function put(name, bytes, pages = []) {
+    site.api.state.stored.set(`${sha256Of(bytes)}.png`, bytes);
+    site.catalog.put(name, [{ ...fileOf(bytes), bytes: bytes.length }]);
+    site.catalog.shown[name] = pages;
+  }
+
+  /** Opens the review of these drafts, and writes down what the browser asked for and complained about. */
+  async function openPage(drafts) {
+    const folder = await site.project(drafts);
+    const started = { review: await startReview(folder) };
+    open.push(started);
+    started.context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await started.context.newPage();
+    const [requests, problems] = [[], []];
+    page.on('request', (request) => requests.push(request.url()));
+    page.on('pageerror', (error) => problems.push(String(error)));
+    page.on('console', (message) => message.type() === 'error' && problems.push(message.text()));
+    await page.goto(await started.review.address());
+    await page.waitForSelector('.card', WAIT);
+    return { ...started, folder, page, requests, problems };
+  }
+
+  const title = (page) => page.textContent('h1');
+  const canChoose = (page) => page.waitForSelector('.choose:not(:disabled)', WAIT);
+  const countOf = async (page, group) => {
+    const text = await page.textContent(`[data-group="${group}"]`);
+    return Number(/\((\d+)\)/.exec(text)[1]);
+  };
+
+  async function startLooking(page) {
+    await page.click('text=Start looking');
+    await canChoose(page);
+  }
+
+  /** Presses a key once the draft may be decided, and waits for the next one. */
+  async function press(page, key) {
+    await canChoose(page);
+    const before = await title(page);
+    await page.keyboard.press(key);
+    await page.waitForFunction((last) => document.querySelector('h1').textContent !== last, before, WAIT);
+  }
+
+  test('sixty drafts by keys alone: each decision leads on, undo leads back, the list has the chosen', async () => {
+    const drafts = {};
+    for (let at = 1; at <= COUNT; at += 1) {
+      drafts[nameOf(at)] = plain(at);
+      if (at % 2 === 0) put(nameOf(at), plain(at, 32, 32), [{ id: `page-${at}`, live: true }]);
+    }
+    const { page, review, folder, requests, problems } = await openPage(drafts);
+    assert.equal(await countOf(page, 'undecided'), COUNT);
+    requests.length = 0;
+    await startLooking(page);
+    const asked = new Set(requests.filter((url) => url.includes('/files/')));
+    assert.ok(asked.size <= 8, `only what comes next is loaded ahead, not ${asked.size} files`);
+
+    const left = [];
+    for (let at = 1; at <= COUNT; at += 1) {
+      assert.equal(await title(page), nameOf(at));
+      const key = at % 5 === 0 ? 'x' : 'c';
+      if (key === 'x') left.push(nameOf(at));
+      await press(page, key);
+      if (at !== 10) continue;
+      await page.keyboard.press('u');
+      await page.waitForFunction((name) => document.querySelector('h1').textContent === name, nameOf(at), WAIT);
+      await press(page, key);
+    }
+    await page.waitForSelector('text=Write the list >> nth=-1', WAIT);
+    assert.match(await title(page), /^Write the list of 48 drafts\?/);
+    await page.locator('button', { hasText: 'Write the list' }).press('Enter');
+    await page.waitForSelector('.command', WAIT);
+    const command = await page.textContent('.command code');
+    const { code, stdout } = await review.ended();
+    assert.equal(code, 0);
+    assert.ok(stdout.includes(command));
+    const names = (await folder.list()).pictures.map(({ name }) => name);
+    assert.equal(names.length, COUNT - left.length);
+    assert.ok(left.every((name) => !names.includes(name)));
+    assert.deepEqual(site.writes(), []);
+    const { origin } = new URL(page.url());
+    assert.ok(
+      requests.every((url) => url.startsWith(origin)),
+      'nothing is asked elsewhere',
+    );
+    assert.deepEqual(problems, []);
+  });
+
+  test('both sides are shown, with a note when the shape differs; several pages are asked for', async () => {
+    const pages = [
+      { id: 'a', live: true },
+      { id: 'b', live: true },
+    ];
+    put('signs/arm', plain(1, 32, 32), pages);
+    const { page } = await openPage({ 'signs/arm': plain(2) });
+    await startLooking(page);
+    const sides = await page.$$eval('.pane img', (images) => images.map(({ naturalWidth }) => naturalWidth));
+    assert.deepEqual(sides, [32, 48], 'the current version, then the draft');
+    assert.match(await page.textContent('.notes'), /Another shape than the current version/);
+    await page.keyboard.press('c');
+    await page.waitForSelector('dialog[open]', WAIT);
+    assert.match(await page.textContent('dialog'), /Used on 2 pages/);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { ...WAIT, state: 'detached' });
+    assert.equal(await page.textContent('.mark'), 'Undecided');
+    await page.keyboard.press('c');
+    await page.waitForSelector('dialog[open]', WAIT);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('main.finish', WAIT);
+  });
+
+  test('the large view waits for its own picture, also for a draft that was seen in the overview', async () => {
+    const { page } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    await page.waitForSelector('.card button:not(:disabled) >> text=Choose', WAIT);
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await page.route('**/files/**', (route) => held.then(() => route.continue()));
+    await page.click('text=Start looking');
+    await page.waitForSelector('text=Loading…', WAIT);
+    await page.keyboard.press('c');
+    assert.equal(await page.isDisabled('.choose'), true);
+    release();
+    await canChoose(page);
+    assert.deepEqual([await title(page), await page.textContent('.mark')], ['signs/a', 'Undecided']);
+  });
+
+  test('a file that cannot be decoded can be left out, and not chosen', async () => {
+    const broken = Buffer.concat([png(1).subarray(0, 8), Buffer.from('no picture at all')]);
+    const { page } = await openPage({ 'signs/broken': broken });
+    await page.waitForSelector('.card .nothing', WAIT);
+    assert.equal(await page.isDisabled('text=Choose'), true);
+    await page.click('text=Start looking');
+    await page.waitForSelector('text=It cannot be shown', WAIT);
+    assert.equal(await page.isDisabled('.choose'), true);
+    await page.keyboard.press('c');
+    await page.keyboard.press('x');
+    await page.waitForSelector('text=Nothing is chosen yet', WAIT);
+  });
+
+  test('a draft that changes is undecided again in every tab, and shown anew', async () => {
+    const { page, context, folder } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    const second = await context.newPage();
+    await second.goto(page.url());
+    await startLooking(page);
+    await press(page, 'c');
+    await second.waitForSelector('.card[data-decision="chosen"]', WAIT);
+    await folder.write('signs/a', plain(3, 64, 32));
+    for (const tab of [page, second]) {
+      await tab.waitForFunction(() => document.querySelector('.counts').textContent.startsWith('2 left'), null, WAIT);
+    }
+    await second.waitForSelector('text=Changed, look again', WAIT);
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => document.querySelector('.pane img')?.naturalWidth === 64, null, WAIT);
+    assert.match(await page.textContent('.notes'), /It changed since you last saw it/);
+  });
+
+  test('a letter in a field is a letter, and the words get into the list', async () => {
+    const { page, review, folder } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    await startLooking(page);
+    await page.getByLabel('Title').pressSequentially('cx u');
+    await page.getByLabel('Alt text', { exact: false }).first().pressSequentially('A sign');
+    await page.getByLabel('Tags').pressSequentially('course, summer');
+    assert.equal(await title(page), 'signs/a');
+    await page.click('.choose');
+    await page.waitForFunction(() => document.querySelector('h1').textContent === 'signs/b', null, WAIT);
+    await page.click('text=Finish');
+    await page.click('button:has-text("Write the list")');
+    await review.ended();
+    const [{ title: given, alt, tags }] = (await folder.list()).pictures;
+    assert.deepEqual({ given, alt, tags }, { given: 'cx u', alt: 'A sign', tags: ['course', 'summer'] });
+  });
+
+  test('texts of the site are text: no markup of theirs becomes part of the page', async () => {
+    const markup = '<img src="https://evil.example/x.png" onerror="window.bad = true">';
+    const link = 'javascript:window.bad = true';
+    const shown = [{ id: 'a', title: markup, live: true, liveAs: { link }, preview: true }];
+    put('signs/arm', plain(1), shown);
+    Object.assign(site.catalog.find('signs/arm'), { title: markup, alt: markup, tags: [markup] });
+    const { page, requests, problems } = await openPage({ 'signs/arm': plain(2) });
+    await startLooking(page);
+    assert.ok((await page.textContent('aside')).includes(markup));
+    assert.equal(await page.locator('aside img').count(), 0);
+    assert.equal(await page.locator('aside a').count(), 0, 'only an address of the web is a link');
+    assert.equal(await page.evaluate(() => window.bad), undefined);
+    assert.ok(!requests.some((url) => url.includes('evil.example')));
+    assert.deepEqual(problems, []);
+  });
+
+  test('when not every page is known the list waits for a consent of its own', async () => {
+    put('signs/arm', plain(1), [{ id: 'a', live: true }]);
+    const folder = await site.project({ 'signs/arm': plain(2) });
+    folder.work(null); // no engine: the working files are not read
+    const started = { review: await startReview(folder), context: await browser.newContext() };
+    open.push(started);
+    const page = await started.context.newPage();
+    await page.goto(await started.review.address());
+    await startLooking(page);
+    await page.keyboard.press('c');
+    const write = page.locator('button', { hasText: 'Write the list' });
+    await write.waitFor(WAIT);
+    assert.equal(await write.isDisabled(), true);
+    await page.getByLabel('Replace them although not every page is known').check();
+    await write.click();
+    await page.waitForSelector('.command', WAIT);
+    assert.match(await page.textContent('.command code'), / --all-pages /);
+    assert.equal((await started.review.ended()).code, 0);
+  });
+
+  test('the actual pixels of both sides move together, and the buttons stay in sight', async () => {
+    put('signs/arm', plain(1, 2400, 1600));
+    const { page } = await openPage({ 'signs/arm': plain(2, 2400, 1600) });
+    await startLooking(page);
+    await page.keyboard.press('z');
+    const frames = page.locator('.frame');
+    assert.equal(await frames.first().evaluate(({ scrollWidth }) => scrollWidth), 2400);
+    await frames.first().hover();
+    await page.mouse.wheel(300, 200);
+    const placeOf = (frame) => frame.evaluate(({ scrollLeft, scrollTop }) => [scrollLeft, scrollTop].map(Math.round));
+    await page.waitForTimeout(300);
+    assert.deepEqual(await placeOf(frames.last()), await placeOf(frames.first()));
+    assert.ok(await page.locator('.choose').evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight));
+  });
+});

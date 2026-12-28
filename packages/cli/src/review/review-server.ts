@@ -86,6 +86,9 @@ export interface ReviewServerOptions {
 
 type ChangeOf = (body: Record<string, unknown>) => object | void | Promise<void>;
 
+/** Browsers ask for it by themselves; there is none. */
+const ICON_PATH = '/favicon.ico';
+
 const FILE = /^\/files\/([0-9a-f]{64})\/(draft|current)$/;
 
 function send(res: ServerResponse, status: number, type: string, body: string | Buffer, more = {}): void {
@@ -226,6 +229,7 @@ export class ReviewServer {
     if (method !== 'GET' && method !== 'POST') return this.deny(res, { status: 405, why: 'GET and POST only.' });
     const { pathname, searchParams } = new URL(req.url ?? '/', this.access.origin);
     if (pathname === START_PATH && method === 'GET') return this.letIn(res, searchParams.get('code'));
+    if (pathname === ICON_PATH) return void res.writeHead(204, HEADERS).end();
     const problem = this.access.problem(method, headers);
     if (problem !== null) return pathname === '/' ? this.denyPage(res, problem) : this.deny(res, problem);
     if (method === 'POST') return this.change(pathname, await bodyOf(req), res);

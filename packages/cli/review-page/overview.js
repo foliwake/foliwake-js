@@ -131,7 +131,8 @@ export class OverviewView {
     this.title.textContent = `${counted(cards.length, 'draft')} for ${about.site}`;
     const same = unchanged === 0 ? '' : ` ${counted(unchanged, 'more draft')} the site has already.`;
     this.about.textContent = `On ${about.server}. Nothing is sent from this page.${same}`;
-    const start = undecided === cards.length ? 'Start looking' : 'Go on looking';
+    const isBegun = cards.some(({ decision }) => decision !== null);
+    const start = isBegun ? 'Go on looking' : 'Start looking';
     this.start.textContent = undecided === 0 ? 'Finish' : start;
     this.again.textContent = isLooking ? 'Reading…' : 'Read everything again';
     this.again.disabled = isLooking || isOver || written !== null;

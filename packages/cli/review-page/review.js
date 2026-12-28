@@ -5,13 +5,12 @@ import { el, fill, isTyping, say } from './dom.js';
 import { FinishView } from './finish.js';
 import { LookView } from './look.js';
 import { OverviewView } from './overview.js';
-import { inGroup, pagesText } from './texts.js';
+import { inGroup, pagesText, sharedText } from './texts.js';
 import { TopBar } from './top.js';
 import { sidesOf } from './viewers.js';
 
 const banner = document.getElementById('banner');
 const main = document.getElementById('main');
-const dialog = document.getElementById('ask');
 
 const VIEWS = { look: LookView, finish: FinishView };
 
@@ -166,30 +165,33 @@ class App {
 
   /** A question of its own, since the picture changes in more than one place. */
   askSeveral({ name, pages }) {
-    const textOf = ({ where, title }) => (title === null ? where : `${where} · ${title}`);
+    const textOf = ({ where, title, shared }) =>
+      [where, shared === null ? title : sharedText(shared)].filter(Boolean).join(' · ');
     const places = pages.places.map((place) => el('li', {}, textOf(place)));
-    fill(
-      dialog,
-      el('h2', {}, `${pagesText(pages)}`),
-      el('p', {}, `The draft replaces ${name} on all of them.`),
-      el('ul', { class: 'places' }, places),
-      el(
-        'form',
-        { method: 'dialog', class: 'row' },
-        el('button', { value: 'yes', class: 'main', autofocus: true }, 'Choose for all pages'),
-        el('button', { value: 'no' }, 'Back'),
-      ),
+    const form = el(
+      'form',
+      { method: 'dialog', class: 'row' },
+      el('button', { value: 'yes', class: 'main', autofocus: true }, 'Choose for all pages'),
+      el('button', { value: 'no' }, 'Back'),
     );
-    dialog.returnValue = 'no';
+    const what = el('p', {}, `The draft replaces ${name} on all of them.`);
+    const heading = el('h2', {}, pagesText(pages));
+    // An element of its own for each question, so that a late event of an earlier one answers nothing.
+    const dialog = el('dialog', { class: 'ask' }, heading, what, el('ul', { class: 'places' }, places), form);
+    document.body.append(dialog);
     dialog.showModal();
+    dialog.addEventListener('close', () => dialog.remove());
+    // Answered before `close`, which comes a moment after the question has gone: a key pressed meanwhile would be lost.
     return new Promise((resolve) => {
-      dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true });
+      form.addEventListener('submit', ({ submitter }) => resolve(submitter.value === 'yes'));
+      for (const kind of ['cancel', 'close']) dialog.addEventListener(kind, () => resolve(false));
     });
   }
 
   press(event) {
     const { key, target, repeat, metaKey, ctrlKey, altKey } = event;
-    if (repeat || metaKey || ctrlKey || altKey || dialog.open || isTyping(target) || this.view === null) return;
+    const isAsked = document.querySelector('dialog[open]') !== null;
+    if (repeat || metaKey || ctrlKey || altKey || isAsked || isTyping(target) || this.view === null) return;
     const name = key.length === 1 ? key.toLowerCase() : key;
     const isDone = name === 'u' ? (void this.undo(), true) : this.view.press?.(name, target);
     if (isDone) event.preventDefault();

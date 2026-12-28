@@ -1,7 +1,7 @@
 // `foliwake asset review` without its page: the list it writes is that of `asset send --save` and is sent by the
 // command it prints; a decision holds only for what was shown; and nobody but the browser from the terminal gets in.
 import assert from 'node:assert/strict';
-import { readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import { readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
@@ -13,6 +13,7 @@ import { sha256Of } from './helpers/fake-files-api.js';
 import { JPG, png } from './helpers/pictures.js';
 import { enterReview, rawRequest, startReview } from './helpers/review-page.js';
 
+const PAGE_DIR = new URL('../packages/cli/review-page/', import.meta.url);
 const [ONE, TWO, THREE, FOUR, FIVE] = [1, 2, 3, 4, 5].map(png);
 
 describe('foliwake asset review', { timeout: 280_000 }, () => {
@@ -367,6 +368,17 @@ describe('foliwake asset review', { timeout: 280_000 }, () => {
       }
       assert.equal((await page.post('constructor')).status, 404);
       assert.equal((await page.post('words', { words: 'x'.repeat(300_000) })).status, 400);
+    });
+
+    test('every file of the page is served with its type', async () => {
+      const { page } = await open(await project());
+      const types = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
+      for (const file of await readdir(PAGE_DIR)) {
+        const { status, headers, bytes } = await page.get(file === 'index.html' ? '/' : `/${file}`);
+        const type = `${types[file.split('.').at(-1)]}; charset=utf-8`;
+        assert.deepEqual([status, headers['content-type']], [200, type], file);
+        assert.deepEqual(bytes, await readFile(new URL(file, PAGE_DIR)), file);
+      }
     });
 
     test('every answer has the headers that keep it to itself', async () => {

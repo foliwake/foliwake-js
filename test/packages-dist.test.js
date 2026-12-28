@@ -75,13 +75,16 @@ function assertNpmMetadata(name, m) {
   assert.ok(m.files.includes('CHANGELOG.md') && m.files.includes('LICENSE'), `${name}: files`);
 }
 
+/** What @foliwake/cli ships as it is written: its Compose templates and the page of `foliwake asset review`. */
+const CLI_FILES = /^(config\/docker\/[\w.-]+\.yaml|review-page\/[\w-]+\.(html|css|js))$/;
+
 test('tarballs: dist/ without maps or build stamps, plus LICENSE, README and CHANGELOG', async () => {
   for (const name of NAMES) {
     const { stdout } = await promisify(execFile)('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: path.join(ROOT, 'packages', name), maxBuffer: 16 << 20 });
     const files = JSON.parse(stdout)[0].files.map((f) => f.path);
     const always = ['LICENSE', 'README.md', 'CHANGELOG.md', 'package.json'];
     assert.ok(always.every((f) => files.includes(f)), `${name}: ${files.join(', ')}`);
-    const unexpected = files.filter((f) => !always.includes(f) && !(f.startsWith('dist/') && /\.(js|d\.ts)$/.test(f)) && !((name === 'server' || name === 'next') && f.startsWith('schemas/')) && !(name === 'create-foliwake' && /^(starters|skills|vendor)\//.test(f)) && !(name === 'block-kit' && f === 'dist/lit-html.LICENSE') && !(name === 'foliwake' && f === 'bin/foliwake.js') && !(name === 'cli' && /^config\/docker\/[\w.-]+\.yaml$/.test(f)));
+    const unexpected = files.filter((f) => !always.includes(f) && !(f.startsWith('dist/') && /\.(js|d\.ts)$/.test(f)) && !((name === 'server' || name === 'next') && f.startsWith('schemas/')) && !(name === 'create-foliwake' && /^(starters|skills|vendor)\//.test(f)) && !(name === 'block-kit' && f === 'dist/lit-html.LICENSE') && !(name === 'foliwake' && f === 'bin/foliwake.js') && !(name === 'cli' && CLI_FILES.test(f)));
     assert.deepEqual(unexpected, [], name);
     const exported = Object.values(manifest(name).exports).flatMap((e) => (typeof e === 'string' ? [e] : Object.values(e))).map((p) => p.replace(/^\.\//, ''));
     for (const target of exported) if (target !== 'package.json') assert.ok(files.includes(target), `${name} exports ${target}`);
