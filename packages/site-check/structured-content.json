@@ -1,6 +1,6 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/a2a141cabef059ad1b57ed4779e3e0a062d10727",
-  "commit": "a2a141cabef059ad1b57ed4779e3e0a062d10727",
+  "source": "https://github.com/foliwake/foliwake/tree/cd9f87245969c0d4ae3d0ccc7c14a0d0a51bb43d",
+  "commit": "cd9f87245969c0d4ae3d0ccc7c14a0d0a51bb43d",
   "license": "Apache-2.0",
   "changes": [
     {
@@ -41,7 +41,7 @@
     "tabular-core/structured/collection.ts": "3007662d08eb280ed9aa3e74aae030ad94e7cd5e38386bd3da80139d2cddb293",
     "tabular-core/structured/display.ts": "7f564647043c45493f1a7a0322f6362afe9f4aa8e27b21ad70c5e4eba8927a40",
     "tabular-core/structured/json-reader.ts": "ff0866b82e33f4b244fb17217ffb2c7e2eedf6a2c7ffabae8929c870ee7d8cc6",
-    "tabular-core/structured/model-field.ts": "1cf701b673dff9356783dcfdb2e3f7ae2f2d0cc33c2c551737ff38f6cb4fc819",
+    "tabular-core/structured/model-field.ts": "20cfe057e5e88467b318c5a2d3ff8615bd493f373d44e838fca308f20b52059e",
     "tabular-core/structured/model.ts": "d5c5cd5d37d03b4a298e10888a89903ed6512c25d5e6204b82cae877828481e5",
     "tabular-core/structured/names.ts": "4702c9c284fe7970bdb4cb88ae331f5e6000694a9016b98f420345a36746ef0c",
     "tabular-core/structured/outputs.ts": "01298c73715f476fd927cc33399872657d005ddc574c84cf88bc73d75dcb9fa4",

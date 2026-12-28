@@ -178,6 +178,12 @@ describe('models and collections', () => {
     assert.deepEqual([...result.collections.collections.keys()].sort(), ['australia', 'borders', 'events']);
   });
 
+  test('a field of a model may take videos, as in the engine', () => {
+    const withClip = (kind) => ({ ...THING, fields: [...THING.fields, { name: 'clip', type: 'file', kinds: [kind] }] });
+    assert.deepEqual(shown(checkCollections(site({ 'models/thing.json': withClip('video') }))), []);
+    assert.equal(checkCollections(site({ 'models/thing.json': withClip('film') })).diagnostics.length, 1);
+  });
+
   test('a file with a byte order mark is refused, as the engine reads it', () => {
     const files = australia();
     files.set('models/event.json', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), files.get('models/event.json')]));
