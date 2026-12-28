@@ -91,6 +91,7 @@ export class LookView {
     this.position = el('p', { class: 'position' });
     this.mark = el('p', { class: 'mark' });
     this.stage = el('div', { class: 'stage' });
+    this.nothing = el('div', { class: 'nothing' });
     this.notes = el('div', { class: 'notes' });
     this.pages = el('section');
     this.wordsPlace = el('section');
@@ -115,6 +116,7 @@ export class LookView {
     if (card === null) return this.app.go('#');
     if (this.seal !== card.seal || this.isOutdated !== card.isOutdated) this.showCard(card);
     this.refreshWords(card);
+    this.showReading();
     const { cards } = this.app;
     const { decision, state } = card;
     const waiting = inGroup(cards, 'undecided').length;
@@ -162,8 +164,7 @@ export class LookView {
     this.zoomer.setAttribute('aria-pressed', 'false');
     const panes = sidesOf(card).map((side) => new Pane(card, side));
     this.panes = panes;
-    const waiting = card.isOutdated ? 'The file was changed. Reading it again…' : 'There is nothing to show.';
-    fill(this.stage, panes.length === 0 ? el('p', { class: 'nothing' }, waiting) : panes.map(({ element }) => element));
+    fill(this.stage, panes.length === 0 ? this.nothing : panes.map(({ element }) => element));
     this.showNotes(card, []);
     const areShown = await Promise.all(panes.map((pane) => pane.show(card)));
     if (this.panes !== panes) return; // another draft is open by now
@@ -172,6 +173,23 @@ export class LookView {
     }
     for (const pane of panes) this.follow(pane);
     if (areShown.every(Boolean)) this.compare(card);
+  }
+
+  /** What stands in place of the pictures. A second reading that failed is started from here, beside what was typed. */
+  showReading() {
+    const { isLooking, problem } = this.app.state;
+    const { isOutdated } = this.card;
+    const hasFailed = isOutdated && problem !== null && !isLooking;
+    const what = `${isOutdated} ${hasFailed}`;
+    if (this.nothing.dataset.what === what) return; // the button keeps the focus
+    this.nothing.dataset.what = what;
+    const readAgain = () => void this.app.attempt('look');
+    const reading = isOutdated ? 'The file was changed. Reading it again…' : 'There is nothing to show.';
+    fill(
+      this.nothing,
+      el('p', {}, hasFailed ? 'The file was changed, and reading it again did not work.' : reading),
+      hasFailed && el('button', { onclick: readAgain }, 'Read it again'),
+    );
   }
 
   compare(card) {
@@ -249,7 +267,7 @@ export class LookView {
   async saveWords(form, words) {
     const card = this.app.cardOf(form.file);
     if (card === null) return false;
-    if (textOf(card.words) !== form.basis) {
+    if (form.conflict !== null || textOf(card.words) !== form.basis) {
       this.showConflict(form, card);
       this.app.tell('Another window saved other words for this picture. Choose which ones stay.');
       return false;
@@ -272,14 +290,19 @@ export class LookView {
   /** Shows words that another window saved; what is typed here is not taken away for them. */
   refreshWords(card) {
     const form = this.words;
-    if (form === null || card.words === null || form.basis === textOf(card.words)) return;
-    if (form.conflict !== null) this.showConflict(form, card);
-    else if (!form.isDirty) this.showWords(card);
+    if (form === null || card.words === null) return;
+    if (form.conflict !== null) return this.showConflict(form, card); // also when the old words are back: it was asked
+    if (form.basis !== textOf(card.words) && !form.isDirty) this.showWords(card);
   }
 
   /** Whether the person is still at the draft on which they acted, and did not open another view. */
   isStillAt({ file }) {
     return this.app.view === this && this.app.isHere && this.file === file;
+  }
+
+  /** Asked again after an answer: something may have been typed while it was awaited. */
+  async mayMoveFrom(card) {
+    return this.isStillAt(card) && (await this.mayLeave()) && this.isStillAt(card);
   }
 
   /** The same decision again takes it back. */
@@ -297,7 +320,7 @@ export class LookView {
     try {
       if (!(await this.mayLeave()) || !(await this.app.decide(choosing))) return;
       if (isBack) return say(`${card.name} is undecided again.`);
-      if (this.isStillAt(card)) this.goOn(card, decision);
+      if (await this.mayMoveFrom(card)) this.goOn(card, decision);
     } finally {
       this.isMoving = false;
     }

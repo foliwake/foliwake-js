@@ -154,7 +154,8 @@ class App {
     const card = this.cards.find((each) => each.seal === seal);
     if (!card) return;
     say(`Undone for ${card.name}.`);
-    if (view instanceof LookView && this.view === view && this.isHere) view.open(card);
+    if (!(view instanceof LookView) || this.view !== view || !this.isHere) return;
+    if (await view.mayMoveFrom(view.card)) view.open(card);
   }
 
   /** Asks the command for a change; false when it was refused, which is told. */

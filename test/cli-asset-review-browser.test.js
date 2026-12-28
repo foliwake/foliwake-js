@@ -292,6 +292,70 @@ describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
     assert.equal(await titleField(page).inputValue(), 'One two');
   });
 
+  /** Types a title without a `change` event: Chrome has one when a field goes away, and saves by it; others have not. */
+  const typeUnnoticed = (page, text) =>
+    titleField(page).evaluate((field, typed) => {
+      field.value = typed;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }, text);
+
+  /** Reads the page again, opens the draft beside, and answers its title as it was saved. */
+  async function savedTitleOf(page, name, way) {
+    await page.reload();
+    await canChoose(page);
+    await page.click(`[aria-label="${way}"]`);
+    await isAt(page, name);
+    return titleField(page).inputValue();
+  }
+
+  test('what is typed while a choice is under way is saved before the next one opens', async () => {
+    const { page } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    await startLooking(page);
+    const choice = await holdRequests(page, '**/api/decide');
+    await page.keyboard.press('c');
+    await choice.begun;
+    await typeUnnoticed(page, 'Typed late');
+    choice.release();
+    await isAt(page, 'signs/b');
+    assert.equal(await titleField(page).inputValue(), '');
+    assert.equal(await savedTitleOf(page, 'signs/a', 'Previous draft'), 'Typed late');
+  });
+
+  test('what is typed while an undo is under way is saved before the other one opens', async () => {
+    const { page } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    await startLooking(page);
+    await press(page, 'c');
+    const undo = await holdRequests(page, '**/api/undo');
+    await page.keyboard.press('u');
+    await undo.begun;
+    await typeUnnoticed(page, 'Typed late');
+    undo.release();
+    await isAt(page, 'signs/a');
+    assert.equal(await titleField(page).inputValue(), '');
+    assert.equal(await savedTitleOf(page, 'signs/b', 'Next draft'), 'Typed late');
+  });
+
+  test('a file that changed and cannot be read again can be tried again, and what was typed stays', async () => {
+    const { page, folder } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    await startLooking(page);
+    site.catalog.intercept = () => ({ code: 'MEDIA_UNAVAILABLE', message: 'The catalog is away.' });
+    await titleField(page).fill('Typed');
+    await folder.write('signs/a', plain(3, 64, 32));
+    const again = page.getByRole('button', { name: 'Read it again' });
+    await again.waitFor(WAIT);
+    await titleField(page).fill('Typed before it was read');
+    await page.click('[aria-label="Next draft"]');
+    await page.waitForTimeout(500);
+    assert.equal(await title(page), 'signs/a', 'what cannot be saved is not left behind');
+    site.catalog.intercept = () => undefined;
+    await again.click();
+    await page.waitForFunction(() => document.querySelector('.pane img')?.naturalWidth === 64, null, WAIT);
+    assert.equal(await titleField(page).inputValue(), 'Typed before it was read');
+    await page.click('[aria-label="Next draft"]');
+    await isAt(page, 'signs/b');
+    assert.equal(await savedTitleOf(page, 'signs/a', 'Previous draft'), 'Typed before it was read');
+  });
+
   test('an undo that waited behind a refused check undoes nothing of another window', async () => {
     const { page, context } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2), 'signs/c': plain(3) });
     const second = await context.newPage();
@@ -372,6 +436,34 @@ describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
       await isAt(page, 'signs/b');
     });
   }
+
+  test('a conflict of words is still open when the other window takes its words back', async () => {
+    const { page, context } = await openPage({ 'signs/a': plain(1), 'signs/b': plain(2) });
+    await startLooking(page);
+    const second = await context.newPage();
+    await second.goto(page.url());
+    await canChoose(second);
+    const saveThere = async () => {
+      const saved = second.waitForResponse('**/api/words', WAIT);
+      await titleField(second).dispatchEvent('change');
+      await saved;
+    };
+    await titleField(second).fill('Theirs');
+    await titleField(page).fill('Mine');
+    await saveThere();
+    await page.waitForSelector('.conflict >> text=Theirs', WAIT);
+    await titleField(second).fill('');
+    await saveThere();
+    await page.waitForFunction(() => !document.querySelector('.conflict').textContent.includes('Theirs'), null, WAIT);
+    await page.click('[aria-label="Next draft"]');
+    await page.waitForTimeout(1_000); // longer than words wait to be saved
+    assert.equal(await title(page), 'signs/a');
+    assert.equal(await titleField(second).inputValue(), '', 'their words were overwritten');
+    await page.getByRole('button', { name: 'Save mine' }).click();
+    await second.waitForFunction(() => document.querySelector('.words input').value === 'Mine', null, WAIT);
+    await page.click('[aria-label="Next draft"]');
+    await isAt(page, 'signs/b');
+  });
 
   test('a tall picture can be chosen in a narrow window, below a line on top that wraps', async () => {
     const { page } = await openPage({ 'signs/a': plain(1, 60, 2400) }, { viewport: { width: 380, height: 500 } });
