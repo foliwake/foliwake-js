@@ -30,6 +30,9 @@ export interface AssetTargetFlags {
   site?: string | undefined;
 }
 
+/** Asks a person; null: the command line answered already. */
+export type Confirm = ((message: string) => Promise<boolean>) | null;
+
 export abstract class AssetCommand extends Command {
   static enableJsonFlag = true;
 
@@ -109,6 +112,15 @@ export abstract class AssetCommand extends Command {
     const { terminalConfirm } = await import('./project-publish.js');
     const confirm = this.jsonEnabled() ? null : terminalConfirm(process.stdin, process.stdout);
     return new ReplaceGuard({ allPages, confirm, say: (line) => this.say(line) });
+  }
+
+  /** How to ask before anything is sent. Refused with `notAsked` when nobody answered and there is nobody to ask. */
+  protected async question(isAnswered: boolean, notAsked: string): Promise<Confirm> {
+    if (isAnswered) return null;
+    const { terminalConfirm } = await import('./project-publish.js');
+    const confirm = this.jsonEnabled() ? null : terminalConfirm(process.stdin, process.stdout);
+    if (!confirm) throw new UsageError(notAsked);
+    return confirm;
   }
 
   /** All transfers of the command are over: the sum of several files. */

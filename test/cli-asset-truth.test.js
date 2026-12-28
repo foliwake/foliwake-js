@@ -437,6 +437,39 @@ const ROWS = [
     never: NOT_UNKNOWN,
     json: { drafts: [{ name: 'a', state: 'not-verified' }], error: { code: 'SITE_NOT_ADOPTED' } },
   },
+  // How `send --list` ends, whose list has the address of the server: cli-asset-send.test.js.
+  {
+    name: 'send: an error ends the making of a list',
+    args: ['send', '--save', 'batch.json'],
+    project: { '.foliwake/drafts/a.png': png(1), '.foliwake/drafts/b.png': '' },
+    arrange: (api) => {
+      seed(api, 'a', ONE);
+      api.state.catalog.intercept = calls('media.get', NOT_BOUND);
+    },
+    stderr: [/Not in the list: \S+b\.png: invalid: it is empty/, /SITE_NOT_ADOPTED/],
+    never: NOT_UNKNOWN,
+    json: { list: null, items: [], passedOver: [{ name: 'b' }], error: { code: 'SITE_NOT_ADOPTED' } },
+  },
+  {
+    name: 'send: a list with a picture that the server would refuse',
+    args: ['send', '--save', 'batch.json'],
+    project: { '.foliwake/drafts/a.png': png(1), '.foliwake/drafts/b.png': png(2) },
+    arrange: (api) => {
+      const problem = { code: 'MEDIA_PLAYED', message: 'No.' };
+      api.state.catalog.refuses = (name) => (name === 'b' ? problem : undefined);
+    },
+    stdout: [/^ {2}b: refused\n {4}MEDIA_PLAYED: No\.$/m, /^Remove these too, or nothing can be sent: b\.$/m],
+    stderr: [/^Site docs on /],
+    written: ['batch.json'],
+    json: {
+      list: 'batch.json',
+      items: [
+        { name: 'a', state: 'new' },
+        { name: 'b', state: 'refused' },
+      ],
+      error: undefined,
+    },
+  },
   {
     name: 'usage: a refusal of a command that changes nothing',
     args: ['usage', 'a'],

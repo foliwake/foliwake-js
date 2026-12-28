@@ -2,6 +2,20 @@
 // for people to read too. No picture can have its name: a segment of an item path never begins with `_`. A list may
 // come from anybody, so nothing of it is used before all of it was looked at.
 import type { MediaItem } from './add-picture.js';
+import {
+  type Check,
+  isCount,
+  isExtension,
+  isLike,
+  isListOf,
+  isMoment,
+  isObject,
+  isOrigin,
+  isSha256,
+  isSiteId,
+  isText,
+  wrongField,
+} from './field-checks.js';
 import { isItemPath } from './names.js';
 
 export const LIST_SCHEMA = 'foliwake-media-export/1';
@@ -48,29 +62,9 @@ export function fileFor(name: string, ext: string): string {
   return `${segments.join('/')}.${ext}`;
 }
 
-type Fields = Record<string, unknown>;
-type Check = (value: unknown) => boolean;
-
-const isObject = (value: unknown): value is Fields =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-const isText: Check = (value) => typeof value === 'string';
-const isCount: Check = (value) => Number.isSafeInteger(value) && (value as number) > 0;
-const isLike =
-  (pattern: RegExp): Check =>
-  (value) =>
-    typeof value === 'string' && pattern.test(value);
 const isName: Check = (value) => typeof value === 'string' && isItemPath(value);
-const isListOf =
-  (check: Check): Check =>
-  (value) =>
-    Array.isArray(value) && value.every(check);
 const isAlt: Check = (value) =>
   value === null || isText(value) || (isObject(value) && Object.values(value).every(isText));
-
-function isOrigin(value: unknown): boolean {
-  if (typeof value !== 'string' || !/^https?:/.test(value)) return false;
-  return URL.canParse(value) && new URL(value).origin === value;
-}
 
 const ITEM: Record<keyof ListedItem, Check> = {
   name: isName,
@@ -80,25 +74,19 @@ const ITEM: Record<keyof ListedItem, Check> = {
   tags: isListOf(isText),
   formerNames: isListOf(isName),
   version: isCount,
-  sha256: isLike(/^[0-9a-f]{64}$/),
+  sha256: isSha256,
   bytes: isCount,
-  ext: isLike(/^[a-z0-9]{1,16}$/),
+  ext: isExtension,
   file: (value) => value === null || isText(value),
 };
 
 const LIST: Record<keyof ExportList, Check> = {
   schema: (value) => value === LIST_SCHEMA,
   server: isOrigin,
-  site: isLike(/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/),
-  takenAt: isLike(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+  site: isSiteId,
+  takenAt: isMoment,
   items: Array.isArray,
 };
-
-/** The first field that is missing, wrong or not known; null when there is none. */
-function wrongField(value: Fields, checks: Readonly<Record<string, Check>>): string | null {
-  const wrong = Object.keys(checks).find((key) => !Object.hasOwn(value, key) || !checks[key]!(value[key]));
-  return wrong ?? Object.keys(value).find((key) => !Object.hasOwn(checks, key)) ?? null;
-}
 
 const isInPlace = ({ name, ext, file }: ListedItem): boolean => file === null || file === fileFor(name, ext);
 

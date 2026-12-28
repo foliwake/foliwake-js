@@ -285,7 +285,7 @@ and `outcome` with `request` a change without its answer: `"saved"`, or `"unknow
 
 A picture saved as `.foliwake/drafts/signs/left-arm.png` is a draft of `asset:signs/left-arm`: `foliwake dev` shows it,
 with an engine that knows drafts, before it is in the media catalog. `foliwake asset drafts` compares the folder with the
-catalog and prints the command that sends a draft:
+catalog and prints the command that sends a draft, and the one for all when there are several:
 
 ```sh
 foliwake asset drafts
@@ -334,6 +334,64 @@ absolute:
   project, reached by no link; a hidden file and a data file there are refused too.
 - Pictures left in `.foliwake/drafts` of the code are named with their paths. Nothing shows or moves them.
 - `foliwake connect` and `site create` pass over the setting: it is of the computer, not of the site on the server.
+
+### Send several drafts together
+
+`asset send` sends a set of drafts that a person looked at once, and nothing else. It works in two steps:
+
+```sh
+foliwake asset send --save batch.json        # every draft that is new or different; or name them: signs/stop signs/arm
+foliwake asset send --list batch.json        # checks the list, shows the plan, asks, sends
+```
+
+The first step sends nothing. It shows what each draft would do and writes the list, a new JSON file
+(`foliwake-picture-batch/1`). Remove the entries you do not approve. A new picture has `title`, `alt` and `tags` to fill in:
+`alt` is one text or one for each language (`{ "en": "…", "de": "…" }`), and `""` for a decorative picture. A picture that
+replaces another one has no words: those of the item stay, and `asset tag` and `asset add --update` change them.
+
+The second step looks at everything again. When one picture is not as the list says, nothing at all is sent, and each
+refusal is named:
+
+- the draft is gone, or its file is another one than was listed;
+- the name was taken, replaced, renamed, edited or put in the trash since;
+- the site has the picture of a new entry already, or the list has it twice (`asset add --allow-duplicate` is for that);
+- a page or a working file uses the picture and is not in the list, a listed page shows it in another channel or became a
+  header or footer since, or a listed working file is another page now;
+- the title, an alt text or a tag of a new picture is one that the server does not take: the text says which and why;
+- not every page is known, now or when the list was made. `--all-pages` sends it all the same. Only the Foliwake engine
+  reads the working files, so without it each replacement needs the flag.
+
+A picture that the catalog shows under its name already is fine: nothing is sent for it. Its draft must still be there as
+listed, so keep the drafts until the whole list is sent. Run both steps in the same folder: the list has the paths of
+working files as they are from there.
+
+In a script there is nobody to ask. `--dry-run` only checks and prints the SHA-256 of the list, and `--approved` takes it:
+
+```sh
+foliwake asset send --list batch.json --dry-run
+foliwake asset send --list batch.json --approved 6c08251933e28cb0a5fa42e998873f285be08e8cb78d05da0e98c168d2085aee
+```
+
+So the list that was looked at is the list that is sent. This guards against a list that changed by mistake. It is no
+protection from somebody who may run commands here: they can compute the number too.
+
+- Each picture is one request that holds only while the catalog is as listed, and its file is read and compared once more
+  right before. Nothing that somebody else did meanwhile is overwritten.
+- The pages are looked at before the sending. A page may begin to use a picture after that, and the catalog cannot prevent it.
+- One picture that fails does not undo the others. After a failure or a stop, the same command sends what is left.
+- In the end the catalog is asked what it shows. Each picture is `done`, `there` (there already, or there although no answer
+  said so), `failed`, `not-tried` or `not-confirmed`: nobody said that the change is saved, or the catalog does not show the
+  picture now. The command exits 1 unless the catalog shows every picture of the list under its name. When it cannot be
+  asked, `done` is what the server answered to the request, and the text says that it is not confirmed.
+- When somebody else added the same picture under the name meanwhile, their words stay, and a note says which differ.
+- Drafts stay in their folder, and no page is published.
+
+`asset send --json` answers `{ site, server, list, items }`, with `passedOver` for `--save` (drafts that are not in the list
+since they are invalid or not verified) and `digest` and `dryRun` for `--list`. An item has `name`, `state` (`new`, `replace`,
+`there`, `refused`), `why?`, `notes`, `usage?` (as `asset usage --json` has it), and when something was sent `outcome`,
+`confirmed` (whether the catalog was seen to show the picture in the end), `sent?` and `error?`. `lastLookError` says why the
+catalog could not be asked in the end. `list` is `null` when no draft was to be listed; `--save` exits 1 then, and when a
+listed picture is refused.
 
 ### Export and import
 
@@ -753,6 +811,17 @@ What became of a change of the media catalog whose answer was lost
 
 Take a picture out of the trash of the media catalog, with its names and versions
 
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset send [names]`
+
+Send the draft pictures that you approved together: first a list of them, then exactly that list
+
+- `--all-pages`: with --list: also replace pictures of which not all pages are known
+- `--approved <value>`: with --list: do not ask, the list with this SHA-256 is approved (scripts)
+- `--dry-run`: with --list: only check it and print its SHA-256
+- `--list <value>`: send the pictures of this list
+- `--save <value>`: write the list to this new file; nothing is sent
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
 
 ### `foliwake asset show [name]`

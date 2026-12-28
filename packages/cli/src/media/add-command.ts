@@ -15,6 +15,16 @@ export interface NamedTarget {
 const flag = (name: string, value: string | undefined): string[] =>
   value === undefined ? [] : [`--${name}`, shellWord(value)];
 
+/** `--site … --server … --config …`, as far as they were named. */
+const targetWords = ({ site, server, config }: NamedTarget): string[] => [
+  ...flag('site', site),
+  ...flag('server', server),
+  ...flag('config', config),
+];
+
+/** A path that would be read as a flag is written so that it is none. */
+const pathWord = (file: string): string => shellWord(file.startsWith('-') ? `./${file}` : file);
+
 /**
  * `foliwake asset add <file> --as <name> --update …`; `texts`: also set these. Null when it could not be copied as it
  * is: a terminal is not given every character.
@@ -25,10 +35,20 @@ export function addCommand(
   target: NamedTarget = {},
   texts: PictureTexts = {},
 ): string | null {
-  const path = file.startsWith('-') ? `./${file}` : file; // it would be read as a flag
   const { title, alt, tags = [] } = texts;
   const words = [...flag('title', title), ...flag('alt', alt), ...tags.flatMap((tag) => flag('tag', tag))];
-  const where = [...flag('site', target.site), ...flag('server', target.server), ...flag('config', target.config)];
-  const command = [COMMAND, 'asset add', shellWord(path), '--as', name, '--update', ...words, ...where].join(' ');
+  const where = targetWords(target);
+  const command = [COMMAND, 'asset add', pathWord(file), '--as', name, '--update', ...words, ...where].join(' ');
+  return isPrintable(command) ? command : null;
+}
+
+/** `foliwake asset send --save <list>` or `--list <list>`, with `more` flags; null as above. */
+export function sendCommand(
+  step: 'save' | 'list',
+  list: string,
+  target: NamedTarget = {},
+  more: readonly string[] = [],
+): string | null {
+  const command = [COMMAND, 'asset send', `--${step}`, pathWord(list), ...more, ...targetWords(target)].join(' ');
   return isPrintable(command) ? command : null;
 }
