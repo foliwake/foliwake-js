@@ -1,5 +1,6 @@
 // The pages of `foliwake release diff`, in groups: what each is, where it is in the preview and on live, and how it
 // differs.
+import { unknownCode } from '../release-diff/known-codes.js';
 import type { ChangedPage } from '../release-diff/read-diff.js';
 import type { ReleaseDiff } from '../release-diff/release-diff.js';
 import { counted, cut, differenceLines } from './release-diff-items.js';
@@ -11,7 +12,7 @@ const GROUPS: ReadonlyArray<[ChangedPage['change'], string]> = [
   ['changed', 'Changed'],
   ['moved', 'Moved'],
   ['new', 'New'],
-  ['role', 'Header or footer on one side only, stored page the same'],
+  ['role', 'Becomes a header or footer, or stops being one; stored page the same'],
   ['live-only', 'Only on live'],
 ];
 
@@ -37,17 +38,19 @@ function movedLines({ change, livePath, livePathTakenBy }: ChangedPage): string[
 
 type Shown = NonNullable<NonNullable<ChangedPage['shared']>['live']>;
 
-const shownText = ({ slots, pages }: Shown, where: string): string =>
-  `${slots.join(' and ')} of ${counted(pages, 'page')} ${where}`;
+/** How many pages name it. Whether they show it is not told, except that none does when no page is there. */
+function namedText({ slots, pages, present }: Shown, where: string): string {
+  const named = `Named as ${slots.join(' and ')} by ${counted(pages, 'page')} ${where}`;
+  return present ? named : `${named}, which has no page there: none shows it`;
+}
 
-/** Which pages show a header or footer: a change of it changes those. */
+/** Which pages name it as their header or footer: a change of it changes no other. */
 function sharedLines({ shared }: ChangedPage): string[] {
   if (shared === null) return [];
-  const sides = [
-    ...(shared.preview ? [shownText(shared.preview, 'in the preview')] : []),
-    ...(shared.live ? [shownText(shared.live, 'on live')] : []),
+  return [
+    ...(shared.preview ? [namedText(shared.preview, 'in the preview')] : []),
+    ...(shared.live ? [namedText(shared.live, 'on live')] : []),
   ];
-  return [`It is the ${sides.join(', the ')}`];
 }
 
 function differsLines({ difference }: ChangedPage, { detail, page }: ReleaseDiff): string[] {
@@ -94,9 +97,9 @@ export function pagesLines(diff: ReleaseDiff): string[] {
   if (pages.length === 0) return ['', diff.page === null ? 'No page differs.' : samePageText(diff.page.asked)];
   const known = new Set<string>(GROUPS.map(([change]) => change));
   const pagesOf = (change: string) => pages.filter((page) => page.change === change);
-  const others = pages.filter(({ change }) => !known.has(change));
+  const others = [...new Set<string>(pages.map(({ change }) => change))].filter((change) => !known.has(change));
   return [
     ...GROUPS.flatMap(([change, heading]) => groupLines(heading, pagesOf(change), diff)),
-    ...groupLines('Different in a way that this command does not know', others, diff),
+    ...others.flatMap((change) => groupLines(unknownCode(change), pagesOf(change), diff)),
   ];
 }

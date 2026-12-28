@@ -86,6 +86,7 @@ export function changesOf(pages, detail = {}) {
       warnings: [],
       complete: true,
       partsKnown: true,
+      addressesGone: [],
       names: 'read',
       marks: null,
       total: pages.length,
@@ -104,3 +105,6 @@ export const statusWith = (preview) => ({
 
 /** A page as `pages.list` answers it. */
 export const listedPage = (id, path = `/${id}`) => ({ id, path, livePath: path, status: 'same' });
+
+/** An answer of `pages.list` about the compared releases. */
+export const listOf = (pages, rest = {}) => ({ preview: PREVIEW, live: LIVE, pages, cursor: null, ...rest });

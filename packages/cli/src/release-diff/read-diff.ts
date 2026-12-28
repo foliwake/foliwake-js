@@ -16,10 +16,25 @@ export type Warning = Detail['warnings'][number];
 /** The answer with the pages of all its parts: `detail.cursor` is null. */
 export type WholeDiff = Pick<ChannelChanges, 'preview' | 'live' | 'pages' | 'onlyLive'> & { detail: Detail };
 
+/** `isExplained`: every part that is not complete names a page that could not be compared. */
+export interface ReadDiff {
+  diff: WholeDiff;
+  isExplained: boolean;
+}
+
 const TRIES = 3;
 
 /** The refusals that say: one of the two releases is another one now. */
-const MOVED: ReadonlySet<string> = new Set(['PREVIEW_CHANGED', 'CURSOR_STALE']);
+const MOVED: ReadonlySet<string> = new Set(['PREVIEW_CHANGED', 'CURSOR_STALE', 'RELEASE_CHANGED']);
+
+/** Another answer that is read for the comparison is about other releases: the reading starts again. */
+export const releaseChanged = () =>
+  new CoreFailure({
+    code: 'RELEASE_CHANGED',
+    category: 'conflict',
+    retryable: true,
+    message: 'The preview or live changed while they were read.',
+  });
 
 const noPreview = (site: string) =>
   new CoreFailure({
@@ -56,7 +71,7 @@ const brokenList = () =>
     code: 'ANSWER_INCOMPLETE',
     category: 'internal',
     retryable: true,
-    message: 'The server stopped in the middle of the list of pages: nothing was compared.',
+    message: 'The list of pages that the server sent is not whole, or names a page twice: nothing was compared.',
   });
 
 async function currentPreview(core: CoreCaller, site: string): Promise<string> {
@@ -80,17 +95,29 @@ async function partAfter(core: CoreCaller, about: { site: string; preview: strin
 async function partsOf(core: CoreCaller, about: { site: string; preview: string }): Promise<[Part, ...Part[]]> {
   const first = await partAfter(core, about, null);
   const parts: [Part, ...Part[]] = [first];
+  const seen = new Set<string>();
+  takeNew(first, seen);
   let { cursor } = first.detail;
   while (cursor !== null) {
     const part = await partAfter(core, about, cursor);
-    if (part.detail.pages.length === 0) throw brokenList();
+    takeNew(part, seen);
     parts.push(part);
     ({ cursor } = part.detail);
   }
+  if (parts.some(({ detail }) => detail.total !== seen.size)) throw brokenList();
   return parts;
 }
 
-const warningKey = ({ code, page }: Warning): string => JSON.stringify([code, page]);
+/** Notes the pages of a part. Each part that is not the whole list brings pages, and none that came before. */
+function takeNew({ detail }: Part, seen: Set<string>): void {
+  if (detail.pages.length === 0 && (detail.total !== 0 || detail.cursor !== null)) throw brokenList();
+  for (const { id } of detail.pages) {
+    if (seen.has(id)) throw brokenList();
+    seen.add(id);
+  }
+}
+
+const warningKey = ({ code, page, when }: Warning): string => JSON.stringify([code, page, when]);
 
 /** Each warning once, those about a page first: every part repeats the ones about the whole. */
 function eachOnce(warnings: readonly Warning[]): Warning[] {
@@ -104,6 +131,10 @@ function namesOf(details: readonly Detail[]): Detail['names'] {
   if (told.includes('unread')) return 'unread';
   return told.includes('read') ? 'read' : null;
 }
+
+/** A part that is not complete says which page is the reason; without that, any page may be concerned. */
+const isExplained = ({ detail }: Part): boolean =>
+  detail.complete || detail.warnings.some(({ code, page }) => code === 'PAGE_NOT_COMPARED' && page !== null);
 
 function joined(parts: [Part, ...Part[]]): WholeDiff {
   const { preview, live, pages, onlyLive } = parts[0];
@@ -139,6 +170,7 @@ export async function withCurrentPreview<T>(
 }
 
 /** How `preview` differs from live, whole. */
-export async function readDiff(core: CoreCaller, about: { site: string; preview: string }): Promise<WholeDiff> {
-  return joined(await partsOf(core, about));
+export async function readDiff(core: CoreCaller, about: { site: string; preview: string }): Promise<ReadDiff> {
+  const parts = await partsOf(core, about);
+  return { diff: joined(parts), isExplained: parts.every(isExplained) };
 }

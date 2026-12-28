@@ -20,6 +20,7 @@ import {
   changesOf,
   differenceOf,
   itemOf,
+  listOf,
   listedPage,
   pageOf,
   statusWith,
@@ -49,7 +50,7 @@ beforeEach(async () => {
   Object.assign(fake.handlers, {
     'sites.list': () => answers.sitesList,
     'sites.status': () => statusWith(PREVIEW),
-    'pages.list': () => ({ pages: [listedPage('same')], cursor: null }),
+    'pages.list': () => listOf([listedPage('same')]),
   });
   await link();
 });
@@ -117,8 +118,8 @@ describe('release diff: the pages', () => {
       'Publishing',
       'A publication sends pages, and live keeps its code.',
       'The pages only on live stay there.',
-      `  ${PLAIN}   # pages alone`,
-      'It sends the pages that are new, changed or moved (1 page). Not sent: 1 page only on live.',
+      `  ${PLAIN}`,
+      '      Sends the pages that are new, changed or moved (1 page). Not sent: 1 page only on live.',
       '',
     ]);
     const { input } = fake.rpcCalls('channels.changes').at(-1);
@@ -143,37 +144,68 @@ describe('release diff: the pages', () => {
     assert.doesNotMatch(run.stdout, new RegExp(`${LIVE_HOST}/fresh`));
   });
 
-  test('a header or footer: which pages show it, no public address; a role alone is not sent', async () => {
-    const header = (pages) => ({ slots: ['header'], pages });
+  test('a header or footer: which pages name it, no public address; a role alone is not sent', async () => {
+    const header = (pages) => ({ slots: ['header'], pages, present: true });
     const run = await diffOf(
       [
         pageOf('head', 'changed', { shared: { live: header(12), preview: header(1) } }),
         pageOf('note', 'role', {
-          shared: { live: null, preview: { slots: ['header', 'footer'], pages: 3 } },
+          shared: { live: null, preview: { slots: ['header', 'footer'], pages: 3, present: true } },
           difference: differenceOf({ other: 'none' }),
         }),
       ],
-      { warnings: [{ code: 'PAGE_BECOMES_PART', page: 'note' }] },
+      { warnings: [{ code: 'PAGE_BECOMES_PART', page: 'note', when: ['pages'] }] },
     );
     assertLines(run, [
-      'Pages of live that are a header or footer in the preview: their public address goes (1 page):',
-      '/note (note)',
-      'It is the header of 1 page in the preview, the header of 12 pages on live',
-      'Header or footer on one side only, stored page the same (1 page)',
-      'It is the header and footer of 3 pages in the preview',
+      'Pages of live that become a header or footer: their public address goes (1 page):',
+      "/note (note): when the pages are published on live's code",
+      'Named as header by 1 page in the preview',
+      'Named as header by 12 pages on live',
+      'Becomes a header or footer, or stops being one; stored page the same (1 page)',
+      'Named as header and footer by 3 pages in the preview',
       `live:    ${LIVE_HOST}/note`,
-      'It sends the pages that are new, changed or moved (1 page). Not sent: 1 page whose stored page is the same.',
+      'Sends the pages that are new, changed or moved (1 page). Not sent: 1 page whose stored page is the same.',
     ]);
     assert.doesNotMatch(run.stdout, /example\.com\/head/);
     assert.doesNotMatch(run.stdout, new RegExp(`${PREVIEW_HOST}/note`));
   });
 
-  test('a change that this command does not know is still listed', async () => {
-    const run = await diffOf([pageOf('odd', 'merged')], { warnings: [{ code: 'SOMETHING_NEW', page: 'odd' }] });
+  test('a header that the release does not have: nobody shows it', async () => {
+    const shared = { live: null, preview: { slots: ['header'], pages: 4, present: false } };
+    const run = await diffOf([pageOf('head', 'live-only', { shared })]);
+    assertLines(run, ['Named as header by 4 pages in the preview, which has no page there: none shows it']);
+  });
+
+  test('what becomes of public addresses, for each way the preview can go live', async () => {
+    const addressesGone = [
+      { path: '/sitemap.xml', kind: 'sitemap', when: ['new-code', 'migration'] },
+      { path: '/favicon.ico', kind: 'icon', when: ['pages'] },
+    ];
+    const warnings = [
+      { code: 'PAGE_BECOMES_PART', page: 'note', when: ['new-code'] },
+      { code: 'PART_BECOMES_PAGE', page: 'note', when: ['migration'] },
+      { code: 'PUBLIC_ADDRESS_GONE', page: null, when: ['pages', 'new-code', 'migration'] },
+      { code: 'ACCESS_RULES_DIFFER', page: null, when: ['new-code'] },
+    ];
+    const run = await diffOf([pageOf('note', 'role')], { addressesGone, warnings });
+    const withCode = 'when they are published together with the new code';
+    const migrated = 'when `foliwake migration commit` takes this preview live';
     assertLines(run, [
-      'SOMETHING_NEW (this command does not know this warning): odd',
-      'Different in a way that this command does not know (1 page)',
-      '/odd  (odd)',
+      `/note (note): ${withCode}`,
+      `/note (note): ${migrated}`,
+      'Public addresses of live, besides its pages, that go:',
+      `/sitemap.xml (sitemap): ${withCode}, and ${migrated}`,
+      "/favicon.ico (site icon): when the pages are published on live's code",
+      `The access rules are not those of live, so addresses may close or open; which is not told: ${withCode}`,
+    ]);
+  });
+
+  test('public addresses that are not known: said, and exit 1', async () => {
+    const warnings = [{ code: 'ADDRESSES_NOT_KNOWN', page: null }];
+    const run = await diffOf([], { addressesGone: null, complete: false, warnings });
+    assert.equal(run.code, 1);
+    assertLines(run, [
+      'Not known: which public addresses go, and which pages become a header or footer or stop being one',
     ]);
   });
 
@@ -295,7 +327,7 @@ describe('release diff: pictures and files of a page', () => {
   test('a damaged record of a data file, and what is told of pictures without names', async () => {
     const unreadable = { state: 'unreadable', details: 'shown', count: 0, changes: [] };
     const lines = {
-      fewer: 'Fewer stored picture files than on live: a picture of the source may be gone',
+      fewer: 'Fewer stored picture files than on live: a picture may be gone',
       differ: 'Other stored picture files than on live (pictures of the source have no names)',
       'not-known': 'Not known: whether pictures of the source differ',
     };
@@ -310,9 +342,29 @@ describe('release diff: pictures and files of a page', () => {
     assertLines(run, [
       ...Object.values(lines),
       `${lines.fewer} (1 page):`,
-      'Headers and footers of live that are pages in the preview: they get a public address (1 page):',
+      'Headers and footers of live that become pages of their own: they get a public address (1 page):',
       'Not known: changes of data files (the record of one is damaged)',
     ]);
+  });
+
+  test('losses come first across items and files; --page cuts neither changes nor names', async () => {
+    const added = Array.from({ length: 12 }, (_, n) => itemOf(`a/${n}`, 'added', { preview: [at(1)] }));
+    const lost = Array.from({ length: 7 }, (_, n) => itemOf(`lost/${n}`, 'removed', { live: [at(1)] }));
+    const gone = { name: 'map.geojson', companionOf: null, change: 'removed', live: null, preview: null };
+    const warnings = [{ code: 'PAGE_LOST_PICTURES', page: 'page' }];
+    const page = changedWith(differenceOf({ items: [...added, ...lost], files: [gone] }));
+    const cut = await diffOf([page], { warnings });
+    assertLines(cut, [
+      '/page (page): lost/0, lost/1, lost/2, lost/3, lost/4 and 2 more',
+      'data file map.geojson: gone from the page (size not known)',
+      '… and 10 more (--json has all)',
+    ]);
+    const whole = await diffOf([page], { warnings }, ['--page', '/page']);
+    assertLines(whole, [
+      '/page (page): lost/0, lost/1, lost/2, lost/3, lost/4, lost/5, lost/6',
+      'picture a/11: added, version 1 at 1 place',
+    ]);
+    assert.doesNotMatch(whole.stdout, / more/);
   });
 
   test('the same stored page with another HTML contract, and the same inputs', async () => {
@@ -329,19 +381,29 @@ describe('release diff: pictures and files of a page', () => {
 describe('release diff: code and how to publish', () => {
   const pages = [pageOf('page', 'changed')];
 
+  const rebuilt = `Builds every live page again on code ${NEW_CODE}`;
+  const together = 'All of it goes live as one release.';
+
   test('pages and code together: one command, with code', async () => {
     const run = await diffOf(pages, { publication: PAGES_AND_CODE, sameCode: false });
-    assertLines(run, ['Code     not the same on both', `${WITH_CODE}   # pages together with code ${NEW_CODE}`]);
+    assertLines(run, ['Code     not the same on both', WITH_CODE, `${rebuilt}. ${together}`]);
     assert.match(run.stdout, /every live page is built again on that code: what goes live may then differ byte/);
     assert.ok(!run.stdout.includes(PLAIN));
     const json = await diffOf(pages, { publication: PAGES_AND_CODE }, ['--json']);
     assert.deepEqual(json.json.publish, { commands: [{ command: WITH_CODE, code: NEW_CODE }], reason: null });
   });
 
-  test('code that waits: pages alone on live’s code, or both', async () => {
-    const run = await diffOf(pages, { publication: CODE_WAITS, sameCode: false });
-    assertLines(run, [`${PLAIN}   # pages alone`, `${WITH_CODE}   # pages together with code ${NEW_CODE}`]);
+  test('code that waits: pages alone on live’s code, or both, each with what it sends', async () => {
+    const run = await diffOf([...pages, pageOf('fresh', 'new')], { publication: CODE_WAITS, sameCode: false });
+    const lines = linesOf(run);
+    assert.deepEqual(lines.slice(lines.indexOf(PLAIN), -1), [
+      PLAIN,
+      'Sends the pages that are new, changed or moved (2 pages).',
+      WITH_CODE,
+      `${rebuilt}, and adds the pages that are new in the preview (1 page). ${together}`,
+    ]);
     assert.match(run.stdout, /waits in the preview\. Pages may go live before it: they are built again on live's code/);
+    assertLines(await diffOf([], { publication: CODE_WAITS }), ['No page differs.', `${rebuilt}. ${together}`]);
     const codeAlone = await diffOf([], { publication: CODE_WAITS }, ['--json']);
     assert.deepEqual(
       codeAlone.json.publish.commands.map(({ command }) => command),
@@ -375,7 +437,7 @@ describe('release diff: code and how to publish', () => {
 
   test('blockers that could not be told: not known, and the command is given', async () => {
     const run = await diffOf(pages, { publication: { ...PAGES_ONLY, blocked: null } });
-    assertLines(run, ['Not known: whether something stands against a publication now.', `${PLAIN}   # pages alone`]);
+    assertLines(run, ['Not known: whether something stands against a publication now.', PLAIN]);
   });
 
   test('nothing is live: nothing is said of a publication', async () => {
@@ -435,6 +497,64 @@ describe('release diff: code and how to publish', () => {
   });
 });
 
+describe('release diff: codes of a newer server', () => {
+  const UNKNOWN = '(this command does not know it: update the CLI)';
+  const page = [pageOf('page', 'changed')];
+
+  for (const [field, value, text] of [
+    ['code', 'code-later', 'What a publication does about code'],
+    ['onlyLive', 'archived', 'What becomes of pages only on live'],
+  ]) {
+    test(`publication.${field}: shown as it is, with no other meaning and no command`, async () => {
+      const publication = { ...CODE_WAITS, [field]: value };
+      const run = await diffOf(page, { publication });
+      assertLines(run, [`${text}: ${value} ${UNKNOWN}.`]);
+      assert.match(run.stdout, /No command to publish: .* Update the CLI\./);
+      assert.doesNotMatch(run.stdout, /foliwake publish|A migration made/);
+      const { json } = await diffOf(page, { publication }, ['--json']);
+      assert.deepEqual(json.publish, { commands: [], reason: 'UNKNOWN_CODE' });
+      assert.equal(json.detail.publication[field], value);
+    });
+  }
+
+  test('a warning, a change of a page, a blocker and a result', async () => {
+    const warnings = [
+      { code: 'PAGE_SHRANK', page: 'odd', when: ['later'] },
+      { code: 'toString', page: null },
+    ];
+    const publication = { ...PAGES_ONLY, blocked: [{ code: 'FROZEN', source: null }] };
+    const run = await diffOf([pageOf('odd', 'merged')], { warnings, publication });
+    assertLines(run, [
+      `PAGE_SHRANK ${UNKNOWN}: page odd: later ${UNKNOWN}`,
+      `toString ${UNKNOWN}`,
+      `merged ${UNKNOWN} (1 page)`,
+      '/odd  (odd)',
+      `Known now against a publication (this may be overstated): FROZEN ${UNKNOWN}.`,
+    ]);
+  });
+
+  test('changes and states of items and files, and what is told of the rest', async () => {
+    const items = [itemOf('a/pic', 'cropped', { live: [at(1)], preview: [at(1)] })];
+    const files = [{ name: 'a.csv', companionOf: null, change: 'renamed', live: null, preview: null }];
+    const told = differenceOf({ items, files, pictureFiles: 'reordered', other: 'layout' });
+    const hidden = { state: 'sampled', details: 'summarised', count: 2, changes: [] };
+    const run = await diffOf([
+      changedWith(told),
+      pageOf('hidden', 'changed', { difference: { ...differenceOf(), items: hidden, files: hidden } }),
+    ]);
+    assertLines(run, [
+      `picture a/pic: cropped ${UNKNOWN}: on live version 1 at 1 place, in the preview version 1 at 1 place`,
+      `data file a.csv: renamed ${UNKNOWN}`,
+      `Stored picture files: reordered ${UNKNOWN}`,
+      `The rest of the page: layout ${UNKNOWN}`,
+      `2 items of Media differ; summarised ${UNKNOWN}`,
+      `2 data files differ; summarised ${UNKNOWN}`,
+      `Not known: other changes of pictures and files of Media (sampled ${UNKNOWN})`,
+      `Not known: changes of data files (sampled ${UNKNOWN})`,
+    ]);
+  });
+});
+
 describe('release diff: --page and exit codes', () => {
   const broken = { state: 'record-missing', details: 'shown', count: 0, changes: [] };
   const pages = [
@@ -463,7 +583,7 @@ describe('release diff: --page and exit codes', () => {
       assert.equal(json.pages.length, 3);
     }
     const text = await diffOf(pages, detail, ['--page', '/team']);
-    assert.match(text.stdout, /It sends every page that is new or differs \(3 pages\), not only the one shown here\./);
+    assert.match(text.stdout, /Sends every page that is new or differs \(3 pages\), not only the one shown here\./);
     assert.doesNotMatch(text.stdout, /\/lost/);
   });
 
@@ -474,6 +594,18 @@ describe('release diff: --page and exit codes', () => {
     const live = await one('/old', '--exit-code');
     assert.deepEqual(live.json.detail.warnings, [{ code: 'PAGES_ONLY_ON_LIVE', page: null }]);
     assert.equal(live.code, 2);
+  });
+
+  test('--page is complete only when every gap is about other pages', async () => {
+    const lostOnly = { code: 'PAGE_LOST_PICTURES', page: 'lost' };
+    const elsewhere = { code: 'PAGE_NOT_COMPARED', page: 'part' };
+    const exitOf = async (over) => (await diffOf(pages, { ...detail, ...over }, ['--page', 'lost'])).code;
+    assert.equal(await exitOf({ warnings: [lostOnly, elsewhere] }), 0);
+    assert.equal(await exitOf({ warnings: [lostOnly] }), 1, 'a gap without a reason');
+    assert.equal(await exitOf({ warnings: [elsewhere, { code: 'LATER', page: null }] }), 1, 'an unknown reason');
+    assert.equal(await exitOf({ warnings: [elsewhere, { code: 'LATER', page: 'lost' }] }), 1, 'one about the page');
+    assert.equal(await exitOf({ warnings: [elsewhere], partsKnown: false }), 1);
+    assert.equal(await exitOf({ warnings: [elsewhere], addressesGone: null }), 1);
   });
 
   test('a page that is the same on both: said, exit 0; one the site does not have: refused', async () => {

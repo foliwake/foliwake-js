@@ -1,7 +1,8 @@
 // `foliwake release diff` for people: the warnings first, then both releases and their code, the pages, and how to
 // publish. Nothing here says more than the server's answer.
+import { isKnown, wordsOf } from '../release-diff/known-codes.js';
 import type { Detail } from '../release-diff/read-diff.js';
-import type { NoCommand, PublishStep } from '../release-diff/publish-step.js';
+import type { NoCommand, PublishCommand } from '../release-diff/publish-step.js';
 import type { ReleaseDiff } from '../release-diff/release-diff.js';
 import { harmless } from '../lib/plain-text.js';
 import { COMMAND } from '../settings.js';
@@ -48,19 +49,18 @@ function releasesLines({ releases, sameCode }: Detail): string[] {
 
 const MAY_DIFFER = 'what goes live may then differ byte for byte from the stored pages compared here';
 
-function codeText({ code, newCode }: Publication): string {
-  if (code === 'pages-only') return 'A publication sends pages, and live keeps its code.';
-  if (code === 'pages-and-code') {
-    return (
-      `The preview was prepared for new code ${newCode}, which is not live. Pages and code go live together, as one ` +
-      `release, for which every live page is built again on that code: ${MAY_DIFFER}.`
-    );
-  }
-  return (
+const CODE_TEXTS: Readonly<Record<Publication['code'], (newCode: string | null) => string>> = {
+  'pages-only': () => 'A publication sends pages, and live keeps its code.',
+  'pages-and-code': (newCode) =>
+    `The preview was prepared for new code ${newCode}, which is not live. Pages and code go live together, as one ` +
+    `release, for which every live page is built again on that code: ${MAY_DIFFER}.`,
+  'code-waits': (newCode) =>
     `New code ${newCode} waits in the preview. Pages may go live before it: they are built again on live's code, and ` +
-    `${MAY_DIFFER}.`
-  );
-}
+    `${MAY_DIFFER}.`,
+};
+
+const codeText = ({ code, newCode }: Publication): string =>
+  wordsOf(CODE_TEXTS, code, (shown) => () => `What a publication does about code: ${shown}.`)(newCode);
 
 const STAY = 'The pages only on live stay there.';
 
@@ -68,12 +68,18 @@ const removedByMigration = (preview: string): string =>
   `A migration made this preview. \`${C} publish\` leaves the pages only on live, also with --with-code, which ` +
   `prepares another preview. \`${C} migration commit\` of ${preview} itself takes them off live when it is accepted.`;
 
-function onlyLiveLines({ onlyLive, preview, detail }: ReleaseDiff): string[] {
-  if (onlyLive.length === 0 || detail.publication === null) return [];
-  return [detail.publication.onlyLive === 'stay' ? STAY : removedByMigration(preview)];
+const ONLY_LIVE_TEXTS: Readonly<Record<Publication['onlyLive'], (preview: string) => string>> = {
+  stay: () => STAY,
+  'removed-by-migration': removedByMigration,
+};
+
+/** Said when there are such pages; an unknown code always, since no command is given then. */
+function onlyLiveLines({ onlyLive, preview }: ReleaseDiff, { onlyLive: code }: Publication): string[] {
+  if (onlyLive.length === 0 && isKnown(ONLY_LIVE_TEXTS, code)) return [];
+  return [wordsOf(ONLY_LIVE_TEXTS, code, (shown) => () => `What becomes of pages only on live: ${shown}.`)(preview)];
 }
 
-const againstText: Readonly<Record<string, (source: string | null) => string>> = {
+const AGAINST: Readonly<Record<string, (source: string | null) => string>> = {
   SNAPSHOT_CHANGED: (source) => `source ${source ?? '(not named)'} has another snapshot now`,
   CODE_CHANGED: () => 'the code changed after the preview was made',
   PREVIEW_UNVERIFIED: () => 'the source snapshots of the preview are not recorded',
@@ -82,12 +88,13 @@ const againstText: Readonly<Record<string, (source: string | null) => string>> =
 function blockedLines({ blocked }: Publication): string[] {
   if (blocked === null) return ['Not known: whether something stands against a publication now.'];
   if (blocked.length === 0) return [];
-  const reasons = blocked.map(({ code, source }) => againstText[code]?.(source) ?? code);
+  const reasons = blocked.map(({ code, source }) => wordsOf(AGAINST, code, (shown) => () => shown)(source));
   return [`Known now against a publication (this may be overstated): ${reasons.join('; ')}.`];
 }
 
 const NO_COMMAND: Readonly<Record<NoCommand, string>> = {
   NOTHING_LIVE: 'nothing is live yet, and what a publication would do then is not told',
+  UNKNOWN_CODE: 'the server tells what it would do with a code that this command does not know. Update the CLI',
   PREVIEW_MOVED: `the preview is another one now. Run \`${C} release diff\` again`,
   LIVE_MOVED: `live is another release now, and other pages may differ from it. Run \`${C} release diff\` again`,
   BLOCKED: `see what is known against a publication. \`${C} preview\` makes a new preview to review`,
@@ -95,10 +102,9 @@ const NO_COMMAND: Readonly<Record<NoCommand, string>> = {
   FOLDER_NOT_LINKED: `\`${C} publish\` works in the folder that is linked to the site, and this one is not`,
 };
 
-/** The listed pages that `publish` does not send. With new code every live page is built again, whatever its role. */
+/** The listed pages that `publish` without new code does not send. */
 function notSentText({ detail, onlyLive }: ReleaseDiff): string {
-  const isWithCode = detail.publication?.code === 'pages-and-code';
-  const roles = isWithCode ? 0 : detail.pages.filter(({ change }) => change === 'role').length;
+  const roles = detail.pages.filter(({ change }) => change === 'role').length;
   const left = [
     ...(onlyLive.length > 0 ? [`${counted(onlyLive.length, 'page')} only on live`] : []),
     ...(roles > 0 ? [`${counted(roles, 'page')} whose stored page is the same`] : []),
@@ -106,23 +112,36 @@ function notSentText({ detail, onlyLive }: ReleaseDiff): string {
   return left.length === 0 ? '' : ` Not sent: ${left.join(', ')}.`;
 }
 
-function sendsText(diff: ReleaseDiff): string {
+function pagesAloneText(diff: ReleaseDiff): string {
   const count = counted(diff.pages.length, 'page');
-  if (diff.page !== null) return `It sends every page that is new or differs (${count}), not only the one shown here.`;
-  return `It sends the pages that are new, changed or moved (${count}).${notSentText(diff)}`;
+  if (diff.page !== null) return `Sends every page that is new or differs (${count}), not only the one shown here.`;
+  return `Sends the pages that are new, changed or moved (${count}).${notSentText(diff)}`;
 }
 
-function commandLines(diff: ReleaseDiff, { commands }: PublishStep): string[] {
-  const label = (code: string | null) => (code === null ? 'pages alone' : `pages together with code ${code}`);
-  return [...commands.map(({ command, code }) => `  ${command}   # ${label(code)}`), sendsText(diff)];
+function withCodeText({ pages, page }: ReleaseDiff, code: string): string {
+  const added = pages.filter(({ change }) => change === 'new').length;
+  const adds = added === 0 ? '' : `, and adds the pages that are new in the preview (${counted(added, 'page')})`;
+  const more = page === null ? '' : ' That is more than the page shown here.';
+  return `Builds every live page again on code ${code}${adds}. All of it goes live as one release.${more}`;
 }
+
+/** A command and, under it, what that one sends. */
+const commandLines = (diff: ReleaseDiff, { command, code }: PublishCommand): string[] => [
+  `  ${command}`,
+  `      ${code === null ? pagesAloneText(diff) : withCodeText(diff, code)}`,
+];
 
 function publishLines(diff: ReleaseDiff): string[] {
   const { publication } = diff.detail;
-  const { reason } = diff.publish;
+  const { commands, reason } = diff.publish;
   const facts =
-    publication === null ? [] : [codeText(publication), ...onlyLiveLines(diff), ...blockedLines(publication)];
-  const step = reason === null ? commandLines(diff, diff.publish) : [`No command to publish: ${NO_COMMAND[reason]}.`];
+    publication === null
+      ? []
+      : [codeText(publication), ...onlyLiveLines(diff, publication), ...blockedLines(publication)];
+  const step =
+    reason === null
+      ? commands.flatMap((each) => commandLines(diff, each))
+      : [`No command to publish: ${NO_COMMAND[reason]}.`];
   return ['', 'Publishing', ...facts, ...step];
 }
 

@@ -7,10 +7,12 @@ import * as answers from './fixtures/cli-answers.js';
 import { cliHome, runCli } from './helpers/cli.js';
 import { FAKE_TOKEN, failure, startFakeCoreServer } from './helpers/fake-core-server.js';
 import {
+  LIVE,
   NEXT_PREVIEW,
   PREVIEW,
   SITE,
   changesOf,
+  listOf,
   listedPage,
   pageOf,
   statusWith,
@@ -48,7 +50,7 @@ function parts(over = {}) {
   const partAt = (at) => {
     const cursor = at === 2 ? null : `after-${at}`;
     const warnings = [lostBy(PAGES[at].id), GENERAL];
-    return changesOf(PAGES, { pages: [PAGES[at]], cursor, warnings, ...over[at] });
+    return changesOf(PAGES, { total: PAGES.length, pages: [PAGES[at]], cursor, warnings, ...over[at] });
   };
   return ({ cursor }) => partAt(cursor === undefined ? 0 : Number(cursor.slice(-1)) + 1);
 }
@@ -110,12 +112,22 @@ test('releases that move every time: given up after three tries, exit 1', async 
   assert.equal(asked().length, 6);
 });
 
-test('a part without pages that promises more ends the reading', async () => {
-  fake.handlers['channels.changes'] = parts({ 1: { pages: [] } });
-  const { code, json } = await diff();
-  assert.equal(code, 1);
-  assert.equal(json.error.code, 'ANSWER_INCOMPLETE');
-});
+for (const [what, over, requests] of [
+  ['a part without pages', { 1: { pages: [] } }, 2],
+  ['a list that ends before its total', { 1: { cursor: null } }, 2],
+  ['a cursor that repeats', { 1: { pages: [PAGES[0]], cursor: 'after-0' } }, 2],
+  ['a page that comes twice in one part', { 0: { pages: [PAGES[0], PAGES[0]] } }, 1],
+  ['more pages than its total', { 2: { pages: [PAGES[2], pageOf('d', 'changed')] } }, 3],
+  ['no pages at all where the total has some', { 0: { pages: [], cursor: null } }, 1],
+]) {
+  test(`${what}: the list is not whole, exit 1`, async () => {
+    fake.handlers['channels.changes'] = parts(over);
+    const { code, json } = await diff();
+    assert.equal(code, 1);
+    assert.equal(json.error.code, 'ANSWER_INCOMPLETE');
+    assert.equal(asked().length, requests);
+  });
+}
 
 test('an older server is named as such, whether it refuses `detail` or leaves it out', async () => {
   const refusal = failure('INVALID_INPUT', 'invalid', 'The input of this operation is not valid.', 400);
@@ -157,7 +169,7 @@ test('no preview: nothing is asked', async () => {
 test('--page looks for a page that does not differ through the whole list of pages', async () => {
   fake.handlers['channels.changes'] = parts();
   fake.handlers['pages.list'] = ({ cursor }) =>
-    cursor === undefined ? { pages: [listedPage('x')], cursor: 'more' } : { pages: [listedPage('same')], cursor: null };
+    cursor === undefined ? listOf([listedPage('x')], { cursor: 'more' }) : listOf([listedPage('same')]);
   const { code, json, stderr } = await diff('--page', 'same');
   assert.equal(code, 0, stderr);
   assert.deepEqual(json.page, { asked: 'same', ids: [] });
@@ -167,4 +179,27 @@ test('--page looks for a page that does not differ through the whole list of pag
     { site: SITE, preview: PREVIEW, limit: 200 },
     { site: SITE, preview: PREVIEW, limit: 200, cursor: 'more' },
   ]);
+});
+
+test('--page concludes nothing from another live release: the comparison is read again', async () => {
+  fake.handlers['channels.changes'] = parts();
+  const others = [`sr_${'7'.repeat(32)}`, LIVE];
+  let at = 0;
+  fake.handlers['pages.list'] = () => listOf([listedPage('same')], { live: others[Math.min(at++, 1)] });
+  const once = await diff('--page', 'same');
+  assert.equal(once.code, 0, once.stderr);
+  assert.equal(fake.rpcCalls('pages.list').length, 2);
+  assert.equal(asked().length, 6);
+  fake.handlers['pages.list'] = () => listOf([listedPage('same')], { live: others[0] });
+  const always = await diff('--page', 'same');
+  assert.equal(always.code, 1);
+  assert.equal(always.json.error.code, 'RELEASES_MOVED');
+});
+
+test('--page: one part without a reason for its gap keeps the page incomplete', async () => {
+  const gap = (page) => ({ complete: false, warnings: [{ code: 'PAGE_NOT_COMPARED', page }] });
+  fake.handlers['channels.changes'] = parts({ 1: gap('b'), 2: { complete: false, warnings: [] } });
+  assert.equal((await diff('--page', 'a')).code, 1);
+  fake.handlers['channels.changes'] = parts({ 1: gap('b'), 2: gap('c') });
+  assert.equal((await diff('--page', 'a')).code, 0);
 });

@@ -44,14 +44,13 @@ async function addressesOf(core: CoreCaller, site: string): Promise<Addresses> {
 }
 
 export async function releaseDiff(core: CoreCaller, { site, page, isLinked }: DiffRequest): Promise<ReleaseDiff> {
-  const { diff, asked } = await withCurrentPreview(core, site, async (preview) => {
-    const about = { site, preview };
-    const whole = await readDiff(core, about);
-    const found = page === undefined ? null : await findPage(core, about, whole, page);
-    return { diff: whole, asked: found };
+  const { read, asked } = await withCurrentPreview(core, site, async (preview) => {
+    const whole = await readDiff(core, { site, preview });
+    const found = page === undefined ? null : await findPage(core, site, whole.diff, page);
+    return { read: whole, asked: found };
   });
-  const shown = asked === null ? diff : narrowedTo(diff, asked);
-  const publish = publishStep(diff, isLinked);
+  const shown = asked === null ? read.diff : narrowedTo(read, asked);
+  const publish = publishStep(read.diff, isLinked);
   return { site, ...shown, addresses: await addressesOf(core, site), page: asked, publish };
 }
 

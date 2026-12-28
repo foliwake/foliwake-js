@@ -1,18 +1,20 @@
 // The warnings of `foliwake release diff`, by what they are about: what pages would lose stands first and is named.
+import { textOf, unknownCode, wordsOf } from '../release-diff/known-codes.js';
 import type { ChangedPage, Detail, Warning } from '../release-diff/read-diff.js';
 import type { ReleaseDiff } from '../release-diff/release-diff.js';
 import { type Difference, type ItemChange, counted, cut, itemName } from './release-diff-items.js';
+import { whenText } from './release-diff-when.js';
 
-const MOST_PAGES = 10;
+const MOST_LINES = 10;
 const MOST_NAMES = 5;
 
 /** The codes about a page, in the order they are shown, with their headings. */
 const PAGE_WARNINGS: ReadonlyArray<[Warning['code'], string]> = [
   ['PAGE_LOST_PICTURES', 'Pictures of Media at fewer places than on live, or gone'],
   ['PAGE_LOST_FILES', 'Files at fewer places than on live, or gone'],
-  ['PAGE_FEWER_PICTURE_FILES', 'Fewer stored picture files than on live: a picture of the source may be gone'],
-  ['PAGE_BECOMES_PART', 'Pages of live that are a header or footer in the preview: their public address goes'],
-  ['PART_BECOMES_PAGE', 'Headers and footers of live that are pages in the preview: they get a public address'],
+  ['PAGE_FEWER_PICTURE_FILES', 'Fewer stored picture files than on live: a picture may be gone'],
+  ['PAGE_BECOMES_PART', 'Pages of live that become a header or footer: their public address goes'],
+  ['PART_BECOMES_PAGE', 'Headers and footers of live that become pages of their own: they get a public address'],
   ['PAGE_NOT_COMPARED', 'Not compared in full: more may differ than is listed'],
 ];
 
@@ -35,49 +37,79 @@ const LOST: Partial<Record<Warning['code'], NamesOf>> = {
   PAGE_LOST_FILES: lostFiles,
 };
 
-function namesText(names: readonly string[]): string {
+function namesText(names: readonly string[], most: number): string {
   if (names.length === 0) return '';
-  const more = names.length > MOST_NAMES ? ` and ${names.length - MOST_NAMES} more` : '';
-  return `: ${names.slice(0, MOST_NAMES).join(', ')}${more}`;
+  const more = names.length > most ? ` and ${names.length - most} more` : '';
+  return `: ${names.slice(0, most).join(', ')}${more}`;
 }
 
 const addressOf = (id: string, page: ChangedPage | undefined): string => (page ? `${page.path} (${id})` : id);
 
-function pageWarningLine(id: string, code: Warning['code'], { detail }: ReleaseDiff): string {
-  const page = detail.pages.find((candidate) => candidate.id === id);
-  const lost = page?.difference ? (LOST[code]?.(page.difference, detail.names) ?? []) : [];
-  return `    ${addressOf(id, page)}${namesText(lost)}`;
+type PageWarning = Warning & { page: string };
+
+const isOfPage = (warning: Warning): warning is PageWarning => warning.page !== null;
+
+/** `--page` cuts nothing. */
+const mostOf = ({ page }: ReleaseDiff, most: number): number => (page === null ? most : Number.POSITIVE_INFINITY);
+
+function pageWarningLine({ code, page: id, when }: PageWarning, diff: ReleaseDiff): string {
+  const { pages, names } = diff.detail;
+  const page = pages.find((candidate) => candidate.id === id);
+  const lost = page?.difference ? (LOST[code]?.(page.difference, names) ?? []) : [];
+  return `    ${addressOf(id, page)}${namesText(lost, mostOf(diff, MOST_NAMES))}${whenText(when)}`;
 }
 
 function linesOfCode(diff: ReleaseDiff, code: Warning['code'], heading: string): string[] {
-  const ids = diff.detail.warnings.flatMap((warning) =>
-    warning.code === code && warning.page !== null ? [warning.page] : [],
-  );
-  if (ids.length === 0) return [];
-  const lines = ids.map((id) => pageWarningLine(id, code, diff));
-  const most = diff.page === null ? MOST_PAGES : lines.length;
-  return [`  ${heading} (${counted(ids.length, 'page')}):`, ...cut(lines, most, '    ')];
+  const own = diff.detail.warnings.filter(isOfPage).filter((warning) => warning.code === code);
+  if (own.length === 0) return [];
+  const lines = own.map((warning) => pageWarningLine(warning, diff));
+  return [`  ${heading} (${counted(own.length, 'page')}):`, ...cut(lines, mostOf(diff, MOST_LINES), '    ')];
 }
 
-function generalText({ code }: Warning, { onlyLive }: ReleaseDiff): string {
-  switch (code) {
-    case 'PAGES_ONLY_ON_LIVE':
-      return `Live has ${counted(onlyLive.length, 'page')} that the preview does not have`;
-    case 'PARTS_NOT_KNOWN':
-      return 'Which pages are headers and footers could not be read: a change of one changes every page that shows it';
-    case 'PREVIEW_MOVED':
-      return 'The preview is another release now than the one compared here';
-    case 'LIVE_MOVED':
-      return 'Live is another release now than the one compared here';
-    default:
-      return `${code} (this command does not know this warning)`;
-  }
+const ADDRESS_KINDS: Readonly<Record<NonNullable<Detail['addressesGone']>[number]['kind'], string>> = {
+  index: 'query index',
+  sitemap: 'sitemap',
+  icon: 'site icon',
+  plain: 'plain HTML of the home page',
+};
+
+function addressesGoneLines(diff: ReleaseDiff): string[] {
+  const lines = (diff.detail.addressesGone ?? []).map(
+    ({ path, kind, when }) => `    ${path} (${textOf(ADDRESS_KINDS, kind)})${whenText(when)}`,
+  );
+  return ['  Public addresses of live, besides its pages, that go:', ...cut(lines, mostOf(diff, MOST_LINES), '    ')];
 }
+
+type GeneralText = (warning: Warning, diff: ReleaseDiff) => string[];
+
+const GENERAL: Readonly<Record<string, GeneralText>> = {
+  PUBLIC_ADDRESS_GONE: (_warning, diff) => addressesGoneLines(diff),
+  ACCESS_RULES_DIFFER: ({ when }) => [
+    `  The access rules are not those of live, so addresses may close or open; which is not told${whenText(when)}`,
+  ],
+  PAGES_ONLY_ON_LIVE: (_warning, { onlyLive }) => [
+    `  Live has ${counted(onlyLive.length, 'page')} that the preview does not have`,
+  ],
+  ADDRESSES_NOT_KNOWN: () => [
+    '  Not known: which public addresses go, and which pages become a header or footer or stop being one',
+  ],
+  PARTS_NOT_KNOWN: () => [
+    '  Which pages are headers and footers could not be read: a change of one may change the pages that name it',
+  ],
+  PREVIEW_MOVED: () => ['  The preview is another release now than the one compared here'],
+  LIVE_MOVED: () => ['  Live is another release now than the one compared here'],
+};
+
+const unknownLines: GeneralText = ({ code, page, when }) => [
+  `  ${unknownCode(code)}${page === null ? '' : `: page ${page}`}${whenText(when)}`,
+];
 
 function generalLines(diff: ReleaseDiff): string[] {
-  const known = new Set(PAGE_WARNINGS.map(([code]) => code));
-  const others = diff.detail.warnings.filter(({ code, page }) => page === null || !known.has(code));
-  return others.map((each) => `  ${generalText(each, diff)}${each.page === null ? '' : `: ${each.page}`}`);
+  const shown = new Set<string>(PAGE_WARNINGS.map(([code]) => code));
+  return diff.detail.warnings.flatMap((warning) => {
+    if (warning.page === null) return wordsOf(GENERAL, warning.code, () => unknownLines)(warning, diff);
+    return shown.has(warning.code) ? [] : unknownLines(warning, diff);
+  });
 }
 
 export function warningLines(diff: ReleaseDiff): string[] {

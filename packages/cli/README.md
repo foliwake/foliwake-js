@@ -572,17 +572,23 @@ Warnings
     /guides/setup (setup): guides/left-arm
 ```
 
-- Pages are in groups: changed, moved, new, header or footer on one side only, only on live. Each has its addresses in
-  the preview and on live, and its pictures and files by name and version (`replaced, version 2 → 3 at 1 place`).
+- Pages are in groups: changed, moved, new, only on live, and those that become a header or footer, or stop being one,
+  while the stored page is the same. Each has its addresses in the preview and on live, and its pictures and files by
+  name and version (`replaced, version 2 → 3 at 1 place`).
+- A preview can go live in up to three ways: its pages on live's code, its pages with the new code, or, when a migration
+  made it, as it is. A public address can go in one of them and stay in another, so each such warning says when. It is
+  about a page that becomes a header or footer, a query index, the sitemap or the site icon.
 - Pictures that lie beside the pages in a source have no names in a release. For them the command says only whether the
   stored files differ. What cannot be known is said as `Not known`; it does not mean that nothing differs.
 - Pages only on live stay there after `foliwake publish`. When a migration made the preview, `foliwake migration commit`
   of that preview takes them off live, and the command says so.
 - At the end stands the `foliwake publish --expect sr_…` that publishes the preview you saw, with `--with-code` when it
-  has new code. There is no command, and the reason instead, when a release moved meanwhile, when something is known
-  against a publication, when there is nothing to publish, or when this folder is not linked to the site. `--expect`
-  names the preview and not live: the list holds for live as it was read. No command is a promise that the server
-  accepts the publication.
+  has new code. Under each command stands what it sends: `--with-code` builds every live page again. There is no
+  command, and the reason instead, when a release moved meanwhile, when something is known against a publication, when
+  there is nothing to publish, or when this folder is not linked to the site. `--expect` names the preview and not
+  live: the list holds for live as it was read. No command is a promise that the server accepts the publication.
+- A code of a newer server that this version does not know is shown as it is. When it says what a publication does,
+  there is no command: update the CLI.
 - `--page <address or id>` shows one page alone. An address on live that another page has in the preview shows both.
 - The text cuts long lists and says how many entries are left; `--json` and `--page` cut nothing.
 
@@ -594,14 +600,14 @@ warning), and besides it:
 
 - `site`, and `addresses`: where the preview and live are open, each `null` when it is not known;
 - `page`: with `--page`, `{ "asked", "ids" }`; `ids` is empty when the page does not differ. `detail.pages` and
-  `detail.warnings` are then about that page, and everything else is still about the whole preview;
+  `detail.warnings` are then about that page or every page, and all else is still about the whole preview;
 - `publish`: `{ "commands": [{ "command", "code" }], "reason" }`. `code` is the new code that goes live with the pages,
-  or `null`. Without a command, `reason` is `NOTHING_LIVE`, `PREVIEW_MOVED`, `LIVE_MOVED`, `BLOCKED`,
+  or `null`. Without a command, `reason` is `NOTHING_LIVE`, `UNKNOWN_CODE`, `PREVIEW_MOVED`, `LIVE_MOVED`, `BLOCKED`,
   `NOTHING_TO_PUBLISH` or `FOLDER_NOT_LINKED`.
 
 When nothing was compared, `error.code` says why: `NO_PREVIEW`, `PAGE_UNKNOWN`, `RELEASES_MOVED` (the preview or live
-changed each of the three times they were read), `DETAIL_UNSUPPORTED` (the server is older than this command), or the
-server's own code.
+changed each of the three times they were read), `ANSWER_INCOMPLETE` (the list of pages that the server sent is not
+whole), `DETAIL_UNSUPPORTED` (the server is older than this command), or the server's own code.
 
 ## publish --json
 

@@ -2,12 +2,14 @@
 // the server tells. What is not known is said as such, never left out as if there were nothing.
 import { sizeText } from '../files/transfer-text.js';
 import { nounOf } from '../media/item-kinds.js';
+import { textOf, wordsOf } from '../release-diff/known-codes.js';
 import type { ChangedPage, Detail } from '../release-diff/read-diff.js';
 
 export type Difference = NonNullable<ChangedPage['difference']>;
 export type ItemChange = Difference['items']['changes'][number];
 type FileChange = Difference['files']['changes'][number];
 type Versions = ItemChange['live'];
+type Listed = Pick<Difference['items' | 'files'], 'details' | 'count'>;
 
 const NOT_NAMED = 'you may not read which';
 
@@ -43,37 +45,34 @@ function replacedText(change: ItemChange): string {
   return `another version ${where}: ${bothSides(change)}`;
 }
 
-function changeText(change: ItemChange): string {
-  switch (change.change) {
-    case 'removed':
-      return `gone from the page; on live ${versionsText(change.live)}`;
-    case 'added':
-      return `added, ${versionsText(change.preview)}`;
-    case 'fewer':
-      return `at fewer places: ${bothSides(change)}`;
-    case 'more':
-      return `at more places: ${bothSides(change)}`;
-    case 'replaced':
-      return replacedText(change);
-    case 'other-versions':
-      return `other versions, and which place has which is not certain: ${bothSides(change)}`;
-    default:
-      return `${change.change as string}: ${bothSides(change)}`;
-  }
+const ITEM_CHANGES: Readonly<Record<ItemChange['change'], (change: ItemChange) => string>> = {
+  removed: ({ live }) => `gone from the page; on live ${versionsText(live)}`,
+  added: ({ preview }) => `added, ${versionsText(preview)}`,
+  fewer: (change) => `at fewer places: ${bothSides(change)}`,
+  more: (change) => `at more places: ${bothSides(change)}`,
+  replaced: replacedText,
+  'other-versions': (change) => `other versions, and which place has which is not certain: ${bothSides(change)}`,
+};
+
+const changeText = (change: ItemChange): string =>
+  wordsOf(ITEM_CHANGES, change.change, (shown) => (each) => `${shown}: ${bothSides(each)}`)(change);
+
+/** Losses first, of items and files together, so that a long list is never cut before them; an unknown change next. */
+const CHANGE_ORDER = ['removed', 'fewer', 'unknown', 'replaced', 'changed', 'other-versions', 'more', 'added'];
+
+const rankOf = (change: string): number => CHANGE_ORDER.indexOf(CHANGE_ORDER.includes(change) ? change : 'unknown');
+
+/** A named change with its line. */
+interface NamedLine {
+  change: string;
+  line: string;
 }
 
-/** Losses first, so that a long list is never cut before them. */
-const ITEM_ORDER = ['removed', 'fewer', 'replaced', 'other-versions', 'more', 'added'];
-const FILE_ORDER = ['removed', 'changed', 'added'];
-
-const inOrder = <T extends { change: string }>(changes: readonly T[], order: readonly string[]): T[] =>
-  [...changes].sort((a, b) => order.indexOf(a.change) - order.indexOf(b.change));
-
-function itemLines({ items }: Difference, names: Detail['names']): string[] {
-  return inOrder(items.changes, ITEM_ORDER).map(
-    (change) => `${nounOf(change.kind)} ${itemName(change, names)}: ${changeText(change)}`,
-  );
-}
+const itemLines = ({ items }: Difference, names: Detail['names']): NamedLine[] =>
+  items.changes.map((change) => ({
+    change: change.change,
+    line: `${nounOf(change.kind)} ${itemName(change, names)}: ${changeText(change)}`,
+  }));
 
 const ITEMS_NOT_COMPARED: Readonly<Record<Exclude<Difference['items']['state'], 'compared'>, string>> = {
   'record-missing': 'the record of their places is gone',
@@ -81,40 +80,49 @@ const ITEMS_NOT_COMPARED: Readonly<Record<Exclude<Difference['items']['state'], 
   'binding-unreadable': 'what the page records of them is damaged',
 };
 
+/** How many differ when they are not listed, and why they are not. */
+function withheldNotes({ details, count }: Listed, one: string, many: string): string[] {
+  if (details === 'shown' || count === 0) return [];
+  const why = textOf({ withheld: NOT_NAMED }, details);
+  return [count === 1 ? `1 ${one} differs; ${why}` : `${count} ${many} differ; ${why}`];
+}
+
 function itemNotes({ items }: Difference): string[] {
-  const notes: string[] = [];
-  if (items.details === 'withheld' && items.count > 0) {
-    notes.push(`${counted(items.count, 'item')} of Media differ${items.count === 1 ? 's' : ''}; ${NOT_NAMED}`);
-  }
-  if (items.state !== 'compared') {
-    const why = ITEMS_NOT_COMPARED[items.state] ?? items.state;
-    notes.push(`Not known: other changes of pictures and files of Media (${why})`);
-  }
-  return notes;
+  const withheld = withheldNotes(items, 'item of Media', 'items of Media');
+  if (items.state === 'compared') return withheld;
+  const why = textOf(ITEMS_NOT_COMPARED, items.state);
+  return [...withheld, `Not known: other changes of pictures and files of Media (${why})`];
 }
 
 const fileSize = (file: FileChange['live']): string => (file === null ? 'size not known' : sizeText(file.bytes));
 
-function fileText({ change, live, preview }: FileChange): string {
-  if (change === 'removed') return `gone from the page (${fileSize(live)})`;
-  if (change === 'added') return `added (${fileSize(preview)})`;
-  return `other content (${fileSize(live)} → ${fileSize(preview)})`;
-}
+const FILE_CHANGES: Readonly<Record<FileChange['change'], (file: FileChange) => string>> = {
+  removed: ({ live }) => `gone from the page (${fileSize(live)})`,
+  added: ({ preview }) => `added (${fileSize(preview)})`,
+  changed: ({ live, preview }) => `other content (${fileSize(live)} → ${fileSize(preview)})`,
+};
+
+const fileText = (file: FileChange): string => wordsOf(FILE_CHANGES, file.change, (shown) => () => shown)(file);
 
 const besides = ({ companionOf }: FileChange): string => (companionOf === null ? '' : `, prepared for ${companionOf}`);
 
-const fileLines = ({ files }: Difference): string[] =>
-  inOrder(files.changes, FILE_ORDER).map((file) => `data file ${file.name}${besides(file)}: ${fileText(file)}`);
+const fileLines = ({ files }: Difference): NamedLine[] =>
+  files.changes.map((file) => ({
+    change: file.change,
+    line: `data file ${file.name}${besides(file)}: ${fileText(file)}`,
+  }));
+
+const FILES_NOT_COMPARED = { unreadable: 'the record of one is damaged' };
 
 function fileNotes({ files }: Difference): string[] {
-  if (files.state !== 'compared') return ['Not known: changes of data files (the record of one is damaged)'];
-  if (files.details === 'shown' || files.count === 0) return [];
-  return [`${counted(files.count, 'data file')} differ${files.count === 1 ? 's' : ''}; ${NOT_NAMED}`];
+  const withheld = withheldNotes(files, 'data file', 'data files');
+  if (files.state === 'compared') return withheld;
+  return [...withheld, `Not known: changes of data files (${textOf(FILES_NOT_COMPARED, files.state)})`];
 }
 
 const PICTURE_FILES: Readonly<Record<Difference['pictureFiles'], string | null>> = {
   same: null,
-  fewer: 'Fewer stored picture files than on live: a picture of the source may be gone',
+  fewer: 'Fewer stored picture files than on live: a picture may be gone',
   differ: 'Other stored picture files than on live (pictures of the source have no names)',
   'not-known': 'Not known: whether pictures of the source differ',
 };
@@ -131,7 +139,7 @@ function inputsNote({ sameInputs }: Difference, codeWaits: boolean): string | nu
   return codeWaits ? `${made}: the new code alone makes the difference` : made;
 }
 
-const isText = (line: string | null | undefined): line is string => typeof line === 'string';
+const isText = (line: string | null): line is string => typeof line === 'string';
 
 export interface DifferenceContext {
   names: Detail['names'];
@@ -147,9 +155,11 @@ export function differenceLines(
   const notes = [
     ...itemNotes(difference),
     ...fileNotes(difference),
-    PICTURE_FILES[difference.pictureFiles],
-    OTHER_NOTES[difference.other],
+    wordsOf(PICTURE_FILES, difference.pictureFiles, (shown) => `Stored picture files: ${shown}`),
+    wordsOf(OTHER_NOTES, difference.other, (shown) => `The rest of the page: ${shown}`),
     difference.other === 'none' ? null : inputsNote(difference, codeWaits),
   ];
-  return { named: [...itemLines(difference, names), ...fileLines(difference)], notes: notes.filter(isText) };
+  const changes = [...itemLines(difference, names), ...fileLines(difference)];
+  const named = changes.sort((a, b) => rankOf(a.change) - rankOf(b.change)).map(({ line }) => line);
+  return { named, notes: notes.filter(isText) };
 }
