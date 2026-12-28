@@ -204,7 +204,7 @@ async function withTexts(catalog: Catalog, first: MediaItem, file: ItemFile, { t
   return item === first ? null : item;
 }
 
-/** Characters that Markdown may read as more than themselves in the brackets of a link or a picture, also in a table. */
+/** What Markdown may read as more than itself in the brackets of a link or a picture, also in a table. */
 const SPECIAL = /[\\[\]`*_<&|]/g;
 
 /** A text for these brackets, on one line. */
