@@ -4,7 +4,7 @@
 // A backup may run while the server runs (its databases are copied consistently); a restore refuses
 // while the server runs. Archives hold the server's secrets: they are written 0600.
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { onInterrupt } from '../files/interrupt.js';
@@ -13,24 +13,32 @@ import { type DockerContext, DockerFailure, DockerUsageError } from './context.j
 import { downloadMissing } from './images.js';
 import { type Instance, containerOf, dataVolume } from './instance.js';
 import { type DockerResult, failureText } from './runner.js';
+import { serverEnvironment } from './env-verify.js';
+import { composePlatform } from './platform.js';
 import { instanceDir, readEnvFile } from './settings-files.js';
 import { step } from './step.js';
 
 const IN_HELPER = '/tmp/foliwake-backup.tar.gz';
 
+/** An image on the engine and the platform to run it for (`''`: the one docker takes itself). */
+export interface HelperImage {
+  image: string;
+  platform: string;
+}
+
 /** The image the helper runs: the server's, else the one of the instance's settings. */
-async function helperImage(ctx: DockerContext, instance: Instance): Promise<string> {
+async function helperImage(ctx: DockerContext, instance: Instance): Promise<HelperImage> {
   const server = containerOf(instance, 'server');
-  if (server) return server.imageId;
+  if (server) return { image: server.imageId, platform: server.platform };
   const image = (await readEnvFile(ctx.env, instance.name))?.values.FOLIWAKE_IMAGE;
   if (!image) throw new DockerUsageError(`${instance.name} has no server container and no image in its settings.`);
-  return image;
+  return { image, platform: composePlatform(ctx, await serverEnvironment(ctx, instance.name)) };
 }
 
 interface HelperOptions {
   user?: string;
   /** The image to run (default: helperImage). */
-  image?: string;
+  image?: HelperImage;
   /** After a signal has ended the work and the helper is gone: puts the rest right; what to say. */
   stopped(): string;
 }
@@ -62,11 +70,13 @@ async function withHelper(
   { user, image: given, stopped }: HelperOptions,
   work: (helper: string) => Promise<void>,
 ): Promise<void> {
-  const image = given ?? (await helperImage(ctx, instance));
-  await downloadMissing(ctx, [image]);
+  const { image, platform } = given ?? (await helperImage(ctx, instance));
+  await downloadMissing(ctx, [image], platform || undefined);
   const name = `${instance.name}-data-${randomBytes(4).toString('hex')}`;
   const volume = `${dataVolume(instance.name)}:/data`;
-  const options = ['--name', name, '--network', 'none', '-v', volume, ...(user ? ['--user', user] : [])];
+  const options = ['--name', name, '--network', 'none', '-v', volume];
+  if (platform) options.push('--platform', platform);
+  if (user) options.push('--user', user);
   const making = new AbortController();
   let isMade = false;
   const release = onInterrupt(() => {
@@ -96,6 +106,38 @@ async function runHelper(ctx: DockerContext, name: string, what: string, doing: 
 
 const removeHelper = async (ctx: DockerContext, name: string) => void (await ctx.docker.run(['rm', '-f', name]));
 
+const existsAlready = (file: string) => new DockerUsageError(`${file} exists already; choose another --out.`);
+
+/** Moves the finished file to its place, never over one that came there meanwhile. */
+function putNew(from: string, file: string): void {
+  try {
+    linkSync(from, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST' || existsSync(file)) throw existsAlready(file);
+    renameSync(from, file); // a file system without links
+  }
+}
+
+/**
+ * Copies the archive out of the helper to the new file `file`. It is written in a private folder of this run beside
+ * it, and moved when it is whole: a failure or a signal removes that folder and nothing else.
+ */
+async function copyOut(ctx: DockerContext, helper: string, file: string): Promise<void> {
+  const folder = mkdtempSync(path.join(path.dirname(file), '.foliwake-backup-'));
+  const removeFolder = (): void => rmSync(folder, { recursive: true, force: true });
+  const release = onInterrupt(removeFolder);
+  try {
+    const part = path.join(folder, 'part');
+    const copied = await copy(ctx, `Copying the backup to ${file}`, `${helper}:${IN_HELPER}`, part);
+    if (copied.code !== 0) throw new DockerFailure(`The backup could not be copied out: ${failureText(copied)}`);
+    chmodSync(part, 0o600);
+    putNew(part, file);
+  } finally {
+    removeFolder();
+    release();
+  }
+}
+
 /** `<instance folder>/backups/<UTC time>.tar.gz` on this computer. */
 export function defaultBackupFile(env: NodeJS.ProcessEnv, name: string, now = new Date()): string {
   const stamp = now.toISOString().replace(/[:.]/g, '-');
@@ -111,25 +153,18 @@ export async function backupInstance(
   ctx: DockerContext,
   instance: Instance,
   out?: string,
-  image?: string,
+  image?: HelperImage,
 ): Promise<string> {
   const file = path.resolve(out ?? defaultBackupFile(ctx.env, instance.name));
-  if (existsSync(file)) throw new DockerUsageError(`${file} exists already; choose another --out.`);
+  if (existsSync(file)) throw existsAlready(file);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const args = ['data', 'backup', '--data', '/data', '--out', IN_HELPER];
-  const removePart = (): void => rmSync(file, { force: true });
-  const stopped = (): string => {
-    removePart();
-    return 'No backup was written.';
-  };
+  let outcome = 'No backup was written.';
+  const stopped = (): string => outcome;
   await withHelper(ctx, instance, args, { image, stopped }, async (helper) => {
     await runHelper(ctx, helper, 'backup', `Backing up the data of ${instance.name}`);
-    const copied = await copy(ctx, `Copying the backup to ${file}`, `${helper}:${IN_HELPER}`, file);
-    if (copied.code !== 0) {
-      removePart();
-      throw new DockerFailure(`The backup could not be copied out: ${failureText(copied)}`);
-    }
-    chmodSync(file, 0o600);
+    await copyOut(ctx, helper, file);
+    outcome = `The backup is whole: ${file}.`;
   });
   return file;
 }

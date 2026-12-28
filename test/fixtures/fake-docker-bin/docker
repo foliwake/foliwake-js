@@ -25,7 +25,8 @@ if (command === 'version') {
   process.stderr.write(process.env.FAKE_DOCKER_RUN_STDERR ?? '');
   process.exit(Number(process.env.FAKE_DOCKER_RUN_EXIT ?? 0));
 } else if (command === 'image') {
-  process.exit(process.env.FAKE_DOCKER_NO_IMAGE === '1' ? 1 : 0);
+  if (process.env.FAKE_DOCKER_NO_IMAGE === '1') process.exit(1);
+  process.stdout.write(`${JSON.stringify([{ Id: 'sha256:fake', Os: 'linux', Architecture: 'amd64' }])}\n`);
 } else if (command === 'pull') {
   process.stdout.write(`fake progress of ${args.at(-1)}\n`);
   process.stderr.write(process.env.FAKE_DOCKER_PULL_STDERR ?? '');

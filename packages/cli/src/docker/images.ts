@@ -8,7 +8,7 @@ import YAML from 'yaml';
 import { type DockerContext, DockerFailure } from './context.js';
 import { type DockerResult, failureText } from './runner.js';
 import { composeEnv } from './settings-files.js';
-import { isPlatform } from './platform.js';
+import { type Platform, isPlatform } from './platform.js';
 import { isTerminal, step } from './step.js';
 
 /** When to pull: `always` (the default; a failed pull fails) or `missing` (only when the engine lacks the image). */
@@ -22,26 +22,45 @@ export function extraImages(compose: string): string[] {
 }
 
 interface InspectedImage {
+  Id: string;
+  RepoDigests?: string[];
   Os: string;
   Architecture: string;
   Variant?: string;
 }
 
-const inspect = (ctx: DockerContext, args: readonly string[]): Promise<DockerResult> =>
-  ctx.docker.run(['image', 'inspect', '--format', 'json', ...args]);
+/** An image on the engine. */
+export interface ImageFacts {
+  /** The id to name it by. An engine that keeps an image for several platforms has one id for them all. */
+  id: string;
+  /** The image in its registry (`name@sha256:…`), or null for a local build. */
+  digest: string | null;
+  platform: Platform;
+}
 
-/** An image id names one image of one platform; no registry has it. */
-const isId = (image: string): boolean => /^sha256:/.test(image);
+async function inspect(ctx: DockerContext, args: readonly string[]): Promise<InspectedImage | null> {
+  const result = await ctx.docker.run(['image', 'inspect', '--format', 'json', ...args]);
+  if (result.code !== 0) return null;
+  const [image] = JSON.parse(result.stdout) as InspectedImage[];
+  return image ?? null;
+}
 
-/** Whether the engine has the image, for `platform` when one is asked for (`''`: whichever it has). */
-async function isOnEngine(ctx: DockerContext, image: string, platform: string): Promise<boolean> {
-  const local = await inspect(ctx, [image]);
-  if (local.code !== 0) return false;
-  if (platform === '' || isId(image)) return true;
-  const [found] = JSON.parse(local.stdout) as InspectedImage[];
-  if (found && isPlatform(platform, [found.Os, found.Architecture, found.Variant ?? ''])) return true;
-  // An engine that keeps an image for several platforms shows one of them; an older docker does not know the flag.
-  return (await inspect(ctx, ['--platform', platform, image])).code === 0;
+const platformOf = (image: InspectedImage): Platform => [image.Os, image.Architecture, image.Variant ?? ''];
+
+/**
+ * The image as the engine has it for `platform` (`''`: the one it takes when none is asked for); null when it lacks
+ * that. An id is taken as it is where the engine has nothing else for the platform: no registry has it.
+ */
+export async function imageFacts(ctx: DockerContext, image: string, platform: string): Promise<ImageFacts | null> {
+  const found = await inspect(ctx, [image]);
+  if (found === null) return null;
+  const facts = { id: found.Id, digest: found.RepoDigests?.[0] ?? null, platform: platformOf(found) };
+  if (platform === '' || isPlatform(platform, facts.platform)) return facts;
+  // Only the platform is taken from this answer: its id is no name that `docker create` finds the image by. An older
+  // docker does not know the flag, and keeps an image for one platform.
+  const other = await inspect(ctx, ['--platform', platform, image]);
+  if (other !== null) return { ...facts, platform: platformOf(other) };
+  return image.startsWith('sha256:') ? facts : null;
 }
 
 /** `docker pull`, ended by `signal`. */
@@ -85,7 +104,7 @@ export async function downloadMissing(
   images: readonly string[],
   platform: string = ownPlatform(ctx),
 ): Promise<void> {
-  for (const image of images) if (!(await isOnEngine(ctx, image, platform))) await download(ctx, image, platform);
+  for (const image of images) if (!(await imageFacts(ctx, image, platform))) await download(ctx, image, platform);
 }
 
 /**
@@ -103,6 +122,6 @@ export async function pullImage(
     const hint = ' An image built on this engine is used with `install --pull missing`.';
     return download(ctx, image, platform, hint);
   }
-  if (!(await isOnEngine(ctx, image, platform))) return download(ctx, image, platform);
+  if (!(await imageFacts(ctx, image, platform))) return download(ctx, image, platform);
   ctx.err(`Using ${image} as it is on this engine (--pull missing).`);
 }

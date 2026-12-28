@@ -13,7 +13,7 @@ const ARCHITECTURES: Readonly<Record<string, string>> = { x86_64: 'amd64', aarch
 /** The variant that an architecture without one means. */
 const USUAL_VARIANTS: Readonly<Record<string, string>> = { amd64: 'v1', arm64: 'v8' };
 
-type Platform = readonly [os: string, architecture: string, variant: string];
+export type Platform = readonly [os: string, architecture: string, variant: string];
 
 /** `linux/arm64/v8`, `arm64` or `linux` as its three parts; `''` for what is not named. */
 function partsOf(platform: string): Platform {

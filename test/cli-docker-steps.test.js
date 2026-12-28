@@ -3,8 +3,9 @@
 // nothing behind. Against the fake engine; a signal goes to a process of its own.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import fs, { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { after, before, describe, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { DockerFailure } from '../packages/cli/dist/docker/context.js';
 import { runInstall } from '../packages/cli/dist/docker/install.js';
 import { discoverInstances } from '../packages/cli/dist/docker/instance.js';
+import { runBackup } from '../packages/cli/dist/docker/backup.js';
 import { isPlatform } from '../packages/cli/dist/docker/platform.js';
 import { step } from '../packages/cli/dist/docker/step.js';
 import { runConfigure, runUpdate } from '../packages/cli/dist/docker/update.js';
@@ -227,6 +229,16 @@ describe('configure and update', () => {
     assert.equal(ups(), upsBefore);
   });
 
+  test('update with nothing new does not say that it starts the server', async () => {
+    const { made, instance } = await installed();
+    made.err.length = 0;
+    assert.equal(await runUpdate(made.ctx, instance, undefined), 0);
+    assert.deepEqual(made.err.slice(2), [
+      'Applying the settings of foliwake …',
+      'foliwake runs with its settings, healthy.',
+    ]);
+  });
+
   test('update names the download, the backup, the start and the refresh', async () => {
     const { made, instance } = await installed();
     made.err.length = 0;
@@ -274,13 +286,42 @@ describe('the settings are the new ones only once the new server runs', () => {
     assert.deepEqual(bothFiles(made), before);
   });
 
-  test('a compose.yaml that cannot be written leaves no new .env beside it', async () => {
+  /** Runs `work` while no compose.yaml can be written, whatever its temporary name is. */
+  async function withoutSpace(work) {
+    const { openSync, writeFileSync } = fs;
+    const refuse =
+      (real) =>
+      (file, ...rest) => {
+        if (/compose\.yaml.*tmp$/.test(String(file))) throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+        return real(file, ...rest);
+      };
+    Object.assign(fs, { openSync: refuse(openSync), writeFileSync: refuse(writeFileSync) });
+    syncBuiltinESMExports();
+    try {
+      return await work();
+    } finally {
+      Object.assign(fs, { openSync, writeFileSync });
+      syncBuiltinESMExports();
+    }
+  }
+
+  test('a compose.yaml that cannot be written leaves no new .env beside it, nor a temporary file', async () => {
     const { made, instance } = await installed();
     const before = bothFiles(made);
-    for (const name of ['compose.yaml.tmp', `compose.yaml.${process.pid}.tmp`]) mkdirSync(settings(made, name));
-    await assert.rejects(runUpdate(made.ctx, instance, OTHER), { code: 'EISDIR' });
+    await withoutSpace(() => assert.rejects(runUpdate(made.ctx, instance, OTHER), { code: 'ENOSPC' }));
     assert.deepEqual(bothFiles(made), before);
-    assert.ok(!readdirSync(settings(made, '')).includes(`.env.${process.pid}.tmp`));
+    assert.deepEqual(readdirSync(settings(made, '')).sort(), ['.env', 'compose.yaml']);
+  });
+
+  test('what stands where a temporary file could be is not touched', async () => {
+    const { made, instance } = await installed();
+    const foreign = ['.env', 'compose.yaml'].map((name) => settings(made, `${name}.${process.pid}.tmp`));
+    for (const folder of foreign) {
+      mkdirSync(folder);
+      writeFileSync(path.join(folder, 'mine'), 'kept');
+    }
+    await runUpdate(made.ctx, instance, OTHER).catch(() => {});
+    for (const folder of foreign) assert.equal(readFileSync(path.join(folder, 'mine'), 'utf8'), 'kept');
   });
 });
 
@@ -317,6 +358,33 @@ describe('the platform of the containers', () => {
     assert.deepEqual(asked(made.docker), [[], ['--platform', AMD]]);
   });
 
+  /** An engine that keeps an image for several platforms: an install on its own, then `platform` in the .env. */
+  async function severalPlatforms() {
+    const docker = new FakeDocker();
+    docker.kept = new Map();
+    const { made, instance } = await installed({ docker });
+    setPlatform(made);
+    return { made, instance, docker };
+  }
+
+  const platformsOf = (docker) => [...docker.helpers.values()].map(({ args }) => args[args.indexOf('--platform') + 1]);
+
+  test('one id for several platforms: another platform is a switch, with its backup run on that one', async () => {
+    const { made, instance, docker } = await severalPlatforms();
+    assert.equal(await runUpdate(made.ctx, instance, undefined), 0);
+    assert.match(made.out.join('\n'), /Updated foliwake: /);
+    assert.deepEqual(platformsOf(docker), [AMD]);
+    const [helper] = docker.helpers.values();
+    assert.equal(helper.args.at(-7), docker.images[SERVER], 'the id that names an image, not that of its manifest');
+    const [now] = await discoverInstances(made.ctx);
+    assert.equal(now.containers[0].platform, AMD);
+    made.out.length = 0;
+    assert.equal(await runUpdate(made.ctx, now, undefined), 0);
+    assert.match(made.out.join('\n'), /^foliwake is already up to date/);
+    assert.equal(await runBackup(made.ctx, now), 0);
+    assert.deepEqual(platformsOf(docker), [AMD, AMD], 'a backup runs on the platform of the server');
+  });
+
   test('the forms a platform is written in', () => {
     const arm = ['linux', 'arm64', ''];
     for (const same of ['linux/arm64', 'linux/arm64/v8', 'arm64', 'linux/aarch64', 'linux'])
@@ -332,7 +400,7 @@ const module = (file) => JSON.stringify(new URL(file, import.meta.url).href);
 
 /** A process that installs, and stops itself with a signal during a download. */
 const START = `
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runInstall } from ${module('../packages/cli/dist/docker/install.js')};
 import { runBackup, runRestore } from ${module('../packages/cli/dist/docker/backup.js')};
@@ -411,6 +479,27 @@ describe('a signal during the download', () => {
   });
 });
 
+describe('the file of a backup', () => {
+  const folderOf = (made) => readdirSync(made.dir).filter((name) => name !== 'docker');
+
+  test('one that came to --out during the copy is refused, not replaced', async () => {
+    const { made, instance } = await installed();
+    const out = path.join(made.dir, 'b.tar.gz');
+    const { run } = made.ctx.docker;
+    const docker = made.ctx.docker;
+    made.ctx.docker = {
+      ...docker,
+      run: (args, call) => {
+        if (args[0] === 'cp') writeFileSync(out, 'of another run');
+        return run(args, call);
+      },
+    };
+    await assert.rejects(runBackup(made.ctx, instance, out), /b\.tar\.gz exists already/);
+    assert.equal(readFileSync(out, 'utf8'), 'of another run');
+    assert.deepEqual(folderOf(made), ['b.tar.gz'], 'nothing of this run is left');
+  });
+});
+
 describe('a signal during work in a helper container', () => {
   for (const signal of ['SIGINT', 'SIGTERM']) {
     test(`${signal} during the backup of an update: ended, removed, the settings as they were`, async () => {
@@ -432,20 +521,31 @@ describe('a signal during work in a helper container', () => {
     });
   }
 
+  test('during a backup: a file that came to --out meanwhile is not touched', async () => {
+    for (const verb of ['start', 'cp']) {
+      const ended = await runScript(`
+        await runInstall(made.ctx, request);
+        const [instance] = await discoverInstances(made.ctx);
+        const out = path.join(made.dir, 'b.tar.gz');
+        onEnd(() => say('there: ' + readFileSync(out, 'utf8')));
+        stopDuring('${verb}', 'SIGTERM');
+        setTimeout(() => writeFileSync(out, 'of another run'), 500);
+        await runBackup(made.ctx, instance, out);`);
+      assert.deepEqual(ended.said.slice(-2), ['No backup was written.', 'there: of another run']);
+    }
+  });
+
   test('during the copy of a backup: the part that was written goes', async () => {
     const ended = await runScript(`
       await runInstall(made.ctx, request);
       const [instance] = await discoverInstances(made.ctx);
       const out = path.join(made.dir, 'part.tar.gz');
-      onEnd(() => (say(work()), say('part: ' + existsSync(out))));
+      const left = () => readdirSync(made.dir).filter((name) => name !== 'docker');
+      onEnd(() => (say(work()), say('left: ' + left())));
       stopDuring('cp', 'SIGTERM');
-      setTimeout(() => writeFileSync(out, 'part'), 500);
+      setTimeout(() => writeFileSync(made.docker.copyingTo, 'part'), 500);
       await runBackup(made.ctx, instance, out);`);
-    assert.deepEqual(ended.said.slice(-3), [
-      'No backup was written.',
-      'ended: true, helper removed: true',
-      'part: false',
-    ]);
+    assert.deepEqual(ended.said.slice(-3), ['No backup was written.', 'ended: true, helper removed: true', 'left: ']);
   });
 
   const RESTORE = `

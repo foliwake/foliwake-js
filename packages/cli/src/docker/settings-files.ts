@@ -2,7 +2,18 @@
 // folder of the sign-ins; 0700) with compose.yaml (0644, variable names only) and .env (0600, every
 // answer of `install`, secrets included). Not a project folder: no command looks at the current
 // directory. In .env the CLI writes only its block (env-block.ts); the operator's lines are kept.
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  chmodSync,
+  closeSync,
+  fchmodSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -50,23 +61,29 @@ const filesOf = (dir: string, { env, compose }: FilesSnapshot): FileText[] => [
   { file: path.join(dir, 'compose.yaml'), text: compose, mode: 0o644 },
 ];
 
-const temporaryOf = (file: string): string => `${file}.${process.pid}.tmp`;
-
-function writeTemporary({ file, text, mode }: FileText): void {
-  writeFileSync(temporaryOf(file), text, { mode });
-  chmodSync(temporaryOf(file), mode);
-}
-
 /**
- * Writes files as one change: each through a temporary one created with its mode, and none is renamed into place
- * before all are written. It is synchronous, so no signal is answered between them.
+ * Writes files as one change: each as a new temporary one with its mode, and none is renamed into place before all are
+ * written. It is synchronous, so no signal is answered between them. A failure removes the files made here, no other.
  */
 function writeTogether(files: readonly FileText[]): void {
+  const made: string[] = [];
+  const write = ({ file, text, mode }: FileText): string => {
+    const temporary = `${file}.${randomBytes(6).toString('hex')}.tmp`;
+    const descriptor = openSync(temporary, 'wx', mode);
+    made.push(temporary);
+    try {
+      writeFileSync(descriptor, text);
+      fchmodSync(descriptor, mode);
+    } finally {
+      closeSync(descriptor);
+    }
+    return temporary;
+  };
   try {
-    files.forEach(writeTemporary);
-    for (const { file } of files) renameSync(temporaryOf(file), file);
+    const written = files.map((each) => ({ from: write(each), to: each.file }));
+    for (const { from, to } of written) renameSync(from, to);
   } catch (error) {
-    for (const { file } of files) rmSync(temporaryOf(file), { recursive: true, force: true });
+    for (const temporary of made) rmSync(temporary, { force: true });
     throw error;
   }
 }

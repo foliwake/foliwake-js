@@ -61,6 +61,8 @@ export interface ContainerInfo {
   startedAt: string | null;
   image: string;
   imageId: string;
+  /** The platform it runs on, where the id of an image can stand for several; `''`: the id says it. */
+  platform: string;
   ports: PublishedPort[];
   traces: string | null;
   cli: string | null;
@@ -100,14 +102,25 @@ export function shownEnv(entries: readonly string[]): ShownEnv {
   };
 }
 
+interface ManifestPlatform {
+  os: string;
+  architecture: string;
+  variant?: string;
+}
+
 interface InspectedContainer {
   Id: string;
   Name: string;
   Image: string;
   Config: { Image: string; Labels: Record<string, string> | null; Env: string[] | null };
   State: { Status: string; StartedAt?: string; Health?: { Status: string } };
+  /** From engines that keep an image for several platforms under one id (API 1.48 and later). */
+  ImageManifestDescriptor?: { platform?: ManifestPlatform };
   NetworkSettings?: { Ports?: Record<string, Array<{ HostIp: string; HostPort: string }> | null> | null };
 }
+
+const platformText = (platform: ManifestPlatform | undefined): string =>
+  platform ? [platform.os, platform.architecture, platform.variant].filter(Boolean).join('/') : '';
 
 /** The published ports of `docker inspect` (`8080/tcp` → host address and port). */
 export function publishedPorts(ports: InspectedContainer['NetworkSettings']): PublishedPort[] {
@@ -131,6 +144,7 @@ export function containerInfo(raw: InspectedContainer): ContainerInfo {
     startedAt: raw.State.StartedAt ?? null,
     image: raw.Config.Image,
     imageId: raw.Image,
+    platform: platformText(raw.ImageManifestDescriptor?.platform),
     ports: publishedPorts(raw.NetworkSettings),
     traces: labels[LABEL.traces] ?? null,
     cli: labels[LABEL.cli] ?? null,

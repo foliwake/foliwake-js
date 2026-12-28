@@ -3,12 +3,13 @@
 // compose.yaml from the template of this CLI, so a newer CLI brings its template along.
 import { traceUrlTemplateProblem } from './trace-url.js';
 import { askerOf } from './asker.js';
-import { backupInstance } from './backup.js';
+import { type HelperImage, backupInstance } from './backup.js';
 import { applyCache, cacheOf, chooseCache } from './cache-plan.js';
 import { DEFAULT_IMAGE, composeFile } from './compose-file.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import { jaegerTraceUrl, originProblem, proxyTrustOf } from './install-plan.js';
-import { type PullPolicy, downloadMissing, extraImages, pullImage } from './images.js';
+import { type ImageFacts, type PullPolicy, downloadMissing, extraImages, imageFacts, pullImage } from './images.js';
+import { isPlatform } from './platform.js';
 import { type Instance, TRACES_MODES, type TracesMode, containerOf } from './instance.js';
 import { parsePort, portProblem, portsInUse, firstFreePort, DEFAULT_JAEGER_PORT } from './ports.js';
 import { discoverInstances, foreignUse } from './instance.js';
@@ -53,20 +54,13 @@ async function writeSettings(ctx: DockerContext, instance: Instance, files: EnvF
 const recreate = (ctx: DockerContext, { name }: Instance, hint?: string): Promise<void> =>
   startInstance(ctx, name, { args: ['--remove-orphans'], hint });
 
-async function imageFacts(ctx: DockerContext, ref: string): Promise<{ id: string; digest: string | null } | null> {
-  const result = await ctx.docker.run(['image', 'inspect', '--format', 'json', ref]);
-  if (result.code !== 0) return null;
-  const [image] = JSON.parse(result.stdout) as Array<{ Id: string; RepoDigests?: string[] }>;
-  return image ? { id: image.Id, digest: image.RepoDigests?.[0] ?? null } : null;
-}
-
 const short = (id: string) => id.replace(/^sha256:/, '').slice(0, 12);
 
 /**
  * Before the switch: a backup of the data volume (./backup.ts), unless the caller skips it. It runs in the
- * image the instance switches to (`image`, an id): a backup the old image cannot take still precedes the update.
+ * image the instance switches to (`image`): a backup the old image cannot take still precedes the update.
  */
-async function backupBeforeSwitch(ctx: DockerContext, instance: Instance, image: string, backup: boolean) {
+async function backupBeforeSwitch(ctx: DockerContext, instance: Instance, image: HelperImage, backup: boolean) {
   if (!containerOf(instance, 'server')) return;
   if (!backup) {
     ctx.err(`No backup was taken (--no-backup).`);
@@ -104,10 +98,17 @@ interface Rollback {
 async function rollbackOf(ctx: DockerContext, instance: Instance): Promise<Rollback | null> {
   const server = containerOf(instance, 'server');
   if (!server) return null;
-  const digest = (await imageFacts(ctx, server.imageId))?.digest;
+  const digest = (await imageFacts(ctx, server.imageId, server.platform))?.digest;
   const image = digest ?? server.imageId;
   const pull = digest ? '' : ' --pull missing';
   return { image, command: `foliwake docker update ${instance.name} --image ${image}${pull}` };
+}
+
+/** Whether the server runs this image already: named the same, with the same id, and for the same platform. */
+function runsImage(instance: Instance, ref: string, { id, platform }: ImageFacts): boolean {
+  const server = containerOf(instance, 'server');
+  if (!server || server.image !== ref || server.imageId !== id) return false;
+  return server.platform === '' || isPlatform(server.platform, platform);
 }
 
 interface SwitchRequest {
@@ -125,17 +126,20 @@ async function switchImage(ctx: DockerContext, instance: Instance, files: EnvFil
   const { extras, platform } = await writeSettings(ctx, instance, files);
   await pullImage(ctx, ref, platform, pull);
   await downloadMissing(ctx, extras, platform);
-  const now = await imageFacts(ctx, ref);
+  const now = await imageFacts(ctx, ref, platform);
   if (!now) throw new DockerFailure(`The image ${ref} is not on this engine after the pull.`);
-  const server = containerOf(instance, 'server');
-  if (server && server.imageId === now.id && server.image === ref) {
+  if (runsImage(instance, ref, now)) {
     // Compose recreates the container only if its settings changed (a line added to .env).
-    await recreate(ctx, instance);
+    const { name } = instance;
+    await startInstance(ctx, name, {
+      args: ['--remove-orphans'],
+      words: { doing: `Applying the settings of ${name}`, done: `${name} runs with its settings, healthy` },
+    });
     return { id: now.id, isSwitched: false, rollback: null };
   }
   const rollback = await rollbackOf(ctx, instance);
   if (rollback) files.values.FOLIWAKE_PREVIOUS_IMAGE = rollback.image;
-  await backupBeforeSwitch(ctx, instance, now.id, backup);
+  await backupBeforeSwitch(ctx, instance, { image: now.id, platform }, backup);
   await writeSettings(ctx, instance, files);
   await recreate(ctx, instance, rollback ? `\`${rollback.command}\` goes back to the image before.` : undefined);
   return { id: now.id, isSwitched: true, rollback };
