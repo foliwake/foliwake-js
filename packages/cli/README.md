@@ -191,8 +191,8 @@ The files of the pages come from the deployed site too:
 
 - **Pictures** are sent whole, up to 32 MiB each. Byte ranges are not answered.
 - **Other files that pages link** (recordings, data files, indexed files, downloads) are passed on as they come,
-  whatever their size, with the one byte range a player or a reader asks for. An answer that does not fit the request is refused,
-  and the terminal says why.
+  whatever their size, with the one byte range a player or a reader asks for. An answer that does not fit the request is
+  refused, and the terminal says why.
 
 ## Inside the engine
 
