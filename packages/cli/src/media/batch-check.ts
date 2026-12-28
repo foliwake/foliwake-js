@@ -184,8 +184,15 @@ async function lookAtUse(context: BatchContext, checked: CheckedEntry, entry: Re
   else refuse(checked, `${why}. ${ALL_PAGES} sends it all the same`);
 }
 
-/** What is to be done with each picture of the list, in its order. */
-export async function checkBatch(context: BatchContext, entries: readonly BatchEntry[]): Promise<CheckedEntry[]> {
+/**
+ * What is to be done with each picture of the list, in its order. `isOneList` false: the entries are not sent together
+ * as they are, so none is refused for another of them.
+ */
+export async function checkBatch(
+  context: BatchContext,
+  entries: readonly BatchEntry[],
+  { isOneList = true }: { isOneList?: boolean } = {},
+): Promise<CheckedEntry[]> {
   const { catalog, folder } = context;
   const drafts = listDrafts(folder);
   const { names, maxBytes } = await askNames(
@@ -202,7 +209,7 @@ export async function checkBatch(context: BatchContext, entries: readonly BatchE
     const { bytes } = checked.entry;
     if (bytes > maxBytes) refuse(checked, `it has ${sizeText(bytes)}, the site takes at most ${sizeText(maxBytes)}`);
   }
-  refuseTwice(all);
+  if (isOneList) refuseTwice(all);
   await askAboutNew(catalog, all);
   await eachOf(all.filter(isToBeSent), AT_ONCE, async (checked) => {
     if (isReplacing(checked.entry)) await lookAtUse(context, checked, checked.entry);
