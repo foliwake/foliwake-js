@@ -102,7 +102,7 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       });
       const { site, working, ...answer } = run.json;
       const { id } = item();
-      const told = { id, path: 'signs/arm', aliases: ['signs/old'], current: 1, state: 'active' };
+      const told = { id, path: 'signs/arm', kind: 'image', aliases: ['signs/old'], current: 1, state: 'active' };
       assert.deepEqual(answer, { name: 'signs/arm', item: told, pages: 2, complete: false });
       assert.deepEqual(Object.keys(site), ['state', 'live', 'preview', 'total', 'pages']);
       assert.deepEqual([site.state, site.total, site.pages[0].path], ['told', 1, '/a']);
@@ -196,7 +196,7 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       const draft = { named: [at('signs/new', 'content/a.md', 3, 'a')] };
       const run = await withEngine(['usage', 'signs/new'], draft);
       assert.equal(run.code, 1);
-      assert.match(run.stdout, /^The media catalog of site docs has no picture named signs\/new\.$/m);
+      assert.match(run.stdout, /^The media catalog of site docs has nothing named signs\/new\.$/m);
       assert.match(run.stdout, /^ {2}content\/a\.md:3 {2}\/a$/m);
     });
 

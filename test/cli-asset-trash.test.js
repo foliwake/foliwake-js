@@ -100,7 +100,7 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
       (await done('ls', '--trash')).stdout,
       /^signs\/arm +image +png 1 B +v1 +in the trash since 2026-01-06/,
     );
-    assert.deepEqual((await done('ls', '--trash', '--folder', 'other')).stdout, 'No matching pictures.\n');
+    assert.deepEqual((await done('ls', '--trash', '--folder', 'other')).stdout, 'No matching items.\n');
     const list = catalog().requests.find(({ input }) => input.trashed);
     assert.equal(list.input.order, 'newest');
     assert.match(
@@ -150,7 +150,7 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
 
   test('the trash is called empty only when all of it was asked for', async () => {
     assert.equal((await done('ls', '--trash')).stdout, 'The trash is empty.\n');
-    assert.equal((await done('ls', '--query', 'nowhere')).stdout, 'No matching pictures.\n');
+    assert.equal((await done('ls', '--query', 'nowhere')).stdout, 'No matching items.\n');
     catalog().items.length = 0;
     assert.equal((await done('ls')).stdout, 'No items.\n');
   });
