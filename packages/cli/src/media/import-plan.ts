@@ -2,12 +2,13 @@
 // and every item of the site itself is left alone. Everything is looked at here, the files, the site and what the
 // server would refuse; nothing is sent.
 import type { Catalog } from './add-item.js';
-import { askCreatePlan, whyNotNew } from './create-plan.js';
+import { type Planned, askCreatePlan, whyNotNew } from './create-plan.js';
 import { type ListedItem, formatOf, isUnnamed } from './export-list.js';
 import type { ImportRecord, Known, Left, Sent } from './import-record.js';
 import { isDownload } from './item-kinds.js';
 import { requireCatalogFiles } from './item-upload.js';
 import { digestIn } from './plain-file.js';
+import { olderThanKind } from './refused-format.js';
 import { eachOf } from './several.js';
 import { type SiteItem, type SiteNames, askNames, otherWords, showsPicture, trashedName } from './site-names.js';
 
@@ -27,6 +28,8 @@ export interface Decision {
    */
   work: { left: Left | null; again: Sent | null; names: string[] } | null;
   why?: string;
+  /** The code of the server's refusal, for what gets past it. */
+  code?: string;
   /** What is not as in the list. */
   notes: string[];
 }
@@ -112,6 +115,15 @@ async function withoutDownloads(catalog: Catalog, decisions: readonly Decision[]
   );
 }
 
+const KEPT_AS_FILE = '`asset add <file> --as <name> --as-file` keeps the file as a download there.';
+
+/** Why the server does not take the file of the list as a new item. */
+function whyRefused(catalog: Catalog, item: ListedItem, planned: Planned): string {
+  const code = planned.problem?.code ?? null;
+  const older = olderThanKind(catalog.files.origin, formatOf(item), code);
+  return older === null ? whyNotNew(catalog, planned) : `${code}: ${older} ${KEPT_AS_FILE}`;
+}
+
 /** What the server says of each new file; another item may show it: the list names both. */
 async function askPlan(catalog: Catalog, decisions: readonly Decision[]): Promise<void> {
   const added = decisions.map(({ item }) => {
@@ -123,7 +135,8 @@ async function askPlan(catalog: Catalog, decisions: readonly Decision[]): Promis
   for (const [index, decision] of decisions.entries()) {
     const planned = answers[index]!;
     if (planned.outcome === 'new' || planned.outcome === 'duplicate') continue;
-    refuse(decision, whyNotNew(catalog, planned));
+    refuse(decision, whyRefused(catalog, decision.item, planned));
+    if (planned.problem !== null) decision.code = planned.problem.code;
   }
 }
 

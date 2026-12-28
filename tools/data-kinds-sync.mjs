@@ -29,10 +29,11 @@ function formatLines({ ext, aliases = [], contentType, validate }) {
   ];
 }
 
-const kindLines = ({ id, availability, formats }) => [
+const kindLines = ({ id, availability, isAskedOfCatalog, formats }) => [
   '  {',
   `    id: ${quoted(id)},`,
   `    availability: ${quoted(availability)},`,
+  ...(isAskedOfCatalog ? ['    isAskedOfCatalog: true,'] : []),
   '    formats: [',
   ...formats.flatMap(formatLines),
   '    ],',
@@ -55,10 +56,14 @@ export function kindsModule(kinds, largeFileBytes) {
     "  readonly validate: 'none' | 'head' | 'whole' | 'stream';",
     '}',
     '',
-    "/** One data kind of the engine's registry (no images). `allow`: only a site that names it takes it. */",
+    '/**',
+    " * One data kind of the engine's registry (no images). `allow`: only a site that names it takes it in its pages,",
+    ' * and, where `isAskedOfCatalog` says so, in its media catalog too: no older engine can read the first item of it.',
+    ' */',
     'export interface DataKind {',
     '  readonly id: string;',
     "  readonly availability: 'always' | 'allow';",
+    '  readonly isAskedOfCatalog?: true;',
     '  readonly formats: readonly DataFormat[];',
     '}',
     '',

@@ -137,6 +137,15 @@ export function skippedLines(skipped: readonly SkippedPath[]): string[] {
   return [lead, ...skipped.map(skippedLine)];
 }
 
+/** Every file left out since the server does not name its kind; no line when there is none. */
+export function laterLines(leftOut: readonly SkippedPath[]): string[] {
+  if (leftOut.length === 0) return [];
+  const lead =
+    `Not sent from ${CONTENT}/, since this server names no such kind of files for the site: its Foliwake engine is ` +
+    'older than this command, or the site takes no data files (its `files` setting):';
+  return [lead, ...leftOut.map(skippedLine)];
+}
+
 /**
  * Said when a file was left out for its type. Whether such a file is of one of these kinds cannot be known here: the
  * server names its kinds without their extensions.

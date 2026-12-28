@@ -18,6 +18,7 @@ const NOUNS: Readonly<Record<ItemKind, string>> = {
   text: 'text file',
   geojson: 'GeoJSON file',
   indexed: 'indexed file',
+  video: 'video',
   file: 'download',
 };
 
@@ -25,6 +26,9 @@ export const ITEM_KINDS = Object.keys(NOUNS) as readonly ItemKind[];
 
 /** What an item is called; one of a kind that this command does not know is a file. */
 export const nounOf = (kind: string): string => (Object.hasOwn(NOUNS, kind) ? NOUNS[kind as ItemKind] : 'file');
+
+/** The same of several. */
+export const nounsOf = (kind: string): string => `${nounOf(kind)}s`;
 
 /** The same with its article. */
 export const aNounOf = (kind: string): string => `${/^[aeiou]/.test(nounOf(kind)) ? 'an' : 'a'} ${nounOf(kind)}`;

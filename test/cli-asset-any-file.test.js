@@ -63,6 +63,8 @@ describe('what a file becomes in the catalog', () => {
     ['a.txt', { ext: 'txt' }, 'text'],
     ['a.geojson', { ext: 'geojson' }, 'geojson'],
     ['a.fwix', { ext: 'fwix' }, 'indexed'],
+    ['a.MP4', { ext: 'mp4' }, 'video'],
+    ['a.mov', { ext: 'fwdl', original: 'mov' }, 'file'],
     ['a.jpeg', { ext: 'jpg' }, 'image'],
   ];
   for (const [file, format, kind] of FORMATS) {
@@ -458,7 +460,7 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
     await done(project, ['add', 'a.mp3', '--as', 'music/a']);
     assert.equal((await done(project, ['ls', '--type', 'file'])).stdout, `docs/a  file  pdf ${PDF.length} B  v1\n`);
     assert.match((await done(project, ['ls', '--type', 'audio'])).stdout, /^music\/a +audio +mp3 \d+ B +v1\n$/);
-    assert.equal((await failed(project, ['ls', '--type', 'video'], 2)).stdout, '');
+    assert.equal((await failed(project, ['ls', '--type', 'film'], 2)).stdout, '');
     const shown = await done(project, ['show', 'docs/a']);
     assert.match(shown.stdout, /v1 \(current\): pdf, 19 B; [\s\S]*\nReference: \[a\]\(asset:docs\/a\)\n$/);
     assert.doesNotMatch(shown.stdout, /Alt:|fwdl/);

@@ -41,6 +41,9 @@ The owner releases; agents never tag or publish.
 - In the same checkout, check the modules that `foliwake asset` shares with the engine:
   `node tools/asset-files-sync.mjs <engine checkout> --check`. Exit 1 names the modules that the engine has changed:
   run `pnpm asset-files:sync <engine checkout>` and release that change first.
+- In the same checkout, check the engine's check of a video, which `foliwake asset` makes before it sends one:
+  `node tools/video-check-sync.mjs <engine checkout> --check`. Exit 1 names the modules that the engine has changed:
+  run `pnpm video-check:sync <engine checkout>` and release that change first.
 - In the same checkout, check the agent skill that create-foliwake copies into new projects:
   `node tools/agent-skill-sync.mjs <engine checkout> --check`. Exit 1 names the files the engine has changed: run
   `pnpm skill:sync <engine checkout>` and release that change too.

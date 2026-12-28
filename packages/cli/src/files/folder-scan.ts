@@ -9,7 +9,7 @@ import { createReadStream } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import { isPushedFile } from './data-paths.js';
+import { isPushedFile, laterKindOf } from './data-paths.js';
 
 /** A name `sources.push` takes (the engine's push schema SEGMENT). */
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
@@ -47,6 +47,8 @@ export interface SkippedPath {
 export interface FolderScan {
   files: FolderFile[];
   problems: string[];
+  /** Files of kinds that an older server lacks: neither among the files nor left out before the server is asked. */
+  later: FolderFile[];
   /** Every path left out, once; hidden names (starting with ".") are not listed. */
   skipped: SkippedPath[];
 }
@@ -66,8 +68,27 @@ async function walk(dir: string, relative: string[], scan: FolderScan): Promise<
 }
 
 function addFile(scan: FolderScan, file: FolderFile): void {
+  if (laterKindOf(file.path) === null) placeFile(scan, file);
+  else scan.later.push(file);
+}
+
+function placeFile(scan: FolderScan, file: FolderFile): void {
   if (pushablePath(file.path)) scan.files.push(file);
   else scan.problems.push(unpushableLine(file.path));
+}
+
+/**
+ * Decides about the later files by the kinds the server names: one of a kind it has is like any other file, any other
+ * is left out. Answers those that are left out.
+ */
+export function settleLater(scan: FolderScan, served: readonly string[]): SkippedPath[] {
+  const leftOut: SkippedPath[] = [];
+  for (const file of scan.later.splice(0)) {
+    if (served.includes(laterKindOf(file.path)!)) placeFile(scan, file);
+    else leftOut.push({ path: file.path, reason: 'type' });
+  }
+  scan.skipped.push(...leftOut);
+  return leftOut;
 }
 
 /** Thrown when the root itself may not be walked (a symbolic link, not a folder). */
@@ -82,7 +103,7 @@ export async function scanFolder(root: string, label: string): Promise<FolderSca
   if (info.isSymbolicLink())
     throw new FolderRootError(`${label} is a symbolic link; it must be a folder of this project.`);
   if (!info.isDirectory()) throw new FolderRootError(`${label} is not a folder.`);
-  const scan: FolderScan = { files: [], problems: [], skipped: [] };
+  const scan: FolderScan = { files: [], problems: [], later: [], skipped: [] };
   await walk(root, [], scan);
   return scan;
 }

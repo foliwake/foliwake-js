@@ -11,10 +11,14 @@ export interface DataFormat {
   readonly validate: 'none' | 'head' | 'whole' | 'stream';
 }
 
-/** One data kind of the engine's registry (no images). `allow`: only a site that names it takes it. */
+/**
+ * One data kind of the engine's registry (no images). `allow`: only a site that names it takes it in its pages,
+ * and, where `isAskedOfCatalog` says so, in its media catalog too: no older engine can read the first item of it.
+ */
 export interface DataKind {
   readonly id: string;
   readonly availability: 'always' | 'allow';
+  readonly isAskedOfCatalog?: true;
   readonly formats: readonly DataFormat[];
 }
 
@@ -79,6 +83,19 @@ export const DATA_KINDS: readonly DataKind[] = Object.freeze([
         ext: '.fwix',
         aliases: [],
         contentType: 'application/vnd.foliwake.fwix',
+        validate: 'stream',
+      },
+    ],
+  },
+  {
+    id: 'video',
+    availability: 'allow',
+    isAskedOfCatalog: true,
+    formats: [
+      {
+        ext: '.mp4',
+        aliases: [],
+        contentType: 'video/mp4',
         validate: 'stream',
       },
     ],

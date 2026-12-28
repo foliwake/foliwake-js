@@ -100,10 +100,13 @@ const nameTaken = (name: string, item: MediaItem): ItemError =>
   );
 
 const kindDiffers = (name: string, item: MediaItem, file: ItemFile): ItemError => {
-  const instead = item.kind === 'file' ? 'Add --as-file to keep this file as a download too, or name' : 'Name';
+  const [there, adding] = [aNounOf(item.kind), aNounOf(kindOf(file))];
+  const isAsked = item.kind === 'file'; // the same command line made a download of such a file before it had a kind
+  const instead = isAsked
+    ? `Add --as-file to keep this file as a download too, or make it ${adding} under another name: --as <name>.`
+    : 'Name it --as <name>.';
   return new ItemError(
-    `"${name}"${nowAt(name, item)} is ${aNounOf(item.kind)}, and ${aNounOf(kindOf(file))} cannot be a version of ` +
-      `it. ${instead} it --as <name>.`,
+    `"${name}"${nowAt(name, item)} is ${there}, and ${adding} cannot be a version of it. ${instead}`,
   );
 };
 
@@ -241,7 +244,7 @@ async function appliedOrAdvised(
   try {
     return await applied(catalog, file, change, tally);
   } catch (error) {
-    throw hasWayOut(error, file) ? new RefusedFormat(error, name, isVersion) : error;
+    throw hasWayOut(error, file) ? new RefusedFormat(error, name, isVersion, file) : error;
   }
 }
 

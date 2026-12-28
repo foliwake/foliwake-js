@@ -177,6 +177,7 @@ In `foliwake.config.json`, add `files` to the site's entry, beside `"code"`:
 | `"files": {}` | GeoJSON and MP3 |
 | `"files": { "allow": ["text"] }` | also CSV, JSON and text |
 | `"files": { "allow": ["indexed"] }` | also `.fwix` |
+| `"files": { "allow": ["video"] }` | also `.mp4` |
 
 If the kind is not allowed, the check of the page says `"link" is not supported in block fields yet`.
 That message does not name the setting.
@@ -361,7 +362,7 @@ On a published page the address is the SHA-256 of the file's bytes. That has thr
 | --- | --- | --- |
 | `name` | `airports.fwix` | the file's own name, the same in development and live; tell files apart by it |
 | `title` | `''` | the title of the link, if the author gave one |
-| `kind` | `indexed` | `geojson`, `audio`, `text` or `indexed` |
+| `kind` | `indexed` | `geojson`, `audio`, `text`, `indexed` or `video` |
 | `type` | `application/vnd.foliwake.fwix` | the media type |
 | `url` | `https://…/media/9227….fwix` | where to load the file from; use it for nothing else |
 

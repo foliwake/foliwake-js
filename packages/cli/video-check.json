@@ -1,0 +1,16 @@
+{
+  "source": "https://github.com/foliwake/foliwake/tree/cd9f87245969c0d4ae3d0ccc7c14a0d0a51bb43d/src/files",
+  "commit": "cd9f87245969c0d4ae3d0ccc7c14a0d0a51bb43d",
+  "license": "Apache-2.0",
+  "changes": [
+    {
+      "file": "mp4-boxes.ts",
+      "from": "import type { ByteSource } from './byte-source.js';",
+      "to": "import type { ByteSource } from '../held-file.js';"
+    }
+  ],
+  "modules": {
+    "iso-boxes.ts": "d8639e17648309fb0365b16c345d234375082264e16e9e2891d618c59c1f796a",
+    "mp4-boxes.ts": "50eb5bce412450aebed8d191bf0749e703491f856873d06a4969e955a3344403"
+  }
+}

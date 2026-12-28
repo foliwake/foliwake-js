@@ -16,6 +16,7 @@ import { publishProject } from '../packages/cli/dist/project-publish.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
 import { kindsModule } from '../tools/data-kinds-sync.mjs';
 import { operation } from './fixtures/cli-answers.js';
+import { goodVideo } from './helpers/video.js';
 
 const run = promisify(execFile);
 const SITE = 'my-site';
@@ -47,15 +48,15 @@ describe('the kinds', () => {
         );
       };
       const before = await readFile(KINDS_FILE, 'utf8');
-      const mp4 = { ext: '.mp4', contentType: 'video/mp4', validate: 'head' };
-      const video = { id: 'video', availability: 'allow', formats: [mp4] };
+      const glb = { ext: '.glb', contentType: 'model/gltf-binary', validate: 'head' };
+      const scene = { id: 'scene', availability: 'allow', formats: [glb] };
       const otherType = DATA_KINDS.map((kind) => ({
         ...kind,
         formats: kind.formats.map((each) => ({ ...each, contentType: 'application/octet-stream' })),
       }));
       await writeFile(path.join(checkout, 'package.json'), '{"type":"module"}');
       assert.equal(await check(DATA_KINDS), 0);
-      assert.equal(await check([...DATA_KINDS, video]), 1);
+      assert.equal(await check([...DATA_KINDS, scene]), 1);
       assert.equal(await check(DATA_KINDS.slice(1)), 1);
       assert.equal(await check(otherType), 1);
       assert.equal(await check(DATA_KINDS, 2 * LARGE_FILE_BYTES), 1);
@@ -72,7 +73,7 @@ describe('the kinds', () => {
 
   test('a kind only the server knows is told apart from images and known kinds', () => {
     assert.deepEqual(unknownKinds(Object.keys(LIMITS)), []);
-    assert.deepEqual(unknownKinds([...Object.keys(LIMITS), 'video']), ['video']);
+    assert.deepEqual(unknownKinds([...Object.keys(LIMITS), 'scene']), ['scene']);
   });
 });
 
@@ -171,19 +172,57 @@ describe('preview and publish of a linked folder', () => {
     assert.deepEqual(result.outcome.notSent, expected);
   });
 
+  describe('a file of a kind that not every server has', () => {
+    const CLIP = goodVideo('a turn');
+    const files = { 'index.md': '# Home\n', 'clip.mp4': CLIP, 'my clip.mp4': CLIP };
+
+    test('is left out, whatever its name, where the server names no such kind; the pages are sent', async () => {
+      for (const limits of [LIMITS, undefined]) {
+        const fake = fakeCore();
+        const status = { live: { site_release: RELEASE }, preview: null, previewVersion: null };
+        fake.core.sites.status = async () => ({ ...status, files: limits === undefined ? null : { limits } });
+        const result = await preview(await project(files), fake);
+        assert.equal(result.outcome.exit, 0, result.err);
+        assert.deepEqual(
+          fake.pushes[0].files.map((file) => file.path),
+          ['index.md'],
+        );
+        assert.match(result.err, /names no such kind of files for the site: [^\n]*:\n {2}clip\.mp4\n {2}my clip\.mp4/);
+        assert.deepEqual(result.outcome.notSent, [
+          { path: 'clip.mp4', reason: 'type' },
+          { path: 'my clip.mp4', reason: 'type' },
+        ]);
+      }
+    });
+
+    test('is a data file like any other where the server names it', async () => {
+      const served = { limits: { ...LIMITS, video: {} } };
+      const fake = fakeCore(served);
+      const result = await preview(await project({ 'index.md': '# Home\n', 'a/clip.mp4': CLIP }), fake);
+      assert.equal(result.outcome.exit, 0, result.err);
+      const sent = fake.pushes[0].files.map((file) => [file.path, file.data]);
+      assert.deepEqual(sent[0], ['a/clip.mp4', CLIP.toString('base64')]);
+      assert.deepEqual([sent.length, result.outcome.notSent], [2, []]);
+
+      const named = await preview(await project(files), fakeCore(served));
+      assert.equal(named.outcome.exit, 1);
+      assert.match(named.err, /my clip\.mp4: the push cannot carry this path/);
+    });
+  });
+
   test('kinds only the server knows: a fact, no promise, and nothing when only a link was left out', async () => {
-    const limits = { ...LIMITS, video: {} };
-    const cwd = await project({ 'index.md': '# Home\n', 'clip.mp4': 'x' });
+    const limits = { ...LIMITS, scene: {} };
+    const cwd = await project({ 'index.md': '# Home\n', 'clip.glb': 'x' });
     const result = await preview(cwd, fakeCore({ limits }));
-    assert.match(result.err, /kinds of data files that foliwake \S+ does not know: video\. It cannot tell/);
+    assert.match(result.err, /kinds of data files that foliwake \S+ does not know: scene\. It cannot tell/);
     assert.doesNotMatch(result.err, /update/i);
-    assert.deepEqual(result.outcome.unknownKinds, ['video']);
+    assert.deepEqual(result.outcome.unknownKinds, ['scene']);
 
     const linked = await project({ 'index.md': '# Home\n' });
     await symlink(path.join(linked, 'styles.css'), path.join(linked, 'content', 'b.csv'));
     const onlyLink = await preview(linked, fakeCore({ limits }));
     assert.deepEqual(onlyLink.outcome.unknownKinds, []);
-    assert.doesNotMatch(onlyLink.err, /video/);
+    assert.doesNotMatch(onlyLink.err, /scene/);
   });
 
   const problem = { code: 'CONTENT_DATA_INVALID', severity: 'error', line: 3, message: 'stops.fwix is not valid.' };

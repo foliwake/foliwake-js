@@ -98,6 +98,18 @@ export const dataExtensions = (): string[] => [...DATA_KINDS.flatMap(extensionsO
 export const unknownKinds = (served: readonly string[]): string[] =>
   served.filter((id) => id !== 'image' && !DATA_KINDS.some((kind) => kind.id === id));
 
+/** The kinds that every engine has which takes data files from a project folder. */
+const FIRST_KINDS: ReadonlySet<string> = new Set(['geojson', 'audio', 'text', 'indexed']);
+
+/**
+ * The kind of a data file that not every such engine has; null for any other file. An engine without the kind refuses
+ * the whole push for one such file, so it is sent only to a server that names the kind (`served`, see unknownKinds).
+ */
+export function laterKindOf(file: string): string | null {
+  const id = kindForAny(path.posix.extname(file).toLowerCase())?.id;
+  return id === undefined || FIRST_KINDS.has(id) ? null : id;
+}
+
 /** Whether `sources.push` of an engine with file layer slice 4d takes a file of this name. */
 export const isPushedFile = (file: string): boolean =>
   PAGE_OR_IMAGE.test(file) || DATA_FILE_EXTENSIONS.has(path.posix.extname(file).toLowerCase());

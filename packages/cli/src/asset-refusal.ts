@@ -4,9 +4,11 @@ import { DATA_KINDS, type DataKind } from './files/data-kinds.js';
 import { isOlderEngineAnswer, FilesApiMissing } from './files/ensure-blobs.js';
 import { NO_ROOM } from './files/file-end.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
+import { shellWord } from './lib/shell-word.js';
+import { nounOf } from './media/item-kinds.js';
 import { FILES_GRANT } from './project-files.js';
 import { targetFlagsOf } from './media/restore-command.js';
-import { RefusedFormat, withoutApiAdvice } from './media/refused-format.js';
+import { RefusedFormat, olderThanKind, withoutApiAdvice } from './media/refused-format.js';
 import { ANSWER_UNAVAILABLE, Unanswered, codeOf } from './media/requests.js';
 import { type CoreError, CoreFailure } from './remote/core-failure.js';
 import { COMMAND } from './settings.js';
@@ -54,16 +56,50 @@ const kindOfFile = (file: string | undefined): DataKind | undefined =>
 function filesNotEnabled(site: string, file: string | undefined): string {
   const kind = kindOfFile(file);
   const value = kind?.availability === 'allow' ? `{"allow":["${kind.id}"]}` : '{}';
-  return `An admin turns data files on for the site: \`${C} site set --site ${site} files '${value}'\`.`;
+  const turningOn = `An admin turns data files on for the site: \`${C} site set --site ${site} files '${value}'\`.`;
+  return withEngineNote(turningOn, kind);
 }
 
-function kindNotAllowed(site: string, file: string | undefined): string {
-  const kind = kindOfFile(file);
+/** The kinds that the site allows; null when this sign-in may not read them, or the server keeps no settings. */
+async function allowedKinds(client: FilesClient): Promise<string[] | null> {
+  const { remoteCallerFor } = await import('./remote/session.js');
+  try {
+    const { entry } = await remoteCallerFor(client.origin).sites.get({ site: client.site });
+    const { allow = [] } = (entry.files ?? {}) as { allow?: unknown };
+    return Array.isArray(allow) && allow.every((id) => typeof id === 'string') ? allow : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How an admin allows the kind: the one command, which keeps the kinds that are allowed, where they are known. */
+async function allowingLine(client: FilesClient, kind: DataKind | undefined): Promise<string> {
+  const allowed = kind === undefined ? null : await allowedKinds(client);
+  if (kind !== undefined && allowed !== null && !allowed.includes(kind.id)) {
+    const value = shellWord(JSON.stringify([...allowed, kind.id]));
+    return `An admin allows it with \`${C} site set ${targetFlagsOf(client)} files.allow ${value}\`.`;
+  }
+  const { site } = client;
   const named = kind ? `"${kind.id}"` : 'the kind';
   return (
     `An admin adds ${named} to the kinds in \`files.allow\` of the site: \`${C} site show --site ${site}\` prints ` +
     `the list, \`${C} site set --site ${site} files.allow '[…]'\` replaces it.`
   );
+}
+
+/** The advice to allow a kind, with what to do before that when no older engine can read its first item. */
+function withEngineNote(advice: string, kind: DataKind | undefined): string {
+  if (!kind?.isAskedOfCatalog) return advice;
+  return (
+    `${advice} Before that, update every Foliwake engine that writes the site: once its media catalog has the first ` +
+    `${nounOf(kind.id)}, an older engine cannot read the catalog any more, and that cannot be undone for the site.`
+  );
+}
+
+async function kindNotAllowed(client: FilesClient, file: string | undefined): Promise<string> {
+  const kind = kindOfFile(file);
+  const allowing = await allowingLine(client, kind);
+  return withEngineNote(allowing, kind);
 }
 
 const CHANGED = 'The file changed while it was sent. Run the command again when nothing writes to it.';
@@ -78,7 +114,7 @@ const SERVER_DISK_FULL =
 export async function refusalHint(client: FilesClient, code: string, file?: string): Promise<string | null> {
   if (code === 'SITE_NOT_ADOPTED') return notAdopted(client);
   if (code === 'FILES_NOT_ENABLED') return filesNotEnabled(client.site, file);
-  if (code === 'FILE_KIND_NOT_ALLOWED') return kindNotAllowed(client.site, file);
+  if (code === 'FILE_KIND_NOT_ALLOWED') return kindNotAllowed(client, file);
   if (code === 'UPLOAD_HASH_MISMATCH') return CHANGED;
   if (code === 'FILE_NOT_VERIFIED') return NOT_VERIFIED;
   if (code === NO_ROOM) return SERVER_DISK_FULL;
@@ -112,11 +148,15 @@ async function catalogLines(client: FilesClient, error: CoreError, file: string 
   if (error.code === 'PROCEDURE_UNKNOWN') return [olderCatalog(client.origin)];
   const where = file === undefined ? '' : `${file}: `;
   const fields = (error.fields ?? []).map((field) => `${field.path}: ${field.message}`);
-  const hint = await catalogHint(client, error);
+  const hint = await catalogHint(client, error, file);
   return [`${where}${error.code}: ${error.message}`, ...fields, ...(hint === null ? [] : [hint])];
 }
 
-function catalogHint(client: FilesClient, { code, category }: CoreError): Promise<string | null> | string | null {
+function catalogHint(
+  client: FilesClient,
+  { code, category }: CoreError,
+  file: string | undefined,
+): Promise<string | null> | string | null {
   if (category === 'unauthorized') return `Sign in with \`${C} login ${client.origin}\`.`;
   if (code === 'MEDIA_DUPLICATE')
     return 'Use the item that has it, or add --allow-duplicate to make a second one on purpose.';
@@ -127,7 +167,7 @@ function catalogHint(client: FilesClient, { code, category }: CoreError): Promis
   if (code === 'CATALOG_ITEM_TRASHED') {
     return `\`${C} asset restore <name> ${targetFlagsOf(client)}\` takes it out of the trash.`;
   }
-  return refusalHint(client, code);
+  return refusalHint(client, code, file);
 }
 
 /** A change without its answer: what is known of it, and how to learn the rest before anything is done again. */
@@ -146,13 +186,18 @@ async function unansweredLines(client: FilesClient, error: Unanswered, file: str
   ];
 }
 
+/** A file refused as one of its format, and how to keep it as a download. */
+async function refusedFormatLines(client: FilesClient, error: RefusedFormat, file: string | undefined) {
+  const older = olderThanKind(client.origin, error.format, codeOf(error));
+  if (older !== null) return [file === undefined ? older : `${file}: ${older}`, error.advice];
+  return [...(await failureLines(client, error.cause, file)).map(withoutApiAdvice), error.advice];
+}
+
 /** The lines for a failed `asset` command; `file`: the one it worked on, where it is known. */
 export async function failureLines(client: FilesClient | null, error: unknown, file?: string): Promise<string[]> {
   if (client === null) return [failureOf(error, file)];
   if (error instanceof Unanswered) return unansweredLines(client, error, file);
-  if (error instanceof RefusedFormat) {
-    return [...(await failureLines(client, error.cause, file)).map(withoutApiAdvice), error.advice];
-  }
+  if (error instanceof RefusedFormat) return refusedFormatLines(client, error, file);
   if (error instanceof FilesApiMissing || isOlderEngineAnswer(error)) return [olderServer(client.origin)];
   if (error instanceof CoreFailure) return catalogLines(client, error.coreError, file);
   if (isFetchFailure(error)) return [unreachable(client, error)];

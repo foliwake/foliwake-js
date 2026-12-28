@@ -26,6 +26,12 @@ export const lookAt = (place: string): Promise<BigIntStats | null> =>
     throw error;
   });
 
+/** A file for a check that looks at a few places of it: the caller's buffer is filled, or it throws. */
+export interface ByteSource {
+  readonly size: number;
+  readInto(offset: number, target: Uint8Array): Promise<void>;
+}
+
 const REFUSALS = {
   gone: 'is not a regular file.',
   'no-file': 'is not a regular file.',
@@ -111,6 +117,14 @@ export class HeldFile {
     return this.readPieces(this.pieces, offset, length);
   }
 
+  /** Has `read` look at the places it wants, in the file opened once: it may ask for thousands of small ones. */
+  look<T>(read: (source: ByteSource) => Promise<T>): Promise<T> {
+    return this.reading((handle) => {
+      const readInto = (offset: number, target: Uint8Array) => this.fill(handle, target, offset);
+      return read({ size: this.size, readInto });
+    });
+  }
+
   /** The SHA-256 and size, read in pieces. */
   async digest(): Promise<{ sha256: string; size: number }> {
     const isKept = this.pieces === null && !(await this.isStateTrusted());
@@ -168,7 +182,7 @@ export class HeldFile {
     return mtimeNs < settledBefore && ctimeNs < settledBefore && (await cacheableFile(this.place, this.state));
   }
 
-  private async fill(handle: FileHandle, bytes: Buffer, offset: number): Promise<void> {
+  private async fill(handle: FileHandle, bytes: Uint8Array, offset: number): Promise<void> {
     for (let at = 0; at < bytes.length;) {
       const { bytesRead } = await handle.read(bytes, at, bytes.length - at, offset + at);
       if (bytesRead === 0) throw this.way.refusal('changed');

@@ -204,7 +204,7 @@ show the problems the platform's checks (`@foliwake/site-check`) find in it.
 The files of the pages come from the deployed site too:
 
 - **Pictures** are sent whole, up to 32 MiB each. Byte ranges are not answered.
-- **Other files that pages link** (recordings, data files, indexed files, downloads) are passed on as they come,
+- **Other files that pages link** (recordings, videos, data files, indexed files, downloads) are passed on as they come,
   whatever their size, with the one byte range a player or a reader asks for. An answer that does not fit the request is
   refused, and the terminal says why.
 
@@ -314,7 +314,8 @@ With `--as`, `asset add` puts any file into the media catalog: a manual, a recor
 foliwake asset add manual.pdf --as manuals/engine --title "Engine manual"
 foliwake asset add manual-2.pdf --as manuals/engine --update      # its version 2
 foliwake asset add interview.mp3 --as recordings/interview
-foliwake asset ls --type file                                     # image, audio, text, geojson, indexed or file
+foliwake asset add turn.mp4 --as video/turn                       # on a site that allows videos
+foliwake asset ls --type file                                     # image, audio, video, text, geojson, indexed or file
 foliwake asset fetch --item manuals/engine                        # engine.pdf: here, and in the cache of this computer
 ```
 
@@ -328,6 +329,7 @@ The extension decides what a file becomes; the command never looks at its bytes 
 | --- | --- | --- |
 | `.jpg`, `.png`, `.webp`, `.gif`, `.avif` | `image` | yes |
 | `.mp3` | `audio` | yes |
+| `.mp4` | `video`, on a site that [allows videos](#videos) | yes |
 | `.csv`, `.json`, `.txt` | `text` | yes |
 | `.geojson` | `geojson` | yes |
 | `.fwix` | `indexed` | yes |
@@ -360,6 +362,28 @@ The extension decides what a file becomes; the command never looks at its bytes 
   the one in your folder. A download that broke off starts again from its beginning.
 - The server needs a Foliwake engine that takes such files. An older one is named as such; pictures go on working with it.
   `asset send` and `asset push --images` are for pictures only.
+
+#### Videos
+
+An `.mp4` file with `--as` is a video: pages link it, and code of the site can make a player of the link. The site has
+to allow videos first. An older Foliwake engine cannot read a media catalog that has one, and that cannot be undone
+for the site, so do it in this order:
+
+1. Update every Foliwake engine that writes the site.
+2. Add `video` to the kinds that the site allows. The command replaces the list, so name the others too:
+   `foliwake site set files.allow '["text","video"]'`.
+3. `foliwake asset add turn.mp4 --as video/turn`
+
+- On a site that does not allow videos the file is refused, with the command of step 2 for this site. It never becomes a
+  download by itself: `--as-file` makes it one, on every site.
+- A server older than videos is named as that. There, `--as-file` is the way that works.
+- An `.mp4` file that was added before there were videos is a download and stays one. Its new version needs `--as-file`;
+  to have it played, add it as a video under another name.
+- Before a byte is sent, the structure of the file is checked on this computer, by the headers of its parts: a file that
+  was cut off, or that is no MP4 file, is refused at once, whatever its size. The server checks it again. Neither says
+  whether a browser can play it.
+- `asset add` notes, and sends the file all the same, when the index stands after the pictures, so that the video starts
+  late (with the `ffmpeg` command that moves it), and when the pictures are not H.264, which some browsers do not play.
 
 ### Drafts of pictures
 
@@ -520,11 +544,11 @@ second. An item stays of its kind: a download is a download again, also when its
 - An item that somebody else changes while the import works on it is left as they made it, and named.
 - It exits 1 when a file of the list is not in the site under its name.
 
-`asset export --json` answers `{ server, site, folder, finished, takenAt?, pictures, fetched, bytes, missing }` (`pictures`
-counts the files of every kind), `asset import
---json` `{ site, from, dryRun, items }`: an item has `name`, `state` (`new`, `unfinished`, `there`, `different`, `refused`),
-`why?`, `notes`, `formerNames` (those it gets now), and when there was work `outcome` (`done`, `failed`, `not-tried`),
-`changes`, `sent` and `error?`.
+`asset export --json` answers `{ server, site, folder, finished, takenAt?, pictures, fetched, bytes, missing }`
+(`pictures` counts the files of every kind), `asset import --json` `{ site, from, dryRun, items }`: an item has `name`,
+`state` (`new`, `unfinished`, `there`, `different`, `refused`), `why?`, `code?` (the server's refusal), `notes`,
+`formerNames` (those it gets now), and when there was work `outcome` (`done`, `failed`, `not-tried`), `changes`, `sent`
+and `error?`.
 
 ## Large files
 
@@ -574,9 +598,9 @@ and, where files were left, `notTried`. A command line that is refused (exit 2) 
   Ctrl-C, run the command again: it goes on from the part the server has. A server keeps an unfinished upload for 7 days at most, and one
   whose parts wait on its own disk begins again after a restart of the server.
 - An indexed file (`.fwix`) is not checked on this computer. The server checks the whole file before it accepts it, so a
-  damaged file is refused only after it was sent.
-- **Indexed files over 64 MiB** are stored first and checked afterwards, which takes minutes for gigabytes. `add`,
-  `push` and `foliwake preview` wait for it: as long as the server gives the check (3 minutes and 1 more for each
+  damaged file is refused only after it was sent. A [video](#videos) is checked here too, before it is sent.
+- **Indexed files and videos over 64 MiB** are stored first and checked afterwards, which takes minutes for gigabytes.
+  `add`, `push` and `foliwake preview` wait for it: as long as the server gives the check (3 minutes and 1 more for each
   100 MiB) and 5 minutes more. After that, or after Ctrl-C, the same command waits again and sends nothing. `asset
   status` shows such a file as `verifying` or `unverified`. A pointer is enough to have the server check a stored file:
   `push` does it in a clone without the file. The server needs an S3-compatible store for such files.
@@ -670,15 +694,17 @@ other change of live in that moment makes the server refuse the release.
 ## Data files and pointers in preview
 
 `foliwake preview` in a linked folder sends every file of `content/` that the server's push takes: pages (`.md`),
-images, data files (`.geojson`, `.mp3`, `.csv`, `.json`, `.txt`, `.fwix`), the tables of collections (also `.jsonl`),
-companion records (`<file>.companions.json`), narration sidecars (`<file>.mp3.source.json`), prepared companion files
-(`.shp.zip`) and pointer files (`<file>.ptr`). Whether the site takes a kind is the server's decision (its `files`
-setting); a large or pointed file of a kind the site does not take is refused with its code. `content/` must be a real
-folder, not a symbolic link. A file of these types whose path the push cannot carry (a folder or file name with a space,
-more than 16 names, more than 400 characters, also once `.ptr` is added) stops the preview with its path; it is never
-left out. Files of other types and symbolic links are not sent, and the preview names every one of them. Names that
-start with a dot are never sent and not listed. When a file was left out for its type and the server has kinds of data
-files that this version does not know, the preview names those kinds; it cannot tell whether the file is one of them.
+images, data files (`.geojson`, `.mp3`, `.mp4`, `.csv`, `.json`, `.txt`, `.fwix`), the tables of collections (also
+`.jsonl`), companion records (`<file>.companions.json`), narration sidecars (`<file>.mp3.source.json`), prepared
+companion files (`.shp.zip`) and pointer files (`<file>.ptr`). Whether the site takes a kind is the server's decision
+(its `files` setting); a large or pointed file of a kind the site does not take is refused with its code. `content/`
+must be a real folder, not a symbolic link. A file of these types whose path the push cannot carry (a folder or file
+name with a space, more than 16 names, more than 400 characters, also once `.ptr` is added) stops the preview with its
+path; it is never left out. Files of other types and symbolic links are not sent, and the preview names every one of
+them. Names that start with a dot are never sent and not listed. An `.mp4` file is also left out, and named, when the
+server does not say that it knows videos: an older engine would refuse the whole push for it. When a file was left out
+for its type and the server has kinds of data files that this version does not know, the preview names those kinds; it
+cannot tell whether the file is one of them.
 
 **Known gap:** a page that links a small data file of a kind the site does not take gets no error and no warning from
 the server. The preview is built, the page can be published, and its link leads nowhere. Until the engine reports it,
@@ -917,7 +943,7 @@ Add the files of an export to the media catalog of a site, under the same names
 
 ### `foliwake asset ls`
 
-The items of the site's media catalog: pictures, recordings, data files and downloads
+The items of the site's media catalog: pictures, recordings, videos, data files and downloads
 
 - `--folder <value>`: only items below this folder, subfolders included
 - `--query <value>`: only items with this text in their name, title, alt text or tags

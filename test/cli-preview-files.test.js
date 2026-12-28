@@ -49,6 +49,7 @@ describe('path rules mirrored from the engine', () => {
     assert.equal(pointedFormatOf('x.GeoJSON').ext, '.geojson');
     assert.equal(pointedFormatOf('d.csv').contentType, 'text/csv; charset=utf-8');
     assert.equal(pointedFormatOf('d.json').contentType, 'application/json');
+    assert.equal(pointedFormatOf('turn.MP4').contentType, 'video/mp4');
     assert.equal(pointedFormatOf('img.png'), null);
     assert.equal(pointedFormatOf('x.zip'), null);
   });
