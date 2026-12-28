@@ -71,8 +71,8 @@ const CHANGED = 'The file changed while it was sent. Run the command again when 
 const NOT_VERIFIED = `\`${C} asset push\` has the server check it and waits; the file is not needed here.`;
 
 const SERVER_DISK_FULL =
-  "The disk of the server itself is full, not this computer's and not the storage of the site. Its operator makes room, " +
-  'or run the command again when other uploads are done: what the server has of the file is not sent again.';
+  "The disk of the server itself is full, not this computer's and not the storage of the site. Its operator makes " +
+  'room, or run the command again when other uploads are done: what the server has of the file is not sent again.';
 
 /** The step that gets past a refusal, by its code; null when the server's own message says all there is. */
 export async function refusalHint(client: FilesClient, code: string, file?: string): Promise<string | null> {

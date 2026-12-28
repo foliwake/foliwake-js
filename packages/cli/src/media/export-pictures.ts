@@ -1,4 +1,4 @@
-// `foliwake asset export`: every picture of the media catalog as a file, and the list of what they are, as one whole
+// `foliwake asset export`: the file of every item of the media catalog, and the list of what they are, as one whole
 // copy or none.
 //
 // No answer of the server names the state of the catalog it was made from, so one state is proved: every change of an
@@ -19,6 +19,7 @@ import {
   refuseExisting,
 } from './export-folder.js';
 import { ExportError, LIST_SCHEMA, type ListedItem, fileFor, requireItems } from './export-list.js';
+import { shownExt } from './item-kinds.js';
 import { readPatiently } from './requests.js';
 import { eachOf } from './several.js';
 import { toldAsOne } from './transfer-sum.js';
@@ -60,10 +61,11 @@ export interface ExportOptions {
 type Known = Map<string, MediaItem>;
 
 function listed(item: MediaItem): ListedItem & { file: string } {
-  const { id, path: name, title, alt, tags, aliases: formerNames, current } = item;
-  const { sha256, bytes, ext } = item.versions.find(({ n }) => n === current)!;
-  const file = fileFor(name, ext);
-  return { name, id, title, alt, tags, formerNames, version: current, sha256, bytes, ext, file };
+  const { id, kind, path: name, title, alt, tags, aliases: formerNames, current } = item;
+  const version = item.versions.find(({ n }) => n === current)!;
+  const { sha256, bytes, ext, original = null } = version; // an older server does not say `original`
+  const file = fileFor(name, shownExt(version));
+  return { name, kind, id, title, alt, tags, formerNames, version: current, sha256, bytes, ext, original, file };
 }
 
 const changedRows = ({ items }: ItemRows, known: Known) =>

@@ -1,7 +1,7 @@
 // `foliwake asset add <file>…` (file-layer §6.3): each file is read and hashed, uploaded unless the site's store has
 // it, and only then is `<file>.ptr` written beside it (and the file ignored in git). An interrupted add leaves no
-// pointer to a blob the store does not hold. A picture, and any file that --as names, goes into the site's media catalog
-// instead, and nothing is written here (media/add-item.ts).
+// pointer to a blob the store does not hold. A picture, and any file that --as names, goes into the site's media
+// catalog instead, and nothing is written here (media/add-item.ts).
 import path from 'node:path';
 
 import { Flags } from '@oclif/core';
@@ -27,8 +27,8 @@ const isPicture = (file: string): boolean => pictureFormatOf(file) !== null;
 
 /** A file of a type that no page shows and no source reads: it has no name of its own, and no pointer. */
 const needsName = (file: string): string =>
-  `${file} is not a data file of a kind Foliwake knows. Add it with --as <name> to keep it in the media catalog, only ` +
-  'to be downloaded.';
+  `${file} is not a data file of a kind Foliwake knows. Add it with --as <name> to keep it in the media catalog, ` +
+  'only to be downloaded.';
 
 /** The name of a picture: the one given, else its path below content/. */
 function nameOf(file: string, given: string | undefined): string {
@@ -73,7 +73,8 @@ function notSetLines({ file, path: name, kind, notSet = [] }: AddedItem, texts: 
   if (notSet.length === 0) return [];
   const words = Object.fromEntries(notSet.map((each) => [each, texts[each]]));
   const what = notSet.map((each) => TEXT_NAMES[each]).join(', ');
-  const told = `${file}: not changed: ${what}. The ${nounOf(kind)} is in the catalog already, and its words change only with`;
+  const there = `The ${nounOf(kind)} is in the catalog already`;
+  const told = `${file}: not changed: ${what}. ${there}, and its words change only with`;
   const asFile = kind === 'file' && !isDownload(itemFormatOf(file)); // its type alone would not make it a download
   const command = addCommand(file, name, target, { ...words, asFile });
   if (command === null) return [`${told} --update. Run the same command again with it.`];
@@ -87,14 +88,14 @@ export default class AssetAdd extends AssetCommand {
   static description =
     'A picture (jpg, png, webp, gif or avif, still) becomes an item of the media catalog, named by its path below ' +
     'content/ without the extension, or by --as; nothing is written in the project. Any other file becomes an item ' +
-    'when --as names it: a recording (mp3), a data file (geojson, csv, json, txt, fwix), which the server checks, or a ' +
-    'file of any other type, which is only downloaded and which nobody checks. --as-file keeps a file of a known type as ' +
-    'such a download too. Pages can show pictures only so far. The same file again changes ' +
+    'when --as names it: a recording (mp3), a data file (geojson, csv, json, txt, fwix), which the server checks, ' +
+    'or a file of any other type, which is only downloaded and which nobody checks. --as-file keeps a file of a ' +
+    'known type as such a download too. Pages can show pictures only so far. The same file again changes ' +
     'nothing, its words only with --update; another one under a name that is there needs --update and becomes its ' +
     'new version, when it is of the same kind. When several pages show the picture, they are named, and a terminal ' +
-    'asks before all of them change; without a terminal --all-pages is needed. A file outside this folder is refused, ' +
-    'but for a picture in the drafts folder of the project. For a data file without --as, a pointer (<file>.ptr) stands ' +
-    'for a large file in a source: commit the pointer, not the file. ' +
+    'asks before all of them change; without a terminal --all-pages is needed. A file outside this folder is ' +
+    'refused, but for a picture in the drafts folder of the project. For a data file without --as, a pointer ' +
+    '(<file>.ptr) stands for a large file in a source: commit the pointer, not the file. ' +
     'The file is always read and hashed again; the pointer is written only after the server said the file is ' +
     'stored. An interrupted upload goes on from the part the server has when the command runs again.';
 

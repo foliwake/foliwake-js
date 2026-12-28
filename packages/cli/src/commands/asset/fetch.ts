@@ -1,6 +1,6 @@
 // `foliwake asset fetch [folder]` (file-layer §6.3): the bytes of every pointer of the folder (or one `--file`) into
-// the user's cache, checked by SHA-256; with --beside also written beside the pointer (and ignored in git). With --item:
-// the file of one item of the media catalog, as a new file here (media/fetch-item.ts).
+// the user's cache, checked by SHA-256; with --beside also written beside the pointer (and ignored in git). With
+// --item: the file of one item of the media catalog, as a new file here (media/fetch-item.ts).
 import { Args, Flags } from '@oclif/core';
 
 import { AssetCommand, type AssetTargetFlags, UsageError } from '../../asset-command.js';
@@ -16,7 +16,7 @@ interface FetchReport {
 
 export default class AssetFetch extends AssetCommand {
   static summary =
-    "Download the files a folder's pointers stand for into the local cache, or the file of an item of the media catalog";
+    "Download the files a folder's pointers stand for into the local cache, or the file of a media catalog item";
 
   static examples = [
     '<%= config.bin %> asset fetch',

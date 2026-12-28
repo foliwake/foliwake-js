@@ -59,6 +59,17 @@ export function fakeCatalog(stored) {
     throw new Refused(400, refusal('MEDIA_FILE_INVALID', 'invalid', '`original` is for downloads, and only for them.'));
   }
 
+  /** Why a plan refuses the file for what it is; a word an older server does not know ends the whole question. */
+  function namingProblem(file) {
+    try {
+      requireNamed(file);
+      return undefined;
+    } catch (error) {
+      if (error.coreError?.code !== 'MEDIA_KIND_UNSUPPORTED') throw error;
+      return { code: error.coreError.code, message: error.message };
+    }
+  }
+
   function requireStored(file) {
     const { sha256, ext } = file;
     requireNamed(file);
@@ -91,6 +102,14 @@ export function fakeCatalog(stored) {
     return current.sha256 === sha256 && current.ext === ext && (current.original ?? null) === original;
   }
 
+  /** An item that shows the same bytes in the same format, whatever their original extension was. */
+  function duplicateOf({ sha256, ext }) {
+    return items.find((item) => {
+      const current = currentOf(item);
+      return item.state === 'active' && current.sha256 === sha256 && current.ext === ext;
+    });
+  }
+
   function create({ site, request, path, file, title = path.split('/').at(-1), allowDuplicate, ...words }) {
     const { alt = null, tags = [] } = words;
     requireStored(file);
@@ -98,7 +117,7 @@ export function fakeCatalog(stored) {
     if (there?.state === 'trashed') throw refuse409('MEDIA_NAME_TRASHED', 'The name is of a picture in the trash.');
     if (there && shows(there, file)) return { outcome: 'unchanged', item: there };
     if (there) throw new Refused(409, refusal('CATALOG_NAME_TAKEN', 'conflict', 'Another item has this path.'));
-    const same = items.find((item) => item.state === 'active' && currentOf(item).sha256 === file.sha256);
+    const same = duplicateOf(file);
     if (same && !allowDuplicate) {
       throw new Refused(409, refusal('MEDIA_DUPLICATE', 'conflict', `This file is there already, as "${same.path}".`));
     }
@@ -193,10 +212,10 @@ export function fakeCatalog(stored) {
   /** What `create` would meet, without looking at what is stored; `catalog.refuses` plays a rule of the server. */
   function createPlan({ files }) {
     const judged = ({ path, file }) => {
-      const problem = catalog.refuses(path, file);
+      const problem = catalog.refuses(path, file) ?? namingProblem(file);
       if (problem) return { outcome: 'refused', item: null, problem };
       const there = find(path);
-      const same = items.find((item) => item.state === 'active' && currentOf(item).sha256 === file.sha256);
+      const same = duplicateOf(file);
       if (there?.state === 'trashed')
         return { outcome: 'trashed', item: { id: there.id, path: there.path }, problem: null };
       const met = there ?? same ?? null;

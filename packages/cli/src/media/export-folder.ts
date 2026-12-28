@@ -6,7 +6,15 @@ import { type FileHandle, mkdir, open, readdir, rename, rm } from 'node:fs/promi
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
-import { ExportError, type ExportList, LIST_FILE, LIST_MAX_BYTES, LIST_SCHEMA, parseList } from './export-list.js';
+import {
+  ExportError,
+  type ExportList,
+  FIRST_SCHEMA,
+  LIST_FILE,
+  LIST_MAX_BYTES,
+  LIST_SCHEMA,
+  parseList,
+} from './export-list.js';
 import { LockedFile, tableFiles } from './locked-file.js';
 import { bytesIn, digestIn, infoOf } from './plain-file.js';
 
@@ -43,7 +51,8 @@ const notOurs = (root: string): ExportError =>
 
 /** The mark of a folder this call makes, or of one that this command made for the same site. */
 async function openMark(root: string, { server, site }: Scope): Promise<LockedFile> {
-  const scope = JSON.stringify({ schema: LIST_SCHEMA, server, site });
+  const scopeOf = (schema: string) => JSON.stringify({ schema, server, site });
+  const scope = scopeOf(LIST_SCHEMA);
   await mkdir(path.dirname(root), { recursive: true });
   const isNew = await mkdir(root).then(
     () => true,
@@ -60,7 +69,8 @@ async function openMark(root: string, { server, site }: Scope): Promise<LockedFi
   if (mark === 'foreign') throw notOurs(root);
   if (isNew) mark.put(MARK, scope);
   const there = mark.get(MARK);
-  if (there === scope) return mark;
+  // Also one that an earlier version of this command began: its files are looked at like any other.
+  if (there === scope || there === scopeOf(FIRST_SCHEMA)) return mark;
   mark.close();
   throw there === null
     ? notOurs(root)
@@ -173,12 +183,12 @@ export class UnfinishedExport {
     await this.put(file, Readable.from([text]), LIST_STALL_MS, () => undefined);
   }
 
-  /** Reads all of it from the disk, as an import does: every picture of the list must be there with its bytes. */
+  /** Reads all of it from the disk, as an import does: every file of the list must be there with its bytes. */
   private async requireWhole(): Promise<void> {
     const { items } = parseList((await bytesIn(this.root, LIST_FILE, LIST_MAX_BYTES)) ?? Buffer.alloc(0));
     for (const { file, sha256, bytes } of items) {
       if (file === null || (await this.has({ file, sha256, bytes }))) continue;
-      throw new ExportError(`${file} in ${this.root} is not the picture of the catalog. Run the command again.`);
+      throw new ExportError(`${file} in ${this.root} is not the file of the catalog. Run the command again.`);
     }
   }
 

@@ -4,6 +4,7 @@ import type { CoreOutput } from '@foliwake/core-contract';
 
 import type { Catalog, MediaItem } from './add-item.js';
 import { firstRequest } from './ask-versions.js';
+import { type ItemFormat, isSameFile } from './item-kinds.js';
 import { readPatiently } from './requests.js';
 import { restoreCommand } from './restore-command.js';
 
@@ -32,8 +33,8 @@ export async function askNames({ core, site }: Catalog, names: readonly string[]
   return { names: found, maxBytes };
 }
 
-export const showsPicture = (picture: { sha256: string; ext: string }, { current }: SiteItem): boolean =>
-  current.sha256 === picture.sha256 && current.ext === picture.ext;
+export const showsPicture = (picture: { sha256: string } & ItemFormat, { current }: SiteItem): boolean =>
+  isSameFile(current, picture);
 
 export const trashedName = ({ files }: Catalog, { path }: { path: string }): string =>
   `the name belongs to ${path}, which is in the trash of the site: \`${restoreCommand(path, files)}\` takes it out`;

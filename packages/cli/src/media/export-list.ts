@@ -1,9 +1,10 @@
-// The list of an export of pictures (`foliwake asset export`, `foliwake asset import`): `_media.json` in the folder,
-// for people to read too. No picture can have its name: a segment of an item path never begins with `_`. A list may
+// The list of an export of the media catalog (`foliwake asset export` and `import`): `_media.json` in the folder,
+// for people to read too. No item can have its name: a segment of an item path never begins with `_`. A list may
 // come from anybody, so nothing of it is used before all of it was looked at.
 import type { MediaItem } from './add-item.js';
 import {
   type Check,
+  type Fields,
   isCount,
   isExtension,
   isLike,
@@ -16,15 +17,19 @@ import {
   isText,
   wrongField,
 } from './field-checks.js';
+import { type ItemFormat, isDownload, kindOf, shownExt } from './item-kinds.js';
 import { isItemPath } from './names.js';
 
-export const LIST_SCHEMA = 'foliwake-media-export/1';
+export const LIST_SCHEMA = 'foliwake-media-export/2';
+/** The first version of the list, of pictures: it says neither the kind of an item nor an original extension. */
+export const FIRST_SCHEMA = 'foliwake-media-export/1';
 export const LIST_FILE = '_media.json';
 /** Some ten thousand items with long texts. */
 export const LIST_MAX_BYTES = 32 * 1024 * 1024;
 
 export interface ListedItem {
   name: string;
+  kind: string;
   /** Its id in the catalog it comes from, which `asset:~<id>` names. Another catalog gives another one. */
   id: string;
   title: string;
@@ -37,7 +42,9 @@ export interface ListedItem {
   sha256: string;
   bytes: number;
   ext: string;
-  /** Below the folder, with `/`; null: the server had no such picture any more, and the export was finished without. */
+  /** The extension the author's file had, of a file that is only downloaded; null for any other. */
+  original: string | null;
+  /** Below the folder, with `/`; null: the server had no such file any more, and the export was finished without. */
   file: string | null;
 }
 
@@ -56,7 +63,11 @@ export class ExportError extends Error {}
 /** The names Windows keeps for devices, whatever their extension. */
 const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/;
 
-/** Where the picture of an item belongs: `photos/con` in `photos/_con.png`, a name no item has, on every system. */
+/** How the file of an item is stored, as an upload and the catalog name it. */
+export const formatOf = ({ ext, original }: ListedItem): ItemFormat =>
+  original === null ? { ext } : { ext, original };
+
+/** Where the file of an item belongs: `photos/con` in `photos/_con.png`, a name no item has, on every system. */
 export function fileFor(name: string, ext: string): string {
   const segments = name.split('/').map((segment) => (RESERVED.test(segment) ? `_${segment}` : segment));
   return `${segments.join('/')}.${ext}`;
@@ -68,6 +79,7 @@ const isAlt: Check = (value) =>
 
 const ITEM: Record<keyof ListedItem, Check> = {
   name: isName,
+  kind: isText,
   id: isLike(/^[a-z0-9_]{1,40}$/),
   title: isText,
   alt: isAlt,
@@ -77,6 +89,7 @@ const ITEM: Record<keyof ListedItem, Check> = {
   sha256: isSha256,
   bytes: isCount,
   ext: isExtension,
+  original: (value) => value === null || isExtension(value),
   file: (value) => value === null || isText(value),
 };
 
@@ -88,15 +101,35 @@ const LIST: Record<keyof ExportList, Check> = {
   items: Array.isArray,
 };
 
-const isInPlace = ({ name, ext, file }: ListedItem): boolean => file === null || file === fileFor(name, ext);
+const isInPlace = ({ name, file, ...item }: ListedItem): boolean =>
+  file === null || file === fileFor(name, shownExt(item));
+
+/** Whether the item is a download by its kind, its extension and its original one alike, or by none of them. */
+function isOneKind(item: ListedItem): boolean {
+  const { kind, original } = item;
+  return isDownload(formatOf(item)) === (kind === 'file') && (original !== null) === (kind === 'file');
+}
+
+/** An item of a list of the first version, with what that did not say. */
+const fromFirst = (value: unknown): unknown =>
+  isObject(value) && isText(value.ext)
+    ? { ...value, kind: kindOf({ ext: value.ext as string }), original: null }
+    : value;
+
+function wrongItemField(value: Fields): string | null {
+  const field = wrongField(value, ITEM);
+  if (field !== null) return field;
+  const item = value as unknown as ListedItem;
+  if (!isOneKind(item)) return 'kind';
+  return isInPlace(item) ? null : 'file';
+}
 
 /** Throws unless the items are what an export writes, each name given once. */
 export function requireItems(items: readonly unknown[], where: string): void {
   const names = new Set<string>();
   for (const [at, value] of items.entries()) {
-    const field = isObject(value) ? wrongField(value, ITEM) : 'item';
-    const isFit = field === null && isInPlace(value as unknown as ListedItem);
-    if (!isFit) throw new ExportError(`${where}: item ${at + 1} has no usable ${JSON.stringify(field ?? 'file')}.`);
+    const field = isObject(value) ? wrongItemField(value) : 'item';
+    if (field !== null) throw new ExportError(`${where}: item ${at + 1} has no usable ${JSON.stringify(field)}.`);
     const { name, formerNames } = value as unknown as ListedItem;
     for (const each of [name, ...formerNames]) {
       if (names.has(each)) throw new ExportError(`${where}: the name ${each} is given twice.`);
@@ -114,10 +147,14 @@ export function parseList(bytes: Buffer): ExportList {
     throw new ExportError(`${LIST_FILE} is not JSON.`);
   }
   if (!isObject(value)) throw new ExportError(`${LIST_FILE} is no list of an export.`);
-  if (value.schema !== LIST_SCHEMA) throw new ExportError(`${LIST_FILE} is not of the format ${LIST_SCHEMA}.`);
-  const field = wrongField(value, LIST);
+  if (value.schema !== LIST_SCHEMA && value.schema !== FIRST_SCHEMA) {
+    throw new ExportError(`${LIST_FILE} is not of the format ${LIST_SCHEMA}, or an earlier one.`);
+  }
+  const field = wrongField({ ...value, schema: LIST_SCHEMA }, LIST);
   if (field !== null) throw new ExportError(`${LIST_FILE} has no usable ${JSON.stringify(field)}.`);
-  const list = value as unknown as ExportList;
+  const isFirst = value.schema === FIRST_SCHEMA;
+  const items = isFirst ? (value.items as unknown[]).map(fromFirst) : value.items;
+  const list = { ...value, schema: LIST_SCHEMA, items } as unknown as ExportList;
   requireItems(list.items, LIST_FILE);
   return list;
 }

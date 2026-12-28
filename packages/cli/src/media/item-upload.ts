@@ -3,17 +3,20 @@
 import type { CoreInput } from '@foliwake/core-contract';
 
 import { isOlderEngineAnswer } from '../files/ensure-blobs.js';
-import { checkBlobs } from '../files/files-api.js';
+import { type BlobId, checkBlobs } from '../files/files-api.js';
 import { type FilesClient, call, filesUrl, forCatalog, unexpectedAnswer } from '../files/files-http.js';
 import { type LocalFile, type Tally, countedPut, uploadFile, wholeFile } from '../files/upload.js';
 import { type ItemFormat, kindOf } from './item-kinds.js';
 import { codeOf } from './requests.js';
 
+/** A file as an item shows it, wherever its bytes are. */
+export type StoredItemFile = BlobId & ItemFormat;
+
 /** A file on this computer as an item shows it. */
 export type ItemFile = LocalFile & ItemFormat;
 
 /** The file as a change of the catalog names it. */
-export function namedFile({ sha256, bytes, ext, original }: ItemFile): CoreInput<'media.create'>['file'] {
+export function namedFile({ sha256, bytes, ext, original }: StoredItemFile): CoreInput<'media.create'>['file'] {
   return { sha256, bytes, ext, ...(original === undefined ? {} : { original }) };
 }
 
@@ -33,7 +36,7 @@ const isPicture = (file: ItemFormat): boolean => kindOf(file) === 'image';
 const OLDER_REFUSALS: ReadonlySet<string | null> = new Set(['MEDIA_KIND_UNSUPPORTED', 'INVALID_INPUT']);
 
 /** Throws NoCatalogFiles when the catalog refused the file only since the server is older than such files. */
-export async function requireCatalogFiles(files: FilesClient, file: ItemFile, refusal: unknown): Promise<void> {
+export async function requireCatalogFiles(files: FilesClient, file: StoredItemFile, refusal: unknown): Promise<void> {
   if (isPicture(file) || !OLDER_REFUSALS.has(codeOf(refusal))) return;
   const older = await checkBlobs(forCatalog(files), [file]).then(() => false, isOlderEngineAnswer);
   if (older) throw new NoCatalogFiles(files);

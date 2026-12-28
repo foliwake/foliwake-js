@@ -1,15 +1,14 @@
 // `foliwake asset import`: the work of its plan (import-plan.ts). An item is made under its former names one after the
 // other and moved on, its own name last, so that each of them finds it. The import works on items of its own record
 // only, and only while they are as it left them: anything else ends the work on that item.
-import { createHash } from 'node:crypto';
-
 import { endsCommand } from '../files/file-end.js';
 import type { Tally } from '../files/upload.js';
 import { type Catalog, type MediaItem, ItemError, applied } from './add-item.js';
-import type { ListedItem } from './export-list.js';
+import { type ListedItem, formatOf } from './export-list.js';
 import type { Decision } from './import-plan.js';
 import { type ImportRecord, type Left, itemIdOf } from './import-record.js';
-import { bytesIn } from './plain-file.js';
+import { namedFile } from './item-upload.js';
+import { digestIn, piecesOf } from './plain-file.js';
 import { type MadeRequest, Unanswered, changeOnce, codeOf, newRequestId } from './requests.js';
 import { eachOf } from './several.js';
 import { sendingAsOne } from './transfer-sum.js';
@@ -22,7 +21,7 @@ export interface ImportedItem {
   outcome: 'done' | 'failed' | 'not-tried';
   /** Changes of the catalog that are saved. */
   changes: number;
-  /** Bytes sent, also of a picture that was not taken in the end. */
+  /** Bytes sent, also of a file that was not taken in the end. */
   sent: number;
 }
 
@@ -30,7 +29,7 @@ class SomebodyElses extends ItemError {}
 
 const meanwhile = (name: string): ItemError =>
   new SomebodyElses(
-    `the site has this picture as ${name} since, by somebody else or by an earlier run that got no answer; ` +
+    `the site has this file as ${name} since, by somebody else or by an earlier run that got no answer; ` +
       'that item is left alone.',
   );
 
@@ -101,17 +100,25 @@ class Work {
 
   private async create(path: string, request: MadeRequest): Promise<void> {
     const { core, site, files } = this.catalog;
-    const { file, sha256, bytes, ext, title, alt, tags } = this.decision.item;
-    const body = await bytesIn(this.root, file!, bytes);
-    const isListed = body !== null && createHash('sha256').update(body).digest('hex') === sha256;
+    const { item } = this.decision;
+    const { sha256, bytes, title, alt, tags } = item;
+    const file = item.file!;
+    const isListed = (await digestIn(this.root, file, bytes))?.sha256 === sha256;
     if (!isListed) throw new ItemError(`${file} changed since it was checked.`);
     const words = { ...(alt === null ? {} : { alt }), ...(tags.length === 0 ? {} : { tags }) };
-    const id = { sha256, bytes, ext };
+    const adding = { path: file, source: piecesOf(this.root, file), sha256, bytes, ...formatOf(item) };
     const create = () =>
-      core.media.create({ site, request: request.id, path, file: id, title, ...words, allowDuplicate: true });
+      core.media.create({
+        site,
+        request: request.id,
+        path,
+        file: namedFile(adding),
+        title,
+        ...words,
+        allowDuplicate: true,
+      });
     const rev = Object.keys(words).length === 0 ? 1 : 2; // the words are a second change of the same request
-    const send = () =>
-      applied({ core, site, files }, { path: file!, source: body, ...id }, create, this.tally, request);
+    const send = () => applied({ core, site, files }, adding, create, this.tally, request);
     await this.change(request, { id: itemIdOf(site, request.id), rev, path }, send);
   }
 

@@ -45,19 +45,34 @@ async function withFile<T>(root: string, file: string, read: (handle: FileHandle
   }
 }
 
+const changed = (file: string): ExportError => new ExportError(`${file} changed while it was read.`);
+
+async function readRange(handle: FileHandle, file: string, offset: number, length: number): Promise<Buffer> {
+  const bytes = Buffer.alloc(length);
+  let at = 0;
+  while (at < length) {
+    const { bytesRead } = await handle.read(bytes, at, length - at, offset + at);
+    if (bytesRead === 0) throw changed(file);
+    at += bytesRead;
+  }
+  return bytes;
+}
+
 /** The bytes of a file of at most `max` bytes; null when there is none. */
 export const bytesIn = (root: string, file: string, max: number): Promise<Buffer | null> =>
   withFile(root, file, async (handle, size) => {
     if (size > max) throw new ExportError(`${file} has ${size} bytes; at most ${max} are read.`);
-    const bytes = Buffer.alloc(size);
-    let at = 0;
-    while (at < size) {
-      const { bytesRead } = await handle.read(bytes, at, size - at, at);
-      if (bytesRead === 0) throw new ExportError(`${file} changed while it was read.`);
-      at += bytesRead;
-    }
-    return bytes;
+    return readRange(handle, file, 0, size);
   });
+
+/** Reads a file of any size in pieces, each looked for in the folder anew. */
+export const piecesOf =
+  (root: string, file: string) =>
+  async (offset: number, length: number): Promise<Uint8Array> => {
+    const bytes = await withFile(root, file, (handle) => readRange(handle, file, offset, length));
+    if (bytes === null) throw changed(file);
+    return bytes;
+  };
 
 /** The size and SHA-256 of a file; null when there is none. A file of another size than `bytes` is not read. */
 export const digestIn = (root: string, file: string, bytes?: number) =>

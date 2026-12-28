@@ -28,9 +28,12 @@ import type { Wait } from './wait.js';
 export interface LocalFile extends BlobId {
   /** What it is called in messages. */
   path: string;
-  /** Where its bytes are, when not at `path`: at another one, or in memory. */
-  source?: string | Uint8Array;
+  /** Where its bytes are, when they are not read at `path`: another path, or who reads them. */
+  source?: string | ReadRange;
 }
+
+/** Reads so many bytes from there on; throws when they cannot be had. */
+export type ReadRange = (offset: number, length: number) => Promise<Uint8Array>;
 
 /** Where the client sends a file: one PUT of the whole body, or the parts of a session. */
 type UploadAction =
@@ -95,7 +98,7 @@ async function callStored(upload: Upload, url: string, outgoing: Outgoing): Prom
 }
 
 async function readRange({ path, source = path }: LocalFile, offset: number, length: number): Promise<Uint8Array> {
-  if (typeof source !== 'string') return source.subarray(offset, offset + length);
+  if (typeof source !== 'string') return source(offset, length);
   const handle = await open(source, 'r');
   try {
     const bytes = Buffer.alloc(length);
