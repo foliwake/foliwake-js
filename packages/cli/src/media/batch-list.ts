@@ -213,6 +213,8 @@ export function parseBatch(bytes: Buffer, shown: string): BatchList {
   return list;
 }
 
+const digestOf = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
+
 export interface ReadBatch {
   list: BatchList;
   /** The SHA-256 of the very bytes the list was read from. */
@@ -224,17 +226,21 @@ export async function readBatch(file: string): Promise<ReadBatch> {
   const place = path.resolve(file);
   const bytes = await bytesIn(path.dirname(place), path.basename(place), BATCH_MAX_BYTES);
   if (bytes === null) throw new BatchError(`${file} is not there. \`asset send --save ${file}\` makes a list.`);
-  return { list: parseBatch(bytes, file), digest: createHash('sha256').update(bytes).digest('hex') };
+  return { list: parseBatch(bytes, file), digest: digestOf(bytes) };
 }
 
-/** Writes a new file with the list. */
-export async function writeBatch(file: string, list: BatchList): Promise<void> {
+/** Who made the list may read and change it, and nobody else on this computer: it says what the site gets next. */
+const OWN_FILE = 0o600;
+
+/** Writes a new file with the list. Answers the SHA-256 of the very bytes written. */
+export async function writeBatch(file: string, list: BatchList): Promise<string> {
   const bytes = Buffer.from(`${JSON.stringify(list, null, 2)}\n`);
   if (bytes.length > BATCH_MAX_BYTES) throw new BatchError('The list would be too long: name fewer pictures.');
   parseBatch(bytes, file); // what is written can be read
-  await writeFile(path.resolve(file), bytes, { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
+  await writeFile(path.resolve(file), bytes, { flag: 'wx', mode: OWN_FILE }).catch((error: NodeJS.ErrnoException) => {
     throw error.code === 'EEXIST' ? existing(file) : error;
   });
+  return digestOf(bytes);
 }
 
 export const existing = (file: string): BatchError =>

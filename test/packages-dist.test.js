@@ -75,17 +75,39 @@ function assertNpmMetadata(name, m) {
   assert.ok(m.files.includes('CHANGELOG.md') && m.files.includes('LICENSE'), `${name}: files`);
 }
 
+/** What a package ships besides its compiled code, by its folder. */
+const OWN_FILES = {
+  server: /^schemas\//,
+  next: /^schemas\//,
+  'create-foliwake': /^(starters|skills|vendor)\//,
+  'block-kit': /^dist\/lit-html\.LICENSE$/,
+  foliwake: /^bin\/foliwake\.js$/,
+  // Its Compose templates, and the page of `foliwake asset review`.
+  cli: /^(config\/docker\/[\w.-]+\.yaml|review-page\/[\w-]+\.(html|css|js))$/,
+};
+
 test('tarballs: dist/ without maps or build stamps, plus LICENSE, README and CHANGELOG', async () => {
   for (const name of NAMES) {
     const { stdout } = await promisify(execFile)('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: path.join(ROOT, 'packages', name), maxBuffer: 16 << 20 });
     const files = JSON.parse(stdout)[0].files.map((f) => f.path);
     const always = ['LICENSE', 'README.md', 'CHANGELOG.md', 'package.json'];
     assert.ok(always.every((f) => files.includes(f)), `${name}: ${files.join(', ')}`);
-    const unexpected = files.filter((f) => !always.includes(f) && !(f.startsWith('dist/') && /\.(js|d\.ts)$/.test(f)) && !((name === 'server' || name === 'next') && f.startsWith('schemas/')) && !(name === 'create-foliwake' && /^(starters|skills|vendor)\//.test(f)) && !(name === 'block-kit' && f === 'dist/lit-html.LICENSE') && !(name === 'foliwake' && f === 'bin/foliwake.js') && !(name === 'cli' && /^config\/docker\/[\w.-]+\.yaml$/.test(f)));
+    const own = OWN_FILES[name] ?? /^$/;
+    const isCode = (f) => f.startsWith('dist/') && /\.(js|d\.ts)$/.test(f);
+    const unexpected = files.filter((f) => !always.includes(f) && !isCode(f) && !own.test(f));
     assert.deepEqual(unexpected, [], name);
     const exported = Object.values(manifest(name).exports).flatMap((e) => (typeof e === 'string' ? [e] : Object.values(e))).map((p) => p.replace(/^\.\//, ''));
     for (const target of exported) if (target !== 'package.json') assert.ok(files.includes(target), `${name} exports ${target}`);
   }
+});
+
+test('@foliwake/cli ships every file of the page of asset review', async () => {
+  const { PAGE_FILES } = await import('../packages/cli/dist/review/review-server.js');
+  const cwd = path.join(ROOT, 'packages/cli');
+  const { stdout } = await promisify(execFile)('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd });
+  const shipped = JSON.parse(stdout)[0].files.map((f) => f.path);
+  const missing = Object.values(PAGE_FILES).filter((file) => !shipped.includes(`review-page/${file}`));
+  assert.deepEqual(missing, []);
 });
 
 test('@foliwake/next imports Next subpaths fully specified (Node ESM, vitest: next has no "exports" map)', () => {

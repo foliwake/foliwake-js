@@ -486,6 +486,15 @@ const ROWS = [
     json: { item: null, complete: false, site: { state: 'untold', code: 'SITE_NOT_ADOPTED' } },
   },
   {
+    name: 'review: a refusal of a command that changes nothing',
+    args: ['review', '--no-open'],
+    project: { '.foliwake/drafts/a.png': ONE },
+    arrange: (api) => (api.state.catalog.intercept = calls('media.resolve', NOT_BOUND)),
+    stderr: [/SITE_NOT_ADOPTED/],
+    never: /127\.0\.0\.1:\d+\/start/,
+    json: { list: null, error: { code: 'SITE_NOT_ADOPTED' } },
+  },
+  {
     name: 'status: a refusal of a command that changes nothing',
     args: ['status'],
     pointers: { 'content/a.mp3': SOUND },

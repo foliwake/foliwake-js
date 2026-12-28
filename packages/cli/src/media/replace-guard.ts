@@ -33,7 +33,7 @@ interface GuardOptions {
 const isSharedPart = (page: UsingPage): boolean => shownIn(page).some(({ shared }) => shared !== null);
 
 /** Whether replacing the picture changes more than one page; a header or footer is on many. */
-function isShared({ pages, site }: PictureUsage): boolean {
+export function isShared({ pages, site }: PictureUsage): boolean {
   return pages > 1 || (site.state === 'told' && site.pages.some(isSharedPart));
 }
 

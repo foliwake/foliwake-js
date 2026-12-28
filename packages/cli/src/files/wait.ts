@@ -2,7 +2,21 @@
 // server, another caller's upload), however many questions and pauses the phase has. The clock of an upload runs from
 // its first question on; only bytes that the server took start it again. It stands still while bytes leave.
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Rejects when `signal` ends it; its timer then keeps no process alive. */
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const stop = (): void => {
+      clearTimeout(timer);
+      reject(signal!.reason as Error);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+}
 
 /** The time since the last progress. */
 class Clock {
@@ -60,10 +74,10 @@ export class Wait {
     return Math.max(0, this.limitMs - this.clock.elapsed());
   }
 
-  /** Pauses at most as long as the phase may still take; false when its time is over. */
-  async pause(ms: number): Promise<boolean> {
+  /** Pauses at most as long as the phase may still take; false when its time is over. Throws when `signal` ends it. */
+  async pause(ms: number, signal?: AbortSignal): Promise<boolean> {
     this.begin();
-    await sleep(Math.ceil(Math.min(ms, this.left())));
+    await sleep(Math.ceil(Math.min(ms, this.left())), signal);
     return this.left() > 0;
   }
 }

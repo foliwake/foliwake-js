@@ -5,9 +5,28 @@ import type { ListedChannel, ListedFile, ListedPage, ListedPages } from './batch
 import { type PictureUsage, type UsingPage, askUsesOrNot, shownIn, usageOf } from './usage.js';
 import type { WorkingNames, WorkingUses } from './working-uses.js';
 
-/** Where the item is used now. */
-export async function lookAtPages(catalog: Catalog, item: MediaItem, names: WorkingNames): Promise<PictureUsage> {
+/** The usage of items by their id and revision, each asked for once: so all that is made of it says the same. */
+export type LookedAt = Map<string, Promise<PictureUsage>>;
+
+interface Looking {
+  catalog: Catalog;
+  workingNames: () => Promise<WorkingNames>;
+  /** Without it every question is asked anew. */
+  lookedAt?: LookedAt;
+}
+
+async function askPages({ catalog, workingNames }: Looking, item: MediaItem): Promise<PictureUsage> {
+  const names = await workingNames();
   return usageOf(item.path, item, await askUsesOrNot(catalog, item), names);
+}
+
+/** Where the item is used now. */
+export function lookAtPages(looking: Looking, item: MediaItem): Promise<PictureUsage> {
+  const { lookedAt } = looking;
+  const key = `${item.id} ${item.rev}`;
+  const usage = lookedAt?.get(key) ?? askPages(looking, item);
+  lookedAt?.set(key, usage);
+  return usage;
 }
 
 const listedPage = (page: UsingPage): ListedPage => ({

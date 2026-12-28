@@ -15,15 +15,17 @@ export interface NamedTarget {
 const flag = (name: string, value: string | undefined): string[] =>
   value === undefined ? [] : [`--${name}`, shellWord(value)];
 
+/** A path that would be read as a flag is written so that it is none. */
+const plainPath = (file: string): string => (file.startsWith('-') ? `./${file}` : file);
+
 /** `--site … --server … --config …`, as far as they were named. */
 const targetWords = ({ site, server, config }: NamedTarget): string[] => [
   ...flag('site', site),
   ...flag('server', server),
-  ...flag('config', config),
+  ...flag('config', config && plainPath(config)),
 ];
 
-/** A path that would be read as a flag is written so that it is none. */
-const pathWord = (file: string): string => shellWord(file.startsWith('-') ? `./${file}` : file);
+const pathWord = (file: string): string => shellWord(plainPath(file));
 
 /**
  * `foliwake asset add <file> --as <name> --update …`; `texts`: also set these; `asFile`: keep it as a download. Null
