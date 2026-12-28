@@ -12,8 +12,8 @@ const RESULTS: Readonly<Record<When[number], string>> = {
   migration: `when \`${COMMAND} migration commit\` takes this preview live`,
 };
 
-/** `: when …, and when …`; nothing when the server names no result. */
-export function whenText(when: Warning['when']): string {
+/** `: when …, and when …`, after `before`; nothing when the server names no result. */
+export function whenText(when: Warning['when'], before = ': '): string {
   if (when === undefined || when.length === 0) return '';
-  return `: ${when.map((each) => textOf(RESULTS, each)).join(', and ')}`;
+  return `${before}${when.map((each) => textOf(RESULTS, each)).join(', and ')}`;
 }

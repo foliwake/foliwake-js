@@ -24,7 +24,7 @@ export function cut(lines: readonly string[], most: number, indent = ''): string
 /** An item by its name in Media today; `names` says what a missing one means. */
 export function itemName({ item, now }: ItemChange, names: Detail['names']): string {
   if (now !== null) return now.path;
-  return names === 'read' ? `${item} (not in Media any more)` : `${item} (its name is not known)`;
+  return names === 'read' ? `${item} (not in Media any more, or not open to you)` : `${item} (its name is not known)`;
 }
 
 const placesText = (places: number | null): string =>

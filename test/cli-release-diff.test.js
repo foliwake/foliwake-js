@@ -196,11 +196,11 @@ describe('release diff: the pages', () => {
     assertLines(run, [
       `/note (note): ${withCode}`,
       `/note (note): ${migrated}`,
-      'Public addresses of live, besides its pages, that go or close:',
-      `/sitemap.xml (sitemap), gone: ${withCode}, and ${migrated}`,
-      `/favicon.ico (site icon), gone: ${alone}`,
-      `/query-index.json (query index), asks for a token, by the access rules of the code: ${alone}`,
-      `/later.json (query index), paused (this command does not know it: update the CLI): ${alone}`,
+      'Addresses of live, besides its pages, that would go or close:',
+      `/sitemap.xml (sitemap): live has it, and the result would not, ${withCode}, and ${migrated}`,
+      `/favicon.ico (site icon): live has it, and the result would not, ${alone}`,
+      `/query-index.json (query index): would ask for a token where the site applies access rules, ${alone}`,
+      `/later.json (query index): paused (this command does not know it: update the CLI), ${alone}`,
       `The access rules are not those of live, so pages may close or open; which ones is not told: ${withCode}`,
     ]);
   });
@@ -257,7 +257,7 @@ describe('release diff: pictures and files of a page', () => {
     const shown = linesOf(run).filter((line) => /^(picture|recording) /.test(line));
     assert.deepEqual(shown, [
       'recording a/song: gone from the page; on live version 4 at 1 place',
-      'picture it_gone (not in Media any more): gone from the page; on live version 1 at 1 place',
+      'picture it_gone (not in Media any more, or not open to you): gone from the page; on live version 1 at 1 place',
       'picture a/fewer: at fewer places: on live version 1 at 2 places, in the preview version 1 at 1 place',
       'picture a/replaced: replaced, version 2 → 3 at 3 places',
       'picture a/swapped: another version at 2 places: on live version 1 at 1 place and version 2 at 1 place, ' +
@@ -422,6 +422,10 @@ describe('release diff: code and how to publish', () => {
     assert.match(run.stdout, /`foliwake publish` leaves the pages only on live, also with --with-code/);
     assert.match(run.stdout, new RegExp(`migration commit\` of ${PREVIEW} itself takes them off live`));
     assert.doesNotMatch(run.stdout, /stay there/);
+    const onLiveCode = { ...PAGES_ONLY, onlyLive: 'removed-by-migration' };
+    const same = await diffOf([pageOf('old', 'live-only')], { publication: onLiveCode });
+    assert.match(same.stdout, /`foliwake publish` leaves the pages only on live\. `foliwake migration commit`/);
+    assert.doesNotMatch(same.stdout, /--with-code/);
   });
 
   test('what is known against a publication: said as advice, and no command', async () => {
@@ -588,7 +592,7 @@ describe('release diff: --page and exit codes', () => {
       assert.equal(json.pages.length, 3);
     }
     const text = await diffOf(pages, detail, ['--page', '/team']);
-    assert.match(text.stdout, /Sends every page that is new or differs \(3 pages\), not only the one shown here\./);
+    assert.match(text.stdout, /moved \(3 pages\), 2 of them not shown here\./);
     assert.doesNotMatch(text.stdout, /\/lost/);
   });
 
@@ -599,6 +603,48 @@ describe('release diff: --page and exit codes', () => {
     const live = await one('/old', '--exit-code');
     assert.deepEqual(live.json.detail.warnings, [{ code: 'PAGES_ONLY_ON_LIVE', page: null }]);
     assert.equal(live.code, 2);
+  });
+
+  test('warnings about the whole preview stay beside a page, told apart, and count', async () => {
+    const plain = { path: '/index.plain.html', kind: 'plain', how: 'removed', when: ['pages'] };
+    const gone = {
+      addressesGone: [plain],
+      warnings: [
+        { code: 'PAGE_LOST_PICTURES', page: 'lost' },
+        { code: 'PUBLIC_ADDRESS_GONE', page: null, when: ['pages'] },
+        { code: 'LATER', page: null },
+      ],
+    };
+    const run = await diffOf(pages, gone, ['--page', '/team', '--exit-code']);
+    assert.equal(run.code, 2);
+    assert.deepEqual(run.stdout.split('\n').slice(0, 6), [
+      'Warnings',
+      '  About the whole preview:',
+      '    Addresses of live, besides its pages, that would go or close:',
+      '      /index.plain.html (plain HTML of the home page): live has it, and the result would not, ' +
+        "when the pages are published on live's code",
+      '    LATER (this command does not know it: update the CLI)',
+      '',
+    ]);
+    const whole = await diffOf(pages, gone);
+    assert.doesNotMatch(whole.stdout, /About the whole preview/);
+  });
+
+  test('a command says that it sends more than the page shown only when it does', async () => {
+    const single = [pageOf('page', 'changed')];
+    const publication = CODE_WAITS;
+    const alone = await diffOf(single, { publication }, ['--page', 'page']);
+    assertLines(alone, [
+      'Sends the pages that are new, changed or moved (1 page).',
+      `Builds every live page again on code ${NEW_CODE}. All of it goes live as one release.`,
+    ]);
+    assert.doesNotMatch(alone.stdout, /not shown here/);
+    const more = await diffOf([...single, pageOf('other', 'live-only')], { publication }, ['--page', 'page']);
+    assertLines(more, [
+      'Sends the pages that are new, changed or moved (1 page).',
+      `Builds every live page again on code ${NEW_CODE}. All of it goes live as one release. ` +
+        '1 page that differs is not shown here.',
+    ]);
   });
 
   test('--page is complete only when every gap is about other pages', async () => {

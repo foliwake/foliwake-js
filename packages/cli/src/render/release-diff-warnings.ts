@@ -76,17 +76,17 @@ const ADDRESS_KINDS: Readonly<Record<AddressGone['kind'], string>> = {
 };
 
 const GONE_HOW: Readonly<Record<AddressGone['how'], string>> = {
-  removed: 'gone',
-  closed: 'asks for a token, by the access rules of the code',
+  removed: 'live has it, and the result would not',
+  closed: 'would ask for a token where the site applies access rules',
 };
 
 function addressesGoneLines(diff: ReleaseDiff): string[] {
   const lines = (diff.detail.addressesGone ?? []).map(
     ({ path, kind, how, when }) =>
-      `    ${path} (${textOf(ADDRESS_KINDS, kind)}), ${textOf(GONE_HOW, how)}${whenText(when)}`,
+      `    ${path} (${textOf(ADDRESS_KINDS, kind)}): ${textOf(GONE_HOW, how)}${whenText(when, ', ')}`,
   );
   return [
-    '  Public addresses of live, besides its pages, that go or close:',
+    '  Addresses of live, besides its pages, that would go or close:',
     ...cut(lines, mostOf(diff, MOST_LINES), '    '),
   ];
 }
@@ -115,16 +115,24 @@ const unknownLines: GeneralText = ({ code, page, when }) => [
   `  ${unknownCode(code)}${page === null ? '' : `: page ${page}`}${whenText(when)}`,
 ];
 
-function generalLines(diff: ReleaseDiff): string[] {
+function unknownPageLines(diff: ReleaseDiff): string[] {
   const shown = new Set<string>(PAGE_WARNINGS.map(([code]) => code));
-  return diff.detail.warnings.flatMap((warning) => {
-    if (warning.page === null) return wordsOf(GENERAL, warning.code, () => unknownLines)(warning, diff);
-    return shown.has(warning.code) ? [] : unknownLines(warning, diff);
-  });
+  return diff.detail.warnings
+    .filter((warning) => isOfPage(warning) && !shown.has(warning.code))
+    .flatMap((warning) => unknownLines(warning, diff));
+}
+
+/** The warnings about the whole preview; beside a page alone they are told apart from its own. */
+function generalLines(diff: ReleaseDiff): string[] {
+  const lines = diff.detail.warnings
+    .filter((warning) => !isOfPage(warning))
+    .flatMap((warning) => wordsOf(GENERAL, warning.code, () => unknownLines)(warning, diff));
+  if (diff.page === null || lines.length === 0) return lines;
+  return ['  About the whole preview:', ...lines.map((line) => `  ${line}`)];
 }
 
 export function warningLines(diff: ReleaseDiff): string[] {
   if (diff.detail.warnings.length === 0) return ['No warnings.'];
   const aboutPages = PAGE_WARNINGS.flatMap(([code, heading]) => linesOfCode(diff, code, heading));
-  return ['Warnings', ...aboutPages, ...generalLines(diff)];
+  return ['Warnings', ...aboutPages, ...unknownPageLines(diff), ...generalLines(diff)];
 }

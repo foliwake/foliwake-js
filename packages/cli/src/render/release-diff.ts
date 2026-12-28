@@ -64,19 +64,28 @@ const codeText = ({ code, newCode }: Publication): string =>
 
 const STAY = 'The pages only on live stay there.';
 
-const removedByMigration = (preview: string): string =>
-  `A migration made this preview. \`${C} publish\` leaves the pages only on live, also with --with-code, which ` +
-  `prepares another preview. \`${C} migration commit\` of ${preview} itself takes them off live when it is accepted.`;
+/** Only for code that waits is there a --with-code: a migration on live's own code leaves nothing to release. */
+function removedByMigration(preview: string, { code }: Publication): string {
+  const withCode = code === 'code-waits' ? ', also with --with-code, which prepares another preview' : '';
+  return (
+    `A migration made this preview. \`${C} publish\` leaves the pages only on live${withCode}. ` +
+    `\`${C} migration commit\` of ${preview} itself takes them off live when it is accepted.`
+  );
+}
 
-const ONLY_LIVE_TEXTS: Readonly<Record<Publication['onlyLive'], (preview: string) => string>> = {
+type OnlyLiveText = (preview: string, publication: Publication) => string;
+
+const ONLY_LIVE_TEXTS: Readonly<Record<Publication['onlyLive'], OnlyLiveText>> = {
   stay: () => STAY,
   'removed-by-migration': removedByMigration,
 };
 
 /** Said when there are such pages; an unknown code always, since no command is given then. */
-function onlyLiveLines({ onlyLive, preview }: ReleaseDiff, { onlyLive: code }: Publication): string[] {
+function onlyLiveLines({ onlyLive, preview }: ReleaseDiff, publication: Publication): string[] {
+  const code = publication.onlyLive;
   if (onlyLive.length === 0 && isKnown(ONLY_LIVE_TEXTS, code)) return [];
-  return [wordsOf(ONLY_LIVE_TEXTS, code, (shown) => () => `What becomes of pages only on live: ${shown}.`)(preview)];
+  const text = wordsOf(ONLY_LIVE_TEXTS, code, (shown) => () => `What becomes of pages only on live: ${shown}.`);
+  return [text(preview, publication)];
 }
 
 const AGAINST: Readonly<Record<string, (source: string | null) => string>> = {
@@ -113,15 +122,22 @@ function notSentText({ detail, onlyLive }: ReleaseDiff): string {
 }
 
 function pagesAloneText(diff: ReleaseDiff): string {
-  const count = counted(diff.pages.length, 'page');
-  if (diff.page !== null) return `Sends every page that is new or differs (${count}), not only the one shown here.`;
-  return `Sends the pages that are new, changed or moved (${count}).${notSentText(diff)}`;
+  const { pages, page } = diff;
+  const sends = `Sends the pages that are new, changed or moved (${counted(pages.length, 'page')})`;
+  if (page === null) return `${sends}.${notSentText(diff)}`;
+  const others = pages.filter(({ id }) => !page.ids.includes(id)).length;
+  return others === 0 ? `${sends}.` : `${sends}, ${others} of them not shown here.`;
 }
 
-function withCodeText({ pages, page }: ReleaseDiff, code: string): string {
+/** Every page that differs is on live or new, so this sends all of them, shown here or not. */
+function withCodeText({ pages, page, detail }: ReleaseDiff, code: string): string {
   const added = pages.filter(({ change }) => change === 'new').length;
   const adds = added === 0 ? '' : `, and adds the pages that are new in the preview (${counted(added, 'page')})`;
-  const more = page === null ? '' : ' That is more than the page shown here.';
+  const others = page === null ? 0 : detail.total - page.ids.length;
+  const more =
+    others === 0
+      ? ''
+      : ` ${counted(others, 'page')} that ${others === 1 ? 'differs is' : 'differ are'} not shown here.`;
   return `Builds every live page again on code ${code}${adds}. All of it goes live as one release.${more}`;
 }
 

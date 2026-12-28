@@ -577,8 +577,8 @@ Warnings
   name and version (`replaced, version 2 → 3 at 1 place`).
 - A preview can go live in up to three ways: its pages on live's code, its pages with the new code, or, when a migration
   made it, as it is. A public address can go in one of them and stay in another, so each such warning says when. It is
-  about a page that becomes a header or footer, a query index, the sitemap or the site icon. Such an address is gone, or
-  it asks for a token because of the access rules of the code.
+  about a page that becomes a header or footer, a query index, the sitemap or the site icon. An address that
+  is no page would be missing then, or would ask for a token where the site applies access rules.
 - Pictures that lie beside the pages in a source have no names in a release. For them the command says only whether the
   stored files differ. What cannot be known is said as `Not known`; it does not mean that nothing differs.
 - Pages only on live stay there after `foliwake publish`. When a migration made the preview, `foliwake migration commit`
@@ -591,17 +591,19 @@ Warnings
 - A code of a newer server that this version does not know is shown as it is. When it says what a publication does,
   there is no command: update the CLI.
 - `--page <address or id>` shows one page alone. An address on live that another page has in the preview shows both.
+  Warnings about the whole preview stay, under a heading of their own.
 - The text cuts long lists and says how many entries are left; `--json` and `--page` cut nothing.
 
 Exit codes: 0, everything was compared; 1, it was not, or only in part (`detail.complete` is `false`). With
-`--exit-code`, 2 when everything was compared and there are warnings. With `--page` they are about that page.
+`--exit-code`, 2 when everything was compared and there are warnings. With `--page` that is about
+that page and the warnings about the whole preview.
 
 `--json` answers the server's own comparison (`preview`, `live`, `pages`, `onlyLive`, and `detail` with every page and
 warning), and besides it:
 
 - `site`, and `addresses`: where the preview and live are open, each `null` when it is not known;
 - `page`: with `--page`, `{ "asked", "ids" }`; `ids` is empty when the page does not differ. `detail.pages` and
-  `detail.warnings` are then about that page or every page, and all else is still about the whole preview;
+  `detail.warnings` are then about that page (or, with `page: null`, the whole preview), and all else is still whole;
 - `publish`: `{ "commands": [{ "command", "code" }], "reason" }`. `code` is the new code that goes live with the pages,
   or `null`. Without a command, `reason` is `NOTHING_LIVE`, `UNKNOWN_CODE`, `PREVIEW_MOVED`, `LIVE_MOVED`, `BLOCKED`,
   `NOTHING_TO_PUBLISH` or `FOLDER_NOT_LINKED`.

@@ -67,9 +67,6 @@ const NO_GAP: ReadonlySet<string> = new Set<Warning['code']>([
   'PART_BECOMES_PAGE',
 ]);
 
-/** The warnings about the whole that say nothing of a page that is on both sides. */
-const ABOUT_OTHERS: ReadonlySet<string> = new Set<Warning['code']>(['PAGES_ONLY_ON_LIVE', 'PUBLIC_ADDRESS_GONE']);
-
 /** Whether everything that keeps the comparison from being complete is about pages other than `ids`. */
 function isGapElsewhere({ diff, isExplained }: ReadDiff, ids: readonly string[]): boolean {
   const { partsKnown, addressesGone, warnings, pages } = diff.detail;
@@ -78,14 +75,17 @@ function isGapElsewhere({ diff, isExplained }: ReadDiff, ids: readonly string[])
   return isExplained && partsKnown && addressesGone !== null && areCompared && !warnings.some(mayConcern);
 }
 
-/** The comparison with the details and the warnings of these pages alone; what a publication sends stays whole. */
+/**
+ * The comparison with the details of these pages alone. Warnings about the whole preview stay, except the one that is
+ * about pages only on live when none of these is; what a publication sends stays whole.
+ */
 export function narrowedTo(read: ReadDiff, { ids }: AskedPage): WholeDiff {
   const { diff } = read;
   const { detail } = diff;
   const pages = detail.pages.filter(({ id }) => ids.includes(id));
   const hasLiveOnly = pages.some(({ change }) => change === 'live-only');
   const isAbout = ({ code, page }: Warning): boolean =>
-    page !== null ? ids.includes(page) : !ABOUT_OTHERS.has(code) || (code === 'PAGES_ONLY_ON_LIVE' && hasLiveOnly);
+    page !== null ? ids.includes(page) : code !== 'PAGES_ONLY_ON_LIVE' || hasLiveOnly;
   const complete = detail.complete || isGapElsewhere(read, ids);
   return { ...diff, detail: { ...detail, pages, complete, warnings: detail.warnings.filter(isAbout) } };
 }
