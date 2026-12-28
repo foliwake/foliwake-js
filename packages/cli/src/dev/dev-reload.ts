@@ -9,10 +9,12 @@
 // - hub.handleEvents(): the Server-Sent Events endpoint (DEV_EVENTS_PATH).
 //   A new stream first gets `hello` (server id, change generation, current
 //   problems). Every flush increments the generation. The page carries the
-//   generation it was rendered at (data-generation on the client script tag),
-//   so a client reloads when `hello` shows another server id OR another
-//   generation: changes made while the stream was disconnected, or between
-//   rendering the page and connecting, are never missed.
+//   server that rendered it and the generation it was rendered at (data-server
+//   and data-generation on the client script tag), so a client reloads
+//   when `hello` shows another server id OR another generation: a restart, or
+//   changes made while the stream was disconnected, or between rendering the
+//   page and connecting, are never missed.
+// - DEV_WORKER_SCRIPT (dev-connection.ts): the shared worker that holds the one stream of all tabs of a browser.
 // - injectDevClient(): the single injection point; adds the client script
 //   (DEV_CLIENT_PATH, DEV_CLIENT_SCRIPT) to an HTML document.
 // - hub.stop(): sends `bye`, ends every stream and clears the timer, so
@@ -21,7 +23,10 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-export const DEV_EVENTS_PATH = '/_dev/events';
+import { DEV_WORKER_PATH, DEV_WORKER_SCRIPT, FOLLOW_SHARED } from './dev-connection.js';
+
+export { DEV_EVENTS_PATH } from './dev-connection.js';
+
 export const DEV_CLIENT_PATH = '/_dev/reload.js';
 export const DEFAULT_RELOAD_DEBOUNCE_MS = 200;
 
@@ -60,7 +65,7 @@ export interface ReloadHub {
   refresh(): Promise<DevProblem[]>;
   problems(): DevProblem[];
   handleEvents(req: IncomingMessage, res: ServerResponse): void;
-  /** Open event streams (tests). */
+  /** Open event streams (tests): one for all tabs of a browser (dev-connection.ts). */
   clientCount(): number;
   /** Resolves after each reload is sent (tests and logs). */
   onReload(listener: (event: ReloadEvent) => void): () => void;
@@ -130,7 +135,7 @@ export function createReloadHub({
         `Changed: ${changed}. ${problems.length} problem(s); the browser shows ` +
           `them:\n${problems.map(formatProblem).join('\n')}`,
       );
-    else log(`Changed: ${changed}. ${before ? 'Problems fixed; ' : ''}reloading ${clients.size} browser page(s).`);
+    else log(`Changed: ${changed}. ${before ? 'Problems fixed; ' : ''}reloading the open pages.`);
     for (const listener of listeners) listener(event);
   }
 
@@ -206,13 +211,15 @@ export function createReloadHub({
 }
 
 /**
- * The one place a dev client is added to an HTML document (any dev page source).
- * `generation` is the hub's change generation when the document was produced;
- * the client reloads when the server's generation differs after (re)connecting.
+ * The one place a dev client is added to an HTML document (any dev page source). The page carries which server made it
+ * and that server's change generation when it did; the client reloads when a `hello` names others.
  */
-export function injectDevClient(html: string, generation: number | null = null): string {
-  const attr =
-    Number.isSafeInteger(generation) && (generation as number) >= 0 ? ` data-generation="${generation}"` : '';
+export function injectDevClient(
+  html: string,
+  hub: Pick<ReloadHub, 'serverId' | 'generation'> | null = null,
+  generation: number | undefined = hub?.generation(),
+): string {
+  const attr = hub ? ` data-generation="${generation}" data-server="${hub.serverId}"` : '';
   const tag = `<script src="${DEV_CLIENT_PATH}"${attr} defer></script>`;
   const head = html.search(/<\/head>/i);
   if (head >= 0) return `${html.slice(0, head)}  ${tag}\n${html.slice(head)}`;
@@ -230,17 +237,14 @@ export const DEV_CLIENT_SCRIPT = `// foliwake dev --watch: reload after changes,
   'use strict';
   if (window.__foliwakeDevClient) return;
   window.__foliwakeDevClient = true;
-  var serverId = null;
-  // The change generation this page was rendered at (null: unknown, e.g. an
-  // older tag); compared with every hello so changes made while disconnected
-  // are not missed.
+  // The server that made this page and its change generation then (null: unknown); compared with every hello, so
+  // a restart or a change before the first one is not missed.
+  var tag = document.currentScript;
+  var serverId = tag && tag.getAttribute('data-server');
   var pageGeneration = (function () {
-    var s = document.currentScript;
-    var g = s && s.getAttribute('data-generation');
+    var g = tag && tag.getAttribute('data-generation');
     return g != null && /^\\d+$/.test(g) ? Number(g) : null;
   })();
-  var source = null;
-  var attempts = 0;
   var serverProblems = [];
   var browserProblems = [];
   var dismissed = false;
@@ -358,36 +362,32 @@ export const DEV_CLIENT_SCRIPT = `// foliwake dev --watch: reload after changes,
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observe); else observe();
 
-  function reconnectLater() {
-    window.__foliwakeDevConnected = false;
-    if (source) source.close();
-    source = null;
-    attempts++;
-    if (attempts > 60) return; // about 10 minutes, then stop; refresh by hand
-    setTimeout(connect, Math.min(1000 * Math.pow(2, attempts - 1), 10000));
+  function onHello(data) {
+    if (serverId && data.serverId !== serverId) { location.reload(); return; }
+    if (typeof data.generation === 'number') {
+      if (pageGeneration !== null && data.generation !== pageGeneration) { location.reload(); return; }
+      // An established connection without a page generation adopts the server's.
+      if (pageGeneration === null && serverId) { location.reload(); return; }
+      pageGeneration = data.generation;
+    }
+    serverId = data.serverId;
+    window.__foliwakeDevConnected = true;
+    serverProblems = data.problems || [];
+    render();
   }
-  function connect() {
-    source = new EventSource('${DEV_EVENTS_PATH}');
-    source.addEventListener('hello', function (e) {
-      var data = JSON.parse(e.data);
-      if (serverId && data.serverId !== serverId) { location.reload(); return; }
-      if (typeof data.generation === 'number') {
-        if (pageGeneration !== null && data.generation !== pageGeneration) { location.reload(); return; }
-        // An established connection without a page generation adopts the server's.
-        if (pageGeneration === null && serverId) { location.reload(); return; }
-        pageGeneration = data.generation;
-      }
-      serverId = data.serverId;
-      attempts = 0;
-      window.__foliwakeDevConnected = true;
-      serverProblems = data.problems || [];
-      render();
-    });
-    source.addEventListener('reload', function () { location.reload(); });
-    source.addEventListener('bye', function () { reconnectLater(); });
-    // Our own bounded backoff instead of EventSource's endless 1 s retries.
-    source.onerror = function () { reconnectLater(); };
-  }
-  connect();
+  ${FOLLOW_SHARED}
+  followShared(function (type, data) {
+    if (type === 'hello') onHello(data);
+    else if (type === 'reload') location.reload();
+    else window.__foliwakeDevConnected = false;
+  });
 })();
 `;
+
+const DEV_SCRIPTS: ReadonlyMap<string, string> = new Map([
+  [DEV_CLIENT_PATH, DEV_CLIENT_SCRIPT],
+  [DEV_WORKER_PATH, DEV_WORKER_SCRIPT],
+]);
+
+/** The script of the dev client at this path: of the page, or of the shared worker; undefined for any other path. */
+export const devScript = (pathname: string): string | undefined => DEV_SCRIPTS.get(pathname);
