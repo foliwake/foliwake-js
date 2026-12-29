@@ -6,14 +6,16 @@ import type { UnreferencedReport } from '../../media/unreferenced.js';
 import { requireEngineFor, workingFlags } from '../../working-flags.js';
 
 export default class AssetUnused extends AssetCommand {
-  static summary = 'Items of the media catalog that no checked page names: live, the preview, the working files here';
+  static summary =
+    'Items of the media catalog that no checked page names (live, the preview, the working files here), largest first';
 
   static description =
     'The server tells the items that no page of the live site and the preview shows. Those that the working files of ' +
     'the project here name are left out, also by a former name or ~<id>; only the Foliwake engine on this computer ' +
-    'reads them. The answer says which pages were checked and what was not looked at: it is no list of items that may ' +
-    'be deleted. Nothing is changed. Exits 0 when all of these pages were read, whatever the list holds. Exits 1 when ' +
-    'some were not, when the site has no pages, or when there are more items than one answer holds.';
+    'reads them, and the project must be linked to the site. The largest item comes first. The answer says which ' +
+    'pages were checked and what was not looked at: it is no list of items that may be deleted. Nothing is changed. ' +
+    'Exits 0 when all of these pages were read, whatever the list holds. Exits 1 when some were not, when the site ' +
+    'has no pages, or when there are more items than one answer holds.';
 
   static examples = [
     '<%= config.bin %> asset unused',
@@ -40,11 +42,11 @@ export default class AssetUnused extends AssetCommand {
     const { flags } = await this.parse(AssetUnused);
     requireEngineFor(flags);
     const { askUnused, unreferenced } = await import('../../media/unreferenced.js');
-    const { workingNamesOfSite } = await import('../../media/working-uses.js');
+    const { workingNames } = await import('../../media/working-uses.js');
     const { unreferencedLines } = await import('../../render/unreferenced.js');
     const catalog = await this.catalog(flags);
     const answer = await askUnused(catalog, { folder: flags.folder, kind: flags.type, tags: flags.tag });
-    const working = await workingNamesOfSite({ origin: catalog.files.origin, site: catalog.site }, flags);
+    const working = await workingNames({ origin: catalog.files.origin, site: catalog.site }, flags);
     const report = await unreferenced(catalog, answer, working);
     for (const line of unreferencedLines(report)) this.log(line);
     if (!report.complete) process.exitCode = 1;

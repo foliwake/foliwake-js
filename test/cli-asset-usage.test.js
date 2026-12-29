@@ -152,15 +152,20 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       assert.match(stdout, /may use the picture too:\n  x\.md  The file is not valid UTF-8\./);
     });
 
-    test('another site than the folder is linked to: its working files are not those, unless named', async () => {
+    test('another site than the folder is linked to: the project that is read has to be of it', async () => {
       const link = { server: 'https://other.example', site: SITE, org: 'acme' };
       const other = await home.folder({ '.foliwake/connection.json': JSON.stringify(link) }, { linked: false });
       const args = ['usage', 'signs/arm', '--server', api.origin, '--json'];
       const run = await withEngine(args, {}, { cwd: other.cwd });
       assert.equal(run.json.working.reason, 'other-site');
-      const named = await withEngine([...args, '--content', 'x'], {}, { cwd: other.cwd });
-      assert.equal(named.json.working.state, 'read');
-      assert.match(named.stderr, /local: namedPictures \{"content":"x","site":"docs"\}/);
+      const content = await withEngine([...args, '--content', 'x'], {}, { cwd: other.cwd });
+      assert.equal(content.json.working.reason, 'other-site');
+      const own = await home.folder({ 'foliwake.config.json': '{}' });
+      const config = `${own.cwd}/foliwake.config.json`;
+      const meant = await withEngine([...args, '--config', config, '--content', 'x'], {}, { cwd: other.cwd });
+      assert.equal(meant.json.working.state, 'read');
+      const asked = JSON.stringify({ config, content: 'x', site: SITE });
+      assert.ok(meant.stderr.includes(`local: namedPictures ${asked}`), meant.stderr);
     });
 
     const named = [at('signs/arm', 'content/a.md', 9, 'a'), at('signs/old', 'content/b.md', 4, 'b')];

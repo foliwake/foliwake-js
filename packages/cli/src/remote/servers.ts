@@ -90,8 +90,9 @@ function parsedUrl(typed: string): URL {
   try {
     return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
   } catch {
+    // Not quoted: it may come from a file, and hold a password.
     const example = 'give an origin such as https://foliwake.example or a host name.';
-    throw new ServerAddressError(`"${typed}" is not a server address; ${example}`);
+    throw new ServerAddressError(`This is not a server address; ${example}`);
   }
 }
 

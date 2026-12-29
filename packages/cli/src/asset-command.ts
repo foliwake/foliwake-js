@@ -24,6 +24,11 @@ const C = COMMAND;
 const NO_SERVER = `Name a server: --server <url>, link this folder to a site, or \`${C} login\` first.`;
 const NO_SITE = `Name the site: --site <id>, or run this in a folder linked to a site (\`${C} site link <id>\`).`;
 
+/** The code of a command line that is refused, in the answer of --json. */
+const REFUSED_LINE = 'USAGE';
+/** What oclif adds to its refusals. */
+const HELP_ADVICE = /\nSee more help with --help$/;
+
 /** A command line the command refuses: printed as it is, exit status 2. */
 export class UsageError extends Error {}
 
@@ -253,16 +258,24 @@ export abstract class AssetCommand extends Command {
   }
 
   protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {
-    if (error instanceof Errors.CLIError) return super.catch(error);
-    if (error instanceof UsageError) {
-      this.say(error.message);
-      return this.exit(2);
+    if (error instanceof UsageError) return this.refuse(error.message, 2);
+    if (error instanceof Errors.CLIError) {
+      const isEnd = error instanceof Errors.ExitError;
+      if (isEnd || !this.jsonEnabled()) return super.catch(error);
+      return this.refuse(error.message.replace(HELP_ADVICE, ''), error.oclif.exit ?? 2);
     }
     const isSaid = error instanceof EndedCommand;
     const problem = isSaid ? error.problem : problemOf(await this.sayFailure(error, this.currentFile), error);
     this.sayDebugHint();
     if (this.jsonEnabled()) this.logJson({ ...this.report, error: problem });
     return this.exit(1);
+  }
+
+  /** Ends a command line that is refused. With --json too, whose answer says why and nothing else. */
+  private refuse(problem: string, exit: number): never {
+    this.say(problem);
+    if (this.jsonEnabled()) this.logJson({ error: { problem, code: REFUSED_LINE } });
+    return this.exit(exit);
   }
 
   /**

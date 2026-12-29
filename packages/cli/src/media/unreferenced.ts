@@ -1,13 +1,13 @@
 // The items of the media catalog that no checked page names: the server tells those that no page of the live site and
-// the preview shows, and what the working files here name is taken away from them. It is never said that an item may go:
-// a page nobody looked at may show it. So the answer says what was checked, and what was not.
+// the preview shows, and what the working files here name is taken away from them. It is never said that an item may
+// go: a page nobody looked at may show it. So the answer says what was checked, and what was not.
 import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
 
 import type { NamedPictures } from '../local-runtime.js';
 import type { Catalog } from './add-item.js';
 import { isAboutKind } from './all-items.js';
 import { firstRequest } from './ask-versions.js';
-import { isItemPath } from './names.js';
+import { isItemId, isItemPath } from './names.js';
 import { tooOldFor } from './refused-format.js';
 import { codeOf, readPatiently } from './requests.js';
 import type { Unlooked, WorkingNames } from './working-uses.js';
@@ -77,13 +77,16 @@ export async function askUnused({ core, site, files }: Catalog, filters: Filters
   }
 }
 
-/** The id of the item that each path, former ones too, means now; null: none. In as few requests as the server takes. */
-async function idsOf({ core, site }: Catalog, paths: readonly string[]): Promise<Map<string, string | null>> {
+/** Whether an item can have the name; the server refuses a whole question for one that none can. */
+const canName = (name: string): boolean => (name.startsWith('~') ? isItemId(name.slice(1)) : isItemPath(name));
+
+/** The id of the item that each name means now, null for none, in as few requests as the server takes. */
+async function idsOf({ core, site }: Catalog, all: readonly string[]): Promise<Map<string, string | null>> {
   const ids = new Map<string, string | null>();
-  while (ids.size < paths.length) {
-    const names = firstRequest(paths.slice(ids.size));
+  while (ids.size < all.length) {
+    const names = firstRequest(all.slice(ids.size));
     const answer = await readPatiently(() => core.media.resolve({ site, names }));
-    const told = new Map(answer.names.map(({ name, item }) => [name, item?.id ?? null]));
+    const told = new Map(answer.names.map(({ name, item }) => [name, item === null ? null : item.id]));
     for (const name of names) {
       const id = told.get(name);
       if (id === undefined) throw new Error('The server did not answer for every name.');
@@ -99,15 +102,12 @@ interface NamedItems {
   unknownNames: string[];
 }
 
-/** `~<id>` says the item by itself. A name that no item can have is not asked for: the server refuses the question. */
 async function namedItems(catalog: Catalog, working: WorkingNames): Promise<NamedItems> {
   const named = working.state === 'read' ? working.found.named : [];
   const names = [...new Set(named.map(({ name }) => name.trim()))];
-  const byId = names.filter((name) => name.startsWith('~')).map((name) => name.slice(1));
-  const paths = names.filter((name) => !name.startsWith('~'));
-  const told = await idsOf(catalog, paths.filter(isItemPath));
+  const told = await idsOf(catalog, names.filter(canName));
   const ids = [...told.values()].filter((id) => id !== null);
-  return { ids: new Set([...byId, ...ids]), unknownNames: paths.filter((name) => !told.get(name)) };
+  return { ids: new Set(ids), unknownNames: names.filter((name) => (told.get(name) ?? null) === null) };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -130,6 +130,13 @@ export const isReadWhole = (working: CheckedFiles): boolean => working.state ===
 /** Whether the site has any page to look at. */
 export const hasPages = ({ live, preview }: Pick<ServerAnswer, 'live' | 'preview'>): boolean =>
   (live.pages ?? 0) + (preview.pages ?? 0) > 0;
+
+/** How many items the server named; the working files here name some of them. */
+export const toldItems = ({ candidates, namedHere }: Pick<UnreferencedReport, 'candidates' | 'namedHere'>): number =>
+  candidates.length + namedHere;
+
+/** Whether there are more items than the server named. */
+export const isCut = (report: UnreferencedReport): boolean => report.total !== null && report.total > toldItems(report);
 
 export const isUnread = ({ state }: CheckedRelease): boolean => state === 'unread';
 

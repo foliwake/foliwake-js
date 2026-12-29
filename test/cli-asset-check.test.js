@@ -1,5 +1,5 @@
-// `foliwake asset check`: what the engine says of each place (fixtures/engine-cli.mjs) as one entry for each wrong name,
-// and a verdict and an exit code that are never better than what was looked at.
+// `foliwake asset check`: what the engine says of each place (fixtures/engine-cli.mjs) as one entry for each wrong
+// name, and a verdict and an exit code that are never better than what was looked at.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -102,6 +102,12 @@ describe('foliwake asset check', { timeout: 300_000 }, () => {
     );
   });
 
+  test('a former name of an item in the trash is not said to work', async () => {
+    const former = [{ name: 'signs/old', path: 'signs/arm', file: 'a.md', line: 5 }];
+    const run = await check({ problems: [wrong('CONTENT_ASSET_TRASHED', 'signs/old', 'a.md', 5)], former });
+    assert.match(run.stdout, /^ℹ asset:signs\/old is a former name\. The present one: asset:signs\/arm$/m);
+  });
+
   test('--json: a stable shape', async () => {
     const said = {
       problems: [wrong('CONTENT_ASSET_UNKNOWN', 'signs/arn', 'a.md', 9)],
@@ -153,7 +159,7 @@ describe('foliwake asset check', { timeout: 300_000 }, () => {
       '7 references in 5 pages of the working files here.',
       '',
       'Not checked:',
-      '  No name was looked up. This computer is not signed in.',
+      '  Not looked up: 3 references. This computer is not signed in.',
       '    → Sign in: `foliwake login`.',
       '',
       'Not everything could be checked. No problem so far.',
@@ -168,7 +174,10 @@ describe('foliwake asset check', { timeout: 300_000 }, () => {
     const catalog = { state: 'other-site', site: 'shop', by: 'https://cms.example.com' };
     const run = await check({ catalog, complete: false, unread: [NOT_ASKED] });
     assert.equal(run.code, 1);
-    assert.match(run.stdout, /are of another site, shop \(https:\/\/cms\.example\.com\)\./);
+    assert.match(
+      run.stdout,
+      /Not looked up: 1 reference\. The working files here are of another site, shop \(https:\/\/cms\.example\.com\)\./,
+    );
     assert.doesNotMatch(run.stdout, /nobody could be asked/);
     assert.match(lastLine(run), /^Not everything could be checked\./);
   });
@@ -189,6 +198,7 @@ describe('foliwake asset check', { timeout: 300_000 }, () => {
       assert.match(run.stdout, /^Not checked:\n {2}content\/b\.md:1 {2}Unknown block "nope"\./m);
       assert.match(run.stdout, /^ {2}and 2 more$/m);
       assert.ok(run.stdout.includes(`\`foliwake page check ${flags}\` tells the errors of the pages in full.`));
+      assert.match(run.stdout, /^ {2}In a project with several sites it needs `--site docs` too\.$/m);
       const verdict = 'Not everything could be checked. So far: 1 problem in 1 place.';
       assert.equal(lastLine(run), verdict);
     });

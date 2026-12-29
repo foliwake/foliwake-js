@@ -389,8 +389,16 @@ export async function existingLink(cwd: string): Promise<ExistingLink | null> {
   };
 }
 
-export const describeLink = (link: ExistingLink): string =>
-  link.server && link.site ? `site ${link.site} on ${link.server}` : 'a link this version cannot read';
+const NO_ADDRESS = 'a server without a valid address';
+
+/** The server of a link as it may be shown: the address in the file may hold a password. */
+const shownServer = ({ server }: ExistingLink, env?: NodeJS.ProcessEnv): string | null =>
+  server !== null && nameOrigin(server, env) !== null ? server : null;
+
+export const describeLink = (link: ExistingLink): string => {
+  if (!link.server || !link.site) return 'a link this version cannot read';
+  return `site ${link.site} on ${shownServer(link) ?? NO_ADDRESS}`;
+};
 
 /**
  * Before .foliwake/connection.json is replaced with a link to another server or site: the same
@@ -449,8 +457,9 @@ export async function unlinkSite(
     io.out('Removed .foliwake/connection.json (a link this version cannot read). Nothing changed on any server.');
   else {
     const origin = nameOrigin(link.server as string, request.env);
+    const server = origin ? serverDisplay(origin, request.env) : NO_ADDRESS;
     io.out(
-      `Unlinked this folder from site ${link.site} on ${origin ? serverDisplay(origin, request.env) : link.server} ` +
+      `Unlinked this folder from site ${link.site} on ${server} ` +
         `(.foliwake/connection.json removed). Nothing changed on the server; the site is still there.`,
     );
     io.out(
@@ -458,7 +467,7 @@ export async function unlinkSite(
         `<server>\`.`,
     );
   }
-  return { exit: 0, unlinked: link };
+  return { exit: 0, unlinked: { ...link, server: shownServer(link, request.env) } };
 }
 
 /**

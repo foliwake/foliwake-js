@@ -29,19 +29,23 @@ function problemLines(problem: WrongName): string[] {
   ];
 }
 
-const formerLines = ({ name, path, places }: FormerNames): string[] => [
-  `ℹ asset:${name} is a former name, and works. The present one: asset:${path}`,
-  ...placeLines(places),
-];
+/** A former name may have a problem all the same, as that of an item in the trash. */
+function formerLines({ name, path, places }: FormerNames, problems: readonly WrongName[]): string[] {
+  const works = errorsIn(problems).some((problem) => problem.name === name) ? '' : ', and works';
+  return [`ℹ asset:${name} is a former name${works}. The present one: asset:${path}`, ...placeLines(places)];
+}
 
 /** What the engine says of each name when nobody could be asked; the reason is told once instead. */
 const NOBODY_ASKED = /was not checked: nobody could be asked/;
 
-function whyNotLookedUp({ catalog, site }: Checked): string[] {
-  if (catalog.state === 'unanswered') return [`  No name was looked up. ${catalog.why}`, `${INDENT}→ ${catalog.fix}`];
+/** Another folder of the project may have had an answer, so the names without one are counted. */
+function whyNotLookedUp({ catalog, site, unread }: Checked): string[] {
+  const left = unread.filter(({ why }) => NOBODY_ASKED.test(why)).length;
+  const what = left === 0 ? 'Nobody could be asked' : `Not looked up: ${count(left, 'reference')}`;
+  if (catalog.state === 'unanswered') return [`  ${what}. ${catalog.why}`, `${INDENT}→ ${catalog.fix}`];
   if (catalog.state !== 'other-site') return [];
   return [
-    `  No name was looked up: the working files here are of another site, ${catalog.site} (${catalog.by}).`,
+    `  ${what}. The working files here are of another site, ${catalog.site} (${catalog.by}).`,
     `${INDENT}→ Run the command in the folder of site ${site}, or name the site of this folder.`,
   ];
 }
@@ -59,6 +63,7 @@ function notCheckedLines(report: Checked, flags: WorkingFlags): string[] {
   const others = [
     ...firstOf(rows.map(unreadLine)),
     `  Such an error hides names behind it. \`${pageCheck(flags)}\` tells the errors of the pages in full.`,
+    `  In a project with several sites it needs \`--site ${shellWord(report.site)}\` too.`,
   ];
   const lines = [...reason, ...(rows.length === 0 ? [] : others)];
   return lines.length === 0 ? [] : ['Not checked:', ...lines];
@@ -100,7 +105,7 @@ export function referencesLines(report: ReferencesReport, flags: WorkingFlags): 
   const parts = [
     [headline(report)],
     ...report.problems.map(problemLines),
-    ...report.former.map(formerLines),
+    ...report.former.map((former) => formerLines(former, report.problems)),
     notCheckedLines(report, flags),
     elsewhereLines(report.elsewhere),
     [verdict(report)],

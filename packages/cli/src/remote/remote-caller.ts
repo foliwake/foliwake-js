@@ -8,6 +8,7 @@ import { PROCEDURES, type CoreCaller } from '@foliwake/core-contract';
 import { notingFetch } from '../update/notices.js';
 import { clientName } from '../version.js';
 import { type CoreError, CoreFailure } from './core-failure.js';
+import { contradictionIn } from './media-contradictions.js';
 import { wrongMediaField } from './media-answers.js';
 import { RpcError, RpcTransportError, rpcCall } from './rpc-wire.js';
 
@@ -38,8 +39,13 @@ function failureOf(error: unknown, origin: string): CoreFailure {
  */
 function checkedMedia(procedure: string, answer: unknown, origin: string): unknown {
   const field = wrongMediaField(procedure, answer);
-  if (field === null) return answer;
-  const message = `The server ${origin} answered with an item of the media catalog that has no usable "${field}".`;
+  const contradiction = field === null ? contradictionIn(procedure, answer) : null;
+  if (field === null && contradiction === null) return answer;
+  const what =
+    field === null
+      ? `about the media catalog without a usable "${contradiction}"`
+      : `with an item of the media catalog that has no usable "${field}"`;
+  const message = `The server ${origin} answered ${what}.`;
   throw new CoreFailure({ code: 'SERVER_ANSWER_INVALID', category: 'internal', retryable: false, message });
 }
 

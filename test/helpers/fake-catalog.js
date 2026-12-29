@@ -355,6 +355,8 @@ export function fakeCatalog(stored) {
     maxBytes: 10 * 1024 * 1024,
     /** (name, input, answered) → `lost` to cut the connection once the call is done, a core error, or undefined. */
     intercept: () => undefined,
+    /** (name, data) → the answer that is sent in its place: plays a server that answers wrongly. */
+    alter: (_name, data) => data,
     /** The HTTP answer of one call: { status, body }, or `lost`. */
     call(name, input) {
       requests.push({ name, input });
@@ -363,7 +365,7 @@ export function fakeCatalog(stored) {
         // Saved, as the server says when only the answer could not be read; any other failure comes before the work.
         if (planned?.code === 'MEDIA_ANSWER_UNAVAILABLE') answer(name, input);
         if (planned?.code) throw new Refused(503, planned);
-        const data = answer(name, input);
+        const data = this.alter(name, structuredClone(answer(name, input)));
         return planned === 'lost' ? 'lost' : { status: 200, body: { result: { data } } };
       } catch (error) {
         if (!(error instanceof Refused)) throw error;

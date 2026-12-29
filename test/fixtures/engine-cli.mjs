@@ -67,8 +67,24 @@ const tellDrafts = async (options) => {
   return drafts.none ? null : drafts;
 };
 
+/**
+ * The project that the working files are of, when a test says nothing of drafts: its code is beside the configuration
+ * the command names, else in this folder, and the drafts are at the usual place. `noProjects`: an engine that is older.
+ */
+const usualDrafts = async ({ config }) => {
+  if (named.noConfig) return null;
+  const codeRoot = config?.endsWith('.json') ? path.dirname(path.resolve(config)) : process.cwd();
+  const step = (at) => ({
+    path: path.join(codeRoot, at),
+    shown: path.relative(process.cwd(), path.join(codeRoot, at)),
+  });
+  const guarded = ['.foliwake', '.foliwake/drafts'].map(step);
+  return { drafts: { ...guarded[1], guarded, isNamed: false }, former: null, codeRoot };
+};
+const usual = named === null || named.noProjects ? {} : { projectDrafts: usualDrafts };
+
 registerLocalRuntime({
-  ...(drafts === null ? {} : { projectDrafts: tellDrafts }),
+  ...(drafts === null ? usual : { projectDrafts: tellDrafts }),
   ...(named === null ? {} : { namedPictures: readNamed }),
   ...(references === null ? {} : { assetReferences: checkReferences }),
   folderConfig: (cwd) => existsSync(path.join(cwd, 'foliwake.config.json')),

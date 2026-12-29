@@ -9,9 +9,9 @@ export default class AssetCheck extends AssetCommand {
     'Reads the pages of the project here with the Foliwake engine on this computer, by the rules of a preview, and ' +
     'asks the catalog of the site about every name in them. A wrong name is told once, with each file and line. The ' +
     'files are read in a linked folder too, where `page check` checks the copy on the server. A name that only a ' +
-    'draft here has is a problem, since a preview refuses it. Nothing is changed. Exits 0 when everything was checked ' +
-    'and nothing is wrong; warnings alone and former names are not wrong. Exits 1 otherwise, also when something ' +
-    'could not be checked.';
+    'draft here has is a problem, since a preview refuses it. Nothing is changed. Exits 0 when everything was ' +
+    'checked and nothing is wrong; warnings alone and former names are not wrong. Exits 1 otherwise, also when ' +
+    'something could not be checked.';
 
   static examples = ['<%= config.bin %> asset check', '<%= config.bin %> asset check --json'];
 
