@@ -912,13 +912,13 @@ a week after the removal. The command never publishes.
 
 **Interrupted?** Run the same command again. It asks the server for the plan, waits for a preview that is still being
 made, and does only what is left. When the answer to a step is lost, it asks for the plan as well and sends nothing
-twice.
+twice; when it cannot tell whether only its own step changed the plan, it asks you again.
 
 **When something else changed the plan**, before a step or between two of them (another preview, other settings), the new
 plan is shown and you are asked again.
 
 **Lost removals.** After an older state folder was restored, the server may have to write back removals that it lost
-before anything else. The command says so and asks for that alone (you type `repair`): it removes no other source. Then
+before anything else. The command says so and asks for that alone (you type `write back`): it removes no other source. Then
 it shows the plan of your source and asks again. `--confirm` counts for one question, so without a terminal the command stops after such a repair,
 or when the plan changed; run it again to go on.
 

@@ -7,7 +7,7 @@ import { PROCEDURES, type CoreCaller } from '@foliwake/core-contract';
 
 import { notingFetch } from '../update/notices.js';
 import { clientName } from '../version.js';
-import { type CoreError, CoreFailure } from './core-failure.js';
+import { CoreFailure, isCoreError } from './core-failure.js';
 import { contradictionIn } from './media-contradictions.js';
 import { wrongMediaField } from './media-answers.js';
 import { RpcError, RpcTransportError, rpcCall } from './rpc-wire.js';
@@ -20,20 +20,6 @@ export const CLI_HEADER = 'X-Foliwake-Cli';
 function unreachable(origin: string, cause: unknown): CoreFailure {
   const message = `The server ${origin} cannot be reached or did not answer as a Foliwake server.`;
   return new CoreFailure({ code: 'SERVER_UNREACHABLE', category: 'unavailable', retryable: true, message }, cause);
-}
-
-const isText = (value: unknown): boolean => typeof value === 'string';
-
-const isField = (value: unknown): boolean => {
-  const { path, message } = (value ?? {}) as Partial<Record<'path' | 'message', unknown>>;
-  return (path === undefined || isText(path)) && isText(message);
-};
-
-/** Whether all that is printed of the error is there and of its kind. */
-function isCoreError(value: unknown): value is CoreError {
-  const { code, message, category, fields } = (value ?? {}) as Partial<Record<keyof CoreError, unknown>>;
-  const isListed = fields === undefined || (Array.isArray(fields) && fields.every(isField));
-  return isText(code) && isText(message) && isText(category) && isListed;
 }
 
 function failureOf(error: unknown, origin: string): CoreFailure {

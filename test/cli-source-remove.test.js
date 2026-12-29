@@ -15,7 +15,7 @@ const REMOVE = 'sources.remove';
 const PREVIEW = 'channels.preview';
 const WHOLE = [REMOVE, PREVIEW, REMOVE];
 const TYPE_ID = /Type the source id/;
-const WRITE_BACK = /Type "repair" to write back the lost removals of/;
+const WRITE_BACK = /Type "write back" to repair the lost removals of/;
 const CONFIRM = ['--confirm', SOURCE];
 const RETIRED = { retired: '2026-12-28T10:00:00.000Z', inSettings: false };
 /** What a terminal obeys: an escape sequence, its one-character form, and a change of the text's direction. */
@@ -143,7 +143,7 @@ describe('source remove: the yes', () => {
       [
         { lost },
         [
-          [WRITE_BACK, 'repair\r'],
+          [WRITE_BACK, 'write back\r'],
           [TYPE_ID, ''],
         ],
         [REMOVE],
@@ -158,7 +158,7 @@ describe('source remove: the yes', () => {
   });
 
   test('neither the source id nor a stray key agrees to a repair', async (t) => {
-    for (const answer of [`${SOURCE}\r`, 'y\r', 'l\r', '\r']) {
+    for (const answer of [`${SOURCE}\r`, 'repair\r', 'y\r', 'l\r', '\r']) {
       const server = await siteFor(t, { state: { lost: ['older'] } });
       const { code } = await typed(server, [[WRITE_BACK, answer]]);
       assert.equal(code, 1);
@@ -249,7 +249,7 @@ describe('source remove: lost removals', () => {
   test('in a terminal it asks for the repair, then again for the removal', async (t) => {
     const server = await siteFor(t, { state: { lost } });
     const onlyRepair = await typed(server, [
-      [WRITE_BACK, 'repair\r'],
+      [WRITE_BACK, 'write back\r'],
       [TYPE_ID, 'y\r'],
     ]);
     assert.equal(onlyRepair.code, 1, onlyRepair.stderr);
@@ -258,7 +258,7 @@ describe('source remove: lost removals', () => {
     assert.equal(server.state.retired, null);
     server.state.lost = lost;
     const both = await typed(server, [
-      [WRITE_BACK, 'repair\r'],
+      [WRITE_BACK, 'write back\r'],
       [TYPE_ID, `${SOURCE}\r`],
     ]);
     assert.equal(both.code, 0, both.stderr);
@@ -275,7 +275,7 @@ describe('source remove: lost removals', () => {
     assert.deepEqual(alone.written(), [REMOVE]);
     const asked = await siteFor(t, { state: { lost: both } });
     const no = await typed(asked, [
-      [WRITE_BACK, 'repair\r'],
+      [WRITE_BACK, 'write back\r'],
       [TYPE_ID, 'y\r'],
     ]);
     assert.equal(no.code, 1);
@@ -344,14 +344,24 @@ describe('source remove: going on', () => {
   });
 
   test('a lost answer: the plan is asked for, and what was done is not sent again', async (t) => {
-    for (const lose of [[REMOVE], [PREVIEW], [REMOVE, PREVIEW, REMOVE]]) {
+    for (const lose of [[PREVIEW], [REMOVE, PREVIEW, REMOVE]]) {
       const server = await siteFor(t, { lose });
-      const { code, json, stderr } = await run(server, ...CONFIRM, '--json');
-      assert.equal(code, 0, stderr);
-      assert.match(stderr, /No answer came from the server/);
-      assert.equal(json.outcome, 'waiting');
+      const first = await run(server, ...CONFIRM, '--json');
+      assert.match(first.stderr, /No answer came from the server/);
+      const isSure = !lose.includes(REMOVE);
+      assert.equal(first.json.outcome, isSure ? 'waiting' : 'changed');
+      if (!isSure) assert.equal((await run(server, ...CONFIRM, '--json')).code, 0);
       assert.deepEqual(server.written(), WHOLE, `lost: ${lose}`);
     }
+  });
+
+  test('a lost answer to the removal hides who changed the settings since: it asks again', async (t) => {
+    const server = await siteFor(t, { lose: [REMOVE] });
+    const { code, json } = await run(server, ...CONFIRM, '--json');
+    assert.equal(code, 1);
+    assert.equal(json.outcome, 'changed');
+    assert.deepEqual(json.steps, ['remove']);
+    assert.deepEqual(server.written(), [REMOVE]);
   });
 
   test('a lost answer after which the plan is the same: a failure, nothing sent again', async (t) => {
@@ -438,6 +448,50 @@ describe('source remove: going on', () => {
     assert.deepEqual(server.written(), []);
   });
 
+  test('a preview that was waited for, and replaced before the plan was asked for, is not compared', async (t) => {
+    const server = await withRunningPreview(t, ({ state }) => {
+      Object.assign(state, { preview: 'sr_newer', isNew: true });
+      return { state: 'succeeded', result: { siteRelease: 'sr_other', diagnostics: [] } };
+    });
+    const { code, json } = await run(server, ...CONFIRM, '--json');
+    assert.equal(code, 1);
+    assert.equal(json.outcome, 'changed');
+    assert.deepEqual(server.written(), []);
+  });
+
+  test('a preview that was waited for and changed nothing needs no new question', async (t) => {
+    const server = await withRunningPreview(t, ({ operations }) => {
+      const own = operations.length > 1;
+      if (!own) operations[0].state = 'succeeded';
+      return { state: 'succeeded' };
+    });
+    const wait = server.handlers['operations.wait'];
+    server.handlers['operations.wait'] = (input) => {
+      if (input.id === 'op_other') return wait(input);
+      Object.assign(server.state, { preview: 'sr_own', isNew: true });
+      const result = { siteRelease: 'sr_own', diagnostics: [] };
+      return { id: input.id, kind: 'preview', site: SITE, state: 'succeeded', result };
+    };
+    const { code, json, stderr } = await run(server, ...CONFIRM, '--json');
+    assert.equal(code, 0, stderr);
+    assert.deepEqual(json.steps, ['preview', 'compare']);
+  });
+
+  test('a second yes makes the preview that its plan asks for', async (t) => {
+    let isReplaced = false;
+    const replace = (state, writes) => {
+      if (writes.length !== 2 || isReplaced) return;
+      isReplaced = true;
+      Object.assign(state, { preview: 'sr_other', isNew: false });
+    };
+    const server = await siteFor(t, { at: { 'sources.removePlan': replace } });
+    const yes = [TYPE_ID, `${SOURCE}\r`];
+    const { code, stdout, left } = await typed(server, [yes, yes]);
+    assert.equal(code, 0, stdout);
+    assert.deepEqual(left, []);
+    assert.deepEqual(server.written(), [REMOVE, PREVIEW, PREVIEW, REMOVE]);
+  });
+
   test('a preview that was waited for and was cancelled, failed or is unknown is not made again', async (t) => {
     for (const state of ['cancelled', 'failed', 'unknown']) {
       const server = await withRunningPreview(t, () => ({ state }));
@@ -461,8 +515,8 @@ describe('source remove: going on', () => {
       [TYPE_ID, 'no\r'],
     ]);
     assert.equal(code, 1);
-    assert.match(stdout, /Source old-docs is out of site my-site[^]*Stopped; what was done stays\./);
-    assert.doesNotMatch(stdout, /Nothing was changed/);
+    assert.match(stdout, /was taken out of site my-site on [^]*Stopped; what was done stays\./);
+    assert.doesNotMatch(stdout, /Nothing was changed|is out of site/, 'somebody else may have done it');
   });
 });
 
@@ -539,6 +593,18 @@ describe('source remove: the answers of the server', () => {
       const { code, json } = await run(server, ...CONFIRM, '--json');
       assert.equal(code, 1);
       assert.equal(json.error.code, 'SERVER_FAILED');
+    }
+  });
+
+  test('so is a malformed error of a preview, and the answer about another operation', async (t) => {
+    const error = { code: 'X', category: 'refused', retryable: false, message: 'No.', fields: 'x' };
+    for (const wrong of [{ state: 'failed', error }, { id: 'op_9' }]) {
+      const server = await siteFor(t);
+      const given = { id: 'op_1', kind: 'preview', site: SITE, state: 'succeeded' };
+      server.handlers['operations.wait'] = () => ({ ...given, ...wrong });
+      const { code, json } = await run(server, ...CONFIRM, '--json');
+      assert.equal(code, 1);
+      assert.equal(json.error.code, 'SERVER_ANSWER_INVALID');
     }
   });
 

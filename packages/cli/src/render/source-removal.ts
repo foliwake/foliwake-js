@@ -136,7 +136,9 @@ export function endLines({ outcome, plan, steps }: RemovalReport, again: string)
         `Stopped after the repair: a yes to it is no yes to the removal. ${goOn}, which is about the plan above.`,
       ];
     case 'changed':
-      return [`Stopped: the plan is not the one that was agreed to. Look at the new one above. ${goOn}.`];
+      return [
+        `Stopped: the plan is not, or not surely, the one that was agreed to. Look at the new one above. ${goOn}.`,
+      ];
     case 'declined':
       return [isUntouched ? 'Nothing was changed.' : `Stopped; what was done stays. ${goOn}.`];
     case 'differs':
@@ -154,13 +156,13 @@ export function endLines({ outcome, plan, steps }: RemovalReport, again: string)
   }
 }
 
-/** What a person types to agree to a repair: not a source id, which would agree to a removal. */
-export const REPAIR_WORD = 'repair';
+/** What a person types to agree to a repair: no source can have it as its id. */
+export const REPAIR_WORD = 'write back';
 
 /** The question before a repair, and before the removal itself. */
 export const repairQuestion = ({ expect }: RemovePlan): string =>
   oneLine(
-    `Type "${REPAIR_WORD}" to write back the lost removals of ${quoted(expect.repair)}; this removes no other source`,
+    `Type "${REPAIR_WORD}" to repair the lost removals of ${quoted(expect.repair)}; this removes no other source`,
   );
 
 export function removalQuestion({ source, site, retired }: RemovePlan): string {

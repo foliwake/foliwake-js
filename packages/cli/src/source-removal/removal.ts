@@ -98,6 +98,8 @@ export class SourceRemoval {
   private shown: RemovePlan | null = null;
   /** A step was sent; whether it changed anything is another question. */
   private sent = false;
+  /** The answer that would tell which revision this run gave the settings was lost. */
+  private isUnsure = false;
   private previewed = false;
   private waited = false;
 
@@ -151,6 +153,9 @@ export class SourceRemoval {
     if (consent === 'nobody' && !this.sent) throw new NotAgreed();
     if (consent === 'nobody') return this.again;
     this.agreed = !isRepair(plan);
+    this.isUnsure = false;
+    this.previewed = false;
+    this.waited = false;
     return null;
   }
 
@@ -165,7 +170,7 @@ export class SourceRemoval {
     try {
       this.report.plan = planIn(await core.sources.remove({ site, source, expect: before.expect }), { site, source });
     } catch (error) {
-      if (CHANGED.has(codeOf(error))) return this.planChanged(before, coreErrorOf(error));
+      if (CHANGED.has(codeOf(error))) return this.planChanged(coreErrorOf(error));
       if (!isUndecided(codeOf(error))) throw error;
       await this.askWhatWasDone(before, error);
     }
@@ -189,7 +194,8 @@ export class SourceRemoval {
     }
     this.did(before.retired === undefined ? 'remove' : 'compare');
     if (after.next === 'remove') return 'incomplete';
-    this.keepYes(before, before.expect.preview);
+    if (this.isUnsure) this.askAgain('changed');
+    else this.keepYes(before, before.expect.preview);
     return null;
   }
 
@@ -208,12 +214,10 @@ export class SourceRemoval {
     if (!isOwnChange(before, this.report.plan!, preview)) this.askAgain('changed');
   }
 
-  /** The source may be out already: the server marks it before it writes the settings. */
-  private async planChanged(before: RemovePlan, { code, message }: Partial<CoreError>): Promise<null> {
+  /** Who took the source out, when it is out by now, is in the plan that is shown. */
+  private async planChanged({ code, message }: Partial<CoreError>): Promise<null> {
     this.work.say(`${code}: ${message}`);
-    const after = await this.askPlan();
-    const isOut = before.retired === undefined && after.retired !== undefined;
-    if (isOut && !isRepair(before) && !isRepair(after)) this.did('remove');
+    await this.askPlan();
     this.askAgain('changed');
     return null;
   }
@@ -222,6 +226,7 @@ export class SourceRemoval {
   private async askWhatWasDone(before: RemovePlan, error: unknown): Promise<void> {
     this.work.say(LOST);
     if (isSameStep(before, await this.askPlan())) throw error;
+    this.isUnsure = before.inSettings;
   }
 
   private async previewStep(before: RemovePlan): Promise<RemovalOutcome | null> {
@@ -233,9 +238,8 @@ export class SourceRemoval {
     const made = await this.waitFor(running);
     if (made.state !== 'succeeded') throw new PreviewFailed(made);
     const after = await this.askPlan();
-    // It is not of this run: comparing it is agreed to, replacing it by another one is not.
-    if (after.next === 'preview') this.askAgain('changed');
-    else this.keepYes(before, after.expect.preview);
+    // It may be somebody else's: comparing it is agreed to, replacing a newer one is not.
+    this.keepYes(before, after.next === 'preview' ? before.expect.preview : releaseOf(made));
     return null;
   }
 
@@ -248,16 +252,17 @@ export class SourceRemoval {
   private async waitFor(operation: Operation): Promise<Operation> {
     const { follow, say, site } = this.work;
     say(`A preview of this site is being made (${operation.id}); waiting for it…`);
-    return previewIn(await follow(operation), site);
+    return previewIn(await follow(operation), site, operation.id);
   }
 
   private async ownPreview(before: RemovePlan): Promise<null> {
     this.previewed = true;
     const made = await this.makePreview(before);
     if (made !== null) this.keepPreview(made);
-    const after = await this.askPlan();
+    await this.askPlan();
     if (made !== null) this.did('preview');
-    this.keepYes(before, made === null ? after.expect.preview : (releaseOf(made) ?? before.expect.preview));
+    if (made === null) this.askAgain('changed');
+    else this.keepYes(before, releaseOf(made) ?? before.expect.preview);
     return null;
   }
 
@@ -267,7 +272,8 @@ export class SourceRemoval {
     say('Making a preview of every page…');
     try {
       const input = { site, pages: null, expect: { preview: expect.preview } };
-      return previewIn(await follow(previewIn(await core.channels.preview(input), site)), site);
+      const accepted = previewIn(await core.channels.preview(input), site);
+      return previewIn(await follow(accepted), site, accepted.id);
     } catch (error) {
       if (!isUndecided(codeOf(error))) throw error;
       return this.findPreview(error);

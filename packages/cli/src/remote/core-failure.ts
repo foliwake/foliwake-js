@@ -16,6 +16,20 @@ export class CoreFailure extends Error {
   }
 }
 
+const isText = (value: unknown): boolean => typeof value === 'string';
+
+const isField = (value: unknown): boolean => {
+  const { path, message } = (value ?? {}) as Partial<Record<'path' | 'message', unknown>>;
+  return (path === undefined || isText(path)) && isText(message);
+};
+
+/** Whether all that is printed of the error is there and of its kind. */
+export function isCoreError(value: unknown): value is CoreError {
+  const { code, message, category, fields } = (value ?? {}) as Partial<Record<keyof CoreError, unknown>>;
+  const isListed = fields === undefined || (Array.isArray(fields) && fields.every(isField));
+  return isText(code) && isText(message) && isText(category) && isListed;
+}
+
 /** Anything thrown, as a CoreFailure: a CoreFailure as it is, anything else as INTERNAL. */
 export function toCoreFailure(error: unknown): CoreFailure {
   if (error instanceof CoreFailure) return error;

@@ -4,7 +4,7 @@
 import type { Operation, RemovePlan } from '../core-types.js';
 import { harmlessAnswer, isPrintable } from '../lib/plain-text.js';
 import { type Check, type Fields, isListOf, isMoment, isObject, isText } from '../media/field-checks.js';
-import { CoreFailure } from '../remote/core-failure.js';
+import { CoreFailure, isCoreError } from '../remote/core-failure.js';
 
 const isAmount: Check = (value) => Number.isSafeInteger(value) && (value as number) >= 0;
 const isFlag: Check = (value) => typeof value === 'boolean';
@@ -94,9 +94,15 @@ const OPERATION: Readonly<Record<string, Check>> = {
   state: isOneOf(['queued', 'running', 'succeeded', 'failed', 'cancelled', 'unknown']),
 };
 
-/** A preview of the site that the server started or finished; anything else is thrown. */
-export function previewIn(answer: unknown, site: string): Operation {
-  const isUsable = isLikeObject({ ...OPERATION, kind: isOneOf(['preview']), site: isOneOf([site]) });
+/** A preview of the site that the server started, or finished as `id`; anything else is thrown. */
+export function previewIn(answer: unknown, site: string, id?: string): Operation {
+  const isUsable = isLikeObject({
+    ...OPERATION,
+    id: id === undefined ? isExact : isOneOf([id]),
+    kind: isOneOf(['preview']),
+    site: isOneOf([site]),
+    error: ifGiven(orNull(isCoreError)),
+  });
   if (!isUsable(answer)) throw unusable('about the preview without a usable operation');
   return answer as Operation;
 }
