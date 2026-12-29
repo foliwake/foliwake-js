@@ -581,6 +581,22 @@ describe('docker restore where nothing of the instance is', () => {
     assert.equal(made.out.at(-1), `Roll back: foliwake docker update prod --image ${ARCHIVED}`);
   });
 
+  test('an update before its first start that does not get healthy keeps the image it came with', async () => {
+    const { made, from } = await emptyPlace({ data: 'what the server had' });
+    await restoreFrom(made, from);
+    const update = async (image) =>
+      runUpdate(made.ctx, await chooseInstance(made.ctx, undefined, { allowRestored: true }), image);
+    made.docker.upFailsAfterSwitch = 'unhealthy';
+    await assert.rejects(update(SERVER), new RegExp(`--image ${ARCHIVED}. goes back`));
+    made.docker.upFailsAfterSwitch = null;
+    made.docker.pullTo = 'sha256:cccc3333';
+    made.docker.newEngines.add('sha256:cccc3333');
+    made.out.length = 0;
+    assert.equal(await update(SERVER), 0);
+    const ways = made.out.filter((line) => line.startsWith('Roll back'));
+    assert.equal(ways[0], `Roll back: foliwake docker update prod --image ${ARCHIVED}`);
+  });
+
   test('settings that cannot be written fail the restore, and nothing of it is left', async () => {
     const { made, from } = await emptyPlace();
     const { writeFileSync: write } = fs;

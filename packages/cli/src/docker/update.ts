@@ -189,7 +189,7 @@ async function switchImage(
   await backupBeforeSwitch(ctx, instance, { image: now.id, platform }, backup);
   if (before) files.values.FOLIWAKE_PREVIOUS_IMAGE = before.exact;
   if (goingBack) writeUpdateRecord(ctx.env, { ...goingBack, isGoingBack: true });
-  else if (before && containerOf(instance, 'server')) {
+  else if (before) {
     const to = { image: ref, imageId: now.id, platform: now.platform.filter(Boolean).join('/'), exact: exactOf(now) };
     const startedAt = new Date().toISOString();
     writeUpdateRecord(ctx.env, { instance: name, startedAt, from: before, to, isGoingBack: false });
