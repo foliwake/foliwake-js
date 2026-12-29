@@ -5,11 +5,13 @@ import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import { confirmReplace, runBackup, runRestore } from '../packages/cli/dist/docker/backup.js';
+import { runBackup } from '../packages/cli/dist/docker/backup.js';
 import { discoverInstances } from '../packages/cli/dist/docker/instance.js';
 import { runInstall } from '../packages/cli/dist/docker/install.js';
+import { confirmReplace, runRestore, withArchive } from '../packages/cli/dist/docker/restore.js';
 import { runUpdate } from '../packages/cli/dist/docker/update.js';
 import { fakeContext } from './helpers/fake-docker.js';
+import { archiveBytes } from './helpers/fake-engine.js';
 
 const cleanups = [];
 after(() => cleanups.forEach((fn) => fn()));
@@ -25,6 +27,9 @@ async function installed(options) {
   const [instance] = await discoverInstances(made.ctx);
   return { made, instance };
 }
+
+const restoreFrom = ({ ctx }, instance, { from, ...request }) =>
+  withArchive(ctx, from, (archive) => runRestore(ctx, instance, archive, request));
 
 const created = (docker) => [...(docker.helpers ?? new Map()).entries()];
 
@@ -66,11 +71,14 @@ test('a failed helper is reported and removed', async () => {
 test('restore: refused while running; as root; --replace needs --yes without a terminal', async () => {
   const { made, instance } = await installed();
   const from = path.join(made.dir, 'backup.tar.gz');
-  writeFileSync(from, 'archive');
-  await assert.rejects(runRestore(made.ctx, instance, { from, replace: false }), /is running: stop it first/);
+  writeFileSync(from, archiveBytes({ data: 'from the archive' }));
+  made.docker.newEngines.add('sha256:aaaa1111');
+  await assert.rejects(restoreFrom(made, instance, { from, replace: false }), /is running: stop it first/);
   for (const container of made.docker.containers) container.State.Status = 'exited';
   const [stopped] = await discoverInstances(made.ctx);
-  assert.equal(await runRestore(made.ctx, stopped, { from, replace: true }), 0);
+  await assert.rejects(restoreFrom(made, stopped, { from, replace: true }), /needs --yes/);
+  assert.equal(created(made.docker).length, 0, 'nothing was begun');
+  assert.equal(await restoreFrom(made, stopped, { from, replace: true, yes: true }), 0);
   const [, helper] = created(made.docker).at(-1);
   assert.deepEqual(helper.args.slice(helper.args.indexOf('--user'), helper.args.indexOf('--user') + 2), [
     '--user',
@@ -85,14 +93,11 @@ test('restore: refused while running; as root; --replace needs --yes without a t
     '/tmp/foliwake-backup.tar.gz',
     '--replace',
   ]);
-  assert.deepEqual(made.docker.copied.at(-1), {
-    from,
-    to: `${created(made.docker).at(-1)[0]}:/tmp/foliwake-backup.tar.gz`,
-  });
+  assert.equal(made.docker.data.get('foliwake_data'), 'from the archive');
   await assert.rejects(confirmReplace(made.ctx, 'foliwake', false), /needs --yes/);
   assert.equal(await confirmReplace(made.ctx, 'foliwake', true), true);
   await assert.rejects(
-    runRestore(made.ctx, stopped, { from: path.join(made.dir, 'missing'), replace: false }),
+    restoreFrom(made, stopped, { from: path.join(made.dir, 'missing'), replace: false }),
     /does not exist/,
   );
 });

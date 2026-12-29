@@ -56,7 +56,14 @@ export function table(cells: string[][]): string[] {
   );
 }
 
-export function listLines(summaries: readonly InstanceSummary[]): string[] {
+/** What to do about an instance of which only the data is there. `restored`: those with settings on this computer. */
+function dataOnlyHint({ name, status }: InstanceSummary, restored: ReadonlySet<string>): string {
+  if (status !== 'data only') return '';
+  if (restored.has(name)) return `  (not started yet; \`foliwake docker start ${name}\` starts it)`;
+  return `  (removed; \`foliwake docker install ${name}\` reuses it)`;
+}
+
+export function listLines(summaries: readonly InstanceSummary[], restored: ReadonlySet<string> = new Set()): string[] {
   if (!summaries.length) return ['No Foliwake instance on this Docker engine. `foliwake docker install` creates one.'];
   const rows = summaries.map((s) => [
     s.name,
@@ -64,8 +71,7 @@ export function listLines(summaries: readonly InstanceSummary[]): string[] {
     s.address ?? '—',
     s.image ? `${s.image} @${(s.imageId ?? '').slice(0, 7)}` : '—',
     s.traces === 'jaeger' && s.jaegerUi ? `Jaeger ${s.jaegerUi}` : s.status === 'data only' ? '—' : s.traces,
-    (s.dataVolume ?? '—') +
-      (s.status === 'data only' ? `  (removed; \`foliwake docker install ${s.name}\` reuses it)` : ''),
+    (s.dataVolume ?? '—') + dataOnlyHint(s, restored),
   ]);
   return table([['NAME', 'STATUS', 'ADDRESS', 'IMAGE', 'TRACES', 'DATA'], ...rows]);
 }

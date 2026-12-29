@@ -4,7 +4,7 @@ import { DockerCommand } from '../../docker-command.js';
 
 export default class DockerUpdate extends DockerCommand {
   static description = [
-    "Pull the instance's image; when it changed, back up the data volume (`docker backup`), recreate the server and",
+    "Pull the instance's image; when it changed, back up the instance (`docker backup`), recreate the server and",
     "drop every site's cached HTML. The data volume stays. Prints the command that rolls back.",
     "Needs the instance's settings on this computer (~/.config/foliwake/docker/<name>/).",
   ].join('\n');
@@ -25,7 +25,7 @@ export default class DockerUpdate extends DockerCommand {
     backup: Flags.boolean({
       allowNo: true,
       default: true,
-      description: 'back up the data volume before the switch (default; --no-backup skips it)',
+      description: 'back up the instance before the switch (default; --no-backup skips it)',
     }),
     image: Flags.string({
       description: 'pin another image (tag, digest, or the id of a local build), kept in the settings',
@@ -41,9 +41,10 @@ export default class DockerUpdate extends DockerCommand {
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerUpdate);
     const ctx = await this.dockerContext(flags.interactive);
-    const instance = await this.instance(ctx, args.name);
     const { runUpdate } = await import('../../docker/update.js');
     const pull = flags.pull as 'always' | 'missing' | undefined;
-    process.exitCode = await runUpdate(ctx, instance, flags.image, pull, { backup: flags.backup });
+    process.exitCode = await this.withInstance(ctx, args.name, 'update', { allowRestored: true }, (instance) =>
+      runUpdate(ctx, instance, flags.image, pull, { backup: flags.backup }),
+    );
   }
 }

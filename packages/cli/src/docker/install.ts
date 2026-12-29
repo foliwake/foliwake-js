@@ -4,11 +4,13 @@
 // so a second try starts clean.
 import { askerOf } from './asker.js';
 import { composeFile } from './compose-file.js';
-import type { DockerContext } from './context.js';
-import { type InstallRequest, planEnv, planInstall, planSummary } from './install-plan.js';
+import { type DockerContext, DockerUsageError } from './context.js';
+import { type InstallPlan, type InstallRequest, planEnv, planInstall, planSummary } from './install-plan.js';
 import { writeVerified } from './env-verify.js';
 import { type PullPolicy, downloadMissing, extraImages, pullImage } from './images.js';
-import { composeArgs, composeEnv, undoUnlessDone } from './settings-files.js';
+import { dataVolume, findInstance } from './instance.js';
+import { withInstanceLock } from './instance-lock.js';
+import { composeArgs, composeEnv, hasSettings, undoUnlessDone } from './settings-files.js';
 import { startInstance } from './start.js';
 import { step } from './step.js';
 
@@ -46,6 +48,16 @@ async function readyLog(
   }
 }
 
+/** Whether the name is as free as when the questions were asked: another command may have worked on it meanwhile. */
+async function checkStillFree(ctx: DockerContext, { name, reuseData }: InstallPlan): Promise<void> {
+  const { containers, volumes } = await findInstance(ctx, name);
+  const hasData = volumes.some((volume) => volume.name === dataVolume(name));
+  // Data with settings is an instance that was restored while the questions were asked.
+  const isRestored = hasData && hasSettings(ctx.env, name);
+  if (containers.length === 0 && hasData === reuseData && !isRestored) return;
+  throw new DockerUsageError(`${name} was changed by another command meanwhile. Nothing was installed; run it again.`);
+}
+
 /** Runs `install`; resolves to the exit status. Throws DockerUsageError (2) or DockerFailure (1). */
 export async function runInstall(
   ctx: DockerContext,
@@ -57,16 +69,19 @@ export async function runInstall(
   ctx.err(`Installing ${planSummary(plan)}`);
   const cache = plan.cache?.cache ?? 'none';
   const compose = await composeFile({ name: plan.name, traces: plan.traces, cliVersion: ctx.cliVersion, cache });
-  // Only a folder this install created is removed; files that were there come back as they were.
-  await undoUnlessDone(ctx, plan.name, async () => {
-    const files = { compose, env: { values: planEnv(plan) } };
-    const { dir, platform } = await writeVerified(ctx, plan.name, files);
-    ctx.err(`Its settings are in ${dir}.`);
-    await pullImage(ctx, plan.image, platform, options.pull);
-    await downloadMissing(ctx, extraImages(compose), platform);
+  await withInstanceLock(ctx, plan.name, 'install', async () => {
+    await checkStillFree(ctx, plan);
+    // Only a folder this install created is removed; files that were there come back as they were.
+    await undoUnlessDone(ctx, plan.name, async () => {
+      const files = { compose, env: { values: planEnv(plan) } };
+      const { dir, platform } = await writeVerified(ctx, plan.name, files);
+      ctx.err(`Its settings are in ${dir}.`);
+      await pullImage(ctx, plan.image, platform, options.pull);
+      await downloadMissing(ctx, extraImages(compose), platform);
+    });
+    const remove = `\`foliwake docker remove ${plan.name}\` takes it away again.`;
+    await startInstance(ctx, plan.name, { hint: remove });
   });
-  const remove = `\`foliwake docker remove ${plan.name}\` takes it away again.`;
-  await startInstance(ctx, plan.name, { hint: remove });
   const reading = { doing: `Reading the sign-in link from the log of ${plan.name}` };
   const timeoutMs = options.readyTimeoutMs ?? 30_000;
   const log = await step(ctx, reading, (signal) => readyLog(ctx, plan.name, timeoutMs, signal));

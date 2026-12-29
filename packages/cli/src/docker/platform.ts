@@ -30,3 +30,7 @@ export function isPlatform(wanted: string, image: Platform): boolean {
   const fits = (want: string, has: string): boolean => want === '' || want === has;
   return fits(os, image[0]) && fits(architecture, image[1]) && fits(variant, image[2] || usual);
 }
+
+/** Whether two platforms, each as Docker names it, can be the same; `''` is not named and fits any. */
+export const isSamePlatform = (one: string, two: string): boolean =>
+  one === '' || two === '' || isPlatform(one, partsOf(two));

@@ -16,7 +16,7 @@ import { instanceStatus, listLines, statusLines, summarize } from '../packages/c
 import { runRemove } from '../packages/cli/dist/docker/remove.js';
 import { parseEnv } from '../packages/cli/dist/docker/env-block.js';
 import { runConfigure, runUpdate } from '../packages/cli/dist/docker/update.js';
-import { FakeDocker, LINK, fakeContext } from './helpers/fake-docker.js';
+import { FakeDocker, LINK, digestOf, fakeContext } from './helpers/fake-docker.js';
 
 const cleanups = [];
 after(() => cleanups.forEach((fn) => fn()));
@@ -555,11 +555,11 @@ test('update: the same image is "already up to date"; a new one is recreated and
   assert.match(made.out.join('\n'), /Updated foliwake: .*@aaaa1111 → .*@bbbb2222/);
   assert.match(
     made.out.at(-1),
-    /^Roll back: foliwake docker update foliwake --image ghcr\.io\/foliwake\/foliwake@sha256:digest-aaaa$/,
+    /^Roll back: foliwake docker update foliwake --image ghcr\.io\/foliwake\/foliwake@sha256:[0-9a-f]{64}$/,
   );
   assert.equal(
     parseEnv(read(made, 'foliwake', '.env')).values.FOLIWAKE_PREVIOUS_IMAGE,
-    'ghcr.io/foliwake/foliwake@sha256:digest-aaaa',
+    digestOf('sha256:aaaa1111'),
   );
 });
 

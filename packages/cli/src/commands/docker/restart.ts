@@ -16,8 +16,9 @@ export default class DockerRestart extends DockerCommand {
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerRestart);
     const ctx = await this.dockerContext(flags.interactive);
-    const instance = await this.instance(ctx, args.name);
     const { runLifecycle } = await import('../../docker/lifecycle.js');
-    process.exitCode = await runLifecycle(ctx, instance, 'restart');
+    process.exitCode = await this.withInstance(ctx, args.name, 'restart', {}, (instance) =>
+      runLifecycle(ctx, instance, 'restart'),
+    );
   }
 }

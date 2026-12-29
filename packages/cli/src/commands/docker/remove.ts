@@ -6,7 +6,8 @@ export default class DockerRemove extends DockerCommand {
   static description = [
     "Stop and remove an instance's containers and network, and its settings on this computer. The data " +
       'volume is kept unless --delete-data (then the name is typed to confirm, or --yes without a terminal).',
-    'A kept volume shows in `docker list` as "data only"; `docker install <name>` offers to reuse it.',
+    'Backups in the default place stay. A kept volume shows in `docker list` as "data only"; ' +
+      '`docker install <name>` offers to reuse it.',
   ].join('\n');
 
   static examples = [
@@ -31,11 +32,10 @@ export default class DockerRemove extends DockerCommand {
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerRemove);
     const ctx = await this.dockerContext(flags.interactive);
-    const instance = await this.instance(ctx, args.name, { allowDataOnly: true });
     const { runRemove } = await import('../../docker/remove.js');
-    process.exitCode = await runRemove(ctx, instance, {
-      deleteData: flags['delete-data'] ? true : undefined,
-      yes: flags.yes,
-    });
+    const request = { deleteData: flags['delete-data'] ? true : undefined, yes: flags.yes };
+    process.exitCode = await this.withInstance(ctx, args.name, 'remove', { allowDataOnly: true }, (instance) =>
+      runRemove(ctx, instance, request),
+    );
   }
 }

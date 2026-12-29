@@ -3,8 +3,8 @@
 // this computer has no settings folder for the instance (another admin installed it).
 import type { DockerContext } from './context.js';
 import { DockerFailure, DockerUsageError } from './context.js';
-import { type Instance, containerOf } from './instance.js';
-import { failureText } from './runner.js';
+import { type Instance, containerOf, containersOf } from './instance.js';
+import { failureText, printable } from './runner.js';
 import { composeEnv } from './settings-files.js';
 import { step } from './step.js';
 
@@ -26,8 +26,21 @@ export type LifecycleVerb = 'start' | 'stop' | 'restart';
 const DOING: Record<LifecycleVerb, string> = { start: 'Starting', stop: 'Stopping', restart: 'Restarting' };
 const DONE: Record<LifecycleVerb, string> = { start: 'Started', stop: 'Stopped', restart: 'Restarted' };
 
+/** Compose would start both servers of an interrupted update, on the same data. */
+function checkOneServer(instance: Instance, verb: LifecycleVerb): void {
+  const servers = containersOf(instance, 'server');
+  if (verb === 'stop' || servers.length < 2) return;
+  throw new DockerUsageError(
+    `${instance.name} has ${servers.length} server containers, as an update that was stopped leaves them: ` +
+      `${servers.map(({ name, image }) => printable(`${name} (${image})`)).join(', ')}. Nothing was started. Run the ` +
+      `update again (\`foliwake docker update ${instance.name}\`, with its --image if it had one): it ` +
+      'leaves one of them.',
+  );
+}
+
 /** `docker compose -p <name> start|stop|restart`. */
 export async function runLifecycle(ctx: DockerContext, instance: Instance, verb: LifecycleVerb): Promise<number> {
+  checkOneServer(instance, verb);
   const args = ['compose', '-p', instance.name, verb];
   const run = (signal: AbortSignal) => ctx.docker.run(args, { env: composeEnv(ctx.env), signal });
   const result = await step(ctx, { doing: `${DOING[verb]} ${instance.name}` }, run);

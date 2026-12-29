@@ -6,15 +6,19 @@ import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
+  existsSync,
   fchmodSync,
+  lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { lstat, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { onInterrupt } from '../files/interrupt.js';
@@ -25,18 +29,34 @@ import { ENV_KEYS } from './env-keys.js';
 import { instanceNameProblem } from './instance.js';
 import { printable } from './runner.js';
 
+/** The folder with the settings folder of each instance. */
+export const instancesRoot = (env: NodeJS.ProcessEnv): string => path.join(configDir(env), 'docker');
+
 /**
  * The settings folder of instance `name`: one folder right in <config>/docker. Any other name is
  * refused, as every caller writes into this folder or removes it recursively.
  */
 export function instanceDir(env: NodeJS.ProcessEnv, name: string): string {
-  const root = path.join(configDir(env), 'docker');
+  const root = instancesRoot(env);
   const dir = path.join(root, name);
   const problem = instanceNameProblem(name);
   if (problem || path.dirname(dir) !== root) {
     throw new DockerUsageError(problem ?? `"${printable(name)}" cannot name an instance.`);
   }
   return dir;
+}
+
+/** The backups that `docker backup` and `docker update` make lie here, in the settings folder; they are no settings. */
+const BACKUPS = 'backups';
+
+export const backupsDir = (env: NodeJS.ProcessEnv, name: string): string => path.join(instanceDir(env, name), BACKUPS);
+
+const SETTINGS = ['.env', 'compose.yaml'] as const;
+
+/** Whether this computer has settings of the instance; one of the two files is enough to be careful with them. */
+export function hasSettings(env: NodeJS.ProcessEnv, name: string): boolean {
+  const dir = instanceDir(env, name);
+  return SETTINGS.some((file) => existsSync(path.join(dir, file)));
 }
 
 /** The .env of an instance, or null when this computer has no files for it. */
@@ -101,14 +121,42 @@ export function writeInstanceFiles(
   return dir;
 }
 
+/**
+ * Runs `work` on a private copy of new settings, beside the settings folders: what Compose makes of them is known
+ * before they take the place of the present ones.
+ */
+export async function withStagedFiles<T>(
+  env: NodeJS.ProcessEnv,
+  files: { compose: string; env: EnvFile },
+  work: (dir: string) => Promise<T>,
+): Promise<T> {
+  const dir = mkdtempSync(path.join(instancesRoot(env), '.check-'));
+  const remove = (): void => rmSync(dir, { recursive: true, force: true });
+  const release = onInterrupt(remove);
+  try {
+    writeTogether(filesOf(dir, { compose: files.compose, env: renderEnv(files.env) }));
+    return await work(dir);
+  } finally {
+    remove();
+    release();
+  }
+}
+
 /** The two files of an instance exactly as they are, to put back when a command fails. */
 interface FilesSnapshot {
   compose: string;
   env: string;
 }
 
-/** What was there before a write: no folder at all (the write creates it), or both files exactly. */
+/** What was there before a write: no folder (or one with backups alone), or both files exactly. */
 type PreviousFiles = { kind: 'none' } | { kind: 'files'; snapshot: FilesSnapshot };
+
+/** Whether the folder is not there, or holds nothing but the backups of an instance that was removed. */
+function isWithoutSettings(dir: string): boolean {
+  if (!lstatSync(dir, { throwIfNoEntry: false })) return true;
+  const names = readdirSync(dir);
+  return names.length > 0 && names.every((name) => name === BACKUPS);
+}
 
 /**
  * The instance's files as they are, to put back if the coming write fails. Refuses (nothing is
@@ -117,14 +165,7 @@ type PreviousFiles = { kind: 'none' } | { kind: 'files'; snapshot: FilesSnapshot
  */
 async function previousFiles(env: NodeJS.ProcessEnv, name: string): Promise<PreviousFiles> {
   const dir = instanceDir(env, name);
-  const exists = await lstat(dir).then(
-    () => true,
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return false;
-      throw error;
-    },
-  );
-  if (!exists) return { kind: 'none' };
+  if (isWithoutSettings(dir)) return { kind: 'none' };
   const read = (file: string) =>
     readFile(path.join(dir, file), 'utf8').catch((error: NodeJS.ErrnoException) => {
       throw new DockerUsageError(
@@ -136,9 +177,9 @@ async function previousFiles(env: NodeJS.ProcessEnv, name: string): Promise<Prev
   return { kind: 'files', snapshot: { compose: await read('compose.yaml'), env: await read('.env') } };
 }
 
-/** Puts back what was there: the files byte for byte, or, when the write created the folder, no folder. */
+/** Puts back what was there: the files byte for byte, or, when there were none, none. */
 function undoWrite(env: NodeJS.ProcessEnv, name: string, previous: PreviousFiles): void {
-  if (previous.kind === 'none') return removeFolder(env, name);
+  if (previous.kind === 'none') return removeSettings(instanceDir(env, name));
   const files = filesOf(instanceDir(env, name), previous.snapshot);
   writeTogether(files.filter(({ file, text }) => readFileSync(file, 'utf8') !== text));
 }
@@ -173,16 +214,32 @@ export async function undoUnlessDone<T>(ctx: DockerContext, name: string, work: 
   }
 }
 
-const removeFolder = (env: NodeJS.ProcessEnv, name: string): void =>
-  rmSync(instanceDir(env, name), { recursive: true, force: true });
+/** Removes all in a settings folder but the backups, and the folder when it has none. */
+function removeSettings(dir: string): void {
+  const stats = lstatSync(dir, { throwIfNoEntry: false });
+  if (!stats) return;
+  const isFolder = stats.isDirectory();
+  const isKept = isFolder && existsSync(path.join(dir, BACKUPS)) && readdirSync(path.join(dir, BACKUPS)).length > 0;
+  if (!isKept) return rmSync(dir, { recursive: true, force: true });
+  for (const name of readdirSync(dir)) {
+    if (name !== BACKUPS) rmSync(path.join(dir, name), { recursive: true, force: true });
+  }
+}
 
-export async function removeInstanceFiles(env: NodeJS.ProcessEnv, name: string): Promise<void> {
-  removeFolder(env, name);
+/** Removes the settings of an instance; the folder of its backups when there are some, which stay. */
+export async function removeInstanceFiles(env: NodeJS.ProcessEnv, name: string): Promise<string | null> {
+  const dir = instanceDir(env, name);
+  removeSettings(dir);
+  return existsSync(dir) ? path.join(dir, BACKUPS) : null;
 }
 
 /** `docker compose` with the instance's files; the process environment without our keys, so .env wins. */
-export function composeArgs(env: NodeJS.ProcessEnv, name: string, rest: readonly string[]): string[] {
-  const dir = instanceDir(env, name);
+export function composeArgs(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  rest: readonly string[],
+  dir = instanceDir(env, name),
+): string[] {
   return [
     'compose',
     '-p',

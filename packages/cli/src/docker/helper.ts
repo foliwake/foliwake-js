@@ -1,0 +1,129 @@
+// The helper container of `docker backup` and `docker restore`: it runs the engine's own command on the data volume of
+// an instance. It has no network and no labels of the instance, and is removed afterwards, also when a signal ends this
+// process.
+import { randomBytes } from 'node:crypto';
+
+import { onInterrupt } from '../files/interrupt.js';
+import { type DockerContext, DockerFailure } from './context.js';
+import { downloadMissing } from './images.js';
+import { type DockerResult, failureText } from './runner.js';
+import { step } from './step.js';
+
+/** An image on the engine and the platform to run it for (`''`: the one docker takes itself). */
+export interface HelperImage {
+  image: string;
+  platform: string;
+}
+
+export interface HelperRequest {
+  /** The instance: the helper's name begins with it. */
+  instance: string;
+  image: HelperImage;
+  /** The data volume, at /data; null: the helper gets none. */
+  volume: string | null;
+  /** Values of `--mount`. */
+  mounts?: readonly string[];
+  user?: string;
+  /** `foliwake <args>` in the image. */
+  args: readonly string[];
+  /** After a signal has ended the work and the helper is gone: puts the rest right; what to say. */
+  stopped(): string;
+}
+
+const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** `-v`: the image's own unnamed volume goes too, where /data is not the instance's; a named volume stays. */
+const removal = (name: string): string[] => ['rm', '-f', '-v', name];
+
+/**
+ * Removes the helper, running or not, while a signal ends this process. A `docker create` that the signal met can still
+ * make the container, so one that is not there is looked for a little longer (`isMade` false).
+ */
+function removeHelperNow(ctx: DockerContext, name: string, isMade: boolean): void {
+  let removed = ctx.docker.runNow(removal(name));
+  for (let i = 0; !isMade && removed.stdout.trim() !== name && i < 5; i++) {
+    pause(200);
+    removed = ctx.docker.runNow(removal(name));
+  }
+  tellLeft(ctx, name, removed);
+}
+
+/** Names a helper that could not be removed: it may hold an archive or settings, with secrets. */
+function tellLeft(ctx: DockerContext, name: string, removed: DockerResult): void {
+  if (removed.code === 0 || /no such container/i.test(removed.stderr)) return;
+  ctx.err(
+    `The helper container ${name} is still there and may hold secrets (${failureText(removed)}). Remove it: ` +
+      `docker ${removal(name).join(' ')}`,
+  );
+}
+
+function createOptions(name: string, { image, volume, mounts = [], user }: HelperRequest): string[] {
+  const options = ['--name', name, '--network', 'none'];
+  if (volume !== null) options.push('-v', `${volume}:/data`);
+  for (const mount of mounts) options.push('--mount', mount);
+  if (image.platform) options.push('--platform', image.platform);
+  if (user) options.push('--user', user);
+  return options;
+}
+
+/** Runs `work` with a helper made by `docker create`; `work` starts it. */
+export async function withHelper(
+  ctx: DockerContext,
+  request: HelperRequest,
+  work: (helper: string) => Promise<void>,
+): Promise<void> {
+  const { image, platform } = request.image;
+  await downloadMissing(ctx, [image], platform || undefined);
+  const name = `${request.instance}-data-${randomBytes(4).toString('hex')}`;
+  const making = new AbortController();
+  let isMade = false;
+  const release = onInterrupt(() => {
+    making.abort();
+    removeHelperNow(ctx, name, isMade);
+    ctx.err(request.stopped());
+  });
+  try {
+    const create = ['create', ...createOptions(name, request), image, ...request.args];
+    const created = await ctx.docker.run(create, { signal: making.signal });
+    if (created.code !== 0) throw new DockerFailure(`The helper container could not be made: ${failureText(created)}`);
+    isMade = true;
+    await work(name);
+  } finally {
+    if (isMade) tellLeft(ctx, name, await ctx.docker.run(removal(name)));
+    release();
+  }
+}
+
+/** `docker cp` as a named step: an archive can be large. `what` failed, in the words of a sentence. */
+export async function copyStep(
+  ctx: DockerContext,
+  { doing, failed }: { doing: string; failed: string },
+  from: string,
+  to: string,
+): Promise<void> {
+  const copied = await step(ctx, { doing }, (signal) => ctx.docker.run(['cp', from, to], { signal }));
+  if (copied.code !== 0) throw new DockerFailure(`${failed}: ${failureText(copied)}`);
+}
+
+/** Starts the helper and waits for its end. */
+export async function runHelper(ctx: DockerContext, name: string, what: string, doing: string): Promise<DockerResult> {
+  const ran = await step(ctx, { doing }, (signal) => ctx.docker.run(['start', '-a', name], { signal }));
+  if (ran.code !== 0) throw new DockerFailure(`The ${what} failed: ${failureText(ran)}`);
+  return ran;
+}
+
+/** The exit code of `docker run` when Docker itself failed, not the command in the container. */
+const DOCKER_FAILED = 125;
+
+/**
+ * Whether the engine in this image archives and restores a whole instance, and compares one with its buckets: these
+ * came together. It is asked itself, by its help: a tag or a version would only be a guess.
+ */
+export async function knowsInstanceArchives(ctx: DockerContext, { image, platform }: HelperImage): Promise<boolean> {
+  const options = ['--rm', '--network', 'none', ...(platform ? ['--platform', platform] : [])];
+  const asked = await ctx.docker.run(['run', ...options, image, 'data', 'backup', '--help']);
+  if (asked.code === DOCKER_FAILED) {
+    throw new DockerFailure(`The engine of ${image} could not be asked what it can do: ${failureText(asked)}`);
+  }
+  return asked.code === 0 && asked.stdout.includes('--instance');
+}
