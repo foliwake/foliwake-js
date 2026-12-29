@@ -9,13 +9,12 @@ import {
   type UnreferencedReport,
   hasPages,
   isCut,
-  isReadWhole,
   isUnread,
   toldItems,
 } from '../media/unreferenced.js';
 import { COMMAND } from '../settings.js';
 import { sizeOf, tableLines } from './media.js';
-import { count, elsewhereLines, firstOf, unreadLine } from './usage.js';
+import { NOT_PROVEN, count, elsewhereLines, firstOf, unprovenLines, unreadLine } from './usage.js';
 
 const NOTHING_FOUND = 'No references found in the checked pages';
 
@@ -27,8 +26,8 @@ function releaseLine(name: string, { state, release, pages }: CheckedRelease): s
 
 function workingLines(working: CheckedFiles): string[] {
   if (working.state === 'unread') return [`  working files here: not looked at, ${working.why.replace(/\.$/, '')}`];
-  const { pages, unread } = working;
-  const read = `  working files here: ${count(pages, 'page')}`;
+  const { pages, unread, unproven } = working;
+  const read = `  working files here: ${count(pages, 'page')}${unproven === null ? '' : `, ${NOT_PROVEN}`}`;
   return unread.length === 0 ? [read] : [`${read}, and not read:`, ...firstOf(unread.map(unreadLine)).map(indented)];
 }
 
@@ -62,9 +61,17 @@ function doubtLines(report: UnreferencedReport): string[] {
   const { working } = report.checked;
   const unknown = working.state === 'read' ? working.unknownNames : [];
   return [
-    ...(isReadWhole(working) ? [] : ['Not all working files here were read, so they may name an item below.']),
+    ...workingDoubts(working),
     ...(isCut(report) ? [cutLine(report)] : []),
     ...(unknown.length === 0 ? [] : [unknownLine(unknown)]),
+  ];
+}
+
+function workingDoubts(working: CheckedFiles): string[] {
+  const isAllRead = working.state === 'read' && working.unread.length === 0;
+  return [
+    ...(isAllRead ? [] : ['Not all working files here were read, so they may name an item below.']),
+    ...(working.state === 'read' ? unprovenLines(working.unproven) : []),
   ];
 }
 

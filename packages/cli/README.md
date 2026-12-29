@@ -286,22 +286,24 @@ foliwake asset push --images                              # every picture of con
 - A second run of either command says that it is done already. The server needs a Foliwake engine with a trash; an older
   one is named as such.
 
-`foliwake asset usage <name>` tells where a picture is used, each page counted once: on the live site and in the preview, as
-the server says, and in the working files of the project here, with file and line. The working files count before they are
-previewed, also where they use a former name or `~<id>`. Only the Foliwake engine reads them, so the command must run as
-the engine's own `foliwake` in the project folder; `--config` names another project, `--content` a folder of pages. They
-count only when the project that the engine reads is linked to the site that is asked. The
-answer says what was not looked at: no engine, no project, a source whose pages are not files here, a page that cannot be
-read. It exits 1 when the catalog does not have the name, the server gave no answer or the project could not be read.
+`foliwake asset usage <name>` tells where a picture is used, each page counted once: on the live site and in the
+preview, as the server says, and in the working files of the project here, with file and line. The working files count
+before they are previewed, also where they use a former name or `~<id>`. Only the Foliwake engine reads them, so the
+command must run as the engine's own `foliwake` in the project folder; `--config` names another project, `--content` a
+folder of pages. When the project that the engine reads is not linked to the site that is asked, its uses are told as
+not proven to be of the site: they stop a replacement as any other use, and that there are none proves nothing. The
+answer says what was not looked at: no engine, no project, a source whose pages are not files here, a page that cannot
+be read. It exits 1 when the catalog does not have the name, the server gave no answer or the project could not be read.
 
 With `--json` it answers `{ name, item, pages, complete, site, working }`. `pages` is the count; `complete: false` means
 that there may be more. `item` is `{ id, path, kind, aliases, current, state }` or null. `site` is
 `{ state: "told", live, preview, total, pages }` (at most 200 pages are named, `total` counts all),
 `{ state: "unknown-name" }` or `{ state: "untold", problem, code? }`. `working` is
-`{ state: "read", looked, uses: [{ file, line, as, page: { id, path } }], unread, elsewhere }` or
-`{ state: "unread", reason, why }` with the reason `no-engine`, `older-engine`, `no-project`, `other-site`, `no-link` or
-`failed`. A picture that `--update` did not replace is a row of `failed` with the code `PICTURE_SHARED` or
-`PICTURE_USE_UNKNOWN` and this answer as `usage`.
+`{ state: "read", looked, uses: [{ file, line, as, page: { id, path } }], unread, elsewhere, unproven }` or
+`{ state: "unread", reason, why }` with the reason `no-engine`, `older-engine`, `no-project` or
+`failed`. `unproven` is null, or `{ reason, why }` for files that are not proven to be of the site, with the reason
+`other-site`, `no-link`, or why the project is not known. A picture that `--update` did not replace is a row of `failed`
+with the code `PICTURE_SHARED` or `PICTURE_USE_UNKNOWN` and this answer as `usage`.
 
 ### Check the names on your pages
 
@@ -348,11 +350,12 @@ foliwake asset unused --folder signs --type image
 - Items whose current version is of the last seven days stand apart as new: their page may not be previewed yet.
 - The largest item comes first, by its current version. The sizes are those of the current versions, not the space that
   the items take.
-- An answer of the server that is not whole or contradicts itself is a failure, never a list.
+- An answer of the server that is not whole or contradicts itself is a failure, never a list. So is a name
+  that means another item, or none, a moment after the list: run the command again.
 - When a release cannot be read, or the site has no page yet, there is no list. When the working files here were not
-  read (no engine, no project, a project that is linked to another site or to none, a page with an error), the list is
-  told as not sure. More than 5,000 items are cut: narrow the question with `--folder`, `--type` or `--tag`. All of
-  these are exit 1.
+  read (no engine, no project, a page with an error), or are of a project that is linked to another site or to none, the
+  list is told as not sure; what such files name is left out all the same. More than 5,000 items are cut: narrow the
+  question with `--folder`, `--type` or `--tag`. All of these are exit 1.
 - Exit 0 means that the pages were read, whatever the list holds. The server needs a Foliwake engine that can tell this;
   an older one is named as such.
 
@@ -361,8 +364,9 @@ With `--json` it answers
 is `{ id, path, kind, title, original, current: { n, bytes, at }, isNew }`. `total` counts the items on no page of the
 site (null when nobody knows), `namedHere` those of them that the working files name, `bytes` the current versions of
 the candidates. `checked` has `live` and `preview` as `{ state, release, pages }` (`read`, `none` or `unread`), and
-`working` as `{ state: "read", pages, unknownNames, unread, elsewhere }` or `{ state: "unread", reason, why }`, with the
-reasons of `asset usage`. `unknownNames` are names in the working files that lead to no item.
+`working` as `{ state: "read", pages, unknownNames, unread, elsewhere, unproven }` or
+`{ state: "unread", reason, why }`, with the reasons of `asset usage`. `unknownNames` are names in the working files
+that lead to no item.
 
 ### What the picture commands answer
 
@@ -696,7 +700,8 @@ reports and does not judge: a script that needs every file stored reads `store` 
 When an error ends an `asset` command before its work is over, the command exits 1 and prints what it had done and the
 reason. `--json` then answers the same object as far as it is filled, with
 `error: { problem, code?, outcome?, request? }` and, where files were left, `notTried`. A command line that is refused
-(exit 2) has `{ error: { problem, code: "USAGE" } }`.
+(exit 2) has `{ error: { problem, code: "USAGE" } }`; a word right after a command that takes none (`asset check foo`)
+names no command, and has no JSON.
 
 - The server is `--server`, else the one of the folder's link, `FOLIWAKE_SERVER` or the default server; the site is
   `--site`, else the folder's link. Both are named on stderr. In a project folder that is not linked, the default server

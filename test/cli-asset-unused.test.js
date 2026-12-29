@@ -96,7 +96,7 @@ describe('foliwake asset unused', { timeout: 300_000 }, () => {
     assert.deepEqual(checked, {
       live: { state: 'read', release: 'sr_live', pages: 3 },
       preview: { state: 'read', release: 'sr_preview', pages: 4 },
-      working: { state: 'read', pages: 5, unknownNames: ['signs/arn'], unread: [], elsewhere: [] },
+      working: { state: 'read', pages: 5, unknownNames: ['signs/arn'], unread: [], elsewhere: [], unproven: null },
     });
   });
 
@@ -237,15 +237,18 @@ describe('foliwake asset unused', { timeout: 300_000 }, () => {
     };
     for (const [way, by] of Object.entries(WAYS)) {
       for (const [name, reason] of Object.entries(REASONS)) {
-        test(`${way} is a project that is not of the site (${name}): not counted, and never sure`, async () => {
+        test(`${way} is a project that is not of the site (${name}): left out, and never sure`, async () => {
           const { cwd, args = [], env } = by(name);
           for (const more of [[], ['--content', 'pages']]) {
             const words = [...target, api.origin, ...args, ...more];
             const run = await unused(named, [...words, '--json'], { cwd, env });
             const { complete, namedHere, checked } = run.json;
-            assert.deepEqual([run.code, complete, namedHere, checked.working.reason], [1, false, 0, reason]);
+            assert.deepEqual([run.code, complete, namedHere], [1, false, 1]);
+            assert.equal(checked.working.unproven.reason, reason);
             const text = await unused(named, words, { cwd, env });
             assert.doesNotMatch(run.stdout + run.stderr + text.stdout + text.stderr, /hunter2/);
+            assert.match(text.stdout, /^ {2}working files here: 5 pages, not proven to be of this site$/m);
+            assert.match(text.stdout, /^The working files here are not proven to be of this site: .*\n\nNo ref/m);
           }
         });
       }
@@ -261,7 +264,7 @@ describe('foliwake asset unused', { timeout: 300_000 }, () => {
 
     test('an engine that cannot say which project it reads proves nothing', async () => {
       const { json, code } = await unused({ ...named, noProjects: true }, ['--json']);
-      assert.deepEqual([code, json.checked.working.reason, json.namedHere], [1, 'older-engine', 0]);
+      assert.deepEqual([code, json.checked.working.unproven.reason, json.complete], [1, 'older-engine', false]);
     });
 
     test('a link with a bad address is refused without its text, by every command that reads it', async () => {
@@ -345,6 +348,43 @@ describe('foliwake asset unused', { timeout: 300_000 }, () => {
         assert.deepEqual([run.code, run.json.error?.code], [1, 'SERVER_ANSWER_INVALID'], run.stdout);
       });
     }
+
+    // [what, the name in the working files]
+    const LISTED = [
+      ['its path', () => 'signs/map'],
+      ['~<id>', () => `~${catalog().find('signs/map').id}`],
+    ];
+    for (const [what, nameOf] of LISTED) {
+      test(`an item of the list that ${what} does not find a moment later: run it again`, async () => {
+        catalog().alter = (name, data) => {
+          if (name === 'media.resolve') data.names[0].item = null;
+          return data;
+        };
+        const named = [at(nameOf())];
+        const run = await unused({ named });
+        assert.deepEqual([run.code, run.stdout], [1, '']);
+        assert.match(run.stderr, /said two different things of one name: .* Run the command again\./);
+        const { json } = await unused({ named }, ['--json']);
+        assert.deepEqual([Object.keys(json), Object.keys(json.error)], [['error'], ['problem']]);
+      });
+    }
+
+    test('its path means another item a moment later: the same', async () => {
+      const { id } = catalog().find('signs/arm');
+      catalog().alter = (name, data) => {
+        if (name === 'media.resolve') data.names[0].item.id = id;
+        return data;
+      };
+      assert.equal((await unused({ named: [at('signs/map')] })).code, 1);
+    });
+
+    test('two rows that say the same of one name are right', async () => {
+      catalog().alter = (name, data) => {
+        if (name === 'media.resolve') data.names.push(structuredClone(data.names[0]));
+        return data;
+      };
+      assert.equal((await unused({ named: [at('signs/map')] })).code, 0);
+    });
 
     test('what a newer server adds is passed over', async () => {
       catalog().alter = (name, data) => (name === 'media.unused' ? { ...data, more: 1 } : data);

@@ -148,6 +148,17 @@ describe('foliwake asset, the trash', { timeout: 300_000 }, () => {
     assert.match(alone.stderr, /Working files were not looked at/);
   });
 
+  test('those of a project that is not linked to the site are listed too, and marked', async () => {
+    const alone = await home.folder({}, { linked: false });
+    const named = [{ name: 'signs/old', file: 'content/a.md', line: 4, page: { id: 'a', path: '/a' } }];
+    const env = { ...home.env, FAKE_NAMED: JSON.stringify({ named }) };
+    const args = ['asset', 'trash', 'signs/arm', '--site', 'docs', '--server', api.origin];
+    const run = await runCli(args, { cwd: alone.cwd, env, bin: ENGINE_BIN });
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stderr, /a\.md:4 {2}\/a, as asset:signs\/old {2}\(not proven to be of this site\)/);
+    assert.match(run.stderr, /not proven to be of this site: their project is not linked to a site\./);
+  });
+
   test('the trash is called empty only when all of it was asked for', async () => {
     assert.equal((await done('ls', '--trash')).stdout, 'The trash is empty.\n');
     assert.equal((await done('ls', '--query', 'nowhere')).stdout, 'No matching items.\n');

@@ -2,6 +2,7 @@
 // drafts, the catalog or the pages refuses it before the first writing request; a run that failed or stopped is
 // finished by the same command, and no order of late answers overwrites anybody's work.
 import assert from 'node:assert/strict';
+import { rm } from 'node:fs/promises';
 import { renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
@@ -357,6 +358,17 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
       await refusedFor('signs/arm', /on content\/b\.md/);
       folder.work({ named: [use('content/c.md', `~${arm().id}`)] });
       await refusedFor('signs/arm', /on content\/c\.md/, '--all-pages');
+    });
+
+    test('a new page in files that are not proven to be of the site stops it, also with --all-pages', async () => {
+      await rm(path.join(folder.cwd, '.foliwake/connection.json'));
+      const target = ['--site', SITE, '--server', site.api.origin];
+      folder.work({ named: [use('content/a.md'), use('content/new.md', 'signs/old')] });
+      await refusedFor('signs/arm', /on content\/new\.md/, ...target);
+      await refusedFor('signs/arm', /on content\/new\.md/, ...target, '--all-pages');
+      folder.work({ named: [use('content/a.md')] });
+      await refusedFor('signs/arm', /not all pages that use it are known\. --all-pages/, ...target);
+      assert.deepEqual([arm().versions.length, site.writes()], [1, []]);
     });
 
     test('a listed working file that is another page now, also with --all-pages', async () => {

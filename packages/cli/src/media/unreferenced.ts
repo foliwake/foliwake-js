@@ -10,7 +10,7 @@ import { firstRequest } from './ask-versions.js';
 import { isItemId, isItemPath } from './names.js';
 import { tooOldFor } from './refused-format.js';
 import { codeOf, readPatiently } from './requests.js';
-import type { Unlooked, WorkingNames } from './working-uses.js';
+import type { Unlooked, Unproven, WorkingNames } from './working-uses.js';
 
 type ServerAnswer = CoreOutput<'media.unused'>;
 export type Filters = Omit<CoreInput<'media.unused'>, 'site'>;
@@ -29,6 +29,8 @@ export type CheckedFiles =
       unknownNames: string[];
       unread: NamedPictures['unread'];
       elsewhere: NamedPictures['elsewhere'];
+      /** Why they are not proven to be of the site; null: they are. */
+      unproven: Unproven | null;
     }
   | Unlooked;
 
@@ -49,7 +51,10 @@ export type NotChecked = (typeof NEVER_CHECKED)[number] | 'live' | 'preview' | '
 export interface UnreferencedReport {
   site: string;
   server: string;
-  /** False: a release or the working files were not read whole, there is no page, or there are too many items. */
+  /**
+   * False: a release or the working files of the site were not read whole, there is no page, or there are too many
+   * items.
+   */
   complete: boolean;
   /** How many items no page of the live site and the preview shows; null: not known. */
   total: number | null;
@@ -102,10 +107,22 @@ interface NamedItems {
   unknownNames: string[];
 }
 
-async function namedItems(catalog: Catalog, working: WorkingNames): Promise<NamedItems> {
+const CHANGED =
+  'The media catalog said two different things of one name: it changed meanwhile, or the server is wrong. ' +
+  'Run the command again.';
+
+/** Refuses to go on when a name of an item in the list means another item, or none, a moment later. */
+function requireSame(items: ServerAnswer['items'], told: ReadonlyMap<string, string | null>): void {
+  const isOther = (name: string, id: string) => told.has(name) && told.get(name) !== id;
+  if (items.some(({ id, path }) => isOther(path, id) || isOther(`~${id}`, id))) throw new Error(CHANGED);
+}
+
+/** `items`: those the server listed just before. */
+async function namedItems(catalog: Catalog, items: ServerAnswer['items'], working: WorkingNames): Promise<NamedItems> {
   const named = working.state === 'read' ? working.found.named : [];
   const names = [...new Set(named.map(({ name }) => name.trim()))];
   const told = await idsOf(catalog, names.filter(canName));
+  requireSame(items, told);
   const ids = [...told.values()].filter((id) => id !== null);
   return { ids: new Set(ids), unknownNames: names.filter((name) => (told.get(name) ?? null) === null) };
 }
@@ -122,10 +139,12 @@ function bySize(a: Candidate, b: Candidate): number {
 function checkedFiles(working: WorkingNames, unknownNames: string[]): CheckedFiles {
   if (working.state === 'unread') return working;
   const { pages, unread, elsewhere } = working.found;
-  return { state: 'read', pages, unknownNames, unread, elsewhere };
+  return { state: 'read', pages, unknownNames, unread, elsewhere, unproven: working.unproven };
 }
 
-export const isReadWhole = (working: CheckedFiles): boolean => working.state === 'read' && working.unread.length === 0;
+/** Whether all working files of the site were read, as far as they are here. */
+export const isReadWhole = (working: CheckedFiles): boolean =>
+  working.state === 'read' && working.unread.length === 0 && working.unproven === null;
 
 /** Whether the site has any page to look at. */
 export const hasPages = ({ live, preview }: Pick<ServerAnswer, 'live' | 'preview'>): boolean =>
@@ -159,7 +178,7 @@ export async function unreferenced(
   const { live, preview } = answer;
   const isKnown = !isUnread(live) && !isUnread(preview) && answer.total !== null && hasPages(answer);
   const items = isKnown ? answer.items : [];
-  const named = await namedItems(catalog, working);
+  const named = await namedItems(catalog, items, working);
   const left = items.filter(({ id }) => !named.ids.has(id));
   const candidates = left.map((item) => ({ ...item, isNew: isNew(item.current.at, now) })).sort(bySize);
   const checked = { live, preview, working: checkedFiles(working, named.unknownNames) };

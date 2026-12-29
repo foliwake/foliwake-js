@@ -90,8 +90,14 @@ const isResolved: Check = (value) => {
   return isObject(item) && isId(item.id) && (!name.startsWith('~') || name === `~${item.id as string}`);
 };
 
+/** A name that was asked twice may have two rows, which say the same. */
+function agree(rows: readonly { name: string; item: { id: string } | null }[]): boolean {
+  const ids = new Map(rows.map(({ name, item }) => [name, item?.id]));
+  return rows.every(({ name, item }) => ids.get(name) === item?.id);
+}
+
 const RESOLVED: Checks = {
-  names: (value) => Array.isArray(value) && value.every(isResolved) && isUnique(value.map(({ name }) => name)),
+  names: (value) => Array.isArray(value) && value.every(isResolved) && agree(value),
 };
 
 const STRICT: Readonly<Record<string, (answer: Fields) => string | null>> = {

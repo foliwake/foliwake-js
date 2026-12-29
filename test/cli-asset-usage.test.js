@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ReplaceGuard } from '../packages/cli/dist/media/replace-guard.js';
 import { assetHome } from './helpers/asset-project.js';
+import { typeInto } from './helpers/batch-project.js';
 import { runCli } from './helpers/cli.js';
 import { SITE, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 import { png } from './helpers/pictures.js';
@@ -107,7 +108,7 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       assert.deepEqual(Object.keys(site), ['state', 'live', 'preview', 'total', 'pages']);
       assert.deepEqual([site.state, site.total, site.pages[0].path], ['told', 1, '/a']);
       const use = { file: 'b.md', line: 4, page: { id: null, path: null }, as: 'signs/arm' };
-      assert.deepEqual(working, { state: 'read', looked: 5, uses: [use], unread: [], elsewhere });
+      assert.deepEqual(working, { state: 'read', looked: 5, uses: [use], unread: [], elsewhere, unproven: null });
     });
 
     test('no page at all, when everything was looked at', async () => {
@@ -152,23 +153,30 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       assert.match(stdout, /may use the picture too:\n  x\.md  The file is not valid UTF-8\./);
     });
 
+    const named = [at('signs/arm', 'content/a.md', 9, 'a'), at('signs/old', 'content/b.md', 4, 'b')];
     test('another site than the folder is linked to: the project that is read has to be of it', async () => {
       const link = { server: 'https://other.example', site: SITE, org: 'acme' };
       const other = await home.folder({ '.foliwake/connection.json': JSON.stringify(link) }, { linked: false });
       const args = ['usage', 'signs/arm', '--server', api.origin, '--json'];
-      const run = await withEngine(args, {}, { cwd: other.cwd });
-      assert.equal(run.json.working.reason, 'other-site');
-      const content = await withEngine([...args, '--content', 'x'], {}, { cwd: other.cwd });
-      assert.equal(content.json.working.reason, 'other-site');
+      for (const more of [[], ['--content', 'x']]) {
+        const { json } = await withEngine([...args, ...more], { named }, { cwd: other.cwd });
+        assert.deepEqual([json.working.unproven.reason, json.pages, json.complete], ['other-site', 2, false]);
+      }
+      const text = await withEngine(args.slice(0, -1), { named }, { cwd: other.cwd });
+      assert.match(text.stdout, /^asset:signs\/arm is used on at least 2 pages\.$/m);
+      assert.match(text.stdout, /^ {2}content\/a\.md:9 {2}\/a {2}\(not proven to be of this site\)$/m);
+      assert.match(
+        text.stdout,
+        /^The working files here are not proven to be of this site: .* docs on https:\/\/other/m,
+      );
       const own = await home.folder({ 'foliwake.config.json': '{}' });
       const config = `${own.cwd}/foliwake.config.json`;
       const meant = await withEngine([...args, '--config', config, '--content', 'x'], {}, { cwd: other.cwd });
-      assert.equal(meant.json.working.state, 'read');
+      assert.deepEqual([meant.json.working.unproven, meant.json.complete], [null, true]);
       const asked = JSON.stringify({ config, content: 'x', site: SITE });
       assert.ok(meant.stderr.includes(`local: namedPictures ${asked}`), meant.stderr);
     });
 
-    const named = [at('signs/arm', 'content/a.md', 9, 'a'), at('signs/old', 'content/b.md', 4, 'b')];
     test('a server that gives no answer: exit 1, the working files are told all the same', async () => {
       catalog().intercept = () => ({ code: 'ROLE_FORBIDS', category: 'forbidden', message: 'No.', retryable: false });
       const run = await withEngine(['usage', 'signs/arm', '--json'], { named });
@@ -239,6 +247,53 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
       assert.match(run.stderr, /signs\/arm is used on 2 pages:/);
       const alone = await withEngine(['add', 'new.png', '--as', 'signs/arm', '--all-pages'], {});
       assert.equal(alone.code, 2);
+    });
+
+    describe('a use in working files that are not proven to be of the site stops it all the same', () => {
+      const second = { named: [at('signs/old', 'content/new.md', 4, 'new')] };
+      const target = ['--site', SITE, '--server'];
+      const ways = { 'add --update': REPLACE, 'push --images --update': ['push', 'content', '--images', '--update'] };
+      let cwds;
+      before(async () => {
+        const files = { 'new.png': TWO, 'content/signs/arm.png': TWO };
+        const link = (server, site) => ({ '.foliwake/connection.json': JSON.stringify({ server, site, org: 'acme' }) });
+        const make = async (more) => (await home.folder({ ...files, ...more }, { linked: false })).cwd;
+        cwds = {
+          'no link': await make({}),
+          'another site': await make(link(api.origin, 'shop')),
+          'a link nobody can read': await make(link('https://bad host', SITE)),
+        };
+      });
+      for (const [way, args] of Object.entries(ways)) {
+        for (const what of ['no link', 'another site', 'a link nobody can read']) {
+          test(`${way}, ${what}: without a terminal, with --json, and after a no`, async () => {
+            show(TWO_PAGES[0]);
+            const cwd = cwds[what];
+            const words = [...args, ...target, api.origin];
+            const run = await withEngine(words, second, { cwd });
+            assert.deepEqual([run.code, versions(), uploads()], [1, 1, 0], run.stderr);
+            assert.match(
+              run.stderr,
+              /used on at least 2 pages:[^]*new\.md:4 .*signs\/old {2}\(not proven to be of this site\)/,
+            );
+            assert.match(run.stderr, /^The working files here are not proven to be of this site: /m);
+            const { json, code } = await withEngine([...words, '--json'], second, { cwd });
+            const [failed] = json.failed ?? json.pictures.failed;
+            assert.deepEqual([code, failed.code, failed.usage.pages], [1, 'PICTURE_SHARED', 2]);
+            assert.deepEqual([versions(), uploads()], [1, 0]);
+            const env = { ...home.env, FAKE_NAMED: JSON.stringify(second) };
+            const declined = await typeInto(['asset', ...words], { cwd, env }, 'n', 'on every page');
+            assert.match(declined.stdout, /Replace the picture on every page that shows it\?/);
+            assert.deepEqual([declined.code, versions(), uploads()], [1, 1, 0], declined.stderr);
+          });
+        }
+      }
+
+      test('an engine that cannot say whose files it reads', async () => {
+        show(TWO_PAGES[0]);
+        const run = await withEngine(REPLACE, { ...second, noProjects: true });
+        assert.deepEqual([run.code, versions(), uploads()], [1, 1, 0], run.stderr);
+      });
     });
 
     test('a working file that is not on the site yet counts; by a former name too', async () => {
