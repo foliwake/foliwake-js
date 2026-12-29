@@ -98,7 +98,7 @@ export class SourceRemoval {
   private shown: RemovePlan | null = null;
   /** A step was sent; whether it changed anything is another question. */
   private sent = false;
-  /** The answer that would tell which revision this run gave the settings was lost. */
+  /** An answer was lost: what this run did and what somebody else did cannot be told apart. */
   private isUnsure = false;
   private previewed = false;
   private waited = false;
@@ -194,8 +194,7 @@ export class SourceRemoval {
     }
     this.did(before.retired === undefined ? 'remove' : 'compare');
     if (after.next === 'remove') return 'incomplete';
-    if (this.isUnsure) this.askAgain('changed');
-    else this.keepYes(before, before.expect.preview);
+    this.keepYes(before, before.expect.preview);
     return null;
   }
 
@@ -211,13 +210,13 @@ export class SourceRemoval {
 
   /** The yes goes on when only the step that was sent changed the plan; `preview`: the release it should have. */
   private keepYes(before: RemovePlan, preview: string | null): void {
-    if (!isOwnChange(before, this.report.plan!, preview)) this.askAgain('changed');
+    if (this.isUnsure || !isOwnChange(before, this.report.plan!, preview)) this.askAgain('changed');
   }
 
   /** Who took the source out, when it is out by now, is in the plan that is shown. */
   private async planChanged({ code, message }: Partial<CoreError>): Promise<null> {
     this.work.say(`${code}: ${message}`);
-    await this.askPlan();
+    this.show(await this.askPlan());
     this.askAgain('changed');
     return null;
   }
@@ -225,8 +224,8 @@ export class SourceRemoval {
   /** After a request without an answer: the plan of now says whether it was done. Thrown when it does not show. */
   private async askWhatWasDone(before: RemovePlan, error: unknown): Promise<void> {
     this.work.say(LOST);
+    this.isUnsure = true;
     if (isSameStep(before, await this.askPlan())) throw error;
-    this.isUnsure = before.inSettings;
   }
 
   private async previewStep(before: RemovePlan): Promise<RemovalOutcome | null> {
@@ -261,8 +260,7 @@ export class SourceRemoval {
     if (made !== null) this.keepPreview(made);
     await this.askPlan();
     if (made !== null) this.did('preview');
-    if (made === null) this.askAgain('changed');
-    else this.keepYes(before, releaseOf(made) ?? before.expect.preview);
+    this.keepYes(before, (made && releaseOf(made)) ?? before.expect.preview);
     return null;
   }
 
@@ -283,6 +281,7 @@ export class SourceRemoval {
   /** After a request without an answer: the preview may still be made, or be there already. */
   private async findPreview(error: unknown): Promise<Operation | null> {
     this.work.say(LOST);
+    this.isUnsure = true;
     const running = await this.unfinishedPreview();
     if (running !== null) return this.waitFor(running);
     if ((await this.askPlan()).next === 'preview') throw error;

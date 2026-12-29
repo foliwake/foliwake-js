@@ -343,25 +343,45 @@ describe('source remove: going on', () => {
     assert.deepEqual(server.written(), WHOLE);
   });
 
-  test('a lost answer: the plan is asked for, and what was done is not sent again', async (t) => {
-    for (const lose of [[PREVIEW], [REMOVE, PREVIEW, REMOVE]]) {
+  test('a lost answer: the plan is asked about again, and what was done is not sent again', async (t) => {
+    const cases = [
+      [[REMOVE], [REMOVE]],
+      [[PREVIEW], [REMOVE, PREVIEW]],
+    ];
+    for (const [lose, written] of cases) {
       const server = await siteFor(t, { lose });
       const first = await run(server, ...CONFIRM, '--json');
+      assert.equal(first.code, 1);
       assert.match(first.stderr, /No answer came from the server/);
-      const isSure = !lose.includes(REMOVE);
-      assert.equal(first.json.outcome, isSure ? 'waiting' : 'changed');
-      if (!isSure) assert.equal((await run(server, ...CONFIRM, '--json')).code, 0);
+      assert.equal(first.json.outcome, 'changed');
+      assert.deepEqual(server.written(), written);
+      assert.equal((await run(server, ...CONFIRM, '--json')).code, 0);
       assert.deepEqual(server.written(), WHOLE, `lost: ${lose}`);
     }
   });
 
-  test('a lost answer to the removal hides who changed the settings since: it asks again', async (t) => {
-    const server = await siteFor(t, { lose: [REMOVE] });
+  test('a lost answer to the comparison: it is done, and nothing is asked', async (t) => {
+    const server = await siteFor(t, { state: { ...RETIRED, isNew: true }, lose: [REMOVE] });
+    const { code, json } = await run(server, ...CONFIRM, '--json');
+    assert.equal(code, 0);
+    assert.equal(json.outcome, 'waiting');
+    assert.deepEqual(server.written(), [REMOVE]);
+  });
+
+  test('a lost answer to the removal of a source that the settings do not name: it asks again too', async (t) => {
+    const server = await siteFor(t, { state: { inSettings: false }, lose: [REMOVE] });
     const { code, json } = await run(server, ...CONFIRM, '--json');
     assert.equal(code, 1);
     assert.equal(json.outcome, 'changed');
-    assert.deepEqual(json.steps, ['remove']);
     assert.deepEqual(server.written(), [REMOVE]);
+  });
+
+  test('finished by somebody else meanwhile: the plan that says so is shown', async (t) => {
+    const finish = (state) => Object.assign(state, { ...RETIRED, isNew: true, isChecked: true, revision: 'sha256:9' });
+    const server = await siteFor(t, { at: { [REMOVE]: finish } });
+    const { code, stdout } = await run(server, ...CONFIRM);
+    assert.equal(code, 0);
+    assert.match(stdout, /was taken out of site my-site on [^]*Nothing is left to do here/);
   });
 
   test('a lost answer after which the plan is the same: a failure, nothing sent again', async (t) => {
