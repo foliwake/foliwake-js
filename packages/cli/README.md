@@ -228,9 +228,9 @@ engine, nor `docker stop`, nor Docker used by hand. There only the engine's own 
 the data at a time, and no start of a server while a restore writes. A server that started just before is not seen.
 Manage an instance from one place.
 
-A command that was killed with `kill -9` cannot clean up. Its helper container, `<name>-data-<8 characters>`, and its
-private folder `.restore-<6 characters>` beside the settings folders may hold an archive with the secrets. Remove
-the container with `docker rm -f -v <container>`, and the folder by hand.
+A command that was killed with `kill -9`, or whose output was cut off (`… | head -1`), cannot clean up. Its helper
+container, `<name>-data-<8 characters>`, and its private folder `.restore-<6 characters>` beside the settings folders
+may hold an archive with the secrets. Remove the container with `docker rm -f -v <container>`, and the folder by hand.
 
 ## dev
 
