@@ -136,6 +136,8 @@ export class FakeDocker {
     this.removalFails = null;
     /** `compose up` switches the containers and then fails, as when it is stopped or the server gets not healthy. */
     this.upFailsAfterSwitch = null;
+    /** `compose up` is stopped with both servers there; the new one is in this state (`created`: it never ran). */
+    this.upLeavesBoth = null;
   }
 
   /** Whether the engine in this image knows archives of a whole instance; asked by a name or by an id. */
@@ -424,7 +426,9 @@ export class FakeDocker {
       const values = parseDotenv(readFileSync(envFile, 'utf8'));
       const missing = this.missingImage(file, values, env);
       if (missing && args.includes('never')) return fail(missing);
+      const old = this.containers.filter((c) => c.Config.Labels['com.docker.compose.project'] === project);
       const up = this.up(project, file, values, this.askedPlatform(values, env) || HOST_PLATFORM);
+      if (this.upLeavesBoth) return this.keepOld(old);
       return this.upFailsAfterSwitch ? fail(this.upFailsAfterSwitch) : up;
     }
     const mine = this.containers.filter((c) => c.Config.Labels['com.docker.compose.project'] === project);
@@ -509,6 +513,19 @@ export class FakeDocker {
       if (platform && !this.hasPlatform(id, platform)) return `${image} does not match the platform ${platform}`;
     }
     return null;
+  }
+
+  /** What an `up` that was stopped leaves: the new containers, which Docker lists first, and the old ones, stopped. */
+  keepOld(old) {
+    for (const container of this.containers) {
+      const isNeverRun = this.upLeavesBoth === 'created';
+      Object.assign(container, { Id: `new-${container.Id}`, Name: `/abc_${container.Name.slice(1)}` });
+      container.State.Status = this.upLeavesBoth;
+      container.State.StartedAt = isNeverRun ? '0001-01-01T00:00:00Z' : '2026-11-14T10:00:00Z';
+    }
+    for (const container of old) container.State.Status = 'exited';
+    this.containers.push(...old);
+    return fail('stopped');
   }
 
   up(project, file, values, platform) {

@@ -17,9 +17,9 @@ import { type DockerContext, DockerFailure, DockerUsageError } from './context.j
 import { type HelperImage, copyStep, runHelper, withHelper } from './helper.js';
 import { imageFacts } from './images.js';
 import { type Instance, chooseInstance, containerOf, dataVolume, foreignUse, instanceNameProblem } from './instance.js';
-import { chooseRestoreImage, exactImage } from './restore-image.js';
+import { type ImageToRun, chooseRestoreImage, exactImage, imageToRun, isOwnImage, isOwnTag } from './restore-image.js';
 import { withNewVolume } from './restore-volume.js';
-import { type RestoredImage, includedDir, pinImage, placeSettings, withStagingFolder } from './restored-settings.js';
+import { includedDir, placeSettings, prepareSettings, withStagingFolder } from './restored-settings.js';
 import { printable } from './runner.js';
 import { hasSettings, instanceDir } from './settings-files.js';
 import { shellWord } from './shell-word.js';
@@ -227,25 +227,27 @@ async function engineRestore(
   });
 }
 
-/** How an instance that was brought back is looked at and started. */
-function tellNext(ctx: DockerContext, plan: Plan, { before, isPinned }: RestoredImage): void {
+/** How an instance that was brought back is looked at and started. `before`: the image its .env named in the backup. */
+function tellNext(ctx: DockerContext, plan: Plan, { exact, isOfBackup }: ImageToRun, before: string | null): void {
   const { name, archive, whole } = plan;
-  const exact = whole && exactImage(whole);
+  const recorded = whole && (exactImage(whole) ?? whole.image.ref);
   const ref = whole?.image.ref ? ` Its server ran ${printable(whole.image.ref)}.` : '';
   ctx.out(`Restored ${name} from ${archive.file}: its data (volume ${dataVolume(name)}) and its settings.`);
   ctx.out(`The backup is of ${printable(whole?.madeAt ?? 'an unknown time')}.${ref} No server was started. Next:`);
   ctx.out(`  1. Check ${path.join(instanceDir(ctx.env, name), '.env')}: addresses, ports, storage.`);
-  if (isPinned) ctx.out(`     FOLIWAKE_IMAGE names the exact image that ran, ${exact}.`);
-  else if (exact) ctx.out(`     Its image could not be set. The one that ran is ${exact}.`);
-  else ctx.out(`     FOLIWAKE_IMAGE is ${printable(before ?? 'not set')}, a local build: this engine needs it.`);
+  if (isOfBackup) ctx.out(`     FOLIWAKE_IMAGE names the exact image that ran, ${exact}.`);
+  else {
+    ctx.out(`     FOLIWAKE_IMAGE names the image you gave with --image, ${exact}, not the one that ran:`);
+    ctx.out(
+      `     ${printable(recorded ?? 'not named')}. An image that only an archive names is not started by itself.`,
+    );
+  }
   ctx.out('     The old server must not run any more: two servers must not publish into the same buckets.');
   ctx.out(`  2. foliwake docker compare ${name}   # each site against its bucket; changes nothing`);
   ctx.out(`  3. foliwake docker start ${name}`);
-  if (isPinned) {
-    const followed = before && !before.includes('@') && !before.startsWith('sha256:') ? before : DEFAULT_IMAGE;
-    ctx.out('It stays on that image. To follow releases again, once it runs:');
-    ctx.out(`  foliwake docker update ${name} --image ${shellWord(printable(followed))}`);
-  }
+  const isTag = before !== null && isOwnTag(before);
+  ctx.out('It stays on that image. To follow releases again, once it runs:');
+  ctx.out(`  foliwake docker update ${name} --image ${isTag ? before : DEFAULT_IMAGE}`);
   const included = includedDir(ctx.env, name);
   if (existsSync(included)) ctx.out(`The files that the backup took along are in ${included}.`);
 }
@@ -253,20 +255,21 @@ function tellNext(ctx: DockerContext, plan: Plan, { before, isPinned }: Restored
 /** The data and the settings, where nothing of the instance is. The settings take their place after the data. */
 async function restoreWhole(ctx: DockerContext, plan: Plan, image: HelperImage, named?: string): Promise<void> {
   const settings = path.join(plan.archive.folder, 'settings');
-  let restored: RestoredImage | null = null;
+  const toRun = await imageToRun(ctx, plan.whole!, image);
+  let before: string | null = null;
   await withNewVolume(ctx, plan.name, async () => {
     await engineRestore(ctx, plan, { image, named, settingsTo: settings });
-    restored = pinImage(settings, exactImage(plan.whole!));
+    before = await prepareSettings(ctx, plan.name, settings, toRun.exact);
     await placeSettings(ctx.env, plan.name, settings);
   });
-  tellNext(ctx, plan, restored!);
+  tellNext(ctx, plan, toRun, before);
 }
 
 /** Says so when the instance runs another image than the one its restored data is of. */
 async function tellOtherImage(ctx: DockerContext, instance: Instance, whole: ArchiveHead): Promise<void> {
   const exact = exactImage(whole);
   const server = containerOf(instance, 'server');
-  if (exact === null || !server) return;
+  if (exact === null || !isOwnImage(exact) || !server) return;
   if ((await imageFacts(ctx, server.imageId, server.platform))?.digest === exact) return;
   ctx.out(`The backup is of another image than the one of ${instance.name}. To run that one instead of a plain start:`);
   ctx.out(`  foliwake docker update ${instance.name} --image ${exact}`);

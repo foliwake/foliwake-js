@@ -14,7 +14,10 @@ import {
 import path from 'node:path';
 
 import { onInterrupt } from '../files/interrupt.js';
-import { parseEnv, renderEnv } from './env-block.js';
+import { composeOf } from './compose-file.js';
+import { type DockerContext, DockerUsageError } from './context.js';
+import { type EnvFile, parseEnv, renderEnv } from './env-block.js';
+import { checkSettings } from './env-verify.js';
 import { instanceDir, instancesRoot, removeInstanceFiles } from './settings-files.js';
 
 /** The files that a backup took along with `--include`, below the settings folder. */
@@ -35,27 +38,39 @@ export async function withStagingFolder<T>(env: NodeJS.ProcessEnv, work: (folder
   }
 }
 
-/** What the .env of a restored instance says of its image. */
-export interface RestoredImage {
-  /** As the backup had it, such as a tag that moves; null: it could not be read. */
-  before: string | null;
-  /** Whether it now names the exact image. */
-  isPinned: boolean;
+/** The settings of the archive as this CLI reads them; a block that was edited by hand is refused. */
+function readSettings(file: string): EnvFile {
+  try {
+    return parseEnv(readFileSync(file, 'utf8'), 'the .env in the backup');
+  } catch (error) {
+    if (!(error instanceof DockerUsageError)) throw error;
+    throw new DockerUsageError(
+      `The settings in the backup cannot be used: ${error.message}\nNothing was restored. To save the data: install ` +
+        'the instance, stop it, then restore with --replace.',
+    );
+  }
 }
 
-/** Makes the staged .env name the exact image of the backup. A block edited by hand is left as it is. */
-export function pinImage(staged: string, exact: string | null): RestoredImage {
+/**
+ * Makes the staged settings ready for the first start: .env names the image `exact`, and compose.yaml is made again
+ * from the template, as every update does, so that nothing but what this CLI starts comes from an archive. What cannot
+ * be read or written fails the restore. Returns the image that .env named before, such as a tag that moves.
+ */
+export async function prepareSettings(
+  ctx: DockerContext,
+  name: string,
+  staged: string,
+  exact: string,
+): Promise<string | null> {
   const file = path.join(staged, '.env');
-  try {
-    const settings = parseEnv(readFileSync(file, 'utf8'), file);
-    const before = settings.values.FOLIWAKE_IMAGE ?? null;
-    if (exact === null) return { before, isPinned: false };
-    settings.values.FOLIWAKE_IMAGE = exact;
-    writeFileSync(file, renderEnv(settings), { mode: 0o600 });
-    return { before, isPinned: true };
-  } catch {
-    return { before: null, isPinned: false };
-  }
+  const env = readSettings(file);
+  const before = env.values.FOLIWAKE_IMAGE ?? null;
+  env.values.FOLIWAKE_IMAGE = exact;
+  const compose = await composeOf(name, env.values, ctx.cliVersion);
+  await checkSettings(ctx, name, { compose, env });
+  writeFileSync(file, renderEnv(env), { mode: 0o600 });
+  writeFileSync(path.join(staged, 'compose.yaml'), compose, { mode: 0o600 });
+  return before;
 }
 
 /** Moves the staged settings into the settings folder, which has none: all of them, or none. */

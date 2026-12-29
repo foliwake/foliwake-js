@@ -25,6 +25,36 @@ export function exactImage(head: ArchiveHead): string | null {
   return digest ?? null;
 }
 
+/** Whether this exact image is one of the project's own. */
+export const isOwnImage = (exact: string): boolean => exact.startsWith(`${OWN_REPOSITORY}@`);
+
+/** Whether `image` is a tag of the project's own repository. */
+export const isOwnTag = (image: string): boolean => /^:[\w][\w.-]*$/.test(image.replace(OWN_REPOSITORY, ''));
+
+/** The image that a restored instance runs, and why it is that one. */
+export interface ImageToRun {
+  exact: string;
+  /** False: the one of the backup needs a person's word, so it is the one that was named with --image. */
+  isOfBackup: boolean;
+}
+
+/**
+ * What an archive names is as little to be run after the restore as for it: the project's own image, or the one that
+ * was named. Any other backup starts on the image that restored it.
+ */
+export async function imageToRun(
+  ctx: DockerContext,
+  head: ArchiveHead,
+  restoredWith: HelperImage,
+): Promise<ImageToRun> {
+  const recorded = exactImage(head);
+  if (recorded !== null && (isOwnImage(recorded) || recorded === restoredWith.image)) {
+    return { exact: recorded, isOfBackup: true };
+  }
+  const digest = (await imageFacts(ctx, restoredWith.image, restoredWith.platform))?.digest;
+  return { exact: digest ?? restoredWith.image, isOfBackup: digest !== undefined && digest === recorded };
+}
+
 /** Whether the server of this instance runs the image that the archive names. */
 async function isImageOf(ctx: DockerContext, instance: Instance, head: ArchiveHead): Promise<boolean> {
   const server = containerOf(instance, 'server');
@@ -48,7 +78,7 @@ function notRun({ image }: ArchiveHead, exact: string | null): DockerUsageError 
 async function recordedImage(ctx: DockerContext, instance: Instance, head: ArchiveHead): Promise<HelperImage> {
   if (await isImageOf(ctx, instance, head)) return ownImage(ctx, instance);
   const exact = exactImage(head);
-  if (exact === null || !exact.startsWith(`${OWN_REPOSITORY}@`)) throw notRun(head, exact);
+  if (exact === null || !isOwnImage(exact)) throw notRun(head, exact);
   return { image: exact, platform: containerOf(instance, 'server')?.platform || ownPlatform(ctx) };
 }
 

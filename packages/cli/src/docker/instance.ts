@@ -80,9 +80,17 @@ export interface Instance {
   volumes: VolumeInfo[];
 }
 
-/** The container of a service of an instance (`foliwake` or `jaeger`). */
-export const containerOf = (instance: Instance, role: string): ContainerInfo | undefined =>
-  instance.containers.find((container) => container.role === role);
+/** All containers of a service: an update that was stopped leaves the old one and the new one. */
+export const containersOf = (instance: Instance, role: string): ContainerInfo[] =>
+  instance.containers.filter((container) => container.role === role);
+
+/** The container of a service of an instance (`foliwake` or `jaeger`); of several the one that runs, or ran last. */
+export function containerOf(instance: Instance, role: string): ContainerInfo | undefined {
+  const [first, ...others] = containersOf(instance, role);
+  // Docker's times sort as text; a container that never ran has the year 1.
+  const rank = ({ state, startedAt }: ContainerInfo): string => `${state === 'running' ? 1 : 0} ${startedAt ?? ''}`;
+  return others.reduce((best, each) => (best && rank(each) > rank(best) ? each : best), first);
+}
 
 /** Only the shown values out of a container's `KEY=value` environment; the rest is dropped here. */
 export function shownEnv(entries: readonly string[]): ShownEnv {

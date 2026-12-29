@@ -10,7 +10,14 @@ import { type DockerResult, failureText, jsonLines } from './runner.js';
 
 const MARK = 'dev.foliwake.restore';
 
-const isThere = (listed: DockerResult): boolean => listed.code === 0 && jsonLines(listed.stdout).length > 0;
+/** Whose the volume is, by the mark; `unknown`: Docker did not say. */
+type Owner = { is: 'ours' | 'not ours' } | { is: 'unknown'; why: string };
+
+function ownerOf(listed: DockerResult, volume: string): Owner {
+  if (listed.code !== 0) return { is: 'unknown', why: failureText(listed) };
+  const isOurs = jsonLines<{ Name: string }>(listed.stdout).some(({ Name }) => Name === volume);
+  return { is: isOurs ? 'ours' : 'not ours' };
+}
 
 /** Makes the volume as Compose would, so that it is the instance's from the start. */
 async function makeVolume(ctx: DockerContext, name: string, mark: string, marked: readonly string[]): Promise<void> {
@@ -24,7 +31,11 @@ async function makeVolume(ctx: DockerContext, name: string, mark: string, marked
   const options = Object.entries(labels).flatMap(([label, value]) => ['--label', `${label}=${value}`]);
   const made = await ctx.docker.run(['volume', 'create', ...options, dataVolume(name)]);
   if (made.code !== 0) throw new DockerFailure(`The data volume could not be made: ${failureText(made)}`);
-  if (isThere(await ctx.docker.run(marked))) return;
+  const owner = ownerOf(await ctx.docker.run(marked), dataVolume(name));
+  if (owner.is === 'ours') return;
+  if (owner.is === 'unknown') {
+    throw new DockerFailure(`Docker does not say whose the volume ${dataVolume(name)} is (${owner.why}).`);
+  }
   throw new DockerUsageError(
     `The volume ${dataVolume(name)} came to this Docker engine meanwhile, not from this command. It is left alone, ` +
       'and nothing was restored.',
@@ -36,18 +47,28 @@ export async function withNewVolume(ctx: DockerContext, name: string, work: () =
   const mark = randomBytes(8).toString('hex');
   const marked = ['volume', 'ls', '--filter', `label=${MARK}=${mark}`, '--format', 'json'];
   const removal = ['volume', 'rm', dataVolume(name)];
+  const tellUnknown = (why: string): void =>
+    ctx.err(
+      `A new volume ${dataVolume(name)} may be left of this restore; Docker does not say whose it is (${why}). ` +
+        `Look at it: docker volume inspect ${dataVolume(name)}. It is of this ` +
+        `restore when its label ${MARK} is ${mark}.`,
+    );
   const tellLeft = (removed: DockerResult): void => {
     if (removed.code === 0) return;
     ctx.err(`The new volume is still there: \`docker ${removal.join(' ')}\` removes it (${failureText(removed)}).`);
   };
   const release = onInterrupt(() => {
-    if (isThere(ctx.docker.runNow(marked))) tellLeft(ctx.docker.runNow(removal));
+    const owner = ownerOf(ctx.docker.runNow(marked), dataVolume(name));
+    if (owner.is === 'unknown') tellUnknown(owner.why);
+    if (owner.is === 'ours') tellLeft(ctx.docker.runNow(removal));
   });
   try {
     await makeVolume(ctx, name, mark, marked);
     await work();
   } catch (error) {
-    if (isThere(await ctx.docker.run(marked))) tellLeft(await ctx.docker.run(removal));
+    const owner = ownerOf(await ctx.docker.run(marked), dataVolume(name));
+    if (owner.is === 'unknown') tellUnknown(owner.why);
+    if (owner.is === 'ours') tellLeft(await ctx.docker.run(removal));
     throw error;
   } finally {
     release();

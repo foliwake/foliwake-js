@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 import YAML from 'yaml';
 
-import { LABEL, type TracesMode } from './instance.js';
+import type { EnvValues } from './env-keys.js';
+import { LABEL, TRACES_MODES, type TracesMode } from './instance.js';
 
 /** The template in the package (dist/docker/ → ../../config/docker). */
 export const TEMPLATE_FILE = path.resolve(
@@ -78,4 +79,12 @@ export async function composeFile(choice: ComposeChoice, template?: string): Pro
     doc.deleteIn(['volumes', 'jaeger-data']);
   }
   return doc.toString({ lineWidth: 0 });
+}
+
+/** The compose.yaml that goes with the values of an instance's .env; `traces`: where they do not say it. */
+export function composeOf(name: string, values: EnvValues, cliVersion: string, traces = 'none'): Promise<string> {
+  const named = values.FOLIWAKE_TRACES ?? traces;
+  const isKnown = (TRACES_MODES as readonly string[]).includes(named);
+  const cache = values.FOLIWAKE_CACHE === 'varnish' ? 'varnish' : 'none';
+  return composeFile({ name, traces: isKnown ? (named as TracesMode) : 'none', cliVersion, cache });
 }

@@ -10,7 +10,7 @@ import { type HelperImage, knowsInstanceArchives } from './helper.js';
 import { downloadMissing } from './images.js';
 import { type ContainerInfo, type Instance, containerOf } from './instance.js';
 import { composePlatform } from './platform.js';
-import { type DockerResult, failureText, printable } from './runner.js';
+import { type DockerResult, failureText, jsonLines, printable } from './runner.js';
 import { composeArgs, composeEnv, instanceDir, readEnvFile } from './settings-files.js';
 import { step } from './step.js';
 
@@ -38,6 +38,12 @@ async function imageOfSettings(ctx: DockerContext, name: string): Promise<Helper
   return { image, platform };
 }
 
+/** Whether the network is there already; when Docker does not say, it is taken for one that is not ours to remove. */
+async function hasNetwork(ctx: DockerContext, network: string): Promise<boolean> {
+  const listed = await ctx.docker.run(['network', 'ls', '--format', 'json']);
+  return listed.code !== 0 || jsonLines<{ Name: string }>(listed.stdout).some(({ Name }) => Name === network);
+}
+
 /** A container of the server's service that runs the comparison alone; it publishes no port. */
 async function compareStopped(ctx: DockerContext, { name, containers }: Instance): Promise<DockerResult> {
   const own = await imageOfSettings(ctx, name);
@@ -45,6 +51,8 @@ async function compareStopped(ctx: DockerContext, { name, containers }: Instance
   const env = composeEnv(ctx.env);
   const helper = `${name}-data-${randomBytes(4).toString('hex')}`;
   const run = ['run', '--rm', '--no-deps', '-T', '--name', helper, 'foliwake', ...COMPARE];
+  const network = `${name}_default`;
+  const hadNetwork = await hasNetwork(ctx, network);
   const release = onInterrupt(() => void ctx.docker.runNow(['rm', '-f', helper]));
   try {
     return await step(ctx, { doing: `Comparing the sites of ${name} with their buckets` }, (signal) =>
@@ -52,8 +60,7 @@ async function compareStopped(ctx: DockerContext, { name, containers }: Instance
     );
   } finally {
     release();
-    // Compose made the network of an instance that has no containers yet. Docker keeps one that is in use.
-    if (containers.length === 0) await ctx.docker.run(['network', 'rm', `${name}_default`]);
+    if (containers.length === 0 && !hadNetwork) await ctx.docker.run(['network', 'rm', network]);
   }
 }
 

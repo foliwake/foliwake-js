@@ -169,10 +169,12 @@ image in the same way when the engine does not have it yet.
 Images are downloaded for the platform Compose starts them on (`DOCKER_DEFAULT_PLATFORM`, from your environment or the
 instance's `.env`), and the start itself downloads nothing. `docker update` and `docker configure` keep the new settings
 only once the new server runs: when anything before fails, or you stop it with Ctrl-C, the settings that were there come
-back. When Docker had switched the container by then, the same `docker update` again finishes the update, with the
-refresh of the caches and the command that rolls back. A download of `docker install` that fails or is stopped leaves no
-settings of a new instance. Ctrl-C during a backup or a restore ends the work and removes its helper container; a
-restore says whether the data of the stopped server may have been changed.
+back. When Docker had switched the container by then, the next `docker update` first finishes that update, to the image
+it was going to, with the refresh of the caches and the command that rolls back; asked for the image before, it goes
+back instead. Until then two server containers can be there: `docker start` and `docker restart` refuse them. A download
+of `docker install` that fails or is stopped leaves no settings of a new instance. Ctrl-C during a backup or a restore
+ends the work and removes its helper container; a restore says whether the data of the stopped server may have been
+changed.
 
 ### Back up an instance and bring it back
 
@@ -214,7 +216,9 @@ settings folder: a large archive needs room there, unless the file system can sh
 - `--replace` with an older engine is refused: it would delete the present data before it has checked the backup. Name a
   newer image with `--image`.
 - A restored `.env` names the exact image that ran, so that `docker start` starts the same version. The command prints
-  how to follow releases again. A local build has no such name: its image has to be on this Docker engine.
+  how to follow releases again. When the image that ran is not one of `ghcr.io/foliwake/foliwake`, `.env` names the one
+  given with `--image` instead, unless that is the one that ran. The `compose.yaml` is made again from the template, as
+  every `docker update` does.
 - Archives of the data alone are restored into an instance that was installed.
 
 `docker update` makes a backup of the whole instance before it writes the new settings, so the archive has the settings
