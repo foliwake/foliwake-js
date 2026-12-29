@@ -2,6 +2,7 @@
 // adds the addresses of the site and how to publish (publish-step.ts).
 import { failureOf } from '../command-error.js';
 import type { CoreCaller } from '../core-types.js';
+import { type MovedFile, movedFiles, withoutMoved } from './moved-files.js';
 import { type AskedPage, findPage, narrowedTo } from './one-page.js';
 import { type PublishStep, publishStep } from './publish-step.js';
 import { type WholeDiff, readDiff, withCurrentPreview } from './read-diff.js';
@@ -19,6 +20,8 @@ export interface ReleaseDiff extends WholeDiff {
   /** With `--page`: `detail.pages` and the warnings are about this page alone. */
   page: AskedPage | null;
   publish: PublishStep;
+  /** Files of pages that are in Media now with the same content; no warning calls them lost. */
+  movedToMedia: MovedFile[];
 }
 
 export interface DiffRequest {
@@ -51,7 +54,9 @@ export async function releaseDiff(core: CoreCaller, { site, page, isLinked }: Di
   });
   const shown = asked === null ? read.diff : narrowedTo(read, asked);
   const publish = publishStep(read.diff, isLinked);
-  return { site, ...shown, addresses: await addressesOf(core, site), page: asked, publish };
+  const movedToMedia = await movedFiles(core, site, shown.detail.pages);
+  const detail = { ...shown.detail, warnings: withoutMoved(shown.detail, movedToMedia) };
+  return { site, ...shown, detail, addresses: await addressesOf(core, site), page: asked, publish, movedToMedia };
 }
 
 /** 0: compared. 1: in part only. 2, when asked for: compared, with warnings. */

@@ -20,16 +20,18 @@ const PAGE_WARNINGS: ReadonlyArray<[Warning['code'], string]> = [
 
 const isLoss = ({ change }: { change: string }): boolean => change === 'removed' || change === 'fewer';
 
-type NamesOf = (difference: Difference, names: Detail['names']) => string[];
+type NamesOf = (difference: Difference, names: Detail['names'], moved: ReadonlySet<string>) => string[];
 
 const lostItems = (difference: Difference, names: Detail['names'], isWanted: (change: ItemChange) => boolean) =>
   difference.items.changes.filter((change) => isLoss(change) && isWanted(change)).map((each) => itemName(each, names));
 
 const lostPictures: NamesOf = (difference, names) => lostItems(difference, names, ({ kind }) => kind === 'image');
 
-const lostFiles: NamesOf = (difference, names) => [
+const lostFiles: NamesOf = (difference, names, moved) => [
   ...lostItems(difference, names, ({ kind }) => kind !== 'image'),
-  ...difference.files.changes.filter(isLoss).map(({ name }) => name),
+  ...difference.files.changes
+    .filter((file) => isLoss(file) && (file.companionOf !== null || !moved.has(file.name)))
+    .map(({ name }) => name),
 ];
 
 const LOST: Partial<Record<Warning['code'], NamesOf>> = {
@@ -55,7 +57,8 @@ const mostOf = ({ page }: ReleaseDiff, most: number): number => (page === null ?
 function pageWarningLine({ code, page: id, when }: PageWarning, diff: ReleaseDiff): string {
   const { pages, names } = diff.detail;
   const page = pages.find((candidate) => candidate.id === id);
-  const lost = page?.difference ? (LOST[code]?.(page.difference, names) ?? []) : [];
+  const moved = new Set(diff.movedToMedia.filter((file) => file.page === id).map(({ file }) => file));
+  const lost = page?.difference ? (LOST[code]?.(page.difference, names, moved) ?? []) : [];
   return `    ${addressOf(id, page)}${namesText(lost, mostOf(diff, MOST_NAMES))}${whenText(when)}`;
 }
 

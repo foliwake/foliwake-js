@@ -278,6 +278,106 @@ describe('release diff: pictures and files of a page', () => {
     assert.doesNotMatch(run.stdout, /not in Media/);
   });
 
+  describe('a data file that is in Media now', () => {
+    const [SONG, OTHER] = ['a'.repeat(64), 'b'.repeat(64)];
+    const gone = (name, sha256 = SONG) => ({
+      name,
+      companionOf: null,
+      change: 'removed',
+      live: { sha256, bytes: 900 },
+      preview: null,
+    });
+    const song = itemOf('voice/song', 'added', { preview: [at(2)], kind: 'audio', item: 'as_song' });
+    const warnings = [{ code: 'PAGE_LOST_FILES', page: 'page' }];
+    const toldBy = (versions) => () => ({
+      names: [{ name: 'voice/song', item: { id: 'as_song', path: 'voice/song', kind: 'audio', versions } }],
+      maxBytes: 1,
+    });
+    const versions = [
+      { n: 1, sha256: OTHER, ext: 'mp3' },
+      { n: 2, sha256: SONG, ext: 'mp3' },
+    ];
+    const run = (files, resolve = toldBy(versions), args = []) => {
+      fake.handlers['media.resolve'] = resolve;
+      return diffOf([changedWith(differenceOf({ items: [song], files }))], { warnings }, args);
+    };
+    const MOVED = 'data file song.mp3: moved into Media with the same content, as voice/song, version 2';
+
+    test('is told as moved, and no warning calls it lost', async () => {
+      const told = await run([gone('song.mp3')], undefined, ['--exit-code']);
+      assert.equal(told.code, 0, told.stderr);
+      assertLines(told, ['No warnings.', MOVED, 'recording voice/song: added, version 2 at 1 place']);
+    });
+
+    test('stands apart from another one that is lost', async () => {
+      const told = await run([gone('song.mp3'), gone('talk.mp3', 'c'.repeat(64))], undefined, ['--exit-code']);
+      assert.equal(told.code, 2, told.stderr);
+      assertLines(told, ['/page (page): talk.mp3', MOVED, 'data file talk.mp3: gone from the page (900 B)']);
+    });
+
+    test('is lost when the version of the page has other content, or Media does not answer', async () => {
+      const swapped = versions.map(({ n, sha256, ext }) => ({ n, sha256: sha256 === SONG ? OTHER : SONG, ext }));
+      const forbidden = () => {
+        throw failure('ROLE_FORBIDS', 'forbidden', 'You may not read Media.', 403);
+      };
+      for (const resolve of [toldBy(swapped), forbidden]) {
+        const told = await run([gone('song.mp3')], resolve, ['--exit-code']);
+        assert.equal(told.code, 2, told.stderr);
+        assertLines(told, ['/page (page): song.mp3', 'data file song.mp3: gone from the page (900 B)']);
+      }
+    });
+
+    const answerFor = (difference) => {
+      fake.handlers['media.resolve'] = toldBy(versions);
+      return diffOf([changedWith(difference)], { warnings }, ['--exit-code']);
+    };
+
+    test('stands for one file: a second one with the same content is lost', async () => {
+      const told = await run([gone('song.mp3'), gone('copy.mp3')], undefined, ['--exit-code']);
+      assert.equal(told.code, 2, told.stderr);
+      assertLines(told, ['/page (page): copy.mp3', MOVED, 'data file copy.mp3: gone from the page (900 B)']);
+      const twice = itemOf('voice/song', 'added', { preview: [at(2, 2)], kind: 'audio', item: 'as_song' });
+      const both = await answerFor(differenceOf({ items: [twice], files: [gone('song.mp3'), gone('copy.mp3')] }));
+      assert.equal(both.code, 0, both.stderr);
+    });
+
+    test('clears nothing when a list is not whole, or its record is damaged', async () => {
+      const whole = differenceOf({ items: [song], files: [gone('song.mp3')] });
+      const unclear = [
+        { ...whole, files: { ...whole.files, count: 1, changes: [] } },
+        { ...whole, files: { ...whole.files, count: 2 } },
+        { ...whole, items: { ...whole.items, state: 'record-missing' } },
+        { ...whole, files: { ...whole.files, changes: [{ ...gone('song.mp3'), live: { bytes: 900 } }] } },
+      ];
+      for (const difference of unclear) {
+        const told = await answerFor(difference);
+        assert.equal(told.code, 2, told.stdout);
+        assert.doesNotMatch(told.stdout, /moved into Media/);
+      }
+    });
+
+    test('is no companion and no picture', async () => {
+      const companion = { ...gone('song.mp3'), companionOf: 'album.csv' };
+      const picture = itemOf('voice/song', 'added', { preview: [at(2)], item: 'as_song' });
+      for (const difference of [
+        differenceOf({ items: [song], files: [companion] }),
+        differenceOf({ items: [picture], files: [gone('song.mp3')] }),
+      ]) {
+        const told = await answerFor(difference);
+        assert.equal(told.code, 2, told.stdout);
+        assert.doesNotMatch(told.stdout, /moved into Media/);
+      }
+    });
+
+    test('is in the JSON', async () => {
+      const { stdout } = await run([gone('song.mp3')], undefined, ['--json']);
+      const { movedToMedia, detail } = JSON.parse(stdout);
+      const moved = { page: 'page', file: 'song.mp3', item: 'as_song', path: 'voice/song', version: 2 };
+      assert.deepEqual(movedToMedia, [moved]);
+      assert.deepEqual(detail.warnings, []);
+    });
+  });
+
   test('data files of the source, with those prepared beside them; the warning names what is lost', async () => {
     const file = (name, change, live, preview, companionOf = null) => ({ name, companionOf, change, live, preview });
     const bytes = (count) => ({ sha256: 'a'.repeat(64), bytes: count });
