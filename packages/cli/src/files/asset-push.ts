@@ -4,15 +4,18 @@
 import path from 'node:path';
 
 import { installPointer } from './assets.js';
+import { laterKindOf, pointerPathOf } from './data-paths.js';
 import { type AssetBlob, type AssetOutcome, ensureBlobs, isStored } from './ensure-blobs.js';
 import { fileProblem } from './file-end.js';
 import type { FilesClient } from './files-http.js';
 import { ASSET_THRESHOLD_BYTES, planFolder } from './folder-plan.js';
+import type { FolderFile } from './folder-scan.js';
 import type { HeldFile } from './held-file.js';
 import { folderFiles } from './local/folder.js';
 import type { HashCache } from './local/hash-cache.js';
 import { hasLineBreak, ignoreInGit } from './local/pointer-files.js';
 import { pointerFolderProblems } from './pointer-folders.js';
+import { type LeftOut, filesNotTaken } from './site-kinds.js';
 
 export interface PushOptions {
   cache: HashCache;
@@ -24,6 +27,8 @@ export interface PushOptions {
 export interface AssetPush {
   outcomes: AssetOutcome[];
   problems: string[];
+  /** Large files of kinds that the site does not take, and that not every engine has: they stay as they are. */
+  leftOut: LeftOut[];
   /** Pointer files written beside large files. */
   written: string[];
   sent: number;
@@ -33,7 +38,14 @@ export interface AssetPush {
   notTried?: string[];
 }
 
-export const emptyPush = (): AssetPush => ({ outcomes: [], problems: [], written: [], sent: 0, reread: 0 });
+export const emptyPush = (): AssetPush => ({
+  outcomes: [],
+  problems: [],
+  leftOut: [],
+  written: [],
+  sent: 0,
+  reread: 0,
+});
 
 const nameProblem = (file: string): string | null =>
   hasLineBreak(file) ? `${JSON.stringify(file)}: rename the file; its name has a line break` : null;
@@ -52,6 +64,13 @@ async function pointTo(blob: LocalBlob, push: AssetPush): Promise<void> {
   }
   const { sha256, bytes, type } = blob;
   push.written.push((await installPointer(blob.local.place, { sha256, bytes, type })).pointer);
+}
+
+/** The large files of later kinds without a pointer: a pointer says that somebody wants the file in the store. */
+function laterFiles(files: readonly FolderFile[], thresholdBytes: number): FolderFile[] {
+  const paths = new Set(files.map((file) => file.path));
+  const isLater = ({ path: file, size }: FolderFile) => size > thresholdBytes && laterKindOf(file) !== null;
+  return files.filter((file) => isLater(file) && !paths.has(pointerPathOf(file.path)));
 }
 
 const hasLocalCopy = (blob: AssetBlob): blob is LocalBlob => blob.local !== null;
@@ -73,7 +92,11 @@ export async function pushAssets(
     client.onTransfer?.({ state: 'reading', file: path.relative(root, place) });
     return cache.hash(place);
   };
-  const plan = await planFolder(await folderFiles(root), thresholdBytes, { hash, nameProblem });
+  const files = await folderFiles(root);
+  push.leftOut = await filesNotTaken(client, laterFiles(files, thresholdBytes));
+  const isLeftOut = new Set(push.leftOut.flatMap((each) => each.files));
+  const sent = files.filter((file) => !isLeftOut.has(file.path));
+  const plan = await planFolder(sent, thresholdBytes, { hash, nameProblem });
   push.problems.push(...plan.problems, ...(await pointerFolderProblems(root)));
   await ensureBlobs(client, plan.blobs, push);
   for (const { blob } of push.outcomes.filter(isStored)) {

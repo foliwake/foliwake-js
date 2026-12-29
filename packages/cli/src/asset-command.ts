@@ -15,6 +15,7 @@ import type { ReplaceGuard } from './media/replace-guard.js';
 import { TransferDisplay } from './files/transfer-display.js';
 import { harmless } from './lib/plain-text.js';
 import type { Target } from './remote/servers.js';
+import type { Refused } from './setting-hint.js';
 import { COMMAND } from './settings.js';
 
 const C = COMMAND;
@@ -151,21 +152,31 @@ export abstract class AssetCommand extends Command {
     work: (file: string, progress: Progress) => Promise<T>,
   ): Promise<void> {
     const { endsCommand } = await import('./files/file-end.js');
+    const deferred: Refused[] | undefined = files.length > 1 ? [] : undefined;
     for (const [index, file] of files.entries()) {
       const progress: Progress = { sent: 0 };
       this.currentFile = file;
       try {
         report.added.push(await work(file, progress));
       } catch (error) {
-        const failed = await this.failedFile(error, file, progress);
+        const failed = await this.failedFile(error, file, progress, deferred);
         report.failed = [...(report.failed ?? []), failed];
         if (!endsCommand(error)) continue;
         const { file: _file, sent: _sent, changed: _changed, notSet: _notSet, ...problem } = failed;
         report.notTried = files.slice(index + 1);
+        await this.sayHints(deferred);
         this.sayNotTried(report);
         throw new EndedCommand(problem);
       }
     }
+    await this.sayHints(deferred);
+  }
+
+  /** The next steps for these refusals, together. */
+  protected async sayHints(refused: readonly Refused[] = []): Promise<void> {
+    if (this.client === null || refused.length === 0) return;
+    const { refusalHints } = await import('./asset-refusal.js');
+    for (const hint of await refusalHints(this.client, refused)) this.say(hint);
   }
 
   protected sayNotTried({ notTried = [] }: { notTried?: string[] }): void {
@@ -173,9 +184,14 @@ export abstract class AssetCommand extends Command {
   }
 
   /** Says why a file failed, and what was done of it all the same. */
-  private async failedFile(error: unknown, file: string, progress: Progress): Promise<FailedFile> {
+  private async failedFile(
+    error: unknown,
+    file: string,
+    progress: Progress,
+    deferred: Refused[] | undefined,
+  ): Promise<FailedFile> {
     const { sent, changed, notSet = [] } = progress;
-    const problem = await this.sayFailure(error, file);
+    const problem = await this.sayFailure(error, file, deferred);
     if (sent > 0) this.say(`${file}: ${sent} bytes sent.`);
     if (changed !== undefined) {
       const { addedLine } = await import('./render/media.js');
@@ -231,10 +247,13 @@ export abstract class AssetCommand extends Command {
     return this.exit(1);
   }
 
-  /** Says why the command, or the work on `file`, failed and the next step; answers the line of the reason. */
-  protected async sayFailure(error: unknown, file: string | undefined): Promise<string> {
+  /**
+   * Says why the command, or the work on `file`, failed and the next step; answers the line of the reason. `deferred`
+   * collects the refusals whose next step is said once for all files.
+   */
+  protected async sayFailure(error: unknown, file: string | undefined, deferred?: Refused[]): Promise<string> {
     const { failureLines } = await import('./asset-refusal.js');
-    const [first = '', ...hints] = await failureLines(this.client, error, file);
+    const [first = '', ...hints] = await failureLines(this.client, error, file, deferred);
     for (const line of [`Error: ${first}`, ...hints]) this.say(line);
     if (isDebug()) this.say(String((error as Error).stack ?? error));
     return first;

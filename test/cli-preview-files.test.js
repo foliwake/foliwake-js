@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +22,7 @@ import { NEEDED_ENGINE } from '../packages/cli/dist/project-files.js';
 import { previewProject } from '../packages/cli/dist/project-preview.js';
 import { operation } from './fixtures/cli-answers.js';
 import { timetableFile } from './helpers/indexed-file-fixtures.js';
+import { cutVideo, goodVideo } from './helpers/video.js';
 
 const run = promisify(execFile);
 const KB = 1024;
@@ -49,6 +50,7 @@ describe('path rules mirrored from the engine', () => {
     assert.equal(pointedFormatOf('x.GeoJSON').ext, '.geojson');
     assert.equal(pointedFormatOf('d.csv').contentType, 'text/csv; charset=utf-8');
     assert.equal(pointedFormatOf('d.json').contentType, 'application/json');
+    assert.equal(pointedFormatOf('turn.MP4').contentType, 'video/mp4');
     assert.equal(pointedFormatOf('img.png'), null);
     assert.equal(pointedFormatOf('x.zip'), null);
   });
@@ -218,6 +220,9 @@ async function startFilesApi() {
     sessions: new Map(),
     requests: [],
     refuse: new Set(),
+    refusal: 'FILE_KIND_NOT_ALLOWED',
+    downAs: 'STORE_DOWN',
+    onRequest: () => undefined,
     elsewhere: '',
     limited: 0,
   };
@@ -235,7 +240,7 @@ async function startFilesApi() {
   function answerFor(object, operation) {
     const key = `${object.sha256}.${object.ext}`;
     if (state.refuse.has(object.ext)) {
-      return { sha256: object.sha256, status: 'refused', code: 'FILE_KIND_NOT_ALLOWED', message: 'not allowed' };
+      return { sha256: object.sha256, status: 'refused', code: state.refusal, message: 'not allowed' };
     }
     if (state.stored.has(key)) return { sha256: object.sha256, status: 'present' };
     if (operation === 'check') return { sha256: object.sha256, status: 'missing' };
@@ -253,6 +258,7 @@ async function startFilesApi() {
     const url = new URL(req.url, origin);
     const body = await bodyOf(req);
     state.requests.push(`${req.method} ${url.pathname}`);
+    await state.onRequest(url.pathname, body);
     if (state.mode === 'old') return send(res, 404, { error: { code: 'NOT_FOUND', message: 'no route' } });
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(res, 401, { error: { code: 'TOKEN_INVALID' } });
     if (state.mode === 'forbidden') return send(res, 403, { error: { code: 'ROLE_FORBIDS', message: 'no' } });
@@ -261,6 +267,7 @@ async function startFilesApi() {
       res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0' });
       return res.end(JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'Too many file requests.' } }));
     }
+    if (state.mode === 'down') return send(res, 503, { error: { code: state.downAs, message: 'no store' } });
     if (state.mode === 'malformed') return send(res, 200, { objects: 'not a list' });
     if (state.mode === 'redirect' && req.method === 'PUT') {
       res.writeHead(307, { location: `${state.elsewhere}${url.pathname}` });
@@ -366,9 +373,10 @@ describe('preview of a folder with data files and pointers', () => {
     }
   });
 
-  async function preview(content, fake = fakeCore(), mode = 'ok', code = {}) {
+  async function preview(content, fake = fakeCore(), mode = 'ok', code = {}, onMade = () => undefined) {
     api.state.mode = mode;
     const cwd = await project(root, api.origin, content, code);
+    onMade(cwd);
     const out = [];
     const err = [];
     const io = { out: (text = '') => out.push(text), err: (text = '') => err.push(text), callerFor: () => fake.core };
@@ -445,6 +453,120 @@ describe('preview of a folder with data files and pointers', () => {
     } finally {
       api.state.refuse.delete('csv');
     }
+  });
+
+  describe('videos', () => {
+    const CLIP = goodVideo('a turn');
+    const LARGE = goodVideo(bytesOf(300 * KB, 71));
+    /** What a current server says of every site: a limit for each kind, whatever the site takes. */
+    const LIMITS = { geojson: {}, audio: {}, text: {}, indexed: {}, video: {}, image: {} };
+    const every = { 'clip.mp4': CLIP, 'cut.mp4': cutVideo(), 'large.mp4': LARGE, 'my clip.mp4': CLIP };
+    const names = Object.keys(every);
+    function currentCore(files) {
+      const fake = fakeCore();
+      const { status } = fake.core.sites;
+      fake.core.sites.status = async () => ({ ...(await status()), files });
+      return fake;
+    }
+    const puts = () => api.state.requests.filter((request) => request.startsWith('PUT')).length;
+    async function withoutVideos(refusal, run) {
+      Object.assign(api.state, { refusal });
+      api.state.refuse.add('mp4');
+      try {
+        return await run();
+      } finally {
+        api.state.refuse.delete('mp4');
+        api.state.refusal = 'FILE_KIND_NOT_ALLOWED';
+      }
+    }
+
+    const SITES = [
+      ['a current engine, `files: {}`', { limits: LIMITS }, 'FILE_KIND_NOT_ALLOWED'],
+      ['a current engine, no `files`', null, 'FILES_NOT_ENABLED'],
+      ['an older engine', { limits: { audio: {} } }, 'FILE_KIND_NOT_ALLOWED'],
+    ];
+    for (const [what, files, refusal] of SITES) {
+      test(`${what}: left out with one line, small, large, broken and badly named`, async () => {
+        const before = puts();
+        const send = () => preview({ 'index.md': '# Hi\n', ...every }, currentCore(files));
+        const run = await withoutVideos(refusal, send);
+        assert.equal(run.outcome.exit, 0, run.err);
+        assert.deepEqual(pushedPaths(run.pushes[0]), ['index.md']);
+        assert.equal(run.err, `Left out of content/, since site ${SITE} does not take videos: ${names.join(', ')}`);
+        assert.deepEqual(
+          run.outcome.notSent,
+          names.map((file) => ({ path: file, reason: 'type' })),
+        );
+        assert.equal(puts(), before);
+      });
+    }
+
+    test('a site that takes them: a small one inline, a large one by pointer', async () => {
+      const content = { 'index.md': '# Hi\n', 'clip.mp4': CLIP, 'large.mp4': LARGE };
+      const run = await preview(content, currentCore({ limits: LIMITS }));
+      assert.equal(run.outcome.exit, 0, run.err);
+      assert.deepEqual(pushedPaths(run.pushes[0]), ['clip.mp4', 'index.md', 'large.mp4.ptr']);
+      assert.equal(run.pushes[0].files[0].data, CLIP.toString('base64'));
+      assert.equal(run.err, '');
+      assert.deepEqual(run.outcome.notSent, []);
+    });
+
+    test('a site that takes them: a broken one stops the preview before anything is sent', async () => {
+      const before = puts();
+      const broken = { 'cut.mp4': cutVideo(), 'large.mp4': LARGE.subarray(0, -1) };
+      for (const [file, bytes] of Object.entries(broken)) {
+        const run = await preview({ 'index.md': '# Hi\n', 'a.mp3': bytesOf(300 * KB, 72), [file]: bytes });
+        assert.equal(run.outcome.exit, 1);
+        assert.match(run.err, new RegExp(`${file}: CONTENT_DATA_INVALID: The file is cut off`));
+        assert.deepEqual([run.pushes, puts()], [[], before]);
+      }
+      const named = await preview({ 'index.md': '# Hi\n', 'my clip.mp4': CLIP });
+      assert.match(named.err, /my clip\.mp4: the push cannot carry this path/);
+    });
+
+    test('a sign-in that may not ask, and an engine without the question: left out, and said why', async () => {
+      for (const [mode, code] of Object.entries({ forbidden: 'ROLE_FORBIDS', old: 'NOT_FOUND' })) {
+        const run = await preview({ 'index.md': '# Hi\n', 'clip.mp4': CLIP }, fakeCore(), mode);
+        assert.equal(run.outcome.exit, 0, run.err);
+        assert.match(run.err, new RegExp(`did not say whether site ${SITE} takes videos \\(${code}\\): clip\\.mp4$`));
+      }
+    });
+
+    for (const code of ['STORE_DOWN', 'FILE_CHECK_TIMEOUT', 'FILE_CHECK_FAILED']) {
+      test(`a server that cannot answer now (${code}) is taken for neither yes nor no`, async () => {
+        api.state.downAs = code;
+        const run = await preview({ 'index.md': '# Hi\n', 'clip.mp4': CLIP }, fakeCore(), 'down');
+        assert.equal(run.outcome.exit, 1);
+        assert.match(run.err, new RegExp(code));
+        assert.deepEqual(run.pushes, []);
+      });
+    }
+
+    test('the bytes that were checked are sent, whatever becomes of the file meanwhile', async () => {
+      const large = bytesOf(300 * KB, 73);
+      let cwd;
+      api.state.onRequest = async (request, body) => {
+        if (request.endsWith('/batch') && body.includes(sha256Of(large))) {
+          await writeFile(path.join(cwd, 'content/clip.mp4'), CLIP.subarray(0, -1));
+        }
+      };
+      try {
+        const content = { 'index.md': '# Hi\n', 'clip.mp4': CLIP, 'a.mp3': large };
+        const run = await preview(content, fakeCore(), 'ok', {}, (made) => (cwd = made));
+        assert.equal(run.outcome.exit, 0, run.err);
+        const sent = run.pushes[0].files.find((file) => file.path === 'clip.mp4');
+        assert.equal(sent.data, CLIP.toString('base64'));
+        assert.equal((await readFile(path.join(cwd, 'content/clip.mp4'))).length, CLIP.length - 1);
+      } finally {
+        api.state.onRequest = () => undefined;
+      }
+    });
+
+    test('a folder without videos asks nothing', async () => {
+      const before = api.state.requests.length;
+      assert.equal((await preview({ 'index.md': '# Hi\n' })).outcome.exit, 0);
+      assert.equal(api.state.requests.length, before);
+    });
   });
 
   test('an invalid pointer is refused locally with the engine code', async () => {

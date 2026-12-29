@@ -77,8 +77,8 @@ const checkLimitMs = (bytes: number): number => (8 + bytes / (100 * 1024 * 1024)
 export const DOWNLOAD_EXT = 'fwdl';
 
 /**
- * Whether the server may answer for the stored file only after it read all of it, apart from the upload: a large
- * indexed file always, a large download when the server stopped before it noted that the file is whole.
+ * Whether the server may answer for the stored file only after it checked it, apart from the upload: a large indexed
+ * file or video always, a large download when the server stopped before it noted that the file is whole.
  */
 export function isCheckedLater({ bytes, ext }: BlobId): boolean {
   if (ext === DOWNLOAD_EXT) return bytes > LARGE_FILE_BYTES;

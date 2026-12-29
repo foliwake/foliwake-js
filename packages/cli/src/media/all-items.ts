@@ -1,7 +1,9 @@
 // Every page of `media.list`.
 import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
 
+import { CoreFailure } from '../remote/core-failure.js';
 import type { Catalog } from './add-item.js';
+import { tooOldFor } from './refused-format.js';
 import { codeOf, readOnce } from './requests.js';
 
 const PAGE = 200;
@@ -48,5 +50,21 @@ export async function allItems({ core, site }: Catalog, filters: Filters, read =
       totals = [];
       cursor = undefined;
     }
+  }
+}
+
+/** Whether the server refused the question for the kind it names. */
+function isAboutKind(error: unknown): boolean {
+  if (!(error instanceof CoreFailure) || error.coreError.code !== 'INVALID_INPUT') return false;
+  return error.coreError.fields?.some(({ path }) => path === 'kind') ?? false;
+}
+
+/** The same of items of one kind, which an older server may not know. */
+export async function itemsOfKind(catalog: Catalog, filters: Filters): Promise<ItemRows> {
+  try {
+    return await allItems(catalog, filters);
+  } catch (error) {
+    if (filters.kind === undefined || !isAboutKind(error)) throw error;
+    throw new Error(tooOldFor(catalog.files.origin, filters.kind));
   }
 }

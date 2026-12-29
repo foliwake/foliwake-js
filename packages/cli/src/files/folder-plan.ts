@@ -8,6 +8,7 @@ import type { AssetBlob } from './ensure-blobs.js';
 import { fileProblem } from './file-end.js';
 import { type FolderFile, pushablePath, unpushableLine } from './folder-scan.js';
 import { HeldFile } from './held-file.js';
+import { isCheckedHere, requireSound } from './local-check.js';
 import { readPointerFor } from './pointer.js';
 
 /** Data files above this size go by pointer (the engine's ASSET_THRESHOLD_BYTES). */
@@ -54,8 +55,15 @@ async function pointerBlob(
   return { ...blob, local: hashed.held };
 }
 
+/** Refuses a data file that is known here to be broken, before all of it is read. */
+async function requireSoundFile({ absolute, path }: FolderFile, format: DataFormat): Promise<void> {
+  const ext = extOf(format);
+  if (isCheckedHere(ext)) await requireSound({ held: await HeldFile.at(absolute, path), ext });
+}
+
 /** The blob of a data file without a pointer, hashed now. */
 export async function dataBlob(file: FolderFile, format: DataFormat, hash: FileHash = readNow): Promise<AssetBlob> {
+  await requireSoundFile(file, format);
   const { held, sha256, size } = await hashedFile(file, hash);
   const type = format.contentType;
   return { path: file.path, sha256, bytes: size, ext: extOf(format), type, local: held, pointed: false };

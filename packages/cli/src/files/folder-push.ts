@@ -19,9 +19,11 @@ import { open } from 'node:fs/promises';
 import { pointedFormatOf, pointerPathOf } from './data-paths.js';
 import type { DataFormat } from './data-kinds.js';
 import { type AssetBlob, type AssetOutcome, ensureBlobs, isStored, outcomeLine } from './ensure-blobs.js';
+import { fileProblem } from './file-end.js';
 import type { FilesClient } from './files-http.js';
 import { ASSET_THRESHOLD_BYTES, type FolderPlan, dataBlob, planFolder, pointerFits } from './folder-plan.js';
 import type { FolderFile } from './folder-scan.js';
+import { isCheckedHere, requireSoundBytes } from './local-check.js';
 import { type Pointer, pointerBytes } from './pointer.js';
 
 /** The raw bytes one push carries at most: their base64 stays below the engine's 700 KB (MAX_PUSH_BASE64). */
@@ -159,9 +161,11 @@ async function plannedRead(file: FolderFile): Promise<Buffer> {
  * The inline files, each read no larger than planned: the plan kept their sum within MAX_INLINE_BYTES, so a file
  * that grew since cannot overrun the push.
  */
-async function inlineFiles(plan: FolderPlan): Promise<PushedFile[]> {
+async function inlineFiles(plan: FolderPlan, checked: CheckedBytes): Promise<PushedFile[]> {
   const files: PushedFile[] = [];
-  for (const file of plan.inline) files.push({ path: file.path, bytes: await plannedRead(file) });
+  for (const file of plan.inline) {
+    files.push({ path: file.path, bytes: checked.get(file.path) ?? (await plannedRead(file)) });
+  }
   return files;
 }
 
@@ -201,6 +205,24 @@ export interface PushScan {
   tables?: readonly string[];
 }
 
+/** The inline files that this computer checks, by their path: the bytes that were checked are those that are sent. */
+type CheckedBytes = ReadonlyMap<string, Buffer>;
+
+/** Reads and checks these files, and names the broken ones: no upload checks what a push carries as it is. */
+async function checkInline(plan: FolderPlan): Promise<CheckedBytes> {
+  const checked = new Map<string, Buffer>();
+  for (const file of plan.inline) {
+    const ext = pointedFormatOf(file.path)?.ext.slice(1);
+    if (ext === undefined || !isCheckedHere(ext)) continue;
+    const bytes = await plannedRead(file);
+    checked.set(file.path, bytes);
+    await requireSoundBytes(bytes, ext).catch((error: unknown) => {
+      plan.problems.push(fileProblem(file.path, error));
+    });
+  }
+  return checked;
+}
+
 /** The plan of a push, refused whole before any upload when anything in it cannot be carried. */
 async function plannedPush(scan: PushScan, thresholdBytes: number) {
   const tables = scan.tables ?? [];
@@ -208,8 +230,9 @@ async function plannedPush(scan: PushScan, thresholdBytes: number) {
   plan.problems.unshift(...scan.problems);
   if (plan.problems.length === 0) await fitInline(plan, tables);
   if (plan.problems.length === 0) plan.problems.push(...sameNameLines(plan));
+  const checked: CheckedBytes = plan.problems.length === 0 ? await checkInline(plan) : new Map();
   if (plan.problems.length > 0) throw new FolderPushError(plan.problems);
-  return plan;
+  return { plan, checked };
 }
 
 /**
@@ -223,10 +246,10 @@ export async function pushFolder(
   clientOf: FilesClientOf,
   thresholdBytes = ASSET_THRESHOLD_BYTES,
 ): Promise<FolderPush> {
-  const plan = await plannedPush(scan, thresholdBytes);
+  const { plan, checked } = await plannedPush(scan, thresholdBytes);
   const ensured = plan.blobs.length > 0 ? await ensureBlobs(clientOf(), plan.blobs) : { outcomes: [], sent: 0 };
   const failed = ensured.outcomes.filter((outcome) => !isStored(outcome));
   if (failed.length > 0) throw new FolderPushError(failed.map(outcomeLine));
-  const pushed = [...(await inlineFiles(plan)), ...blobPointers(plan.blobs)].sort(byPathOrder);
+  const pushed = [...(await inlineFiles(plan, checked)), ...blobPointers(plan.blobs)].sort(byPathOrder);
   return { files: pushed, outcomes: ensured.outcomes, sent: ensured.sent };
 }

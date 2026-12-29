@@ -55,7 +55,7 @@ describe('--json of the project commands', () => {
         asked.push('status');
         const number = asked.filter((each) => each === 'status').length;
         if (asked.includes(statusFailsAfter) || number === failingStatus) throw { coreError: UNAVAILABLE };
-        return { ...answers.siteStatus, files: { limits: { text: {}, video: {} } } };
+        return { ...answers.siteStatus, files: { limits: { text: {}, scene: {} } } };
       },
       'sites.list': () => answers.sitesList,
       'channels.preview': () => {
@@ -193,8 +193,8 @@ describe('--json of the project commands', () => {
     assert.equal(asked.at(-1), 'push', 'nothing is asked after the refusal');
     assert.deepEqual(run.json.problems.map(({ code }) => code), [REFUSED.code]);
     assert.deepEqual(run.json.notSent, [{ path: 'plan.docx', reason: 'type' }]);
-    assert.deepEqual(run.json.unknownKinds, ['video']);
-    assert.match(run.stderr, /does not know: video/);
+    assert.deepEqual(run.json.unknownKinds, ['scene']);
+    assert.match(run.stderr, /does not know: scene/);
   });
 
   test('a refused sync without diagnostics: the reason of the source, not the general one', async () => {

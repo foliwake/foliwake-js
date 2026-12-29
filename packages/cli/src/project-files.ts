@@ -13,7 +13,8 @@ import { dataExtensions, isPageOrImage } from './files/data-paths.js';
 import { type AssetOutcome, FilesApiMissing } from './files/ensure-blobs.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FolderPushError, pushFolder } from './files/folder-push.js';
-import { type FolderScan, FolderRootError, type SkippedPath, scanFolder } from './files/folder-scan.js';
+import { type FolderScan, FolderRootError, type SkippedPath, scanFolder, settleLater } from './files/folder-scan.js';
+import { filesNotTaken, leftOutLine } from './files/site-kinds.js';
 import { readCollectionTexts } from './project-file.js';
 import { COMMAND } from './settings.js';
 import { cliVersion } from './version.js';
@@ -87,6 +88,25 @@ function filesApiRefusal(error: FilesApiError): ConnectRefused {
   const line = `The files API refused (${error.code}): ${error.detail}`;
   if (error.status === 401 || error.status === 403) return new ConnectRefused(`${line}\n${FILES_GRANT}`);
   return new ConnectRefused(line);
+}
+
+const didNotAnswer = ({ origin, site }: FilesTarget): string =>
+  `${origin} did not answer which kinds of files site ${site} takes. Preview again. ${NOTHING_PUSHED}`;
+
+/**
+ * Asks which of the later files of the scan the site takes, and puts those among the files. The others are left out,
+ * with a line for each kind. Nothing is asked when there are none.
+ */
+export async function settleKinds(scan: FolderScan, target: FilesTarget, io: ConnectIO): Promise<SkippedPath[]> {
+  const client = target.token === null ? null : filesClientOf(target, io)();
+  const leftOut = await filesNotTaken(client, scan.later).catch((error: unknown) => {
+    if (error instanceof FilesApiError) throw filesApiRefusal(error);
+    throw error instanceof TypeError ? new ConnectRefused(didNotAnswer(target)) : error;
+  });
+  for (const each of leftOut) io.err(leftOutLine(`${CONTENT}/`, target.site, each));
+  const files = leftOut.flatMap((each) => each.files);
+  settleLater(scan, new Set(files));
+  return files.map((file) => ({ path: file, reason: 'type' }));
 }
 
 /**

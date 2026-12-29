@@ -23,6 +23,7 @@ import {
   unexpectedAnswer,
 } from './files-http.js';
 import type { HeldFile } from './held-file.js';
+import { requireSound } from './local-check.js';
 import type { Wait } from './wait.js';
 
 /** A file as the batch declares it. */
@@ -373,10 +374,11 @@ export interface UploadOptions {
 
 /**
  * Uploads one file unless the server has it; how many of its bytes this client sent. When this returns the server has
- * the file, and the file here still has those bytes.
+ * the file, and the file here still has those bytes. One that is known here to be broken is refused before a request.
  */
 export async function uploadFile(client: FilesClient, file: LocalFile, options: UploadOptions = {}): Promise<Tally> {
   const { tally = { sent: 0 }, first = null } = options;
+  await requireSound(file);
   const wait = waitForCheck(client, file);
   const waits = { wait, elsewhere: waitForOthers(client, wait), isAwaited: false, last: null };
   const upload: Upload = { client, file, ...waits, tally, triesLeft: NEW_TRIES, first };

@@ -15,12 +15,15 @@ import { ImportRecord } from '../../media/import-record.js';
 import { bytesIn } from '../../media/plain-file.js';
 import { Unanswered, failureBehind } from '../../media/requests.js';
 import { doneLine, planLines } from '../../render/media-copy.js';
+import type { Refused } from '../../setting-hint.js';
 
 /** One item of the answer of --json: what the plan said, and what became of it when there was work. */
 interface ItemReport extends Partial<Omit<ImportedItem, 'name'>> {
   name: string;
   state: State;
   why?: string;
+  /** The code of the server's refusal in the plan. */
+  code?: string;
   notes: string[];
   /** The former names it gets with this import. */
   formerNames: string[];
@@ -39,6 +42,10 @@ const isInSite = ({ state, outcome }: ItemReport): boolean => state === 'there' 
 const willBe = ({ state }: ItemReport): boolean => ['there', 'new', 'unfinished'].includes(state);
 
 const NOT_ASKED = 'Not a terminal: pass --yes to import without being asked, or --dry-run to see the plan.';
+
+/** What the server refuses in the plan. */
+const refusedOf = (decisions: readonly Decision[]): Refused[] =>
+  decisions.flatMap(({ code, item }) => (code === undefined ? [] : [{ code, file: `${item.name}.${item.ext}` }]));
 
 export default class AssetImport extends AssetCommand {
   static summary = 'Add the files of an export to the media catalog of a site, under the same names';
@@ -82,6 +89,7 @@ export default class AssetImport extends AssetCommand {
         return { name: item.name, ...said, formerNames: formerNamesOf(decision) };
       });
       for (const line of planLines(list, decisions)) this.log(line);
+      await this.sayHints(refusedOf(decisions));
       if (!dryRun) await this.importAll(catalog, root, decisions, record, report.items, confirm);
     } finally {
       record.close();

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 const KINDS = {
   ...{ jpg: 'image', png: 'image', webp: 'image', gif: 'image', avif: 'image' },
   ...{ mp3: 'audio', csv: 'text', json: 'text', txt: 'text', geojson: 'geojson', fwix: 'indexed', fwdl: 'file' },
+  mp4: 'video',
 };
 
 const CROCKFORD = '0123456789abcdefghjkmnpqrstvwxyz';
@@ -20,6 +21,11 @@ function itemIdOf(site, request) {
 }
 
 const refusal = (code, category, message, retryable = false) => ({ code, category, message, retryable });
+
+const VIDEO_NOT_ALLOWED =
+  'The media catalog of this site does not take a video: "files.allow" of the site does not name "video". To keep ' +
+  'the file as it is, only to be downloaded, upload it with the extension "fwdl" and name it with ext "fwdl" and ' +
+  'original "mp4".';
 
 class Refused extends Error {
   constructor(status, coreError) {
@@ -49,11 +55,16 @@ export function fakeCatalog(stored) {
     return item;
   }
 
+  const isKnown = (ext) => KINDS[ext] !== undefined && (ext !== 'mp4' || catalog.videos !== 'unknown');
+
   /** The file as a version names it: of a format the catalog knows, and with `original` exactly for a download. */
   function requireNamed({ ext, original }) {
     if (!catalog.takesFiles && original !== undefined) throw unknownWord('file');
-    if (KINDS[ext] === undefined || (!catalog.takesFiles && KINDS[ext] !== 'image')) {
+    if (!isKnown(ext) || (!catalog.takesFiles && KINDS[ext] !== 'image')) {
       throw new Refused(422, refusal('MEDIA_KIND_UNSUPPORTED', 'refused', `"${ext}" is no format it knows.`));
+    }
+    if (ext === 'mp4' && catalog.videos === 'not-allowed') {
+      throw new Refused(422, refusal('FILE_KIND_NOT_ALLOWED', 'refused', VIDEO_NOT_ALLOWED));
     }
     if ((ext === 'fwdl') === (original !== undefined)) return;
     throw new Refused(400, refusal('MEDIA_FILE_INVALID', 'invalid', '`original` is for downloads, and only for them.'));
@@ -65,7 +76,7 @@ export function fakeCatalog(stored) {
       requireNamed(file);
       return undefined;
     } catch (error) {
-      if (error.coreError?.code !== 'MEDIA_KIND_UNSUPPORTED') throw error;
+      if (error.coreError?.category !== 'refused') throw error;
       return { code: error.coreError.code, message: error.message };
     }
   }
@@ -179,6 +190,7 @@ export function fakeCatalog(stored) {
   // unless a test says more, so that a client that stops at the first page is seen.
   function list(input) {
     if (input.trashed !== undefined && !catalog.hasTrash) throw unknownWord();
+    if (input.kind === 'video' && catalog.videos === 'unknown') throw wrongValue('kind');
     const all = items.filter((item) => fits(item, input)).sort((a, b) => (a.path < b.path ? -1 : 1));
     const rest = all.filter(({ path }) => input.cursor === undefined || path > input.cursor);
     const page = rest.slice(0, Math.min(catalog.pageMax, input.limit ?? 50));
@@ -186,8 +198,11 @@ export function fakeCatalog(stored) {
     return { items: page.map((item) => ({ ...item, current: currentOf(item) })), total: all.length, cursor };
   }
 
-  function unknownWord(path = '') {
-    const fields = [{ path, message: 'holds an unknown key' }];
+  const unknownWord = (path = '') => invalidInput(path, 'holds an unknown key');
+  const wrongValue = (path) => invalidInput(path, 'is not valid');
+
+  function invalidInput(path, message) {
+    const fields = [{ path, message }];
     return new Refused(400, { ...refusal('INVALID_INPUT', 'invalid', 'The input is not valid.'), fields });
   }
 
@@ -293,6 +308,8 @@ export function fakeCatalog(stored) {
     saveLate: (name, input) => void change(name, input),
     /** False plays a server whose catalog takes pictures only. */
     takesFiles: true,
+    /** `not-allowed`: the site does not name the kind; `unknown`: the server is older than it. */
+    videos: 'taken',
     /** The SHA-256 of stored files whose check has not ended; a batch that answers `present` ends it. */
     unverified: new Set(),
     /** False plays a server older than the trash. */

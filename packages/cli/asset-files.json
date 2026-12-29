@@ -1,6 +1,6 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/5cd8574e10441e6fee66aca7e0f9d39454b0fdc2/src/files/local",
-  "commit": "5cd8574e10441e6fee66aca7e0f9d39454b0fdc2",
+  "source": "https://github.com/foliwake/foliwake/tree/cd9f87245969c0d4ae3d0ccc7c14a0d0a51bb43d/src/files/local",
+  "commit": "cd9f87245969c0d4ae3d0ccc7c14a0d0a51bb43d",
   "license": "Apache-2.0",
   "changes": [
     {
@@ -10,7 +10,7 @@
     }
   ],
   "modules": {
-    "blob-cache.ts": "afa7149b8c51aa28988fd2da3817f464ed6cd8ccf8e9cf99ee0f49f1721ac7d4",
+    "blob-cache.ts": "5b3860860b77749aa1059980398f77f46c1127600b1c17a4234f25b8efb061c7",
     "cache-dir.ts": "6b27f41525353ad227aaeded1389d61dc562f8f8e2d60aa7955ba7aaec6804b8",
     "folder.ts": "da5b1e62e43159f1c37a46f05b3242db5d48693717f7dce6f2e69269be72cba0",
     "hash-cache.ts": "e7d761a944b87a929088e2e7998cd1b5f80724713021ce6eb94584556ee5aafe",

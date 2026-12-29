@@ -21,6 +21,7 @@ import {
   kindsNotKnownLine,
   olderEngineRefusal,
   requirePage,
+  settleKinds,
   skippedLines,
 } from './project-files.js';
 import { operationProblemLines, operationProblems } from './render/operation-problems.js';
@@ -197,6 +198,7 @@ async function sendContent(
   const { core, site, io } = run;
   // Before anything is stored or pushed, so that a refusal of either does not hide it.
   await reportUnknownKinds(run, scan);
+  run.outcome.notSent.push(...(await settleKinds(scan, target, io)));
   const tables = await contentTables(run.cwd, source.id, commit);
   const { files } = await contentPush(scan, target, io, tables);
   io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${site} on ${target.origin}…`);

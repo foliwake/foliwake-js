@@ -251,12 +251,14 @@ describe('release diff: pictures and files of a page', () => {
       itemOf('a/swapped', 'replaced', { live: [at(1), at(2)], preview: [at(1), at(2)], replaced: 2 }),
       itemOf('a/fewer', 'fewer', { live: [at(1, 2)], preview: [at(1)] }),
       itemOf('a/song', 'removed', { live: [at(4)], kind: 'audio' }),
+      itemOf('a/turn', 'removed', { live: [at(1)], kind: 'video' }),
       itemOf(null, 'removed', { live: [at(1)], item: 'it_gone' }),
     ];
     const run = await diffOf([changedWith(differenceOf({ items }))]);
-    const shown = linesOf(run).filter((line) => /^(picture|recording) /.test(line));
+    const shown = linesOf(run).filter((line) => /^(picture|recording|video) /.test(line));
     assert.deepEqual(shown, [
       'recording a/song: gone from the page; on live version 4 at 1 place',
+      'video a/turn: gone from the page; on live version 1 at 1 place',
       'picture it_gone (not in Media any more, or not open to you): gone from the page; on live version 1 at 1 place',
       'picture a/fewer: at fewer places: on live version 1 at 2 places, in the preview version 1 at 1 place',
       'picture a/replaced: replaced, version 2 → 3 at 3 places',

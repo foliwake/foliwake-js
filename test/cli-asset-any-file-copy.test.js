@@ -122,7 +122,10 @@ describe('export and import of files of every kind', { timeout: 280_000 }, () =>
   });
 
   test('no kind goes with the file of another one', async () => {
-    const EXTENSIONS = { image: 'png', audio: 'mp3', text: 'csv', geojson: 'geojson', indexed: 'fwix', file: 'fwdl' };
+    const EXTENSIONS = {
+      ...{ image: 'png', audio: 'mp3', text: 'csv', geojson: 'geojson', indexed: 'fwix' },
+      ...{ video: 'mp4', file: 'fwdl' },
+    };
     from.put('a', [PDF], { format: { ext: 'png' } });
     await exported();
     const list = await listOf(folder);

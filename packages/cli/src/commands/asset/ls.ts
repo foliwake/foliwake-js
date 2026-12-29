@@ -9,7 +9,7 @@ import { itemRowLines } from '../../render/media.js';
 const NO_MATCH = 'No matching items.';
 
 export default class AssetLs extends AssetCommand {
-  static summary = "The items of the site's media catalog: pictures, recordings, data files and downloads";
+  static summary = "The items of the site's media catalog: pictures, recordings, videos, data files and downloads";
 
   static description =
     'Look here before you add a file that may be there already. --query finds a text in a name, title, alt text ' +
@@ -41,10 +41,10 @@ export default class AssetLs extends AssetCommand {
   async run(): Promise<unknown> {
     const { flags } = await this.parse(AssetLs);
     const catalog = await this.catalog(flags);
-    const { allItems } = await import('../../media/all-items.js');
+    const { itemsOfKind } = await import('../../media/all-items.js');
     const { folder, query, tag: tags } = flags;
     const filters = { folder, query, tags, kind: flags.type };
-    const { items } = flags.trash ? await this.trash(catalog, filters) : await allItems(catalog, filters);
+    const { items } = flags.trash ? await this.trash(catalog, filters) : await itemsOfKind(catalog, filters);
     for (const line of itemRowLines(items)) this.log(line);
     const isWhole = Object.values(filters).every((value) => value === undefined);
     if (items.length === 0) this.log(isWhole ? (flags.trash ? 'The trash is empty.' : 'No items.') : NO_MATCH);
@@ -53,8 +53,8 @@ export default class AssetLs extends AssetCommand {
 
   /** The last item put in the trash first. */
   private async trash(catalog: Catalog, filters: Filters): Promise<ItemRows> {
-    const { allItems } = await import('../../media/all-items.js');
+    const { itemsOfKind } = await import('../../media/all-items.js');
     const { askTrash } = await import('../../media/trash.js');
-    return askTrash(catalog, () => allItems(catalog, { ...filters, trashed: true, order: 'newest' }));
+    return askTrash(catalog, () => itemsOfKind(catalog, { ...filters, trashed: true, order: 'newest' }));
   }
 }

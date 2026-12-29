@@ -15,7 +15,7 @@ import type { Tally } from '../../files/upload.js';
 import { localRuntime } from '../../local-runtime.js';
 import { type NamedTarget, addCommand } from '../../media/add-command.js';
 import type { AddedItem, ItemTexts, TextName } from '../../media/add-item.js';
-import { dataExtOf, isDownload, itemFormatOf, nounOf } from '../../media/item-kinds.js';
+import { dataExtOf, isDownload, itemFormatOf, kindOf, nounOf } from '../../media/item-kinds.js';
 import { itemPathOf, pictureFormatOf } from '../../media/names.js';
 
 const CONTENT = 'content';
@@ -88,9 +88,10 @@ export default class AssetAdd extends AssetCommand {
   static description =
     'A picture (jpg, png, webp, gif or avif, still) becomes an item of the media catalog, named by its path below ' +
     'content/ without the extension, or by --as; nothing is written in the project. Any other file becomes an item ' +
-    'when --as names it: a recording (mp3), a data file (geojson, csv, json, txt, fwix), which the server checks, ' +
-    'or a file of any other type, which is only downloaded and which nobody checks. --as-file keeps a file of a ' +
-    'known type as such a download too. Pages can show pictures only so far. The same file again changes ' +
+    'when --as names it: a recording (mp3), a video (mp4) or a data file (geojson, csv, json, txt, fwix), which the ' +
+    'server checks, or a file of any other type, which is only downloaded and which nobody checks. --as-file ' +
+    'keeps a file of a known type as such a download too. A video needs a site that allows videos (files.allow); ' +
+    'it is checked here before it is sent, and never becomes a download by itself. The same file again changes ' +
     'nothing, its words only with --update; another one under a name that is there needs --update and becomes its ' +
     'new version, when it is of the same kind. When several pages show the picture, they are named, and a terminal ' +
     'asks before all of them change; without a terminal --all-pages is needed. A file outside this folder is ' +
@@ -102,6 +103,7 @@ export default class AssetAdd extends AssetCommand {
   static examples = [
     '<%= config.bin %> asset add left-arm.png --as signs/left-arm --alt "A driver signals a left turn"',
     '<%= config.bin %> asset add manual.pdf --as manuals/engine --title "Engine manual"',
+    '<%= config.bin %> asset add turn.mp4 --as video/turn --title "A left turn"',
     '<%= config.bin %> asset add content/maps/basemap.mp3',
   ];
 
@@ -151,6 +153,7 @@ export default class AssetAdd extends AssetCommand {
     await this.eachFile(paths, report, async (file, progress) => {
       if (flags.as === undefined && !isPicture(file)) return this.add(client, file, progress);
       const format = itemFormatOf(file, asDownload);
+      if (kindOf(format) === 'video') await this.sayVideoNotes(file);
       const how = { name: nameOf(file, flags.as), options, allPages: flags['all-pages'] ?? false, progress };
       const added = await this.addItem(client, { file, format }, how);
       const { server, site, config } = flags;
@@ -190,11 +193,20 @@ export default class AssetAdd extends AssetCommand {
     }
   }
 
+  /** What of a video plays late or not everywhere, before it is sent. A file that cannot be read fails in its turn. */
+  private async sayVideoNotes(file: string): Promise<void> {
+    const { videoNotes } = await import('../../files/video-notes.js');
+    for (const note of await videoNotes(file).catch(() => [])) this.say(`Note: ${note}`);
+  }
+
   private async add(client: FilesClient, file: string, tally: Tally): Promise<AddedAsset> {
-    if (dataExtOf(file) === null) throw new Error(needsName(file));
+    const ext = dataExtOf(file);
+    if (ext === null) throw new Error(needsName(file));
     const { addAsset, addableFormat } = await import('../../files/assets.js');
-    const isCheckedWhole = addableFormat(file).validate === 'stream';
-    if (isCheckedWhole) this.say(`${file}: not checked on this computer; the server checks the whole file.`);
+    const { isCheckedHere } = await import('../../files/local-check.js');
+    const isUnchecked = addableFormat(file).validate === 'stream' && !isCheckedHere(ext);
+    if (isUnchecked) this.say(`${file}: not checked on this computer; the server checks the whole file.`);
+    if (kindOf({ ext }) === 'video') await this.sayVideoNotes(file);
     const one = await addAsset(client, file, tally);
     const sent = one.sent === 0 ? 'already stored' : `${one.sent} bytes sent`;
     this.log(`${one.pointer}: ${one.sha256.slice(0, 12)}… (${one.bytes} bytes; ${sent})`);

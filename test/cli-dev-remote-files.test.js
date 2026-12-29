@@ -40,7 +40,7 @@ async function start(origin, options = {}) {
 }
 
 test('which addresses are files of the site', () => {
-  for (const ext of ['mp3', 'csv', 'json', 'txt', 'geojson', 'fwix', 'zip', 'fwdl']) {
+  for (const ext of ['mp3', 'mp4', 'csv', 'json', 'txt', 'geojson', 'fwix', 'zip', 'fwdl']) {
     const path = `/media/${HASH}.${ext}`;
     assert.deepEqual(classifyRemoteRoute(path), { kind: 'file', path });
     assert.deepEqual(classifyRemoteRoute(`/news/_fw${path}`), { kind: 'file', path });
@@ -111,6 +111,7 @@ describe('over a site', T, () => {
       Object.fromEntries([
         route(MP3, 'mp3', 'audio/mpeg'),
         route(LARGE, 'mp3', 'audio/mpeg'),
+        route(LARGE, 'mp4', 'video/mp4'),
         route(LARGE, 'fwix', 'application/vnd.foliwake.fwix', { partsOnly: true }),
         route(MP3, 'png', 'image/png'),
         route(LARGE, 'png', 'image/png'),
@@ -159,6 +160,23 @@ describe('over a site', T, () => {
     const answer = await get(pathOf(LARGE, 'mp3'));
     assert.equal(answer.status, 200);
     assert.ok(Buffer.from(await answer.arrayBuffer()).equals(LARGE));
+  });
+
+  test('a video, by the ranges a player asks for: the start, the end and the middle', async () => {
+    const { get } = await start(site.origin);
+    const at = pathOf(LARGE, 'mp4');
+    const size = LARGE.length;
+    for (const [range, first, last] of [
+      ['bytes=0-1', 0, 1],
+      [`bytes=${size - 100}-`, size - 100, size - 1],
+      ['bytes=5000000-9000000', 5_000_000, 9_000_000],
+    ]) {
+      const part = await get(at, { headers: { Range: range } });
+      assert.deepEqual([part.status, part.headers.get('content-type')], [206, 'video/mp4']);
+      assert.equal(part.headers.get('content-range'), `bytes ${first}-${last}/${size}`);
+      assert.equal(part.headers.get('content-disposition'), null, 'it is played, not downloaded');
+      assert.equal((await part.arrayBuffer()).byteLength, last - first + 1);
+    }
   });
 
   test('a picture is sent whole, whatever range is asked for, and refused above its limit', async () => {
