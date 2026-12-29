@@ -90,7 +90,8 @@ function cleanEnv(env) {
   return { ...Object.fromEntries(clean), NO_COLOR: '1', ...env };
 }
 
-function typeInto(args, { cwd, env }, key) {
+/** Runs a command in what it takes for a terminal and types `key` at the question that has these words. */
+export function typeInto(args, { cwd, env }, key, question = 'to site') {
   const command = ['--import', AS_TERMINAL, ENGINE_BIN, ...args];
   const child = spawn(process.execPath, command, { cwd, env: cleanEnv(env) });
   const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
@@ -98,7 +99,7 @@ function typeInto(args, { cwd, env }, key) {
   child.stderr.on('data', (chunk) => (stderr += chunk));
   child.stdout.on('data', (chunk) => {
     stdout += chunk;
-    if (isAsked || !stdout.includes('to site')) return;
+    if (isAsked || !stdout.includes(question)) return;
     isAsked = true;
     // A pipe that is left open would keep the command from ending.
     child.stdin.end(key);

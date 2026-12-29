@@ -3,6 +3,8 @@
 // engine's, whose own tests hold them; a test here overrides `intercept` to play a failure.
 import { createHash } from 'node:crypto';
 
+import { isItemPath } from '../../packages/cli/dist/media/names.js';
+
 /** The kind of an item by the extension of its file, as the journal of the catalog has it. */
 const KINDS = {
   ...{ jpg: 'image', png: 'image', webp: 'image', gif: 'image', avif: 'image' },
@@ -209,6 +211,7 @@ export function fakeCatalog(stored) {
   /** Only a server that knows drafts takes `versions`; it tells the newest `historyMax` of them. */
   function resolve(input) {
     const { site, names, versions, ...others } = input;
+    if (!names.every((name) => name.startsWith('~') || isItemPath(name))) throw wrongValue('names');
     if (Object.keys(others).length > 0 || (versions !== undefined && !catalog.tellsVersions)) {
       throw unknownWord();
     }
@@ -268,6 +271,25 @@ export function fakeCatalog(stored) {
     return { id, title, path, shared, source: 'has', ...channels };
   }
 
+  /** The items that `catalog.shown` lists no page for, those with the oldest version first. */
+  function unused(input) {
+    const { live, preview } = catalog.releases;
+    const from = { live, preview, catalog: { revision: requests.length } };
+    if ([live, preview].some(({ state }) => state === 'unread')) {
+      return { ...from, complete: false, total: null, bytes: null, items: [] };
+    }
+    const byAge = (a, b) => (currentOf(a).at < currentOf(b).at ? -1 : 1);
+    const all = items.filter((item) => fits(item, input) && !catalog.shown[item.path]?.length).sort(byAge);
+    const rows = all.map((item) => {
+      const { n, bytes, at, original } = currentOf(item);
+      const { id, path, kind, title } = item;
+      return { id, path, kind, title, original: original ?? null, current: { n, bytes, at } };
+    });
+    const bytes = rows.reduce((sum, { current }) => sum + current.bytes, 0);
+    const told = { complete: rows.length <= catalog.unusedMax, total: rows.length, bytes };
+    return { ...from, ...told, items: rows.slice(0, catalog.unusedMax) };
+  }
+
   function change(name, input) {
     const known = answers.get(input.request);
     if (known) return known;
@@ -284,6 +306,7 @@ export function fakeCatalog(stored) {
     if (name === 'media.resolve') return resolve(input);
     if (name === 'media.createPlan') return createPlan(input);
     if (name === 'media.uses') return uses(input);
+    if (name === 'media.unused') return unused(input);
     if (name === 'media.get') return told(required(input.item));
     if (name === 'media.request') {
       return { request: input.request, state: answers.has(input.request) ? 'applied' : 'unknown', reason: null };
@@ -320,12 +343,20 @@ export function fakeCatalog(stored) {
     shown: {},
     /** The pages `media.uses` names at most; it counts all. */
     usesMax: 200,
+    /** What `media.unused` says of the releases it read, and the most items it names. */
+    releases: {
+      live: { state: 'read', release: 'sr_live', pages: 3 },
+      preview: { state: 'read', release: 'sr_preview', pages: 4 },
+    },
+    unusedMax: 5000,
     /** (path, file) → `{ code, message }` for a picture `media.createPlan` refuses, or undefined. */
     refuses: () => undefined,
     historyMax: 50,
     maxBytes: 10 * 1024 * 1024,
     /** (name, input, answered) → `lost` to cut the connection once the call is done, a core error, or undefined. */
     intercept: () => undefined,
+    /** (name, data) → the answer that is sent in its place: plays a server that answers wrongly. */
+    alter: (_name, data) => data,
     /** The HTTP answer of one call: { status, body }, or `lost`. */
     call(name, input) {
       requests.push({ name, input });
@@ -334,7 +365,7 @@ export function fakeCatalog(stored) {
         // Saved, as the server says when only the answer could not be read; any other failure comes before the work.
         if (planned?.code === 'MEDIA_ANSWER_UNAVAILABLE') answer(name, input);
         if (planned?.code) throw new Refused(503, planned);
-        const data = answer(name, input);
+        const data = this.alter(name, structuredClone(answer(name, input)));
         return planned === 'lost' ? 'lost' : { status: 200, body: { result: { data } } };
       } catch (error) {
         if (!(error instanceof Refused)) throw error;

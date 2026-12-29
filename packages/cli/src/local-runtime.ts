@@ -8,6 +8,8 @@
 // the registration (command flags read it when their module loads).
 import type { CoreCaller, CoreError } from '@foliwake/core-contract';
 
+import type { Diagnostic } from './lib/diagnostics.js';
+
 /** What a command opens the local runtime with. */
 export interface LocalCoreOptions {
   /** `--config`, else undefined: the engine's default ($FOLIWAKE_CONFIG, then ./foliwake.config.json). */
@@ -90,6 +92,50 @@ export interface NamedPictures {
   elsewhere: { source: string; plugin: string }[];
 }
 
+/** Which working files `assetReferences` checks, and against whose media catalog. */
+export interface AssetReferencesOptions extends NamedPicturesOptions {
+  /** The address of the server that has `site`: the files here must be of that site on that server. */
+  server: string | undefined;
+}
+
+/** Where a name stands: `name` as it is written after `asset:`, the file from the folder the command runs in. */
+export type NamePlace = Pick<NamedPicture, 'name' | 'file' | 'line'>;
+
+/** What the engine's check of a page says of one reference, with the name it is about. */
+export interface ReferenceProblem extends Omit<Diagnostic, 'file'>, NamePlace {}
+
+/** A former name of an item; it works, and `path` is the present one. */
+export interface FormerName extends NamePlace {
+  path: string;
+}
+
+/** Who said what the names mean. */
+export type ReferencesAnswer =
+  /** `by`: the address of the server, or that it is the site's own catalog. */
+  | { state: 'answered'; by: string }
+  /** Nobody could be asked, so no name was looked up. */
+  | { state: 'unanswered'; why: string; fix: string }
+  /** The working files here are of this other site, so nobody was asked. */
+  | { state: 'other-site'; site: string; by: string }
+  /** The pages have no name to ask about. */
+  | { state: 'not-asked' };
+
+export interface AssetReferences {
+  /** How many pages were read. */
+  pages: number;
+  /** How many places name an item. */
+  references: number;
+  catalog: ReferencesAnswer;
+  /** False: something here was not read or not checked, or nobody was asked. `elsewhere` does not count. */
+  complete: boolean;
+  problems: ReferenceProblem[];
+  former: FormerName[];
+  /** What was not read, and references that were not checked to the end. */
+  unread: NamedPictures['unread'];
+  /** Sources whose pages are not files on this computer. */
+  elsewhere: NamedPictures['elsewhere'];
+}
+
 /** Which project `projectDrafts` tells of. */
 export interface ProjectDraftsOptions {
   /** `--config`; undefined: the project the engine chooses for this folder. */
@@ -145,6 +191,8 @@ export interface LocalRuntime {
   created(folder: string): Promise<string | null>;
   /** Where the working files of a project name items of the media catalog; absent: the engine is older. */
   namedPictures?(options: NamedPicturesOptions): Promise<NamedPictures>;
+  /** Whether every `asset:` name in the working files leads to something its place can use; absent: older engine. */
+  assetReferences?(options: AssetReferencesOptions): Promise<AssetReferences>;
   /** Where the draft pictures of a project are; null: there is no configuration here. Absent: the engine is older. */
   projectDrafts?(options: ProjectDraftsOptions): Promise<ProjectDrafts | null>;
 }

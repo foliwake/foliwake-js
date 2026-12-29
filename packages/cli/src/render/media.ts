@@ -9,7 +9,7 @@ type Row = CoreOutput<'media.list'>['items'][number];
 
 const KB = 1024;
 
-function sizeOf(bytes: number): string {
+export function sizeOf(bytes: number): string {
   if (bytes < KB) return `${bytes} B`;
   if (bytes < KB * KB) return `${(bytes / KB).toFixed(1)} KB`;
   if (bytes < KB ** 3) return `${(bytes / KB / KB).toFixed(1)} MB`;
@@ -28,6 +28,19 @@ function lastCell({ alt, kind, trashed }: Row): string {
   return kind === 'image' || alt !== null ? altLines(alt).join(' | ') : '';
 }
 
+/** Rows of cells as lines, every column but the last as wide as its widest cell. */
+export function tableLines(rows: readonly (readonly string[])[]): string[] {
+  const last = (rows[0]?.length ?? 0) - 1;
+  const widthOf = (column: number) => Math.max(...rows.map((row) => row[column]!.length));
+  const widths = Array.from({ length: last }, (_, column) => widthOf(column));
+  return rows.map((row) =>
+    row
+      .map((cell, column) => cell.padEnd(widths[column] ?? 0))
+      .join('  ')
+      .trimEnd(),
+  );
+}
+
 export function itemRowLines(rows: readonly Row[]): string[] {
   const cells = rows.map((row) => [
     row.path,
@@ -36,14 +49,7 @@ export function itemRowLines(rows: readonly Row[]): string[] {
     `v${row.current.n}`,
     lastCell(row),
   ]);
-  const width = (column: number) => Math.max(...cells.map((row) => row[column]!.length));
-  const widths = [0, 1, 2, 3].map(width);
-  return cells.map((row) =>
-    row
-      .map((cell, column) => cell.padEnd(widths[column] ?? 0))
-      .join('  ')
-      .trimEnd(),
-  );
+  return tableLines(cells);
 }
 
 const versionLine = (item: MediaItem, version: MediaItem['versions'][number]): string => {

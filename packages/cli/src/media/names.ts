@@ -36,6 +36,11 @@ export function itemPathOf(relative: string): string | null {
   return segments.includes('') ? null : segments.join('/');
 }
 
+const ITEM_ID = /^as_[0-9a-hjkmnp-tv-z]{20}$/;
+
+/** Whether `id` can be the id of an item of a site (the engine's src/catalog/rules/values.ts `isItemIdOf`). */
+export const isItemId = (id: string): boolean => ITEM_ID.test(id);
+
 const SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
 const PATH_MAX = 200;
 const SEGMENTS_MAX = 10;

@@ -54,7 +54,7 @@ export async function allItems({ core, site }: Catalog, filters: Filters, read =
 }
 
 /** Whether the server refused the question for the kind it names. */
-function isAboutKind(error: unknown): boolean {
+export function isAboutKind(error: unknown): boolean {
   if (!(error instanceof CoreFailure) || error.coreError.code !== 'INVALID_INPUT') return false;
   return error.coreError.fields?.some(({ path }) => path === 'kind') ?? false;
 }

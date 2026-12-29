@@ -26,6 +26,9 @@ import {
   statusWith,
 } from './helpers/release-diff-answers.js';
 
+/** The id of an item, as a server writes it. */
+const SONG_ID = 'as_s0ng0000000000000000';
+
 const PREVIEW_HOST = 'https://my-site.preview.example.com';
 const LIVE_HOST = 'https://www.example.com';
 const PLAIN = `foliwake publish --expect ${PREVIEW}`;
@@ -287,10 +290,10 @@ describe('release diff: pictures and files of a page', () => {
       live: { sha256, bytes: 900 },
       preview: null,
     });
-    const song = itemOf('voice/song', 'added', { preview: [at(2)], kind: 'audio', item: 'as_song' });
+    const song = itemOf('voice/song', 'added', { preview: [at(2)], kind: 'audio', item: SONG_ID });
     const warnings = [{ code: 'PAGE_LOST_FILES', page: 'page' }];
     const toldBy = (versions) => () => ({
-      names: [{ name: 'voice/song', item: { id: 'as_song', path: 'voice/song', kind: 'audio', versions } }],
+      names: [{ name: 'voice/song', item: { id: SONG_ID, path: 'voice/song', kind: 'audio', versions } }],
       maxBytes: 1,
     });
     const versions = [
@@ -336,7 +339,7 @@ describe('release diff: pictures and files of a page', () => {
       const told = await run([gone('song.mp3'), gone('copy.mp3')], undefined, ['--exit-code']);
       assert.equal(told.code, 2, told.stderr);
       assertLines(told, ['/page (page): copy.mp3', MOVED, 'data file copy.mp3: gone from the page (900 B)']);
-      const twice = itemOf('voice/song', 'added', { preview: [at(2, 2)], kind: 'audio', item: 'as_song' });
+      const twice = itemOf('voice/song', 'added', { preview: [at(2, 2)], kind: 'audio', item: SONG_ID });
       const both = await answerFor(differenceOf({ items: [twice], files: [gone('song.mp3'), gone('copy.mp3')] }));
       assert.equal(both.code, 0, both.stderr);
     });
@@ -358,7 +361,7 @@ describe('release diff: pictures and files of a page', () => {
 
     test('is no companion and no picture', async () => {
       const companion = { ...gone('song.mp3'), companionOf: 'album.csv' };
-      const picture = itemOf('voice/song', 'added', { preview: [at(2)], item: 'as_song' });
+      const picture = itemOf('voice/song', 'added', { preview: [at(2)], item: SONG_ID });
       for (const difference of [
         differenceOf({ items: [song], files: [companion] }),
         differenceOf({ items: [picture], files: [gone('song.mp3')] }),
@@ -372,7 +375,7 @@ describe('release diff: pictures and files of a page', () => {
     test('is in the JSON', async () => {
       const { stdout } = await run([gone('song.mp3')], undefined, ['--json']);
       const { movedToMedia, detail } = JSON.parse(stdout);
-      const moved = { page: 'page', file: 'song.mp3', item: 'as_song', path: 'voice/song', version: 2 };
+      const moved = { page: 'page', file: 'song.mp3', item: SONG_ID, path: 'voice/song', version: 2 };
       assert.deepEqual(movedToMedia, [moved]);
       assert.deepEqual(detail.warnings, []);
     });

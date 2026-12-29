@@ -93,8 +93,10 @@ export const newUses = ({ site, working }: Pick<PictureUsage, 'site' | 'working'
 /** Whether the server named all pages it counted: it names at most 200. */
 const isListedWhole = (site: SiteUses): boolean => site.state === 'told' && site.pages.length === site.total;
 
-const isReadWhole = (working: WorkingUses): boolean =>
-  working.state === 'read' && working.unread.length === 0 && working.elsewhere.length === 0;
+function isReadWhole(working: WorkingUses): boolean {
+  if (working.state === 'unread' || working.unproven !== null) return false;
+  return working.unread.length === 0 && working.elsewhere.length === 0;
+}
 
 function countOf(site: SiteUses, working: WorkingUses): number {
   const total = site.state === 'told' ? site.total : 0;

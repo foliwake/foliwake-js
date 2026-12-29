@@ -486,6 +486,22 @@ const ROWS = [
     json: { item: null, complete: false, site: { state: 'untold', code: 'SITE_NOT_ADOPTED' } },
   },
   {
+    name: 'unused: a refusal is no empty list',
+    args: ['unused'],
+    arrange: (api) => (api.state.catalog.intercept = calls('media.unused', NOT_BOUND)),
+    stderr: [/SITE_NOT_ADOPTED/],
+    never: NOT_UNKNOWN,
+    json: { candidates: undefined, error: { code: 'SITE_NOT_ADOPTED' } },
+  },
+  {
+    name: 'check: nothing here can read the working files',
+    args: ['check'],
+    stdout: [/^Working files were not looked at: only the Foliwake engine reads them/m, /\nNothing was checked\.\n$/],
+    stderr: [/^Site docs on /m],
+    never: NOT_UNKNOWN,
+    json: { state: 'unread', reason: 'no-engine', complete: false, problems: undefined },
+  },
+  {
     name: 'review: a refusal of a command that changes nothing',
     args: ['review', '--no-open'],
     project: { '.foliwake/drafts/a.png': ONE },
@@ -718,6 +734,31 @@ describe('the command line of foliwake asset', { timeout: 180_000 }, () => {
     assert.match(run.stderr, /Unexpected argument: signs/);
     assert.deepEqual(api.state.catalog.requests, []);
   });
+
+  // [the command line, what is said]
+  const REFUSED = [
+    [['unused', '--type', 'bad'], /Expected --type=bad to be one of/],
+    [['unused', '--trash'], /Nonexistent flag: --trash/],
+    [['check', '--debug', 'content'], /Unexpected argument: content/],
+    [['usage'], /Missing 1 required arg/],
+    [['unused', '--content', 'content'], /--content needs the Foliwake engine/],
+    [['add', 'nowhere.png'], /nowhere\.png/],
+  ];
+  for (const [args, said] of REFUSED) {
+    test(`${args.join(' ')}: exit 2, and with --json a small answer that says why`, async () => {
+      const project = await home.folder({});
+      const text = await project.asset(args);
+      assert.deepEqual([text.code, text.stdout], [2, ''], text.stderr);
+      assert.match(text.stderr, said);
+      const { code, json, stdout, stderr } = await project.asset([...args, '--json']);
+      assert.equal(code, 2, stderr);
+      assert.deepEqual([Object.keys(json), Object.keys(json.error)], [['error'], ['problem', 'code']]);
+      assert.equal(json.error.code, 'USAGE');
+      assert.match(json.error.problem, said);
+      assert.ok(stdout.length < 1000, `${stdout.length} characters`);
+      assert.match(stderr, said);
+    });
+  }
 
   test('no flag of any asset command takes more than one word', async () => {
     const greedy = [];

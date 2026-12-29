@@ -12,6 +12,7 @@ import { EndedCommand, type FailedFile, type FileReport, type Progress, problemO
 import type { FilesClient } from './files/files-http.js';
 import type { AddOptions, AddedItem, Catalog, ItemSource, MediaItem } from './media/add-item.js';
 import type { ReplaceGuard } from './media/replace-guard.js';
+import type { AskedSite } from './media/working-uses.js';
 import { TransferDisplay } from './files/transfer-display.js';
 import { harmless } from './lib/plain-text.js';
 import type { Target } from './remote/servers.js';
@@ -22,6 +23,11 @@ const C = COMMAND;
 
 const NO_SERVER = `Name a server: --server <url>, link this folder to a site, or \`${C} login\` first.`;
 const NO_SITE = `Name the site: --site <id>, or run this in a folder linked to a site (\`${C} site link <id>\`).`;
+
+/** The code of a command line that is refused, in the answer of --json. */
+const REFUSED_LINE = 'USAGE';
+/** What oclif adds to its refusals. */
+const HELP_ADVICE = /\nSee more help with --help$/;
 
 /** A command line the command refuses: printed as it is, exit status 2. */
 export class UsageError extends Error {}
@@ -58,17 +64,34 @@ export abstract class AssetCommand extends Command {
 
   /** The site this command line names, its server and the sign-in there, as they are now. */
   protected async signIn(flags: AssetTargetFlags) {
+    const { target, site } = await this.namedSite(flags);
+    return { target, origin: target.origin, site, token: await tokenOf(target.origin) };
+  }
+
+  /** The site this command line names and its server, whether or not this computer is signed in there. */
+  private async namedSite(flags: AssetTargetFlags): Promise<{ target: Target; site: string }> {
     const target = await this.namedTarget(flags.server);
     const site = flags.site ?? (await linkedSite());
     if (site === null) throw new UsageError(NO_SITE);
-    return { target, origin: target.origin, site, token: await tokenOf(target.origin) };
+    return { target, site };
+  }
+
+  /** The same for a command whose question the engine on this computer asks; says on stderr which site that is. */
+  protected async askedSite(flags: AssetTargetFlags): Promise<AskedSite> {
+    const { target, site } = await this.namedSite(flags);
+    await this.saySite(flags, target, site);
+    return { origin: target.origin, site };
+  }
+
+  private async saySite(flags: AssetTargetFlags, target: Target, site: string): Promise<void> {
+    const { siteLine } = await import('./project-folder.js');
+    this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
   }
 
   /** The files API of the site this command line names; says on stderr which site and server that is. */
   protected async filesClient(flags: AssetTargetFlags): Promise<FilesClient> {
     const { target, site, token } = await this.signIn(flags);
-    const { siteLine } = await import('./project-folder.js');
-    this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
+    await this.saySite(flags, target, site);
     this.display = new TransferDisplay({ output: process.stderr, plain: this.jsonEnabled() });
     const { notingFetch } = await import('./update/notices.js');
     const fetch = notingFetch(target.origin);
@@ -235,16 +258,24 @@ export abstract class AssetCommand extends Command {
   }
 
   protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {
-    if (error instanceof Errors.CLIError) return super.catch(error);
-    if (error instanceof UsageError) {
-      this.say(error.message);
-      return this.exit(2);
+    if (error instanceof UsageError) return this.refuse(error.message, 2);
+    if (error instanceof Errors.CLIError) {
+      const isEnd = error instanceof Errors.ExitError;
+      if (isEnd || !this.jsonEnabled()) return super.catch(error);
+      return this.refuse(error.message.replace(HELP_ADVICE, ''), error.oclif.exit ?? 2);
     }
     const isSaid = error instanceof EndedCommand;
     const problem = isSaid ? error.problem : problemOf(await this.sayFailure(error, this.currentFile), error);
     this.sayDebugHint();
     if (this.jsonEnabled()) this.logJson({ ...this.report, error: problem });
     return this.exit(1);
+  }
+
+  /** Ends a command line that is refused. With --json too, whose answer says why and nothing else. */
+  private refuse(problem: string, exit: number): never {
+    this.say(problem);
+    if (this.jsonEnabled()) this.logJson({ error: { problem, code: REFUSED_LINE } });
+    return this.exit(exit);
   }
 
   /**
