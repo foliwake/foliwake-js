@@ -1,5 +1,32 @@
 # @foliwake/core-contract
 
+## 0.30.0
+
+### Minor Changes
+
+- a65c933: Two commands that look and change nothing. `foliwake asset check` tells whether every `asset:` name in the working files
+  here leads to something in the media catalog: a wrong name once, with each file and line. `foliwake asset unused` lists
+  the items that no page of the live site, the preview and the working files here names, with what was checked and what
+  was not; it is no list of items that may be deleted. Both exit 1 when something could not be looked at. They need a
+  Foliwake engine with these questions: on this computer for the working files, on the server for `asset unused`.
+  
+  Working files prove something for `asset usage`, `asset unused` and the question before a picture is replaced only when
+  the project that the engine reads is linked to the site that is asked; `FOLIWAKE_CONFIG`, `--config` and `--content` do
+  not stand in for that. Uses in other files are told as not proven to be of the site, and stop a replacement as before.
+  
+  A refused command line of `foliwake asset` is exit 2 with `--json` too, and answers a small `error`. The address in a
+  folder's link is no longer printed when it is not a valid one.
+  
+  `@foliwake/core-contract` has the query `media.unused`.
+- 676ee0d: `foliwake source remove <id>` takes a paused content source whose pages are off live out of a site for good. It shows
+  the plan of the server first (`--dry-run`: only that) and asks for the id of the source, or takes `--confirm <id>`
+  without a terminal. Then it removes the source, makes a preview of every page and lets the server compare it; it never
+  publishes. Run again after an interruption, it does only what is left. It needs a Foliwake server whose engine has the
+  removal of sources; an older one is named as such.
+  
+  `@foliwake/core-contract` has the query `sources.removePlan`, the mutation `sources.remove` and their error codes, the
+  code `CODE_SETTINGS_CHANGED`, and `retired` in the answer of `sources.list`.
+
 ## 0.29.0
 
 ### Minor Changes
