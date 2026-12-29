@@ -249,6 +249,8 @@ describe('configure and update', () => {
       [
         `Downloading ${SERVER} …`,
         `Downloaded ${SERVER}.`,
+        'The settings of foliwake are NOT in this backup, only its data: its Foliwake engine is older and cannot ' +
+          'archive them. A lost server needs its .env as well: keep a private copy of it yourself.',
         'Backing up the data of foliwake …',
         'Copying the backup …',
         'Starting foliwake until it is healthy …',
@@ -403,7 +405,8 @@ const START = `
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runInstall } from ${module('../packages/cli/dist/docker/install.js')};
-import { runBackup, runRestore } from ${module('../packages/cli/dist/docker/backup.js')};
+import { runBackup } from ${module('../packages/cli/dist/docker/backup.js')};
+import { runRestore } from ${module('../packages/cli/dist/docker/restore.js')};
 import { discoverInstances } from ${module('../packages/cli/dist/docker/instance.js')};
 import { runUpdate } from ${module('../packages/cli/dist/docker/update.js')};
 import { fakeContext } from ${module('./helpers/fake-docker.js')};

@@ -96,7 +96,7 @@ async function download(ctx: DockerContext, image: string, platform: string, hin
 }
 
 /** The platform of a container that `docker run` or `docker create` makes, not Compose. */
-const ownPlatform = ({ env }: DockerContext): string => env.DOCKER_DEFAULT_PLATFORM ?? '';
+export const ownPlatform = ({ env }: DockerContext): string => env.DOCKER_DEFAULT_PLATFORM ?? '';
 
 /** Downloads those of `images` that are not on the engine for `platform`. */
 export async function downloadMissing(

@@ -4,13 +4,16 @@ import { DockerCommand } from '../../docker-command.js';
 
 export default class DockerBackup extends DockerCommand {
   static description = [
-    "Back up an instance's data volume to one .tar.gz on this computer: consistent copies of its databases,",
-    "its other files, no caches. The server may keep running. The archive holds the server's secrets (0600).",
+    'Back up an instance to one .tar.gz on this computer: its data, its settings (.env and compose.yaml), which image',
+    'ran, and the files --include names. `docker restore` brings the instance back from it, on a new computer too.',
+    "The server keeps running. The archive holds the server's secrets and is not encrypted: it is private (0600); keep",
+    'it so. A bucket on S3 or R2 is not in it. With an older Foliwake image it holds the data alone, which is said.',
   ].join('\n');
 
   static examples = [
     '<%= config.bin %> docker backup',
     '<%= config.bin %> docker backup staging --out ./staging.tar.gz',
+    '<%= config.bin %> docker backup --include /etc/caddy/Caddyfile --include ./cms-dump.sql',
   ];
 
   static args = {
@@ -23,13 +26,20 @@ export default class DockerBackup extends DockerCommand {
     out: Flags.string({
       description: 'the archive to write (default: ~/.config/foliwake/docker/<name>/backups/<name>-<time>.tar.gz)',
     }),
+    include: Flags.string({
+      description:
+        'a file of this computer to take along, such as a proxy configuration or a finished dump (repeatable)',
+      multiple: true,
+      multipleNonGreedy: true,
+    }),
   };
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerBackup);
     const ctx = await this.dockerContext(flags.interactive);
-    const instance = await this.instance(ctx, args.name, { allowDataOnly: true });
     const { runBackup } = await import('../../docker/backup.js');
-    process.exitCode = await runBackup(ctx, instance, flags.out);
+    process.exitCode = await this.withInstance(ctx, args.name, 'backup', { allowDataOnly: true }, (instance) =>
+      runBackup(ctx, instance, flags.out, flags.include),
+    );
   }
 }

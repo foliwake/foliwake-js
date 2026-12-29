@@ -3,7 +3,7 @@
 // compose.yaml from the template of this CLI, so a newer CLI brings its template along.
 import { traceUrlTemplateProblem } from './trace-url.js';
 import { askerOf } from './asker.js';
-import { type HelperImage, backupInstance } from './backup.js';
+import { backupInstance } from './backup.js';
 import { applyCache, cacheOf, chooseCache } from './cache-plan.js';
 import { DEFAULT_IMAGE, composeFile } from './compose-file.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
@@ -16,7 +16,8 @@ import { discoverInstances, foreignUse } from './instance.js';
 import { failureText } from './runner.js';
 import type { EnvFile } from './env-block.js';
 import type { EnvValues } from './env-keys.js';
-import { writeVerified } from './env-verify.js';
+import { checkSettings, writeVerified } from './env-verify.js';
+import type { HelperImage } from './helper.js';
 import { composeArgs, composeEnv, instanceDir, readEnvFile, undoUnlessDone } from './settings-files.js';
 import { startInstance } from './start.js';
 import { step } from './step.js';
@@ -57,17 +58,18 @@ const recreate = (ctx: DockerContext, { name }: Instance, hint?: string): Promis
 const short = (id: string) => id.replace(/^sha256:/, '').slice(0, 12);
 
 /**
- * Before the switch: a backup of the data volume (./backup.ts), unless the caller skips it. It runs in the
- * image the instance switches to (`image`): a backup the old image cannot take still precedes the update.
+ * Before the switch, while the settings are still the present ones: a backup of the whole instance (./backup.ts), unless
+ * the caller skips it. When the present engine is too old for one, the engine it switches to (`next`) makes it.
  */
-async function backupBeforeSwitch(ctx: DockerContext, instance: Instance, image: HelperImage, backup: boolean) {
+async function backupBeforeSwitch(ctx: DockerContext, instance: Instance, next: HelperImage, backup: boolean) {
   if (!containerOf(instance, 'server')) return;
   if (!backup) {
     ctx.err(`No backup was taken (--no-backup).`);
     return;
   }
-  const file = await backupInstance(ctx, instance, undefined, image);
-  ctx.out(`Backed up the data of ${instance.name} to ${file} before the update.`);
+  const { file, isWhole } = await backupInstance(ctx, instance, { next });
+  const what = isWhole ? `${instance.name}, its data and its settings,` : `the data of ${instance.name}`;
+  ctx.out(`Backed up ${what} to ${file} before the update.`);
 }
 
 /**
@@ -117,20 +119,27 @@ interface SwitchRequest {
   backup: boolean;
 }
 
+/** What the new settings need to start. They are checked, and not written yet: the backup takes the present ones. */
+async function checkedSettings(ctx: DockerContext, instance: Instance, files: EnvFile) {
+  const compose = await composeFileOf(ctx, instance, files);
+  return { extras: extraImages(compose), platform: await checkSettings(ctx, instance.name, { compose, env: files }) };
+}
+
 /**
- * Downloads the image, backs up the data and recreates the server, within undoUnlessDone: until the new server runs,
- * whatever fails or stops it leaves the settings as they were.
+ * Downloads the image, backs up the instance and only then writes the settings and recreates the server, within
+ * undoUnlessDone: until the new server runs, whatever fails or stops it leaves the settings as they were.
  */
 async function switchImage(ctx: DockerContext, instance: Instance, files: EnvFile, request: SwitchRequest) {
   const { ref, pull, backup } = request;
-  const { extras, platform } = await writeSettings(ctx, instance, files);
+  const { extras, platform } = await checkedSettings(ctx, instance, files);
   await pullImage(ctx, ref, platform, pull);
   await downloadMissing(ctx, extras, platform);
   const now = await imageFacts(ctx, ref, platform);
   if (!now) throw new DockerFailure(`The image ${ref} is not on this engine after the pull.`);
   if (runsImage(instance, ref, now)) {
-    // Compose recreates the container only if its settings changed (a line added to .env).
     const { name } = instance;
+    await writeSettings(ctx, instance, files);
+    // Compose recreates the container only if its settings changed (a line added to .env).
     await startInstance(ctx, name, {
       args: ['--remove-orphans'],
       words: { doing: `Applying the settings of ${name}`, done: `${name} runs with its settings, healthy` },
@@ -147,7 +156,7 @@ async function switchImage(ctx: DockerContext, instance: Instance, files: EnvFil
 
 /**
  * `update [--image REF] [--pull missing] [--no-backup]`: pull, compare; when the image changed, back up the
- * data volume, recreate, then refresh every site's cached HTML. A failed pull fails; `--pull missing`
+ * instance, recreate, then refresh every site's cached HTML. A failed pull fails; `--pull missing`
  * (explicit) uses an image already on this engine, e.g. to roll back to a local build by its id.
  */
 export async function runUpdate(

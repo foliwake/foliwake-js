@@ -252,18 +252,33 @@ export async function foreignUse(ctx: DockerContext, name: string): Promise<stri
   return network ? `network ${network.Name}` : null;
 }
 
+export interface ChooseOptions {
+  /** Also instances of which only the data volume is there. */
+  allowDataOnly?: boolean;
+  /** Also those that have no containers yet, but settings on this computer (`docker restore`). */
+  allowRestored?: boolean;
+}
+
+/** Instance `name` as Docker has it; without containers and volumes when nothing of it is there. */
+export async function findInstance(ctx: DockerContext, name: string): Promise<Instance> {
+  const found = (await discoverInstances(ctx, name)).find((instance) => instance.name === name);
+  return found ?? { name, containers: [], volumes: [] };
+}
+
 /** The instance a command acts on: the named one, the only one, or the one chosen in a terminal. */
 export async function chooseInstance(
   ctx: DockerContext,
   name: string | undefined,
-  { allowDataOnly = false } = {},
+  { allowDataOnly = false, allowRestored = false }: ChooseOptions = {},
 ): Promise<Instance> {
   if (name !== undefined) {
     const problem = instanceNameProblem(name);
     if (problem) throw new DockerUsageError(problem);
   }
+  const { hasSettings } = await import('./settings-files.js');
+  const isRestored = (instance: Instance): boolean => allowRestored && hasSettings(ctx.env, instance.name);
   const all = (await discoverInstances(ctx, name)).filter(
-    (instance) => allowDataOnly || instance.containers.length > 0,
+    (instance) => allowDataOnly || instance.containers.length > 0 || isRestored(instance),
   );
   if (name !== undefined) {
     const found = all.find((instance) => instance.name === name);

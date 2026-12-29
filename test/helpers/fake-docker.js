@@ -6,7 +6,7 @@
 // Ported from the engine's test/docker/fake-docker.js with the `docker` commands.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -117,6 +117,17 @@ export class FakeDocker {
     this.configFails = null;
     /** Values Compose is made to read differently from the file (a test of the CLI's check after a write). */
     this.configOverrides = null;
+    /** The images (names or ids) whose engine archives a whole instance; the others are older engines. */
+    this.newEngines = new Set();
+    /** What `data compare` answers. */
+    this.compared = ok('mytest live: the same, r1\n');
+    /** A folder with the settings that a restore takes out of an archive. */
+    this.archivedSettings = null;
+  }
+
+  /** Whether the engine in this image knows archives of a whole instance; asked by a name or by an id. */
+  isNewEngine(image) {
+    return this.newEngines.has(image) || this.newEngines.has(this.images[image]);
   }
 
   noteDigest(ref, id) {
@@ -220,6 +231,10 @@ export class FakeDocker {
     }
     if (first === 'pull') return this.pull(args.at(-1), args.includes('--platform') ? args.at(-2) : HOST_PLATFORM);
     // `foliwake dev` in Docker: the throwaway container of the engine's dev; nothing to model, it ends at once.
+    if (first === 'run' && args.includes('--help')) {
+      const isNew = this.isNewEngine(args[args.indexOf('data') - 1]);
+      return ok(`USAGE\n  $ foliwake data backup --out=<value>${isNew ? ' [--instance=<value>]' : ''}\n`);
+    }
     if (first === 'run') return ok();
     if (first === 'ps') {
       const at = args.indexOf('--filter');
@@ -233,6 +248,7 @@ export class FakeDocker {
         this.networks.map((n) => JSON.stringify({ Name: n.Name, Labels: this.labelText(n.Labels) })).join('\n'),
       );
     }
+    if (first === 'container' && args.includes('--size')) return ok(String(this.sizeOfHelper ?? ''));
     if (first === 'container' && second === 'inspect')
       return ok(JSON.stringify(args.slice(2).map((id) => this.containers.find((c) => c.Id === id))));
     if (first === 'volume' && second === 'ls') {
@@ -242,6 +258,12 @@ export class FakeDocker {
     }
     if (first === 'volume' && second === 'inspect')
       return ok(JSON.stringify(args.slice(2).map((name) => this.volumes.find((v) => v.Name === name))));
+    if (first === 'volume' && second === 'create') {
+      const labels = args.filter((_, i) => args[i - 1] === '--label').map((label) => label.split('='));
+      this.addVolume(args.at(-1), Object.fromEntries(labels));
+      return ok(args.at(-1));
+    }
+    if (first === 'context') return ok(this.engineHost ?? 'unix:///var/run/docker.sock');
     if (first === 'volume' && second === 'rm') {
       this.volumes = this.volumes.filter((v) => v.Name !== args[2]);
       return ok(args[2]);
@@ -257,6 +279,7 @@ export class FakeDocker {
       const [Os, Architecture] = this.platformOf(id).split('/');
       return ok(JSON.stringify([{ Id: id, Os, Architecture, RepoDigests: digest ? [digest] : [] }]));
     }
+    if (first === 'exec' && args.at(-1) === 'compare') return this.compared;
     if (first === 'exec') {
       const email = args[args.indexOf('--email') + 1];
       return ok(`One-time sign-in link for ${email} (15 minutes): ${LINK}\n`);
@@ -317,18 +340,23 @@ export class FakeDocker {
       const name = args[args.indexOf('--name') + 1];
       const image = args[args.indexOf('data') - 1];
       if (args.includes('data') && !this.images[image] && !this.seen.has(image)) return fail(`No such image: ${image}`);
-      this.helpers.set(name, { args: args.slice(1), started: false, removed: false });
+      this.helpers.set(name, { args: args.slice(1), started: false, removed: false, files: {} });
       return ok(name);
     }
     if (verb === 'start') {
       const helper = this.helpers.get(args.at(-1));
       if (!helper) return fail(`No such container: ${args.at(-1)}`);
       helper.started = true;
+      this.onHelperStart?.(helper);
       return this.helperFails ? fail(this.helperFails) : ok('done\n');
     }
     if (verb === 'cp') {
       const [from, to] = args.slice(1);
-      if (from.includes(':/')) writeFileSync(to, this.archive ?? 'fake archive');
+      const [name, target] = to.split(':/');
+      if (from.endsWith('/.')) cpSync(this.archivedSettings, to, { recursive: true });
+      else if (from.includes(':/')) writeFileSync(to, this.archive ?? 'fake archive');
+      else if (this.helpers.has(name) && existsSync(from) && statSync(from).size < 1e6)
+        this.helpers.get(name).files[`/${target}`] = readFileSync(from, 'utf8');
       this.copied = [...(this.copied ?? []), { from, to }];
       return ok();
     }
@@ -346,10 +374,11 @@ export class FakeDocker {
     const project = args[args.indexOf('-p') + 1];
     const file = args.includes('-f') ? args[args.indexOf('-f') + 1] : null;
     const envFile = args.includes('--env-file') ? args[args.indexOf('--env-file') + 1] : null;
-    const verbs = ['up', 'logs', 'start', 'stop', 'restart', 'down', 'config', 'exec'];
+    const verbs = ['up', 'logs', 'start', 'stop', 'restart', 'down', 'config', 'exec', 'run'];
     const takesValue = ['-p', '-f', '--env-file', '--project-directory'];
     const verb = args.find((word, i) => verbs.includes(word) && !takesValue.includes(args[i - 1]));
     if (verb === 'config') return this.config(args, file, envFile, env);
+    if (verb === 'run') return this.compared;
     if (verb === 'exec') {
       this.execs = [...(this.execs ?? []), args.slice(args.indexOf('exec') + 1)];
       return this.execFails ? fail(this.execFails) : ok('mytest: refreshed\n');

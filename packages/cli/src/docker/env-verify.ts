@@ -8,11 +8,15 @@ import { type DockerContext, DockerFailure, DockerUsageError } from './context.j
 import type { EnvFile } from './env-block.js';
 import { ENV_KEYS, type EnvKey } from './env-keys.js';
 import { composePlatform } from './platform.js';
-import { composeArgs, composeEnv, instanceDir, writeInstanceFiles } from './settings-files.js';
+import { composeArgs, composeEnv, instanceDir, withStagedFiles, writeInstanceFiles } from './settings-files.js';
 
 /** The environment of the server as Compose reads it: every variable of the .env, its env_file, is in it. */
-export async function serverEnvironment(ctx: DockerContext, name: string): Promise<Record<string, string>> {
-  const result = await ctx.docker.run(composeArgs(ctx.env, name, ['config', '--format', 'json']), {
+export async function serverEnvironment(
+  ctx: DockerContext,
+  name: string,
+  dir = instanceDir(ctx.env, name),
+): Promise<Record<string, string>> {
+  const result = await ctx.docker.run(composeArgs(ctx.env, name, ['config', '--format', 'json'], dir), {
     env: composeEnv(ctx.env),
   });
   if (result.code !== 0) {
@@ -58,8 +62,20 @@ export async function writeVerified(
   files: { compose: string; env: EnvFile },
 ): Promise<{ dir: string; platform: string }> {
   const dir = writeInstanceFiles(ctx.env, name, files);
-  const environment = await serverEnvironment(ctx, name);
-  const differing = differingKeys(environment, files.env.values);
-  if (differing.length) throw overridden(dir, differing);
-  return { dir, platform: composePlatform(ctx, environment) };
+  return { dir, platform: await verifiedPlatform(ctx, name, files.env, dir) };
 }
+
+/** The platform Compose starts the containers on, when it reads the files in `read` as the CLI wrote them. */
+async function verifiedPlatform(ctx: DockerContext, name: string, env: EnvFile, read: string): Promise<string> {
+  const environment = await serverEnvironment(ctx, name, read);
+  const differing = differingKeys(environment, env.values);
+  if (differing.length) throw overridden(instanceDir(ctx.env, name), differing);
+  return composePlatform(ctx, environment);
+}
+
+/** writeVerified without the write: refuses settings that Compose would read differently; the platform. */
+export const checkSettings = (
+  ctx: DockerContext,
+  name: string,
+  files: { compose: string; env: EnvFile },
+): Promise<string> => withStagedFiles(ctx.env, files, (staged) => verifiedPlatform(ctx, name, files.env, staged));
