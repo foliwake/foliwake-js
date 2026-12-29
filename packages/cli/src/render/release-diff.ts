@@ -4,7 +4,7 @@ import { isKnown, wordsOf } from '../release-diff/known-codes.js';
 import type { Detail } from '../release-diff/read-diff.js';
 import type { NoCommand, PublishCommand } from '../release-diff/publish-step.js';
 import type { ReleaseDiff } from '../release-diff/release-diff.js';
-import { harmless } from '../lib/plain-text.js';
+import { oneLine } from '../lib/plain-text.js';
 import { COMMAND } from '../settings.js';
 import { counted } from './release-diff-items.js';
 import { pagesLines } from './release-diff-pages.js';
@@ -160,9 +160,6 @@ function publishLines(diff: ReleaseDiff): string[] {
       : [`No command to publish: ${NO_COMMAND[reason]}.`];
   return ['', 'Publishing', ...facts, ...step];
 }
-
-/** A title or a name cannot break a line or steer the terminal. */
-const oneLine = (line: string): string => harmless(line.replace(/[\r\n\t\u2028\u2029]+/g, ' '));
 
 const PART_ONLY = 'This comparison is not complete: what is marked as not known or not compared may hide a loss.';
 

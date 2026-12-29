@@ -7,7 +7,7 @@ import { PROCEDURES, type CoreCaller } from '@foliwake/core-contract';
 
 import { notingFetch } from '../update/notices.js';
 import { clientName } from '../version.js';
-import { type CoreError, CoreFailure } from './core-failure.js';
+import { CoreFailure, isCoreError } from './core-failure.js';
 import { contradictionIn } from './media-contradictions.js';
 import { wrongMediaField } from './media-answers.js';
 import { RpcError, RpcTransportError, rpcCall } from './rpc-wire.js';
@@ -25,8 +25,8 @@ function unreachable(origin: string, cause: unknown): CoreFailure {
 function failureOf(error: unknown, origin: string): CoreFailure {
   if (error instanceof RpcTransportError) return unreachable(origin, error);
   if (error instanceof RpcError) {
-    const coreError = error.data?.coreError as CoreError | null | undefined;
-    if (coreError) return new CoreFailure(coreError, error);
+    const coreError = error.data?.coreError;
+    if (isCoreError(coreError)) return new CoreFailure(coreError, error);
     if (error.data == null) return unreachable(origin, error);
   }
   const message = `The server ${origin} answered unexpectedly.`;
