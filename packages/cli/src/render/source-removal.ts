@@ -127,6 +127,7 @@ export function stepLines(step: RemovalStep, plan: RemovePlan): string[] {
 export function endLines({ outcome, plan, steps }: RemovalReport, again: string): string[] {
   const goOn = `Go on with \`${again}\``;
   const isShown = steps.length === 0;
+  const isUntouched = isShown && plan?.retired === undefined;
   switch (outcome) {
     case 'planned':
       return [`Nothing was changed. \`${again}\` does it, after asking.`];
@@ -137,7 +138,7 @@ export function endLines({ outcome, plan, steps }: RemovalReport, again: string)
     case 'changed':
       return [`Stopped: the plan is not the one that was agreed to. Look at the new one above. ${goOn}.`];
     case 'declined':
-      return [steps.length === 0 ? 'Nothing was changed.' : `Stopped; what was done stays. ${goOn}.`];
+      return [isUntouched ? 'Nothing was changed.' : `Stopped; what was done stays. ${goOn}.`];
     case 'differs':
       return [
         oneLine(`Stopped, the preview is not as it should be: ${plan?.preview?.problem ?? ''}`),
@@ -153,9 +154,14 @@ export function endLines({ outcome, plan, steps }: RemovalReport, again: string)
   }
 }
 
+/** What a person types to agree to a repair: not a source id, which would agree to a removal. */
+export const REPAIR_WORD = 'repair';
+
 /** The question before a repair, and before the removal itself. */
 export const repairQuestion = ({ expect }: RemovePlan): string =>
-  oneLine(`Write back the lost removals of ${quoted(expect.repair)}? This does not remove a source.`);
+  oneLine(
+    `Type "${REPAIR_WORD}" to write back the lost removals of ${quoted(expect.repair)}; this removes no other source`,
+  );
 
 export function removalQuestion({ source, site, retired }: RemovePlan): string {
   const what = retired === undefined ? 'remove it' : 'finish its removal';

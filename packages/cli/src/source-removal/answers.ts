@@ -48,9 +48,14 @@ const PLAN: Readonly<Record<string, Check>> = {
   warnings: isListOf(isLikeObject({ code: isText, message: isText })),
 };
 
-/** The files wait for the cleanup or are gone: only after the preview was compared, with nothing left to write. */
-const isOver = ({ inSettings, preview }: RemovePlan): boolean =>
-  !inSettings && preview?.checked === true && preview.problem === null;
+/** Only after a preview was compared, with nothing left to write. */
+const isCompared = ({ inSettings, preview }: RemovePlan): boolean =>
+  !inSettings && preview?.checked === true && preview.release !== null && preview.problem === null;
+
+const hasNoFiles = ({ files }: RemovePlan): boolean => files.snapshots === 0 && files.bytes === 0;
+
+/** The files wait for the cleanup, or are gone. */
+const isOver = (plan: RemovePlan): boolean => isCompared(plan) && (plan.next === 'wait' || hasNoFiles(plan));
 
 /** Whether the rest of the plan allows what it says comes next. */
 function isPossible(plan: RemovePlan): boolean {
@@ -96,9 +101,16 @@ export function previewIn(answer: unknown, site: string): Operation {
   return answer as Operation;
 }
 
+/** The preview release that the operation made; null: it names none. */
+export function releaseOf({ result }: Operation): string | null {
+  const release = isObject(result) ? result.siteRelease : null;
+  return typeof release === 'string' ? release : null;
+}
+
 /** The latest operations of the site. */
-export function operationsIn(answer: unknown): Operation[] {
+export function operationsIn(answer: unknown, site: string): Operation[] {
   const operations = isObject(answer) ? answer.operations : null;
-  if (!isListOf(isLikeObject(OPERATION))(operations)) throw unusable('without a usable list of operations');
+  if (!isListOf(isLikeObject({ ...OPERATION, site: isOneOf([site]) }))(operations))
+    throw unusable('without a usable list of operations');
   return operations as Operation[];
 }

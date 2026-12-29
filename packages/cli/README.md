@@ -914,17 +914,18 @@ a week after the removal. The command never publishes.
 made, and does only what is left. When the answer to a step is lost, it asks for the plan as well and sends nothing
 twice.
 
-**When the plan changed** between the question and the step, the server refuses it (`SOURCE_REMOVE_CHANGED`). The new
+**When something else changed the plan**, before a step or between two of them (another preview, other settings), the new
 plan is shown and you are asked again.
 
 **Lost removals.** After an older state folder was restored, the server may have to write back removals that it lost
-before anything else. The command says so and asks for that alone: it removes nothing. Then it shows the plan of your
-source and asks again. `--confirm` counts for one question, so without a terminal the command stops after such a repair,
+before anything else. The command says so and asks for that alone (you type `repair`): it removes no other source. Then
+it shows the plan of your source and asks again. `--confirm` counts for one question, so without a terminal the command stops after such a repair,
 or when the plan changed; run it again to go on.
 
 `--json` prints one object: `site`, `source`, `outcome`, `steps` (what this run did: `repair`, `remove`, `preview`,
 `compare`), `preview` (the operation of the preview it made and the problems of its pages, or `null`) and `plan`, as the
-server told it last. After a failure `error` is there too, and `outcome` is `null`.
+server told it last. After a failure `error` is there too, and `outcome` is `null`; a failure before the first plan is
+`error` alone.
 
 | Exit | `outcome`                                                                                            |
 | ---- | ---------------------------------------------------------------------------------------------------- |

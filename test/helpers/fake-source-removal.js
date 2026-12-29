@@ -61,7 +61,11 @@ export const planOf = (state) => ({
   inSettings: state.inSettings,
   pages: { live: 0, previewOnly: state.isNew ? 0 : 3, owned: 3 },
   ...previewOf(state),
-  files: { snapshots: 2, bytes: 2048, removableAfter: state.retired ? REMOVABLE : null },
+  files: {
+    snapshots: state.hasFiles ? 2 : 0,
+    bytes: state.hasFiles ? 2048 : 0,
+    removableAfter: state.retired ? REMOVABLE : null,
+  },
   refusals: state.refusals,
   warnings: warningsOf(state),
 });
@@ -95,6 +99,7 @@ const operationOf = ({ id, state, error }) => ({
   cancellable: false,
   cancelRequested: false,
   startedAt: NOW,
+  ...(state === 'succeeded' ? { result: { siteRelease: `sr_${id}`, diagnostics: [], warnings: [] } } : {}),
   ...(error ? { error } : {}),
 });
 

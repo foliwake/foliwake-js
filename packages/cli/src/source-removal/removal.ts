@@ -10,10 +10,11 @@
 import type { CoreCaller, Operation, RemovePlan } from '../core-types.js';
 import { harmlessAnswer } from '../lib/plain-text.js';
 import type { Problem } from '../lib/problems.js';
-import { CoreFailure } from '../remote/core-failure.js';
+import { type CoreError, CoreFailure } from '../remote/core-failure.js';
 import { operationProblemLines, operationProblems } from '../render/operation-problems.js';
 import { isUndecided } from '../step-answer.js';
-import { operationsIn, planIn, previewIn } from './answers.js';
+import { operationsIn, planIn, previewIn, releaseOf } from './answers.js';
+import { isOwnChange } from './own-change.js';
 
 export type RemovalStep = 'repair' | 'remove' | 'preview' | 'compare';
 
@@ -67,7 +68,11 @@ const LOST = 'No answer came from the server. Asking it what was done; nothing i
 
 export const isRepair = ({ expect }: RemovePlan): boolean => expect.repair.length > 0;
 
-const codeOf = (error: unknown): string => (error instanceof CoreFailure ? error.coreError.code : '');
+/** The error of core, of a server or of the engine on this computer, whose failure is a class of its own. */
+const coreErrorOf = (error: unknown): Partial<CoreError> =>
+  (error as { coreError?: Partial<CoreError> } | null)?.coreError ?? {};
+
+const codeOf = (error: unknown): string => coreErrorOf(error).code ?? '';
 
 /** Whether the same step is still to be done: a request without an answer changed nothing that shows. */
 const isSameStep = (a: RemovePlan, b: RemovePlan): boolean => stepKey(a) === stepKey(b);
@@ -83,7 +88,10 @@ function endOf({ next }: RemovePlan): RemovalOutcome | null {
 
 export class SourceRemoval {
   readonly report: RemovalReport;
-  /** The yes to the removal of the source, for the steps after it too. A yes to a repair does not count. */
+  /**
+   * The yes to the removal of the source, for the steps after it too: as long as nothing but these steps changed the
+   * plan. A yes to a repair does not count.
+   */
   private agreed = false;
   /** Why it has to be asked again. */
   private again: 'repaired' | 'changed' = 'changed';
@@ -136,8 +144,7 @@ export class SourceRemoval {
 
   /** Asks about a plan that nobody agreed to yet, after it is shown. Null: go on. */
   private async refused(plan: RemovePlan): Promise<RemovalOutcome | null> {
-    const isCovered = this.agreed && plan.retired !== undefined && !isRepair(plan);
-    if (isCovered) return null;
+    if (this.agreed) return null;
     this.show(plan);
     const consent = await this.work.agree(plan);
     if (consent === 'no') return 'declined';
@@ -158,7 +165,7 @@ export class SourceRemoval {
     try {
       this.report.plan = planIn(await core.sources.remove({ site, source, expect: before.expect }), { site, source });
     } catch (error) {
-      if (CHANGED.has(codeOf(error))) return this.planChanged(error as CoreFailure);
+      if (CHANGED.has(codeOf(error))) return this.planChanged(before, coreErrorOf(error));
       if (!isUndecided(codeOf(error))) throw error;
       await this.askWhatWasDone(before, error);
     }
@@ -181,7 +188,9 @@ export class SourceRemoval {
       return null;
     }
     this.did(before.retired === undefined ? 'remove' : 'compare');
-    return after.next === 'remove' ? 'incomplete' : null;
+    if (after.next === 'remove') return 'incomplete';
+    this.keepYes(before, before.expect.preview);
+    return null;
   }
 
   private did(step: RemovalStep): void {
@@ -194,9 +203,17 @@ export class SourceRemoval {
     this.again = why;
   }
 
-  private async planChanged({ coreError }: CoreFailure): Promise<null> {
-    this.work.say(`${coreError.code}: ${coreError.message}`);
-    await this.askPlan();
+  /** The yes goes on when only the step that was sent changed the plan; `preview`: the release it should have. */
+  private keepYes(before: RemovePlan, preview: string | null): void {
+    if (!isOwnChange(before, this.report.plan!, preview)) this.askAgain('changed');
+  }
+
+  /** The source may be out already: the server marks it before it writes the settings. */
+  private async planChanged(before: RemovePlan, { code, message }: Partial<CoreError>): Promise<null> {
+    this.work.say(`${code}: ${message}`);
+    const after = await this.askPlan();
+    const isOut = before.retired === undefined && after.retired !== undefined;
+    if (isOut && !isRepair(before) && !isRepair(after)) this.did('remove');
     this.askAgain('changed');
     return null;
   }
@@ -213,14 +230,18 @@ export class SourceRemoval {
     if (running === null) return this.ownPreview(before);
     // Perhaps of a run that was stopped. Whether it will do is seen in the plan after it.
     this.waited = true;
-    await this.waitFor(running);
-    await this.askPlan();
+    const made = await this.waitFor(running);
+    if (made.state !== 'succeeded') throw new PreviewFailed(made);
+    const after = await this.askPlan();
+    // It is not of this run: comparing it is agreed to, replacing it by another one is not.
+    if (after.next === 'preview') this.askAgain('changed');
+    else this.keepYes(before, after.expect.preview);
     return null;
   }
 
   private async unfinishedPreview(): Promise<Operation | null> {
     const { core, site } = this.work;
-    const operations = operationsIn(await core.operations.list({ site }));
+    const operations = operationsIn(await core.operations.list({ site }), site);
     return operations.find(({ kind, state }) => kind === 'preview' && UNFINISHED.has(state)) ?? null;
   }
 
@@ -234,8 +255,9 @@ export class SourceRemoval {
     this.previewed = true;
     const made = await this.makePreview(before);
     if (made !== null) this.keepPreview(made);
-    await this.askPlan();
+    const after = await this.askPlan();
     if (made !== null) this.did('preview');
+    this.keepYes(before, made === null ? after.expect.preview : (releaseOf(made) ?? before.expect.preview));
     return null;
   }
 

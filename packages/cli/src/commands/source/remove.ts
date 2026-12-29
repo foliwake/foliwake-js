@@ -44,6 +44,8 @@ export default class SourceRemove extends CoreCommand {
   private removal: SourceRemoval | null = null;
   /** --confirm, until it was used. */
   private isConfirmed = false;
+  /** --config as it was given, for the command line that goes on. */
+  private configFlag: string | null = null;
 
   async run(): Promise<RemovalReport> {
     const { args, flags } = await this.parse(SourceRemove);
@@ -52,6 +54,7 @@ export default class SourceRemove extends CoreCommand {
       this.error(`--confirm names another source than ${harmless(source)}. Nothing was changed.`, { exit: 2 });
     }
     this.isConfirmed = flags.confirm !== undefined;
+    if (flags.config !== undefined) this.configFlag = `--config ${shellWord(flags.config)}`;
     const { site } = await this.siteInput(flags.site);
     this.removal = await this.removalOf(site, source);
     const report = flags['dry-run'] ? await this.removal.plan() : await this.agreedRun(this.removal);
@@ -94,22 +97,16 @@ export default class SourceRemove extends CoreCommand {
       return 'yes';
     }
     if (this.jsonEnabled() || !process.stdin.isTTY || !process.stdout.isTTY) return 'nobody';
+    return (await this.askTyped(plan)) ? 'yes' : 'no';
+  }
+
+  /** The source id, or before a repair another word: a wrong key or an answer to the other question agrees to neither. */
+  private async askTyped(plan: RemovePlan): Promise<boolean> {
     const { isRepair } = await import('../../source-removal/removal.js');
-    return (await (isRepair(plan) ? this.askRepair(plan) : this.askSourceId(plan))) ? 'yes' : 'no';
-  }
-
-  private async askRepair(plan: RemovePlan): Promise<boolean> {
-    const { terminalConfirm } = await import('../../project-publish.js');
-    const { repairQuestion } = await import('../../render/source-removal.js');
-    const confirm = terminalConfirm(process.stdin, process.stdout);
-    return confirm !== null && (await confirm(repairQuestion(plan)));
-  }
-
-  private async askSourceId(plan: RemovePlan): Promise<boolean> {
-    const { isCancel, text } = await import('@clack/prompts');
-    const { removalQuestion } = await import('../../render/source-removal.js');
-    const answer = await text({ message: removalQuestion(plan), placeholder: plan.source });
-    return !isCancel(answer) && String(answer ?? '').trim() === plan.source;
+    const { REPAIR_WORD, removalQuestion, repairQuestion } = await import('../../render/source-removal.js');
+    const { typedAnswer } = await import('../../source-removal/typed-answer.js');
+    const word = isRepair(plan) ? REPAIR_WORD : plan.source;
+    return (await typedAnswer(isRepair(plan) ? repairQuestion(plan) : removalQuestion(plan), word)) === word;
   }
 
   private async sayEnd(report: RemovalReport): Promise<void> {
@@ -118,7 +115,8 @@ export default class SourceRemove extends CoreCommand {
   }
 
   private targetFlags(site: string): string {
-    if (this.local) return `--site ${shellWord(site)}`;
+    if (this.local)
+      return this.configFlag === null ? `--site ${shellWord(site)}` : `--site ${shellWord(site)} ${this.configFlag}`;
     return targetFlagsOf({ origin: this.target.origin, site });
   }
 
