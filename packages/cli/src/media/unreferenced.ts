@@ -1,0 +1,170 @@
+// The items of the media catalog that no checked page names: the server tells those that no page of the live site and
+// the preview shows, and what the working files here name is taken away from them. It is never said that an item may go:
+// a page nobody looked at may show it. So the answer says what was checked, and what was not.
+import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
+
+import type { NamedPictures } from '../local-runtime.js';
+import type { Catalog } from './add-item.js';
+import { isAboutKind } from './all-items.js';
+import { firstRequest } from './ask-versions.js';
+import { isItemPath } from './names.js';
+import { tooOldFor } from './refused-format.js';
+import { codeOf, readPatiently } from './requests.js';
+import type { Unlooked, WorkingNames } from './working-uses.js';
+
+type ServerAnswer = CoreOutput<'media.unused'>;
+export type Filters = Omit<CoreInput<'media.unused'>, 'site'>;
+export type CheckedRelease = ServerAnswer['live'];
+
+export type Candidate = ServerAnswer['items'][number] & {
+  /** Its current version is of the last seven days, so the page it is for may not be previewed yet. */
+  isNew: boolean;
+};
+
+export type CheckedFiles =
+  | {
+      state: 'read';
+      pages: number;
+      /** Names in them that lead to no item: what they were meant to name may be among the candidates. */
+      unknownNames: string[];
+      unread: NamedPictures['unread'];
+      elsewhere: NamedPictures['elsewhere'];
+    }
+  | Unlooked;
+
+/** What is never looked at, as `--json` names it. */
+const NEVER_CHECKED = [
+  'data-fields',
+  'collection-and-model-files',
+  'narration-files',
+  'site-code',
+  'branch-previews',
+  'sources-never-previewed',
+  'drafts-of-others',
+  'former-releases',
+] as const;
+
+export type NotChecked = (typeof NEVER_CHECKED)[number] | 'live' | 'preview' | 'working-files';
+
+export interface UnreferencedReport {
+  site: string;
+  server: string;
+  /** False: a release or the working files were not read whole, there is no page, or there are too many items. */
+  complete: boolean;
+  /** How many items no page of the live site and the preview shows; null: not known. */
+  total: number | null;
+  /** How many of those the server named are left out, since the working files here name them. */
+  namedHere: number;
+  /** The size of the current versions of the candidates; no space that would be freed. */
+  bytes: number;
+  /** The largest first. */
+  candidates: Candidate[];
+  checked: { live: CheckedRelease; preview: CheckedRelease; working: CheckedFiles };
+  notChecked: NotChecked[];
+  safeToDelete: false;
+}
+
+/** The items that no page of the live site and the preview shows, as the server tells them. */
+export async function askUnused({ core, site, files }: Catalog, filters: Filters): Promise<ServerAnswer> {
+  const { origin } = files;
+  try {
+    return await readPatiently(() => core.media.unused({ ...filters, site }));
+  } catch (error) {
+    if (filters.kind !== undefined && isAboutKind(error)) throw new Error(tooOldFor(origin, filters.kind));
+    if (codeOf(error) !== 'PROCEDURE_UNKNOWN') throw error;
+    const why = 'cannot say which items no page shows: its Foliwake engine is older than this command';
+    throw new Error(`${origin} ${why}. Update the server.`);
+  }
+}
+
+/** The id of the item that each path, former ones too, means now; null: none. In as few requests as the server takes. */
+async function idsOf({ core, site }: Catalog, paths: readonly string[]): Promise<Map<string, string | null>> {
+  const ids = new Map<string, string | null>();
+  while (ids.size < paths.length) {
+    const names = firstRequest(paths.slice(ids.size));
+    const answer = await readPatiently(() => core.media.resolve({ site, names }));
+    const told = new Map(answer.names.map(({ name, item }) => [name, item?.id ?? null]));
+    for (const name of names) {
+      const id = told.get(name);
+      if (id === undefined) throw new Error('The server did not answer for every name.');
+      ids.set(name, id);
+    }
+  }
+  return ids;
+}
+
+/** The items the working files name, and the names that lead to none. */
+interface NamedItems {
+  ids: ReadonlySet<string>;
+  unknownNames: string[];
+}
+
+/** `~<id>` says the item by itself. A name that no item can have is not asked for: the server refuses the question. */
+async function namedItems(catalog: Catalog, working: WorkingNames): Promise<NamedItems> {
+  const named = working.state === 'read' ? working.found.named : [];
+  const names = [...new Set(named.map(({ name }) => name.trim()))];
+  const byId = names.filter((name) => name.startsWith('~')).map((name) => name.slice(1));
+  const paths = names.filter((name) => !name.startsWith('~'));
+  const told = await idsOf(catalog, paths.filter(isItemPath));
+  const ids = [...told.values()].filter((id) => id !== null);
+  return { ids: new Set([...byId, ...ids]), unknownNames: paths.filter((name) => !told.get(name)) };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const NEW_DAYS = 7;
+
+const isNew = (at: string, now: number): boolean => now - Date.parse(at) < NEW_DAYS * DAY_MS;
+
+function bySize(a: Candidate, b: Candidate): number {
+  return b.current.bytes - a.current.bytes || (a.path < b.path ? -1 : 1);
+}
+
+function checkedFiles(working: WorkingNames, unknownNames: string[]): CheckedFiles {
+  if (working.state === 'unread') return working;
+  const { pages, unread, elsewhere } = working.found;
+  return { state: 'read', pages, unknownNames, unread, elsewhere };
+}
+
+export const isReadWhole = (working: CheckedFiles): boolean => working.state === 'read' && working.unread.length === 0;
+
+/** Whether the site has any page to look at. */
+export const hasPages = ({ live, preview }: Pick<ServerAnswer, 'live' | 'preview'>): boolean =>
+  (live.pages ?? 0) + (preview.pages ?? 0) > 0;
+
+export const isUnread = ({ state }: CheckedRelease): boolean => state === 'unread';
+
+function notCheckedOf({ live, preview, working }: UnreferencedReport['checked']): NotChecked[] {
+  const releases = { live, preview };
+  const channels = (['live', 'preview'] as const).filter((channel) => isUnread(releases[channel]));
+  return [...channels, ...(isReadWhole(working) ? [] : (['working-files'] as const)), ...NEVER_CHECKED];
+}
+
+/**
+ * The one answer. Without a page of the site, or with a release that cannot be read, every item would look as if
+ * nothing named it: then there are no candidates.
+ */
+export async function unreferenced(
+  catalog: Catalog,
+  answer: ServerAnswer,
+  working: WorkingNames,
+  now = Date.now(),
+): Promise<UnreferencedReport> {
+  const { live, preview } = answer;
+  const isKnown = !isUnread(live) && !isUnread(preview) && answer.total !== null && hasPages(answer);
+  const items = isKnown ? answer.items : [];
+  const named = await namedItems(catalog, working);
+  const left = items.filter(({ id }) => !named.ids.has(id));
+  const candidates = left.map((item) => ({ ...item, isNew: isNew(item.current.at, now) })).sort(bySize);
+  const checked = { live, preview, working: checkedFiles(working, named.unknownNames) };
+  return {
+    ...{ site: catalog.site, server: catalog.files.origin },
+    complete: isKnown && answer.complete && isReadWhole(checked.working),
+    total: isKnown ? answer.total : null,
+    namedHere: items.length - left.length,
+    bytes: candidates.reduce((sum, { current }) => sum + current.bytes, 0),
+    candidates,
+    checked,
+    notChecked: notCheckedOf(checked),
+    safeToDelete: false,
+  };
+}

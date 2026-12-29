@@ -12,6 +12,7 @@ import { EndedCommand, type FailedFile, type FileReport, type Progress, problemO
 import type { FilesClient } from './files/files-http.js';
 import type { AddOptions, AddedItem, Catalog, ItemSource, MediaItem } from './media/add-item.js';
 import type { ReplaceGuard } from './media/replace-guard.js';
+import type { AskedSite } from './media/working-uses.js';
 import { TransferDisplay } from './files/transfer-display.js';
 import { harmless } from './lib/plain-text.js';
 import type { Target } from './remote/servers.js';
@@ -58,17 +59,34 @@ export abstract class AssetCommand extends Command {
 
   /** The site this command line names, its server and the sign-in there, as they are now. */
   protected async signIn(flags: AssetTargetFlags) {
+    const { target, site } = await this.namedSite(flags);
+    return { target, origin: target.origin, site, token: await tokenOf(target.origin) };
+  }
+
+  /** The site this command line names and its server, whether or not this computer is signed in there. */
+  private async namedSite(flags: AssetTargetFlags): Promise<{ target: Target; site: string }> {
     const target = await this.namedTarget(flags.server);
     const site = flags.site ?? (await linkedSite());
     if (site === null) throw new UsageError(NO_SITE);
-    return { target, origin: target.origin, site, token: await tokenOf(target.origin) };
+    return { target, site };
+  }
+
+  /** The same for a command whose question the engine on this computer asks; says on stderr which site that is. */
+  protected async askedSite(flags: AssetTargetFlags): Promise<AskedSite> {
+    const { target, site } = await this.namedSite(flags);
+    await this.saySite(flags, target, site);
+    return { origin: target.origin, site };
+  }
+
+  private async saySite(flags: AssetTargetFlags, target: Target, site: string): Promise<void> {
+    const { siteLine } = await import('./project-folder.js');
+    this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
   }
 
   /** The files API of the site this command line names; says on stderr which site and server that is. */
   protected async filesClient(flags: AssetTargetFlags): Promise<FilesClient> {
     const { target, site, token } = await this.signIn(flags);
-    const { siteLine } = await import('./project-folder.js');
-    this.say(siteLine(site, flags.site === undefined ? null : '--site', target));
+    await this.saySite(flags, target, site);
     this.display = new TransferDisplay({ output: process.stderr, plain: this.jsonEnabled() });
     const { notingFetch } = await import('./update/notices.js');
     const fetch = notingFetch(target.origin);

@@ -47,6 +47,18 @@ const readNamed = async (options) => {
   return { pages: 5, named: [], unread: [], elsewhere: [], ...named };
 };
 
+/** `FAKE_REFERENCES`: what the check of the working files says, as JSON, in the same way. */
+const references = process.env.FAKE_REFERENCES === undefined ? null : JSON.parse(process.env.FAKE_REFERENCES);
+const checkReferences = async (options) => {
+  trace(`assetReferences ${JSON.stringify(options)}`);
+  if (references.refuses) {
+    throw Object.assign(new FakeLocalFailure('the project was refused'), { code: references.refuses });
+  }
+  const catalog = { state: 'answered', by: options.server };
+  const nothing = { problems: [], former: [], unread: [], elsewhere: [] };
+  return { pages: 5, references: 7, catalog, complete: true, ...nothing, ...references };
+};
+
 /** `FAKE_DRAFTS`: where the drafts of the project are, as JSON, or `{ "refuses": <code> }`; unset: an older engine. */
 const drafts = process.env.FAKE_DRAFTS === undefined ? null : JSON.parse(process.env.FAKE_DRAFTS);
 const tellDrafts = async (options) => {
@@ -58,6 +70,7 @@ const tellDrafts = async (options) => {
 registerLocalRuntime({
   ...(drafts === null ? {} : { projectDrafts: tellDrafts }),
   ...(named === null ? {} : { namedPictures: readNamed }),
+  ...(references === null ? {} : { assetReferences: checkReferences }),
   folderConfig: (cwd) => existsSync(path.join(cwd, 'foliwake.config.json')),
   open: (options) => {
     trace(`open ${JSON.stringify(options)}`);

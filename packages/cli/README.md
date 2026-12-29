@@ -229,6 +229,8 @@ change with it.
 foliwake asset ls --query "left arm"                      # is it there already?
 foliwake asset add content/signs/left-arm.png --alt "A driver signals a left turn"   # signs/left-arm
 foliwake asset usage signs/left-arm                       # which pages use it
+foliwake asset check                                      # does every asset: name of my pages lead to something?
+foliwake asset unused                                     # which items does no checked page name?
 foliwake asset add retouched.png --as signs/left-arm --update                        # its version 2
 foliwake asset mv signs/left-arm maneuvers/left-arm       # the old name still finds it
 foliwake asset tag maneuvers/left-arm signals --remove draft
@@ -298,6 +300,63 @@ there may be more. `item` is `{ id, path, kind, aliases, current, state }` or nu
 `{ state: "unread", reason, why }` with the reason `no-engine`, `older-engine`, `no-project`, `other-site` or `failed`. A
 picture that `--update` did not replace is a row of `failed` with the code `PICTURE_SHARED` or `PICTURE_USE_UNKNOWN` and this
 answer as `usage`.
+
+### Check the names on your pages
+
+`foliwake asset check` reads the pages of the project here and asks the media catalog of the site about every `asset:` name
+in them:
+
+```sh
+foliwake asset check                                      # before a preview
+foliwake asset check --json                               # every place, for a script
+```
+
+- A wrong name is one entry with its places: the first five as `file:line`, all of them with `--json`. It may be unknown, in
+  the trash, of a kind that its place does not take, or no name at all. Errors come first, then warnings, then former names
+  with the present one. The rules and the words are those of the Foliwake engine on this computer, which has to run the
+  command.
+- It reads the files here in a linked folder too, where `page check` checks the copy on the server. A name that only a draft
+  here has is a problem, since a preview refuses it.
+- What was not checked is told apart: a page with another error (the printed `page check` command tells those in full),
+  nobody to ask, a folder of another site, a source whose pages are not files here.
+- The last line is the verdict. Exit 0: everything was checked and nothing is wrong; warnings and former names alone are 0.
+  Exit 1: a problem, or something that could not be checked, also when there is no page here. Exit 2: a wrong call.
+
+With `--json` it answers `{ site, server, complete, state: "read", pages, references, catalog, problems, former, unread,
+elsewhere }`. A row of `problems` is `{ code, severity, name, message, fix, places: [{ file, line, column, component, field }] }`,
+one of `former` `{ name, path, places }`. `catalog.state` is `answered`, `unanswered` (with `why` and `fix`), `other-site` or
+`not-asked` (the pages have no name). When no working file was read it is `{ site, server, complete: false,
+state: "unread", reason, why }`, with the reasons of `asset usage`.
+
+### Items that no checked page names
+
+`foliwake asset unused` lists the items that stand on no page of the live site and the preview, as the server says, and that
+no page of the project here names, also not by a former name or `~<id>`:
+
+```sh
+foliwake asset unused                                     # the largest first
+foliwake asset unused --folder signs --type image
+```
+
+- **It is no list of items that may be deleted.** It says which pages were checked. It does not look at data fields,
+  collection and model files, narration files, the code of the site, branch previews, sources that were never previewed,
+  drafts of other people and former releases, which a rollback brings back. `asset usage <name>` tells more about one item.
+- Items whose current version is of the last seven days stand apart as new: their page may not be previewed yet.
+- The sizes are those of the current versions, not the space that the items take.
+- When a release cannot be read, or the site has no page yet, there is no list. When the working files here were not read
+  (no engine, no project, a folder that is linked to another site or to none, a page with an error), the list is told as not
+  sure. More than 5,000 items are cut: narrow the question with `--folder`, `--type` or `--tag`. All of these are exit 1.
+- Exit 0 means that the pages were read, whatever the list holds. The server needs a Foliwake engine that can tell this; an
+  older one is named as such.
+
+With `--json` it answers `{ site, server, complete, total, namedHere, bytes, candidates, checked, notChecked,
+safeToDelete: false }`. A candidate is `{ id, path, kind, title, original, current: { n, bytes, at }, isNew }`. `total` counts the
+items on no page of the site (null when nobody knows), `namedHere` those of them that the working files name, `bytes` the
+current versions of the candidates. `checked` has `live` and `preview` as `{ state, release, pages }` (`read`, `none` or
+`unread`), and `working` as `{ state: "read", pages, unknownNames, unread, elsewhere }` or `{ state: "unread", reason, why }`, with
+the reasons of `asset usage` and `no-link`. `unknownNames` are names in the working files that lead to no item.
+
+### What the picture commands answer
 
 With `--json`, `add` answers `{ added: [{ file, id, path, kind, version, sha256, bytes, created, outcome, sent, reference }],
 failed? }`, `ls` `{ items }`, `request` `{ request, state, reason }`, `show` and `restore` the item with its
@@ -967,6 +1026,12 @@ Put pictures, and any file you name, into the media catalog; upload data files a
 - `--title <value>`: its title (default: the last part of its name)
 - `--update`: where the name shows another file: add this one as its new version
 
+### `foliwake asset check`
+
+Whether every asset: name in the working files here leads to something in the media catalog
+
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
 ### `foliwake asset drafts`
 
 The draft pictures of this project beside the media catalog, and how to send them
@@ -1084,6 +1149,15 @@ Add tags to an item of the media catalog, or remove them
 Put an item of the media catalog in the trash; asset restore takes it out again
 
 - `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+
+### `foliwake asset unused`
+
+Items of the media catalog that no checked page names: live, the preview, the working files here
+
+- `--folder <value>`: only items below this folder, subfolders included
+- `--site <value>`: the site's id (default: the folder's link, .foliwake/connection.json)
+- `--tag <value>`: only items with this tag (several: with all of them)
+- `--type <value>`: only items of this kind; file: one that is only downloaded
 
 ### `foliwake asset usage [name]`
 

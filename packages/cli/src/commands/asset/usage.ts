@@ -1,12 +1,11 @@
 import { Args } from '@oclif/core';
 
-import { AssetCommand, UsageError } from '../../asset-command.js';
+import { AssetCommand } from '../../asset-command.js';
 import { problemOf } from '../../asset-report.js';
-import { NEEDS_ENGINE, localFlag } from '../../core-flags.js';
-import { localRuntime } from '../../local-runtime.js';
 import type { Catalog, MediaItem } from '../../media/add-item.js';
 import type { PictureUsage, SiteUses } from '../../media/usage.js';
 import { usageLines } from '../../render/usage.js';
+import { requireEngineFor, workingFlags } from '../../working-flags.js';
 
 const SCHEME = /^asset:/;
 
@@ -29,23 +28,12 @@ export default class AssetUsage extends AssetCommand {
 
   static flags = {
     ...AssetCommand.targetFlags,
-    config: localFlag(
-      'config',
-      'project configuration of the working files (default: $FOLIWAKE_CONFIG, else ./foliwake.config.json)',
-      'a local project configuration',
-    ),
-    content: localFlag(
-      'content',
-      "read the working files of this folder instead of the project's content sources",
-      'a folder of working files',
-    ),
+    ...workingFlags,
   };
 
   async run(): Promise<PictureUsage> {
     const { args, flags } = await this.parse(AssetUsage);
-    for (const name of ['config', 'content'] as const) {
-      if (flags[name] !== undefined && localRuntime() === null) throw new UsageError(`--${name} ${NEEDS_ENGINE}`);
-    }
+    requireEngineFor(flags);
     const { workingNames } = await import('../../media/working-uses.js');
     const { usageOf } = await import('../../media/usage.js');
     const name = args.name.replace(SCHEME, '');

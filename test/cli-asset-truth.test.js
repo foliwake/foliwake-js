@@ -486,6 +486,22 @@ const ROWS = [
     json: { item: null, complete: false, site: { state: 'untold', code: 'SITE_NOT_ADOPTED' } },
   },
   {
+    name: 'unused: a refusal is no empty list',
+    args: ['unused'],
+    arrange: (api) => (api.state.catalog.intercept = calls('media.unused', NOT_BOUND)),
+    stderr: [/SITE_NOT_ADOPTED/],
+    never: NOT_UNKNOWN,
+    json: { candidates: undefined, error: { code: 'SITE_NOT_ADOPTED' } },
+  },
+  {
+    name: 'check: nothing here can read the working files',
+    args: ['check'],
+    stdout: [/^Working files were not looked at: only the Foliwake engine reads them/m, /\nNothing was checked\.\n$/],
+    stderr: [/^Site docs on /m],
+    never: NOT_UNKNOWN,
+    json: { state: 'unread', reason: 'no-engine', complete: false, problems: undefined },
+  },
+  {
     name: 'review: a refusal of a command that changes nothing',
     args: ['review', '--no-open'],
     project: { '.foliwake/drafts/a.png': ONE },

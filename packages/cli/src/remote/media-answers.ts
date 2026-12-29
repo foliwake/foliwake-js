@@ -13,6 +13,9 @@ type MediaProcedure = Extract<ProcedureName, `media.${string}`>;
 const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const itemIn = (value: unknown): unknown => (isObject(value) ? value.item : null);
 
+/** A compact row, whose version is told without its file. */
+const nameAlone = (value: unknown): unknown => (isObject(value) ? { path: value.path } : null);
+
 const noItems = (): unknown[] => [];
 /** The item that a change left. */
 const changed = (answer: Fields): unknown[] => [answer.item];
@@ -32,6 +35,7 @@ const ITEMS: Readonly<Record<MediaProcedure, (answer: Fields) => unknown[]>> = {
   'media.tags': noItems,
   'media.trash': changed,
   'media.tree': noItems,
+  'media.unused': ({ items }) => listOf(items).map(nameAlone),
   'media.uses': noItems,
 };
 

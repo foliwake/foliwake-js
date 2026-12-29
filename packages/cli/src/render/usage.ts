@@ -1,9 +1,10 @@
 // The text about where a picture of the media catalog is used: `foliwake asset usage`, and what is said before a
 // picture that several pages show is replaced.
 import { type PictureUsage, type ShownIn, type UsingPage, newUses, shownIn } from '../media/usage.js';
-import type { WorkingNames, WorkingUse, WorkingUses } from '../media/working-uses.js';
+import type { NamedPictures } from '../local-runtime.js';
+import type { Unlooked, WorkingNames, WorkingUse, WorkingUses } from '../media/working-uses.js';
 
-const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+export const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 /** `used on 3 pages`; `at least` when something was not looked at. */
 export const usageCount = ({ pages, complete }: PictureUsage): string =>
@@ -40,9 +41,10 @@ const placeOf = ({ file, line, page, as }: WorkingUse, path: string): string => 
 /** So many pages are named where they are not what was asked for. */
 const NAMED_MAX = 10;
 
-function firstOf(lines: readonly string[]): string[] {
-  const left = lines.length - NAMED_MAX;
-  return left <= 0 ? [...lines] : [...lines.slice(0, NAMED_MAX), `  and ${left} more`];
+/** The first lines, and how many there are beside them. */
+export function firstOf(lines: readonly string[], max = NAMED_MAX, indent = '  '): string[] {
+  const left = lines.length - max;
+  return left <= 0 ? [...lines] : [...lines.slice(0, max), `${indent}and ${left} more`];
 }
 
 /** The pages of the site, then the files here whose pages are not among them. */
@@ -53,16 +55,25 @@ export function usedLines(usage: PictureUsage): string[] {
   return firstOf([...pages, ...files]);
 }
 
-const unreadLine = ({ file, line, why }: { file: string; line: number | null; why: string }): string =>
+export const unreadLine = ({ file, line, why }: { file: string; line: number | null; why: string }): string =>
   `  ${file}${line === null ? '' : `:${line}`}  ${why}`;
+
+/** The sources whose pages are not files here. */
+export function elsewhereLines(elsewhere: NamedPictures['elsewhere']): string[] {
+  const others = elsewhere.map(({ source, plugin }) => `${source} (${plugin})`).join(', ');
+  return elsewhere.length === 0 ? [] : [`Not looked at, since its pages are not files here: source ${others}.`];
+}
+
+/** Why no working file was read. */
+export const notLookedLine = ({ why }: Pick<Unlooked, 'why'>): string =>
+  `Working files were not looked at: ${why.replace(/\.$/, '')}.`;
 
 /** What of the working files was not read; nothing when all of it was. */
 export function notReadLines(working: WorkingNames | WorkingUses): string[] {
-  if (working.state === 'unread') return [`Working files were not looked at: ${working.why.replace(/\.$/, '')}.`];
+  if (working.state === 'unread') return [notLookedLine(working)];
   const { unread, elsewhere } = 'found' in working ? working.found : working;
-  const others = elsewhere.map(({ source, plugin }) => `${source} (${plugin})`).join(', ');
   return [
-    ...(elsewhere.length === 0 ? [] : [`Not looked at, since its pages are not files here: source ${others}.`]),
+    ...elsewhereLines(elsewhere),
     ...(unread.length === 0 ? [] : ['Could not be read, and may use the picture too:', ...unread.map(unreadLine)]),
   ];
 }

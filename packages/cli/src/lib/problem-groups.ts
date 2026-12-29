@@ -71,6 +71,6 @@ export function problemCount(problems: readonly GroupedProblem[]): string {
 }
 
 /** What a problem line shows: `✗ line 12: message` / `⚠ message`. */
-export function problemMark(problem: GroupedProblem): string {
+export function problemMark(problem: Pick<GroupedProblem, 'severity'>): string {
   return problem.severity === 'error' ? '✗' : problem.severity === 'warning' ? '⚠' : 'ℹ';
 }
