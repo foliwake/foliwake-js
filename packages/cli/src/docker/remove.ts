@@ -6,7 +6,7 @@ import { askerOf } from './asker.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import { type Instance, dataVolume } from './instance.js';
 import { failureText, printable } from './runner.js';
-import { composeEnv, removeInstanceFiles } from './settings-files.js';
+import { composeEnv, hasSettings, removeInstanceFiles } from './settings-files.js';
 import { step } from './step.js';
 
 export interface RemoveRequest {
@@ -53,7 +53,8 @@ async function decide(ctx: DockerContext, instance: Instance, request: RemoveReq
 
 export async function runRemove(ctx: DockerContext, instance: Instance, request: RemoveRequest): Promise<number> {
   ctx.err(printable(describe(instance)));
-  if (!instance.containers.length && request.deleteData !== true && !ctx.interactive) {
+  const hasFiles = hasSettings(ctx.env, instance.name);
+  if (!instance.containers.length && !hasFiles && request.deleteData !== true && !ctx.interactive) {
     ctx.out(`Only the data of ${instance.name} is left; \`--delete-data --yes\` deletes it.`);
     return 0;
   }

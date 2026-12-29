@@ -4,8 +4,8 @@ import { DockerCommand } from '../../docker-command.js';
 
 export default class DockerBackup extends DockerCommand {
   static description = [
-    'Back up an instance to one .tar.gz on this computer: its data, its settings (.env and compose.yaml), which image',
-    'ran, and the files --include names. `docker restore` brings the instance back from it, on a new computer too.',
+    'Back up an instance to one .tar.gz on this computer: its data, its settings and which image ran.',
+    'With --include also other files. `docker restore` brings the instance back from it, on a new computer too.',
     "The server keeps running. The archive holds the server's secrets and is not encrypted: it is private (0600); keep",
     'it so. A bucket on S3 or R2 is not in it. With an older Foliwake image it holds the data alone, which is said.',
   ].join('\n');

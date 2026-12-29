@@ -6,11 +6,14 @@
 // Ported from the engine's test/docker/fake-docker.js with the `docker` commands.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import YAML from 'yaml';
+
+import { copyOutSettings, runEngine } from './fake-engine.js';
 
 export const LINK = 'http://localhost:8080/auth/api/magic-link/verify?token=fake-one-time-token';
 
@@ -80,6 +83,10 @@ function manifestPlatform(platform) {
   return { os, architecture };
 }
 
+/** The digest of an image in its registry, by its id on this engine. */
+export const digestOf = (id, repository = 'ghcr.io/foliwake/foliwake') =>
+  `${repository}@sha256:${createHash('sha256').update(id).digest('hex')}`;
+
 export class FakeDocker {
   constructor({
     compose = 'v2.29.1',
@@ -117,12 +124,18 @@ export class FakeDocker {
     this.configFails = null;
     /** Values Compose is made to read differently from the file (a test of the CLI's check after a write). */
     this.configOverrides = null;
+    /** Where the engine is, as the Docker context says; null: it does not. */
+    this.engineHost = 'unix:///var/run/docker.sock';
     /** The images (names or ids) whose engine archives a whole instance; the others are older engines. */
     this.newEngines = new Set();
     /** What `data compare` answers. */
     this.compared = ok('mytest live: the same, r1\n');
-    /** A folder with the settings that a restore takes out of an archive. */
-    this.archivedSettings = null;
+    /** What is in each data volume, as one text; a new volume has nothing. */
+    this.data = new Map();
+    /** The stderr of `docker rm`, of a helper that stays. */
+    this.removalFails = null;
+    /** `compose up` switches the containers and then fails, as when it is stopped or the server gets not healthy. */
+    this.upFailsAfterSwitch = null;
   }
 
   /** Whether the engine in this image knows archives of a whole instance; asked by a name or by an id. */
@@ -133,7 +146,7 @@ export class FakeDocker {
   noteDigest(ref, id) {
     if (!ref.includes('/')) return;
     const repository = ref.replace(/:[^/:]+$/, '');
-    this.digests.set(id, `${repository}@sha256:digest-${id.slice(7, 11)}`);
+    this.digests.set(id, digestOf(id, repository));
   }
 
   /** A container of an instance as a test fixture (labels, env, ports). */
@@ -243,6 +256,10 @@ export class FakeDocker {
       const rows = shown.map((c) => ({ ID: c.Id, Names: c.Name.slice(1), Labels: this.labelText(c.Config.Labels) }));
       return ok(rows.map((row) => JSON.stringify(row)).join('\n'));
     }
+    if (first === 'network' && second === 'rm') {
+      this.networks = this.networks.filter((n) => n.Name !== args[2]);
+      return ok(args[2]);
+    }
     if (first === 'network' && second === 'ls') {
       return ok(
         this.networks.map((n) => JSON.stringify({ Name: n.Name, Labels: this.labelText(n.Labels) })).join('\n'),
@@ -260,12 +277,16 @@ export class FakeDocker {
       return ok(JSON.stringify(args.slice(2).map((name) => this.volumes.find((v) => v.Name === name))));
     if (first === 'volume' && second === 'create') {
       const labels = args.filter((_, i) => args[i - 1] === '--label').map((label) => label.split('='));
-      this.addVolume(args.at(-1), Object.fromEntries(labels));
+      this.onVolumeCreate?.();
+      // Docker answers the same for a volume that is there, and leaves it and its labels as they are.
+      const isThere = this.volumes.some((v) => v.Name === args.at(-1));
+      if (!isThere) this.addVolume(args.at(-1), Object.fromEntries(labels));
       return ok(args.at(-1));
     }
-    if (first === 'context') return ok(this.engineHost ?? 'unix:///var/run/docker.sock');
+    if (first === 'context') return this.engineHost === null ? fail('no context') : ok(this.engineHost);
     if (first === 'volume' && second === 'rm') {
       this.volumes = this.volumes.filter((v) => v.Name !== args[2]);
+      this.data.delete(args[2]);
       return ok(args[2]);
     }
     if (first === 'image' && second === 'inspect') {
@@ -323,15 +344,17 @@ export class FakeDocker {
 
   addImage(image) {
     const isPinned = image.includes('@');
-    const id = (isPinned ? null : this.pullTo) ?? `sha256:pulled-${this.seen.size}`;
+    const known = [...this.digests].find(([, digest]) => digest === image)?.[0];
+    const id = (isPinned ? known : this.pullTo) ?? `sha256:pulled-${this.seen.size}`;
     this.images[image] = id;
     this.seen.add(id);
-    if (!isPinned) this.noteDigest(image, id);
+    if (isPinned) this.digests.set(id, image);
+    else this.noteDigest(image, id);
   }
 
   /**
    * The helper containers of `docker backup|restore` (src/docker/backup.ts): `create` records one with its
-   * command, `start -a` runs it (`helperFails`: its stderr), `cp` out writes `archive` to the host file.
+   * command, `start -a` runs it (fake-engine.js; `helperFails`: its stderr), `cp` moves its files.
    */
   helper(args) {
     const [verb] = args;
@@ -348,22 +371,35 @@ export class FakeDocker {
       if (!helper) return fail(`No such container: ${args.at(-1)}`);
       helper.started = true;
       this.onHelperStart?.(helper);
-      return this.helperFails ? fail(this.helperFails) : ok('done\n');
+      if (this.helperFails) return fail(this.helperFails);
+      const problem = runEngine(this, helper);
+      return problem === null ? ok('done\n') : fail(problem);
     }
     if (verb === 'cp') {
       const [from, to] = args.slice(1);
-      const [name, target] = to.split(':/');
-      if (from.endsWith('/.')) cpSync(this.archivedSettings, to, { recursive: true });
-      else if (from.includes(':/')) writeFileSync(to, this.archive ?? 'fake archive');
-      else if (this.helpers.has(name) && existsSync(from) && statSync(from).size < 1e6)
-        this.helpers.get(name).files[`/${target}`] = readFileSync(from, 'utf8');
       this.copied = [...(this.copied ?? []), { from, to }];
-      return ok();
+      return this.copyFile(from, to);
     }
     const helper = this.helpers.get(args.at(-1));
     if (!helper || helper.removed) return fail(`No such container: ${args.at(-1)}`);
+    if (this.removalFails) return fail(this.removalFails);
     helper.removed = true;
     return ok(args.at(-1));
+  }
+
+  /** `docker cp`: into a helper, or an archive or a folder with settings (`/.`) out of one. */
+  copyFile(from, to) {
+    const [target, inside] = to.split(':/');
+    if (this.helpers.has(target)) {
+      this.helpers.get(target).files[`/${inside}`] = readFileSync(from);
+      return ok();
+    }
+    const [source, file] = from.split(':/');
+    const { files } = this.helpers.get(source);
+    if (this.copyOutFails) return fail(this.copyOutFails);
+    if (file.endsWith('/.')) copyOutSettings(files, to);
+    else writeFileSync(to, files[`/${file}`]);
+    return ok();
   }
 
   compose(args, env) {
@@ -388,7 +424,8 @@ export class FakeDocker {
       const values = parseDotenv(readFileSync(envFile, 'utf8'));
       const missing = this.missingImage(file, values, env);
       if (missing && args.includes('never')) return fail(missing);
-      return this.up(project, file, values, this.askedPlatform(values, env) || HOST_PLATFORM);
+      const up = this.up(project, file, values, this.askedPlatform(values, env) || HOST_PLATFORM);
+      return this.upFailsAfterSwitch ? fail(this.upFailsAfterSwitch) : up;
     }
     const mine = this.containers.filter((c) => c.Config.Labels['com.docker.compose.project'] === project);
     if (verb === 'logs') {
@@ -494,6 +531,8 @@ export class FakeDocker {
       if (this.volumes.some((v) => v.Name === volume)) continue;
       this.addVolume(volume, { 'com.docker.compose.project': project, ...(spec?.labels ?? {}) });
     }
+    const data = `${project}_data`;
+    if (!this.data.has(data)) this.data.set(data, `data that ${project} made`);
     const network = `${project}_default`;
     if (!this.networks.some((n) => n.Name === network)) {
       this.addNetwork(network, { 'com.docker.compose.project': project, ...(compose.networks?.default?.labels ?? {}) });

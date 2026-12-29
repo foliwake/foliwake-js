@@ -10,7 +10,7 @@ import { writeVerified } from './env-verify.js';
 import { type PullPolicy, downloadMissing, extraImages, pullImage } from './images.js';
 import { dataVolume, findInstance } from './instance.js';
 import { withInstanceLock } from './instance-lock.js';
-import { composeArgs, composeEnv, undoUnlessDone } from './settings-files.js';
+import { composeArgs, composeEnv, hasSettings, undoUnlessDone } from './settings-files.js';
 import { startInstance } from './start.js';
 import { step } from './step.js';
 
@@ -52,7 +52,9 @@ async function readyLog(
 async function checkStillFree(ctx: DockerContext, { name, reuseData }: InstallPlan): Promise<void> {
   const { containers, volumes } = await findInstance(ctx, name);
   const hasData = volumes.some((volume) => volume.name === dataVolume(name));
-  if (containers.length === 0 && hasData === reuseData) return;
+  // Data with settings is an instance that was restored while the questions were asked.
+  const isRestored = hasData && hasSettings(ctx.env, name);
+  if (containers.length === 0 && hasData === reuseData && !isRestored) return;
   throw new DockerUsageError(`${name} was changed by another command meanwhile. Nothing was installed; run it again.`);
 }
 

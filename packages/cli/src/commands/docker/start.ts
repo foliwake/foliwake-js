@@ -18,13 +18,8 @@ export default class DockerStart extends DockerCommand {
     const ctx = await this.dockerContext(flags.interactive);
     const { runLifecycle } = await import('../../docker/lifecycle.js');
     const { startRestored } = await import('../../docker/start.js');
-    const instance = await this.instance(ctx, args.name, { allowRestored: true });
-    if (instance.containers.length > 0) {
-      process.exitCode = await runLifecycle(ctx, instance, 'start');
-      return;
-    }
-    process.exitCode = await this.withInstance(ctx, instance.name, 'start', { allowRestored: true }, (locked) =>
-      locked.containers.length > 0 ? runLifecycle(ctx, locked, 'start') : startRestored(ctx, locked),
+    process.exitCode = await this.withInstance(ctx, args.name, 'start', { allowRestored: true }, (instance) =>
+      instance.containers.length > 0 ? runLifecycle(ctx, instance, 'start') : startRestored(ctx, instance),
     );
   }
 }

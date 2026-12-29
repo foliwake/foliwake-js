@@ -1,17 +1,18 @@
 // An archive of a whole instance: `docker backup`, `restore`, `compare` and the backup of `docker update`, against the
 // fake engine, with Foliwake images whose engine knows such archives and with older ones.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -25,14 +26,17 @@ import { runInstall } from '../packages/cli/dist/docker/install.js';
 import { chooseInstance, findInstance } from '../packages/cli/dist/docker/instance.js';
 import { runRemove } from '../packages/cli/dist/docker/remove.js';
 import { listLines, summarize } from '../packages/cli/dist/docker/report.js';
-import { openArchive, restoreName, runRestore } from '../packages/cli/dist/docker/restore.js';
+import { restoreName, runRestore, withArchive } from '../packages/cli/dist/docker/restore.js';
 import { startRestored } from '../packages/cli/dist/docker/start.js';
 import { runUpdate } from '../packages/cli/dist/docker/update.js';
-import { fakeContext } from './helpers/fake-docker.js';
+import { digestOf, fakeContext } from './helpers/fake-docker.js';
+import { archiveBytes, readArchive } from './helpers/fake-engine.js';
 
 const SERVER = 'ghcr.io/foliwake/foliwake:main';
 const OWN_ID = 'sha256:aaaa1111';
-const OWN_DIGEST = 'ghcr.io/foliwake/foliwake@sha256:digest-aaaa';
+const OWN_DIGEST = digestOf(OWN_ID);
+/** The image of the archives made here, which no engine has before it is downloaded. */
+const ARCHIVED = digestOf('the image of the archive');
 const NEXT_ID = 'sha256:bbbb2222';
 const SECRET = 'the-secret-storage-key';
 
@@ -52,6 +56,13 @@ const bothFiles = (made, name) => ['.env', 'compose.yaml'].map((file) => textOf(
 const said = (made) => made.text();
 /** The folders of the instances, and what a command would have left beside them. */
 const besideSettings = (made) => readdirSync(path.join(made.dir, 'docker')).filter((name) => name !== '.locks');
+
+/** The archive that a helper made, and the two settings files in it. */
+const archiveIn = ({ files }) => readArchive(files['/tmp/foliwake-backup.tar.gz']);
+const settingsIn = (helper) => {
+  const { settings } = archiveIn(helper);
+  return ['.env', 'compose.yaml'].map((file) => settings[file].toString());
+};
 
 /** The value after a flag in the arguments of a helper. */
 const valueOf = ({ args }, flag) => args[args.indexOf(flag) + 1];
@@ -74,31 +85,25 @@ async function stopped(made) {
   return findInstance(made.ctx, 'foliwake');
 }
 
-/** An archive as an engine writes it, as far as this computer reads it: the files about it first, then data. */
-async function archiveOf(made, { name = 'prod', version = 2, image, included = {}, env = '' } = {}) {
-  const root = mkdtempSync(path.join(made.dir, 'archive-'));
-  const settings = path.join(root, '.backup-snapshots', '.instance');
-  mkdirSync(settings, { recursive: true });
-  const about = { version, madeAt: '2026-12-01T10:00:00.000Z', engine: { version: '0.31.0', build: 'abc' } };
-  const manifest = version === 1 ? { version, databases: [] } : { ...about, image: image ?? recorded() };
-  writeFileSync(path.join(root, '.backup-snapshots', 'foliwake-backup.json'), JSON.stringify(manifest));
-  const compose = await composeFile({ name, traces: 'none', cliVersion: '0.31.0' });
-  writeFileSync(path.join(settings, 'compose.yaml'), compose);
-  writeFileSync(path.join(settings, '.env'), `${env}OTHER=${SECRET}\n${envBlock(name)}`);
-  for (const [file, text] of Object.entries(included)) {
-    mkdirSync(path.dirname(path.join(settings, 'include', file)), { recursive: true });
-    writeFileSync(path.join(settings, 'include', file), text);
-  }
-  writeFileSync(path.join(root, 'foliwake.config.json'), 'x'.repeat(3000));
-  const about2 = version === 1 ? [] : ['.backup-snapshots/.instance'];
-  const files = ['.backup-snapshots/foliwake-backup.json', ...about2, 'foliwake.config.json'];
-  const file = path.join(root, `${name}.tar.gz`);
-  execFileSync('tar', ['-czf', file, ...files], { cwd: root, env: { ...process.env, COPYFILE_DISABLE: '1' } });
-  made.docker.archivedSettings = settings;
+/** An archive of instance `name`, as a file. `settings` false: of the data alone. */
+async function archiveOf(made, { name = 'prod', settings = true, included = {}, image, data } = {}) {
+  const files = {
+    '.env': `OTHER=${SECRET}\n${envBlock(name)}`,
+    'compose.yaml': await composeFile({ name, traces: 'none', cliVersion: '0.31.0' }),
+    ...Object.fromEntries(Object.entries(included).map(([file, text]) => [`include/${file}`, text])),
+  };
+  const recorded = image ?? { ref: SERVER, digest: ARCHIVED };
+  const file = path.join(made.dir, `${name}.tar.gz`);
+  writeFileSync(file, archiveBytes({ data, image: recorded, settings: settings ? files : null }));
   return file;
 }
 
-const recorded = () => ({ ref: SERVER, digest: 'ghcr.io/foliwake/foliwake@sha256:recorded' });
+/** What the command does: the private copy, the name, then the restore into what is there of it. */
+const restoreFrom = (made, from, { name, ...request } = {}) =>
+  withArchive(made.ctx, from, async (archive) => {
+    const instance = await findInstance(made.ctx, await restoreName(made.ctx, name, archive));
+    return runRestore(made.ctx, instance, archive, request);
+  });
 
 const envBlock = (
   name,
@@ -111,7 +116,7 @@ FOLIWAKE_PUBLIC_ORIGIN=http://localhost:8099
 `;
 
 /** The engine of the recorded image, once it is downloaded, knows whole archives. */
-const knowRecorded = ({ docker }) => docker.newEngines.add(recorded().digest);
+const knowRecorded = ({ docker }) => docker.newEngines.add(ARCHIVED);
 
 describe('docker backup of a whole instance', () => {
   test("the instance's own engine gets the settings, the image and its digest; the server goes on", async () => {
@@ -125,7 +130,7 @@ describe('docker backup of a whole instance', () => {
     assert.equal(valueOf(helper, '--network'), 'none');
     assert.equal(valueOf(helper, '--user'), '0', 'the settings are private files');
     const [env, compose] = bothFiles(made);
-    assert.deepEqual(helper.files, { '/tmp/.env': env, '/tmp/compose.yaml': compose });
+    assert.deepEqual(settingsIn(helper), [env, compose]);
     assert.ok(helper.removed);
     assert.equal(made.docker.containers[0].State.Status, 'running');
     assert.match(made.out[0], /^Backed up foliwake, its data and its settings, to /);
@@ -156,7 +161,7 @@ describe('docker backup of a whole instance', () => {
     assert.equal(await runBackup(made.ctx, instance), 0);
     const [helper] = helpers(made);
     assert.ok(!helper.args.includes('--instance'));
-    assert.deepEqual(helper.files, {});
+    assert.equal(archiveIn(helper).settings, null);
     assert.match(made.err[0], /^The settings of foliwake are NOT in this backup.* engine is older/);
     assert.match(made.out[0], /^Backed up the data of foliwake to /);
   });
@@ -187,9 +192,9 @@ describe('docker backup of a whole instance', () => {
 });
 
 describe('docker backup --include', () => {
-  test('each file is mounted read-only at its own path, also one with a comma', async () => {
+  test('each file is mounted read-only at its own path, also one with a comma or a colon', async () => {
     const { made, instance } = await installed();
-    const file = path.join(made.dir, 'Caddy,file');
+    const file = path.join(made.dir, 'Caddy,file:');
     writeFileSync(file, 'proxy');
     assert.equal(await runBackup(made.ctx, instance, undefined, [file]), 0);
     const [helper] = helpers(made);
@@ -204,6 +209,7 @@ describe('docker backup --include', () => {
     'a folder': [{}, '.', /there is no such file/],
     'a database in use': [{}, 'cms.db', /database in use \(cms\.db-wal/],
     'an engine on another computer': [{ engineHost: 'ssh://me@example.com' }, 'cms.sql', /runs elsewhere/],
+    'an engine of an unknown place': [{ engineHost: null }, 'cms.sql', /does not say where/],
   };
   for (const [name, [docker, given, message]] of Object.entries(refusals)) {
     test(`refused: ${name}`, async () => {
@@ -242,7 +248,7 @@ describe('the backup of docker update', () => {
   test('it is made before the new settings are written, by the engine that ran, and names its image', async () => {
     const { made, before, during, helper } = await updated({ own: true, next: true });
     assert.deepEqual(during, before);
-    assert.deepEqual(helper.files, { '/tmp/.env': before[0], '/tmp/compose.yaml': before[1] });
+    assert.deepEqual(settingsIn(helper), before);
     assert.equal(imageOf(helper), OWN_ID);
     assert.equal(valueOf(helper, '--image'), SERVER);
     assert.equal(valueOf(helper, '--image-digest'), OWN_DIGEST);
@@ -254,7 +260,7 @@ describe('the backup of docker update', () => {
   test('from an older engine: the new one makes it, and the image that ran is still named', async () => {
     const { made, before, helper } = await updated({ own: false, next: true });
     assert.equal(imageOf(helper), NEXT_ID);
-    assert.equal(helper.files['/tmp/.env'], before[0]);
+    assert.deepEqual(settingsIn(helper), before);
     assert.equal(valueOf(helper, '--image'), SERVER);
     assert.equal(valueOf(helper, '--image-digest'), OWN_DIGEST);
     assert.equal(made.out.at(-1), ROLLBACK);
@@ -293,46 +299,114 @@ describe('the backup of docker update', () => {
   });
 });
 
-describe('docker restore on a computer without the instance', () => {
-  async function restored(options, request = {}) {
+describe('an update that was stopped after Docker had switched the container', () => {
+  const NEXT = `${SERVER}-2`;
+
+  async function interrupted() {
+    const { made, instance } = await installed();
+    const before = bothFiles(made);
+    made.docker.pullTo = NEXT_ID;
+    made.docker.newEngines.add(NEXT_ID);
+    made.docker.upFailsAfterSwitch = 'interrupted';
+    await assert.rejects(
+      runUpdate(made.ctx, instance, NEXT),
+      /Run the same update again to finish it, or `.*` goes back/,
+    );
+    made.docker.upFailsAfterSwitch = null;
+    assert.deepEqual(bothFiles(made), before, 'the settings that were there are back');
+    made.out.length = 0;
+    const run = async (image) => runUpdate(made.ctx, await findInstance(made.ctx, 'foliwake'), image);
+    return { made, run };
+  }
+
+  test('the same update again finishes it: the caches, the image before, and the way back', async () => {
+    const { made, run } = await interrupted();
+    assert.equal(await run(NEXT), 0);
+    assert.deepEqual(made.docker.execs.at(-1).slice(-2), ['data', 'refresh-caches']);
+    assert.match(textOf(settingsDir(made), '.env'), new RegExp(`FOLIWAKE_PREVIOUS_IMAGE=${OWN_DIGEST}`));
+    assert.match(made.out.at(-2), /^Updated foliwake: \S+:main @aaaa1111 → \S+:main-2 @bbbb2222/);
+    assert.equal(made.out.at(-1), `Roll back: foliwake docker update foliwake --image ${OWN_DIGEST}`);
+    made.out.length = 0;
+    assert.equal(await run(undefined), 0);
+    assert.match(made.out[0], /already up to date/, 'and nothing is left to finish');
+  });
+
+  test('its way back works, and refreshes the caches too', async () => {
+    const { made, run } = await interrupted();
+    assert.equal(await run(OWN_DIGEST), 0);
+    assert.equal(made.docker.containers[0].Image, OWN_ID);
+    assert.equal(made.docker.execs.length, 1);
+    assert.match(made.out.at(-1), new RegExp(`--image ${digestOf(NEXT_ID)}$`));
+  });
+
+  test('also when no container is left', async () => {
+    const { made } = await interrupted();
+    made.docker.containers = [];
+    const instance = await chooseInstance(made.ctx, undefined, { allowRestored: true });
+    assert.equal(await runUpdate(made.ctx, instance, NEXT), 0);
+    assert.equal(made.out.at(-1), `Roll back: foliwake docker update foliwake --image ${OWN_DIGEST}`);
+  });
+
+  test('one that failed before the switch leaves nothing to finish', async () => {
+    const { made, instance } = await installed();
+    made.docker.pullTo = NEXT_ID;
+    made.docker.upFails = 'no memory';
+    await assert.rejects(runUpdate(made.ctx, instance, NEXT, 'always', { backup: false }), /no memory/);
+    made.docker.upFails = null;
+    made.docker.pullTo = null;
+    made.out.length = 0;
+    assert.equal(await runUpdate(made.ctx, instance, undefined), 0);
+    assert.match(made.out[0], /already up to date/);
+    assert.equal(made.docker.execs, undefined);
+  });
+});
+
+describe('docker restore where nothing of the instance is', () => {
+  async function emptyPlace(options) {
     const made = context();
     knowRecorded(made);
     const from = await archiveOf(made, options);
-    const archive = await openArchive(from);
-    const name = await restoreName(made.ctx, undefined, archive);
-    const run = async () => runRestore(made.ctx, await findInstance(made.ctx, name), { from, ...request }, archive);
-    return { made, name, run };
+    return { made, from };
   }
 
   test('the name, the image, the settings and a volume from the archive alone; nothing is started', async () => {
-    const { made, name, run } = await restored({ included: { 'host/etc/caddy/Caddyfile': 'proxy' } });
-    assert.equal(name, 'prod');
-    assert.equal(await run(), 0);
+    const included = { 'host/etc/caddy/Caddyfile': 'proxy' };
+    const { made, from } = await emptyPlace({ included, data: 'what the server had' });
+    assert.equal(await restoreFrom(made, from), 0);
     const all = helpers(made);
-    assert.equal(all.length, 1, 'the archive is read once');
-    assert.equal(all[0].args[all[0].args.indexOf('data') - 1], recorded().digest);
+    assert.equal(all.length, 1, 'the engine does all of it in one run');
+    assert.equal(all[0].args[all[0].args.indexOf('data') - 1], ARCHIVED);
     assert.equal(valueOf(all[0], '-v'), 'prod_data:/data');
-    assert.ok(!all[0].args.includes('--replace'));
+    assert.equal(made.docker.data.get('prod_data'), 'what the server had');
     const dir = settingsDir(made, 'prod');
-    assert.deepEqual(besideSettings(made), ['prod'], 'no staging folder is left');
+    assert.deepEqual(besideSettings(made), ['prod'], 'neither the copy of the archive nor a staging folder is left');
     assert.match(textOf(dir, '.env'), new RegExp(`OTHER=${SECRET}`));
     assert.equal(textOf(dir, 'include/host/etc/caddy/Caddyfile'), 'proxy');
     assert.equal(statSync(dir).mode & 0o777, 0o700);
+    assert.equal(statSync(path.join(dir, '.env')).mode & 0o777, 0o600);
     assert.deepEqual(made.docker.containers, []);
     const [volume] = made.docker.volumes;
-    assert.equal(volume.Name, 'prod_data');
     assert.equal(volume.Labels['com.docker.compose.project'], 'prod');
     assert.equal(volume.Labels['com.docker.compose.volume'], 'data');
     assert.equal(volume.Labels['dev.foliwake.instance'], 'prod');
     const text = said(made);
-    assert.match(text, /Restoring with the image ghcr\.io\/foliwake\/foliwake@sha256:recorded \(the one the backup/);
     assert.match(text, /1\. Check .*\.env[\s\S]*2\. foliwake docker compare prod[\s\S]*3\. foliwake docker start prod/);
     assert.ok(!text.includes(SECRET));
   });
 
+  test('its settings name the exact image that ran, and it is said how to follow releases again', async () => {
+    const { made, from } = await emptyPlace();
+    await restoreFrom(made, from);
+    assert.match(textOf(settingsDir(made, 'prod'), '.env'), new RegExp(`^FOLIWAKE_IMAGE=${ARCHIVED}$`, 'm'));
+    assert.match(said(made), new RegExp(`follow releases again.*\n  foliwake docker update prod --image ${SERVER}\n`));
+    made.docker.images[SERVER] = NEXT_ID; // the tag has moved
+    await startRestored(made.ctx, await findInstance(made.ctx, 'prod'));
+    assert.equal(made.docker.containers[0].Config.Image, ARCHIVED);
+  });
+
   test('then `docker start` makes the containers from the settings as they are now', async () => {
-    const { made, run } = await restored();
-    await run();
+    const { made, from } = await emptyPlace();
+    await restoreFrom(made, from);
     const instance = await chooseInstance(made.ctx, undefined, { allowRestored: true });
     const [row] = listLines([summarize(instance)], new Set(['prod'])).slice(1);
     assert.match(row, /not started yet; `foliwake docker start prod`/);
@@ -342,180 +416,265 @@ describe('docker restore on a computer without the instance', () => {
     const [server] = made.docker.containers;
     assert.equal(server.NetworkSettings.Ports['8080/tcp'][0].HostPort, '8111');
     assert.equal(made.docker.volumes.length, 1, 'on the restored volume');
+    assert.equal(made.docker.data.get('prod_data'), 'archived data');
   });
 
-  test('`docker install` does not write over an instance that was restored', async () => {
-    const { made, run } = await restored();
-    await run();
+  test('`docker install` does not write over it, also when it came while the questions were asked', async () => {
+    const { made, from } = await emptyPlace();
+    await restoreFrom(made, from);
     const before = bothFiles(made, 'prod');
-    await assert.rejects(runInstall(made.ctx, { name: 'prod', ownerEmail: 'a@example.com' }), /docker start prod/);
+    const request = { name: 'prod', ownerEmail: 'a@example.com' };
+    await assert.rejects(runInstall(made.ctx, request), /docker start prod/);
+    const elsewhere = path.join(made.dir, 'elsewhere');
+    renameSync(settingsDir(made, 'prod'), elsewhere);
+    made.ctx.portFree = async () => {
+      if (existsSync(elsewhere)) renameSync(elsewhere, settingsDir(made, 'prod'));
+      return true;
+    };
+    await assert.rejects(runInstall(made.ctx, request), /changed by another command meanwhile/);
     assert.deepEqual(bothFiles(made, 'prod'), before);
+  });
+
+  test('`docker remove` takes it away without containers: the settings go, the data stays', async () => {
+    const { made, from } = await emptyPlace({ included: { 'host/Caddyfile': 'proxy' } });
+    await restoreFrom(made, from);
+    assert.equal(await runRemove(made.ctx, await findInstance(made.ctx, 'prod'), { yes: true }), 0);
+    assert.deepEqual(besideSettings(made), []);
+    assert.equal(made.docker.data.get('prod_data'), 'archived data');
+    assert.equal(await runInstall(made.ctx, { name: 'prod' }), 0, 'and its data can be used again');
   });
 
   for (const [when, failure] of Object.entries({
     'the engine refuses the archive': (made) => (made.docker.helperFails = 'The backup is damaged'),
-    'the settings cannot be copied out': (made) => (made.docker.archivedSettings = '/nowhere'),
+    'the settings cannot be copied out': (made) => (made.docker.copyOutFails = 'no space'),
   })) {
     test(`nothing is left when ${when}`, async () => {
-      const { made, run } = await restored();
+      const { made, from } = await emptyPlace();
       failure(made);
-      await assert.rejects(run());
+      await assert.rejects(restoreFrom(made, from), /damaged|no space/);
       assert.deepEqual(made.docker.volumes, []);
       assert.deepEqual(besideSettings(made), []);
       assert.ok(helpers(made).every(({ removed }) => removed));
     });
   }
 
+  test('a volume that somebody else makes in the last moment is neither used nor removed', async () => {
+    const { made, from } = await emptyPlace();
+    made.docker.onVolumeCreate = () => {
+      made.docker.addVolume('prod_data', { 'dev.foliwake.instance': 'prod' });
+      made.docker.data.set('prod_data', 'of somebody else');
+    };
+    await assert.rejects(restoreFrom(made, from), /prod_data came to this Docker engine meanwhile/);
+    assert.equal(made.docker.data.get('prod_data'), 'of somebody else');
+    assert.equal(helpers(made).length, 0);
+  });
+
+  test('a volume that was made for it and cannot be removed again is named', async () => {
+    const { made, from } = await emptyPlace();
+    made.docker.helperFails = 'The backup is damaged';
+    const { run } = made.ctx.docker;
+    made.ctx.docker.run = async (args, call) =>
+      args[0] === 'volume' && args[1] === 'rm' ? { code: 1, stdout: '', stderr: 'in use' } : run(args, call);
+    await assert.rejects(restoreFrom(made, from), /damaged/);
+    assert.match(said(made), /still there: `docker volume rm prod_data` removes it \(in use\)/);
+  });
+
   test('refused: an archive of the data alone, before anything is made', async () => {
-    const made = context();
-    const from = await archiveOf(made, { version: 1 });
-    const instance = await findInstance(made.ctx, 'prod');
-    await assert.rejects(runRestore(made.ctx, instance, { from }), /no Foliwake instance "prod".*no settings for one/);
+    const { made, from } = await emptyPlace({ settings: false });
+    await assert.rejects(restoreFrom(made, from, { name: 'prod' }), /no Foliwake instance "prod".*no settings for one/);
     assert.deepEqual(made.docker.volumes, []);
   });
 
   test('refused: another name than that of the archive, and a name that something else has', async () => {
-    const { made, run } = await restored();
-    const from = await archiveOf(made);
-    const other = await findInstance(made.ctx, 'other');
-    await assert.rejects(runRestore(made.ctx, other, { from }), /are of the instance prod, not of other/);
+    const { made, from } = await emptyPlace();
+    await assert.rejects(restoreFrom(made, from, { name: 'other' }), /are of the instance prod, not of other/);
     made.docker.addVolume('prod_data', {});
-    await assert.rejects(run(), /taken on this Docker engine .*volume prod_data/);
+    await assert.rejects(restoreFrom(made, from), /taken on this Docker engine .*volume prod_data/);
     assert.equal(helpers(made).length, 0);
+  });
+});
+
+describe('one copy of the archive', () => {
+  test('a file that changes during the restore changes nothing in it', async () => {
+    const made = context();
+    knowRecorded(made);
+    const from = await archiveOf(made, { data: 'the first backup' });
+    const { run } = made.ctx.docker;
+    made.ctx.docker.run = async (args, call) => {
+      if (args[0] === 'pull') writeFileSync(from, archiveBytes({ data: 'another backup' }));
+      return run(args, call);
+    };
+    assert.equal(await restoreFrom(made, from), 0);
+    assert.equal(made.docker.data.get('prod_data'), 'the first backup');
+  });
+
+  test('it is private while it is there; a link to an archive is one; a folder is none', async () => {
+    const made = context();
+    const from = await archiveOf(made);
+    const link = path.join(made.dir, 'latest.tar.gz');
+    symlinkSync(from, link);
+    chmodSync(from, 0o644);
+    await withArchive(made.ctx, link, async ({ copy, folder, head }) => {
+      assert.equal(head.instance, 'prod');
+      assert.equal(lstatSync(copy).mode & 0o777, 0o600);
+      assert.equal(statSync(folder).mode & 0o777, 0o700);
+    });
+    assert.deepEqual(besideSettings(made), []);
+    await assert.rejects(restoreFrom(made, made.dir), /is not a file/);
   });
 });
 
 describe('the image of a restore', () => {
-  async function restoring(options, request = {}) {
-    const made = context();
-    const from = await archiveOf(made, options);
-    const instance = await findInstance(made.ctx, 'prod');
-    return { made, run: () => runRestore(made.ctx, instance, { from, ...request }) };
+  const ranDocker = (made) => made.docker.calls.some(({ args }) => ['pull', 'run', 'create'].includes(args[0]));
+  const foreign = `evil.example/foliwake@sha256:${'b'.repeat(64)}`;
+
+  for (const [what, image] of Object.entries({
+    'of another repository': { ref: SERVER, digest: foreign },
+    'of a repository with a like name': { ref: null, digest: `ghcr.io/foliwake/foliwake-x@sha256:${'b'.repeat(64)}` },
+    'a tag alone': { ref: SERVER, digest: null },
+    'a local build': { ref: 'foliwake:mine', digest: OWN_ID },
+    'no image name at all': { ref: null, digest: '--privileged@sha256:0' },
+    'not named': { ref: null, digest: null },
+  })) {
+    test(`one that only the archive names is not downloaded and not run: ${what}`, async () => {
+      const made = context();
+      const from = await archiveOf(made, { image });
+      await assert.rejects(restoreFrom(made, from), /--image/);
+      assert.ok(!ranDocker(made));
+      assert.deepEqual(made.docker.volumes, []);
+    });
   }
 
+  test('one of another repository runs when a person names it', async () => {
+    const made = context();
+    const from = await archiveOf(made, { image: { ref: null, digest: foreign } });
+    made.docker.newEngines.add(foreign);
+    await assert.rejects(restoreFrom(made, from), new RegExp(`If you trust it: --image ${foreign}`));
+    assert.equal(await restoreFrom(made, from, { image: foreign }), 0);
+    assert.match(said(made), /Restoring with the image evil\S+ \(named with --image\)/);
+  });
+
+  test('a local build restores into the instance that runs it', async () => {
+    const { made } = await installed();
+    made.docker.digests.clear();
+    const from = await archiveOf(made, { name: 'foliwake', image: { ref: 'foliwake:mine', digest: OWN_ID } });
+    await stopped(made);
+    assert.equal(await restoreFrom(made, from, { replace: true, yes: true }), 0);
+    assert.equal(made.docker.data.get('foliwake_data'), 'archived data');
+  });
+
   test('an engine that does not know the archive is refused, with what to do', async () => {
-    const { made, run } = await restoring();
+    const made = context();
+    const from = await archiveOf(made);
     await assert.rejects(
-      run(),
-      /is older and does not know archives .* Engine 0\.31\.0 \(build abc\) made this one.*--image/s,
+      restoreFrom(made, from),
+      /older and does not know archives .*Engine 0\.31\.0 \(build abc\).*--image/,
     );
     assert.deepEqual(made.docker.volumes, []);
     assert.equal(helpers(made).length, 0);
   });
-
-  test('--image names a newer one, which is said', async () => {
-    const { made, run } = await restoring({}, { image: `${SERVER}-3` });
-    made.docker.newEngines.add(`${SERVER}-3`);
-    assert.equal(await run(), 0);
-    assert.match(said(made), /Restoring with the image \S+:main-3 \(named with --image\)/);
-  });
-
-  test('a local build: by its id when this engine has it, else a newer image has to be named', async () => {
-    const image = { ref: 'foliwake:mine', digest: OWN_ID };
-    const here = await restoring({ image });
-    here.made.docker.newEngines.add(OWN_ID);
-    assert.equal(await here.run(), 0);
-    const elsewhere = await restoring({ image: { ...image, digest: 'sha256:0000' } });
-    await assert.rejects(elsewhere.run(), /foliwake:mine, a local build that is not on this engine.*--image/);
-  });
-
-  test('a recorded image that is no image name is never given to docker', async () => {
-    const { made, run } = await restoring({ image: { ref: null, digest: '--privileged@sha256:0' } });
-    await assert.rejects(run(), /--image/);
-    assert.ok(!made.docker.calls.some(({ args }) => args.some((arg) => arg.startsWith('--privileged'))));
-  });
 });
 
 describe('docker restore into an instance that is here', () => {
+  const LIVE = 'data that foliwake made';
+
   async function here(options = {}) {
-    const { made } = await installed();
+    const { made } = await installed(options);
     knowRecorded(made);
     const from = await archiveOf(made, { name: 'foliwake', ...options });
+    await stopped(made);
     return { made, from, before: bothFiles(made) };
   }
+  const REPLACE = { replace: true, yes: true };
 
-  test('its data; its settings stay, which is said', async () => {
+  test('its data; its settings stay, and it is said how to get those of the backup and its image', async () => {
     const { made, from, before } = await here();
-    const instance = await stopped(made);
-    assert.equal(await runRestore(made.ctx, instance, { from, replace: true, yes: true }), 0);
-    const [helper] = helpers(made);
-    assert.equal(helper.args.at(-1), '--replace');
-    assert.ok(!helper.args.includes('--settings'));
+    assert.equal(await restoreFrom(made, from, REPLACE), 0);
+    assert.equal(made.docker.data.get('foliwake_data'), 'archived data');
     assert.deepEqual(bothFiles(made), before);
-    assert.match(said(made), /settings in the backup were not used/);
+    const text = said(made);
+    assert.match(text, /settings in the backup were not used\..*docker remove foliwake --delete-data/);
+    assert.match(text, new RegExp(`of another image .*\n  foliwake docker update foliwake --image ${ARCHIVED}`));
   });
 
-  test('--settings takes those of the archive; they are read and checked before the data is touched', async () => {
+  test('without --replace the present data stays', async () => {
     const { made, from } = await here();
-    const instance = await stopped(made);
-    assert.equal(await runRestore(made.ctx, instance, { from, replace: true, settings: true, yes: true }), 0);
-    const [first, second] = helpers(made);
-    assert.ok(!first.args.includes('-v') && first.args.includes('--settings'));
-    assert.ok(second.args.includes('--replace') && !second.args.includes('--settings'));
-    assert.match(textOf(settingsDir(made), '.env'), /OTHER=/);
-    assert.match(said(made), /3\. foliwake docker update foliwake/);
+    await assert.rejects(restoreFrom(made, from), /not empty/);
+    assert.equal(made.docker.data.get('foliwake_data'), LIVE);
   });
 
-  test('when the data cannot be restored, the present settings stay', async () => {
-    const { made, from, before } = await here();
-    const instance = await stopped(made);
-    made.docker.onHelperStart = ({ args }) => {
-      if (args.includes('--replace')) made.docker.helperFails = 'no room';
-    };
-    const request = { from, replace: true, settings: true, yes: true };
-    await assert.rejects(runRestore(made.ctx, instance, request), /no room/);
-    assert.deepEqual(bothFiles(made), before);
-    assert.deepEqual(besideSettings(made), ['foliwake']);
-  });
+  for (const [what, options, broken] of [
+    ['a damaged archive', {}, 'no archive at all'],
+    ['an archive of the data alone', { settings: false }, null],
+  ]) {
+    test(`--replace with an older engine is refused before the data is touched: ${what}`, async () => {
+      const { made, from } = await here({ isNew: false, ...options });
+      if (broken) writeFileSync(from, broken);
+      await assert.rejects(
+        restoreFrom(made, from, { name: 'foliwake', ...REPLACE }),
+        /deletes the present data.*--image/,
+      );
+      assert.equal(made.docker.data.get('foliwake_data'), LIVE);
+      assert.equal(helpers(made).length, 0);
+    });
+  }
 
-  test('an included file never takes the place of another one', async () => {
-    const { made, from } = await here({ included: { 'host/Caddyfile': 'archived' } });
-    const present = path.join(settingsDir(made), 'include', 'host', 'Caddyfile');
-    mkdirSync(path.dirname(present), { recursive: true });
-    writeFileSync(present, 'present');
-    const instance = await stopped(made);
-    const request = { from, replace: true, settings: true, yes: true };
-    await assert.rejects(runRestore(made.ctx, instance, request), /is there already with other content/);
-    assert.equal(readFileSync(present, 'utf8'), 'present');
-    assert.equal(helpers(made).length, 1, 'the data was not touched');
+  test('--replace with an older engine: a newer one that is named does it', async () => {
+    const { made, from } = await here({ isNew: false, settings: false });
+    const newer = `${SERVER}-3`;
+    made.docker.newEngines.add(newer);
+    assert.equal(await restoreFrom(made, from, { ...REPLACE, image: newer }), 0);
+    assert.equal(made.docker.data.get('foliwake_data'), 'archived data');
   });
 
   for (const state of ['running', 'restarting', 'paused']) {
     test(`refused while it is ${state}, before anything is touched`, async () => {
       const { made, from } = await here();
       for (const container of made.docker.containers) container.State.Status = state;
-      const instance = await findInstance(made.ctx, 'foliwake');
-      const request = { from, replace: true, settings: true, yes: true };
-      await assert.rejects(runRestore(made.ctx, instance, request), /is running: stop it first/);
+      await assert.rejects(restoreFrom(made, from, REPLACE), /is running: stop it first/);
       assert.equal(helpers(made).length, 0);
     });
   }
 
-  test('--settings needs --yes without a terminal, and the name typed in one', async () => {
-    const { made, from, before } = await here();
-    const instance = await stopped(made);
-    await assert.rejects(runRestore(made.ctx, instance, { from, settings: true }), /`restore --settings` needs --yes/);
+  test('--replace takes the name typed in a terminal', async () => {
+    const { made, from } = await here();
     made.ctx.interactive = true;
     made.ctx.asker.text = async () => 'something else';
-    assert.equal(await runRestore(made.ctx, instance, { from, settings: true }), 130);
-    assert.equal(helpers(made).length, 0);
-    assert.deepEqual(bothFiles(made), before);
+    assert.equal(await restoreFrom(made, from, { replace: true }), 130);
+    assert.equal(made.docker.data.get('foliwake_data'), LIVE);
   });
 
-  test('an archive of the data alone goes on working, with the image of the instance', async () => {
-    const { made, from } = await here({ version: 1 });
-    const instance = await stopped(made);
-    await assert.rejects(runRestore(made.ctx, instance, { from, settings: true }), /holds the data alone/);
-    assert.equal(await runRestore(made.ctx, instance, { from, replace: true, yes: true }), 0);
-    const [helper] = helpers(made);
-    assert.equal(helper.args[helper.args.indexOf('data') - 1], OWN_ID);
-    assert.match(made.out[0], /Start it with `foliwake docker start foliwake`/);
+  test('only its data is here: the two ways are named, and nothing is guessed', async () => {
+    const { made, from } = await here();
+    await runRemove(made.ctx, await findInstance(made.ctx, 'foliwake'), { yes: true });
+    await assert.rejects(
+      restoreFrom(made, from),
+      /docker remove foliwake --delete-data.*For the data alone: --replace/,
+    );
+    assert.equal(helpers(made).length, 0);
+    assert.equal(await restoreFrom(made, from, REPLACE), 0);
+    assert.equal(made.docker.data.get('foliwake_data'), 'archived data');
+    assert.match(said(made), /Start it with `foliwake docker install foliwake`/);
+  });
+});
+
+describe('a helper that cannot be removed', () => {
+  test('is named with the command that removes it, also after a backup that is good', async () => {
+    const { made, instance } = await installed();
+    made.docker.removalFails = 'the daemon is busy';
+    assert.equal(await runBackup(made.ctx, instance), 0);
+    const [name] = [...made.docker.helpers.keys()];
+    const line = made.err.find((each) => each.includes(name));
+    assert.match(line, /still there and may hold secrets \(the daemon is busy\)/);
+    assert.ok(line.endsWith(`docker rm -f -v ${name}`));
   });
 });
 
 describe('the backups of an instance that is removed', () => {
-  test('they stay, and the instance is restored from one of them', async () => {
+  test('they stay, and the whole instance comes back from one of them', async () => {
     const { made, instance } = await installed();
+    const [env, compose] = bothFiles(made);
+    made.docker.data.set('foliwake_data', 'worth keeping');
     await runBackup(made.ctx, instance);
     const folder = path.join(settingsDir(made), 'backups');
     const [backup] = readdirSync(folder);
@@ -523,10 +682,12 @@ describe('the backups of an instance that is removed', () => {
     assert.deepEqual(readdirSync(settingsDir(made)), ['backups']);
     assert.deepEqual(readdirSync(folder), [backup]);
     assert.ok(made.out.at(-1).includes(folder));
-    knowRecorded(made);
-    const from = await archiveOf(made, { name: 'foliwake' });
-    assert.equal(await runRestore(made.ctx, await findInstance(made.ctx, 'foliwake'), { from }), 0);
-    assert.deepEqual(readdirSync(settingsDir(made)).sort(), ['.env', 'backups', 'compose.yaml']);
+    assert.equal(made.docker.data.size, 0);
+    made.docker.newEngines.add(OWN_DIGEST);
+    assert.equal(await restoreFrom(made, path.join(folder, backup)), 0);
+    assert.equal(made.docker.data.get('foliwake_data'), 'worth keeping');
+    assert.deepEqual(bothFiles(made), [env.replace(`IMAGE=${SERVER}`, `IMAGE=${OWN_DIGEST}`), compose]);
+    assert.deepEqual(readdirSync(folder), [backup]);
   });
 
   test('an install beside them that fails removes its settings, not the backups', async () => {
@@ -536,6 +697,14 @@ describe('the backups of an instance that is removed', () => {
     made.docker.pullFails = 'no network';
     await assert.rejects(runInstall(made.ctx, { ownerEmail: 'a@example.com' }), /no network/);
     assert.deepEqual(readdirSync(settingsDir(made)), ['backups']);
+  });
+});
+
+describe('a command that is printed to be copied', () => {
+  test('quotes a path with a space', async () => {
+    const { made, instance } = await installed();
+    await runBackup(made.ctx, instance, path.join(made.dir, "it's mine.tar.gz"));
+    assert.ok(made.out[1].includes(`restore --from 'it'\\''s mine.tar.gz'`));
   });
 });
 
@@ -553,14 +722,14 @@ describe('docker compare', () => {
     const made = context();
     knowRecorded(made);
     made.docker.newEngines.add(OWN_ID);
-    await runRestore(made.ctx, await findInstance(made.ctx, 'prod'), { from: await archiveOf(made) });
+    await restoreFrom(made, await archiveOf(made));
     made.docker.compared = { code: 1, stdout: 'mytest live: the bucket is NEWER', stderr: 'compose noise' };
     made.out.length = 0;
     assert.equal(await runCompare(made.ctx, await findInstance(made.ctx, 'prod')), 1);
     assert.deepEqual(made.out, ['mytest live: the bucket is NEWER']);
     const calls = callsOf(made);
     assert.ok(calls.some((call) => / run --rm --no-deps -T --name \S+ foliwake data compare$/.test(call)));
-    assert.ok(calls.at(-1).endsWith(' down'), 'the network that Compose made for it goes');
+    assert.equal(calls.at(-1), 'network rm prod_default', 'the network that Compose made for it goes');
     assert.equal(made.docker.volumes.length, 1);
     assert.deepEqual(made.docker.containers, []);
   });

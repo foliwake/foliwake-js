@@ -67,6 +67,8 @@ describe('the docker commands while another process changes the instance', () =>
     configure: () => ['configure', '--port', '8099'],
     remove: () => ['remove', '--yes'],
     compare: () => ['compare'],
+    start: () => ['start'],
+    restart: () => ['restart'],
   };
   for (const [name, args] of Object.entries(commands)) {
     test(`${name} is refused at once, with who holds it`, async () => {

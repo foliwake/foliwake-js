@@ -43,7 +43,7 @@ export default class DockerUpdate extends DockerCommand {
     const ctx = await this.dockerContext(flags.interactive);
     const { runUpdate } = await import('../../docker/update.js');
     const pull = flags.pull as 'always' | 'missing' | undefined;
-    process.exitCode = await this.withInstance(ctx, args.name, 'update', {}, (instance) =>
+    process.exitCode = await this.withInstance(ctx, args.name, 'update', { allowRestored: true }, (instance) =>
       runUpdate(ctx, instance, flags.image, pull, { backup: flags.backup }),
     );
   }

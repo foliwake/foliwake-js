@@ -157,8 +157,8 @@ until it is healthy and prints the owner's one-time sign-in link. The work begin
 `docker` commands drive this computer's own `docker` and `docker compose`
 (Docker Desktop, OrbStack, colima or the Docker engine; Compose 2.24 or later) and find instances by their
 `dev.foliwake.*` labels. Those that need the engine run it in a container of the instance's image: `link` and
-`exec` in the server container, `backup` and `restore` in a helper container on the data volume, `compare` in either. The engine's
-Docker guide describes every command.
+`exec` in the server container, `backup` and `restore` in a helper container on the data volume, `compare` in either.
+The engine's Docker guide describes every command.
 
 The `docker` commands name each longer step before it starts (`install`: the downloads, the start, reading the
 sign-in link). In a terminal docker shows its own progress of a download, and the other steps count the seconds.
@@ -167,11 +167,12 @@ then while it lasts. All of this goes to stderr. `foliwake dev` and `foliwake pa
 image in the same way when the engine does not have it yet.
 
 Images are downloaded for the platform Compose starts them on (`DOCKER_DEFAULT_PLATFORM`, from your environment or the
-instance's `.env`), and the start itself downloads nothing. `docker update` and `docker configure` keep the new
-settings only once the new server runs: when anything before fails, or you stop it with Ctrl-C, the settings that were
-there come back. A download of `docker install` that fails or is stopped leaves no settings of a new instance. Ctrl-C
-during a backup or a restore ends the work and removes its helper container; a restore says whether the data of the
-stopped server may have been changed.
+instance's `.env`), and the start itself downloads nothing. `docker update` and `docker configure` keep the new settings
+only once the new server runs: when anything before fails, or you stop it with Ctrl-C, the settings that were there come
+back. When Docker had switched the container by then, the same `docker update` again finishes the update, with the
+refresh of the caches and the command that rolls back. A download of `docker install` that fails or is stopped leaves no
+settings of a new instance. Ctrl-C during a backup or a restore ends the work and removes its helper container; a
+restore says whether the data of the stopped server may have been changed.
 
 ### Back up an instance and bring it back
 
@@ -196,32 +197,40 @@ elsewhere. `docker remove` leaves that folder where it is.
 - The archive is first written inside Docker, which needs room for it too. Whether it fits into its folder here is
   checked before it is copied.
 
-`restore` never starts a server, and refuses while one runs.
+`restore` never starts a server, and refuses while one runs. It reads a private copy of the archive, made first in the
+settings folder: a large archive needs room there, unless the file system can share the bytes.
 
-- **On a computer without the instance** the archive is enough: its name, a new data volume, and the settings come from
-  it. Included files go into `include/host/` of the settings folder. Then check `.env`, compare, and start. When the
-  restore fails, nothing of it is left.
-- **Into an instance that is here** only the data is restored; `--replace` deletes the present data first. The present
-  settings stay, unless `--settings` puts those of the archive in their place. Both ask for the name of the instance, or
-  need `--yes` without a terminal.
-- The image that the backup is of does the restore, by its digest. When it does not know such archives, or is a local
-  build that this Docker engine does not have, name the image that made the backup or a newer one: `--image <image>`.
-  A backup that `docker update` made while it left an older image needs that. The restored `.env` still names the image
-  that ran.
-- Archives of the data alone are restored as before, into an instance that was installed.
+- **Where nothing of the instance is** the archive is enough: its name, a new data volume, and the settings come from
+  it. Included files go into `include/host/` of the settings folder. Then check `.env`, compare, and start. A restore
+  that fails or is stopped with Ctrl-C removes what it made; when Docker refuses that, it names what is left.
+- **Into an instance that is here** only the data is restored, and the present settings stay. `--replace` puts the
+  backup in the place of the present data, after the engine has checked the whole archive; it asks for the name of the
+  instance, or needs `--yes` without a terminal. To take the settings of the archive too, remove the instance with its
+  data first (`docker remove <name> --delete-data`; the backups stay), then restore.
+- The image that the backup is of does the restore, by its digest, when it is one of `ghcr.io/foliwake/foliwake` or the
+  one this instance runs. Any other image has to be named: `--image <image>`, the one that made the backup or a newer
+  one. A newer one is also needed when the image of the backup is too old for such archives, as after a backup that
+  `docker update` made while it left an older image.
+- `--replace` with an older engine is refused: it would delete the present data before it has checked the backup. Name a
+  newer image with `--image`.
+- A restored `.env` names the exact image that ran, so that `docker start` starts the same version. The command prints
+  how to follow releases again. A local build has no such name: its image has to be on this Docker engine.
+- Archives of the data alone are restored into an instance that was installed.
 
-`docker update` makes such a backup before it writes the new settings, so the archive has the settings and the image
-that ran. When the image that ran is too old for it, the new image makes the archive.
+`docker update` makes a backup of the whole instance before it writes the new settings, so the archive has the settings
+and the image that ran. When the image that ran is too old for it, the new image makes the archive.
 
-**One command at a time.** `update`, `backup`, `restore`, `configure`, `remove`, `compare`, and the part of `install`
-that writes, exclude each other for one instance: a second one is refused at once and names the first. The lock ends
-with the process that holds it, also when that is killed. It covers one settings folder on one computer. It does **not**
-cover another computer, another user or another `FOLIWAKE_CONFIG_DIR` that manages the same Docker engine, nor `docker
-start`, `stop` and `restart`, nor Docker used by hand. There only the engine's own lock of the data volume is left: one
-backup or restore of the data at a time, and no start of a server during a restore. Manage an instance from one place.
+**One command at a time.** `update`, `backup`, `restore`, `configure`, `remove`, `compare`, `start`, `restart`, and the
+part of `install` that writes, exclude each other for one instance: a second one is refused at once and names the first.
+The lock ends with the process that holds it, also when that is killed. It covers one settings folder on one computer.
+It does **not** cover another computer, another user or another `FOLIWAKE_CONFIG_DIR` that manages the same Docker
+engine, nor `docker stop`, nor Docker used by hand. There only the engine's own locks are left: one backup or restore of
+the data at a time, and no start of a server while a restore writes. A server that started just before is not seen.
+Manage an instance from one place.
 
-A command that was killed with `kill -9` cannot remove its helper container, `<name>-data-<8 characters>`, which may
-hold an archive with the secrets. `docker ps -a` shows it, and `docker rm -v <container>` removes it.
+A command that was killed with `kill -9` cannot clean up. Its helper container, `<name>-data-<8 characters>`, and its
+private folder `.restore-<6 characters>` beside the settings folders may hold an archive with the secrets. Remove
+the container with `docker rm -f -v <container>`, and the folder by hand.
 
 ## dev
 
@@ -1465,7 +1474,7 @@ Serve working files with live diagnostics (http://127.0.0.1:3000)
 
 ### `foliwake docker backup [name]`
 
-Back up an instance to one .tar.gz on this computer: its data, its settings (.env and compose.yaml), which image
+Back up an instance to one .tar.gz on this computer: its data, its settings and which image ran.
 
 - `--include <value>`: a file of this computer to take along, such as a proxy configuration or a finished dump
   (repeatable)
@@ -1584,14 +1593,13 @@ Restart the containers of an instance
 
 ### `foliwake docker restore [name]`
 
-Bring an instance back from a `docker backup` archive. The server is left stopped, and must be stopped before.
+Bring an instance back from a `docker backup` archive, and leave its server stopped.
 
 - `--from <value>`: the archive `docker backup` wrote
 - `--image <value>`: the image that restores (default: the one the backup is of); a newer one can too
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
-- `--replace`: delete the data the volume holds first (cannot be undone)
-- `--settings`: put the archive's .env and compose.yaml in place of the instance's present ones
-- `--yes`: do not ask before --replace or --settings; required without a terminal
+- `--replace`: put the backup in the place of the data that is there (cannot be undone)
+- `--yes`: do not ask before --replace; required without a terminal
 
 ### `foliwake docker start [name]`
 

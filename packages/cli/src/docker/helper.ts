@@ -45,8 +45,16 @@ function removeHelperNow(ctx: DockerContext, name: string, isMade: boolean): voi
     pause(200);
     removed = ctx.docker.runNow(removal(name));
   }
+  tellLeft(ctx, name, removed);
+}
+
+/** Names a helper that could not be removed: it may hold an archive or settings, with secrets. */
+function tellLeft(ctx: DockerContext, name: string, removed: DockerResult): void {
   if (removed.code === 0 || /no such container/i.test(removed.stderr)) return;
-  ctx.err(`The helper container is still there: \`docker rm -f ${name}\` removes it (${failureText(removed)}).`);
+  ctx.err(
+    `The helper container ${name} is still there and may hold secrets (${failureText(removed)}). Remove it: ` +
+      `docker ${removal(name).join(' ')}`,
+  );
 }
 
 function createOptions(name: string, { image, volume, mounts = [], user }: HelperRequest): string[] {
@@ -81,7 +89,7 @@ export async function withHelper(
     isMade = true;
     await work(name);
   } finally {
-    if (isMade) await ctx.docker.run(removal(name));
+    if (isMade) tellLeft(ctx, name, await ctx.docker.run(removal(name)));
     release();
   }
 }

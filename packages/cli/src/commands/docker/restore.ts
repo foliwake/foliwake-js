@@ -4,17 +4,16 @@ import { DockerCommand } from '../../docker-command.js';
 
 export default class DockerRestore extends DockerCommand {
   static description = [
-    'Bring an instance back from a `docker backup` archive. The server is left stopped, and must be stopped before.',
-    'Where the instance is not on this computer, its data and its settings come from the archive. Where it is, only its',
-    'data is restored: an empty volume takes it as it is, one with data needs --replace (its data is deleted first).',
-    'Its present settings stay unless --settings. What is replaced is confirmed by typing the name, or by --yes without',
-    'a terminal.',
+    'Bring an instance back from a `docker backup` archive, and leave its server stopped.',
+    'Where nothing of the instance is, its data and its settings come from the archive. Where it is, only its data is',
+    'restored and its settings stay: it must be stopped, and its present data needs --replace (confirmed by typing the',
+    'name, or by --yes without a terminal). To take the settings of the archive too, remove the instance with its data',
+    'first.',
   ].join('\n');
 
   static examples = [
     '<%= config.bin %> docker restore --from ./foliwake.tar.gz',
     '<%= config.bin %> docker restore staging --from ./staging.tar.gz --replace',
-    '<%= config.bin %> docker restore staging --from ./staging.tar.gz --replace --settings --yes',
   ];
 
   static args = {
@@ -26,26 +25,24 @@ export default class DockerRestore extends DockerCommand {
 
   static flags = {
     from: Flags.string({ description: 'the archive `docker backup` wrote', required: true }),
-    replace: Flags.boolean({ description: 'delete the data the volume holds first (cannot be undone)' }),
-    settings: Flags.boolean({
-      description: "put the archive's .env and compose.yaml in place of the instance's present ones",
-    }),
+    replace: Flags.boolean({ description: 'put the backup in the place of the data that is there (cannot be undone)' }),
     image: Flags.string({
       description: 'the image that restores (default: the one the backup is of); a newer one can too',
     }),
-    yes: Flags.boolean({ description: 'do not ask before --replace or --settings; required without a terminal' }),
+    yes: Flags.boolean({ description: 'do not ask before --replace; required without a terminal' }),
   };
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerRestore);
     const ctx = await this.dockerContext(flags.interactive);
-    const { openArchive, restoreName, runRestore } = await import('../../docker/restore.js');
+    const { restoreName, runRestore, withArchive } = await import('../../docker/restore.js');
     const { withInstanceLock } = await import('../../docker/instance-lock.js');
     const { findInstance } = await import('../../docker/instance.js');
-    const archive = await openArchive(flags.from);
-    const name = await restoreName(ctx, args.name, archive);
-    process.exitCode = await withInstanceLock(ctx, name, 'restore', async () =>
-      runRestore(ctx, await findInstance(ctx, name), flags, archive),
-    );
+    process.exitCode = await withArchive(ctx, flags.from, async (archive) => {
+      const name = await restoreName(ctx, args.name, archive);
+      return withInstanceLock(ctx, name, 'restore', async () =>
+        runRestore(ctx, await findInstance(ctx, name), archive, flags),
+      );
+    });
   }
 }

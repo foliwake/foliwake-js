@@ -29,7 +29,8 @@ async function imageOfSettings(ctx: DockerContext, name: string): Promise<Helper
   const image = (await readEnvFile(ctx.env, name))?.values.FOLIWAKE_IMAGE;
   if (!image) {
     throw new DockerUsageError(
-      `${name} does not run, and its settings are not on this computer (${instanceDir(ctx.env, name)}): start it first.`,
+      `${name} does not run, and its settings are not on this computer (${instanceDir(ctx.env, name)}): ` +
+        'start it first.',
     );
   }
   const platform = composePlatform(ctx, await serverEnvironment(ctx, name));
@@ -51,8 +52,8 @@ async function compareStopped(ctx: DockerContext, { name, containers }: Instance
     );
   } finally {
     release();
-    // Compose made the network of an instance that has no containers yet; `down` leaves the volumes.
-    if (containers.length === 0) await ctx.docker.run(composeArgs(ctx.env, name, ['down']), { env });
+    // Compose made the network of an instance that has no containers yet. Docker keeps one that is in use.
+    if (containers.length === 0) await ctx.docker.run(['network', 'rm', `${name}_default`]);
   }
 }
 

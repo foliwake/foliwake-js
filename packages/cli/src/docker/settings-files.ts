@@ -108,13 +108,6 @@ function writeTogether(files: readonly FileText[]): void {
   }
 }
 
-/** Puts these texts, byte for byte, in the place of an instance's two files, or of none. */
-export function replaceInstanceFiles(env: NodeJS.ProcessEnv, name: string, texts: FilesSnapshot): void {
-  const dir = instanceDir(env, name);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeTogether(filesOf(dir, texts));
-}
-
 /** Writes compose.yaml (0644) and .env (0600) into the instance folder (0700). */
 export function writeInstanceFiles(
   env: NodeJS.ProcessEnv,
@@ -150,7 +143,7 @@ export async function withStagedFiles<T>(
 }
 
 /** The two files of an instance exactly as they are, to put back when a command fails. */
-export interface FilesSnapshot {
+interface FilesSnapshot {
   compose: string;
   env: string;
 }

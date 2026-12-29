@@ -1,22 +1,25 @@
-// The settings of an archive on their way to the settings folder of an instance: the engine's restore puts them into
-// its helper container, they are copied from there into a private folder of this run beside the settings folders, and
-// take their place when all else is done.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+// The private folder of a restore, beside the settings folders: its copy of the archive, and the settings that the
+// engine took out of it, until they take their place. The folder is gone when the command ends or a signal ends it.
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { onInterrupt } from '../files/interrupt.js';
-import { type DockerContext, DockerUsageError } from './context.js';
-import { hasSettings, instanceDir, instancesRoot, replaceInstanceFiles } from './settings-files.js';
+import { parseEnv, renderEnv } from './env-block.js';
+import { instanceDir, instancesRoot, removeInstanceFiles } from './settings-files.js';
 
 /** The files that a backup took along with `--include`, below the settings folder. */
-const INCLUDED = 'include';
-
 export const includedDir = (env: NodeJS.ProcessEnv, name: string): string =>
-  path.join(instanceDir(env, name), INCLUDED);
-
-/** Whether something of an instance's settings is there that those of an archive could meet. */
-export const isSettingsPlaceTaken = (env: NodeJS.ProcessEnv, name: string): boolean =>
-  hasSettings(env, name) || existsSync(includedDir(env, name));
+  path.join(instanceDir(env, name), 'include');
 
 /** Runs `work` with an empty private folder, which is gone afterwards. */
 export async function withStagingFolder<T>(env: NodeJS.ProcessEnv, work: (folder: string) => Promise<T>): Promise<T> {
@@ -32,45 +35,41 @@ export async function withStagingFolder<T>(env: NodeJS.ProcessEnv, work: (folder
   }
 }
 
-/** The included files in the staging folder, relative to it. */
-function includedIn(staging: string): string[] {
-  const root = path.join(staging, INCLUDED);
-  if (!existsSync(root)) return [];
-  const entries = readdirSync(root, { recursive: true, withFileTypes: true });
-  const files = entries.filter((entry) => entry.isFile());
-  return files.map((entry) => path.relative(staging, path.join(entry.parentPath, entry.name)));
+/** What the .env of a restored instance says of its image. */
+export interface RestoredImage {
+  /** As the backup had it, such as a tag that moves; null: it could not be read. */
+  before: string | null;
+  /** Whether it now names the exact image. */
+  isPinned: boolean;
 }
 
-const isSame = (one: string, two: string): boolean => {
+/** Makes the staged .env name the exact image of the backup. A block edited by hand is left as it is. */
+export function pinImage(staged: string, exact: string | null): RestoredImage {
+  const file = path.join(staged, '.env');
   try {
-    return readFileSync(one).equals(readFileSync(two));
+    const settings = parseEnv(readFileSync(file, 'utf8'), file);
+    const before = settings.values.FOLIWAKE_IMAGE ?? null;
+    if (exact === null) return { before, isPinned: false };
+    settings.values.FOLIWAKE_IMAGE = exact;
+    writeFileSync(file, renderEnv(settings), { mode: 0o600 });
+    return { before, isPinned: true };
   } catch {
-    return false;
+    return { before: null, isPinned: false };
   }
-};
-
-/** Refuses when an included file would take the place of another one: the flag asks for the settings, not for these. */
-export function checkIncluded(ctx: DockerContext, name: string, staging: string): void {
-  const dir = instanceDir(ctx.env, name);
-  const isTaken = (file: string) =>
-    existsSync(path.join(dir, file)) && !isSame(path.join(staging, file), path.join(dir, file));
-  const taken = includedIn(staging).find(isTaken);
-  if (taken === undefined) return;
-  throw new DockerUsageError(
-    `${path.join(dir, taken)} is there already with other content; the backup has a file for this place. ` +
-      `Nothing was changed. Move ${path.join(dir, INCLUDED)} away and run the restore again.`,
-  );
 }
 
-/** Moves the staged settings into the settings folder of the instance; what they replace is gone. */
-export function placeSettings(ctx: DockerContext, name: string, staging: string): void {
-  const dir = instanceDir(ctx.env, name);
-  chmodSync(staging, 0o700); // the copy out of the container may have changed it
-  if (!existsSync(dir)) return renameSync(staging, dir);
-  for (const file of includedIn(staging)) {
-    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true, mode: 0o700 });
-    renameSync(path.join(staging, file), path.join(dir, file));
+/** Moves the staged settings into the settings folder, which has none: all of them, or none. */
+export async function placeSettings(env: NodeJS.ProcessEnv, name: string, staged: string): Promise<void> {
+  const dir = instanceDir(env, name);
+  // The copy out of the container may have changed the modes.
+  chmodSync(staged, 0o700);
+  chmodSync(path.join(staged, '.env'), 0o600);
+  if (!existsSync(dir)) return renameSync(staged, dir);
+  // The folder has the backups of an instance that was removed.
+  try {
+    for (const entry of readdirSync(staged)) renameSync(path.join(staged, entry), path.join(dir, entry));
+  } catch (error) {
+    await removeInstanceFiles(env, name);
+    throw error;
   }
-  const textOf = (file: string): string => readFileSync(path.join(staging, file), 'utf8');
-  replaceInstanceFiles(ctx.env, name, { env: textOf('.env'), compose: textOf('compose.yaml') });
 }

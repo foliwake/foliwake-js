@@ -288,13 +288,14 @@ describe('the settings are the new ones only once the new server runs', () => {
     assert.deepEqual(bothFiles(made), before);
   });
 
-  /** Runs `work` while no compose.yaml can be written, whatever its temporary name is. */
+  /** Runs `work` while no compose.yaml can be written into the settings folder, whatever its temporary name is. */
   async function withoutSpace(work) {
     const { openSync, writeFileSync } = fs;
     const refuse =
       (real) =>
       (file, ...rest) => {
-        if (/compose\.yaml.*tmp$/.test(String(file))) throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+        if (/foliwake\/compose\.yaml.*tmp$/.test(String(file)))
+          throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
         return real(file, ...rest);
       };
     Object.assign(fs, { openSync: refuse(openSync), writeFileSync: refuse(writeFileSync) });
@@ -310,9 +311,11 @@ describe('the settings are the new ones only once the new server runs', () => {
   test('a compose.yaml that cannot be written leaves no new .env beside it, nor a temporary file', async () => {
     const { made, instance } = await installed();
     const before = bothFiles(made);
-    await withoutSpace(() => assert.rejects(runUpdate(made.ctx, instance, OTHER), { code: 'ENOSPC' }));
+    const update = () => runUpdate(made.ctx, instance, OTHER, 'always', { backup: false });
+    await withoutSpace(() => assert.rejects(update(), { code: 'ENOSPC' }));
+    assert.ok(existsSync(settings(made, '.update.json')), 'it came as far as the write of the settings');
     assert.deepEqual(bothFiles(made), before);
-    assert.deepEqual(readdirSync(settings(made, '')).sort(), ['.env', 'compose.yaml']);
+    assert.deepEqual(readdirSync(settings(made, '')).sort(), ['.env', '.update.json', 'compose.yaml']);
   });
 
   test('what stands where a temporary file could be is not touched', async () => {
@@ -402,12 +405,12 @@ const module = (file) => JSON.stringify(new URL(file, import.meta.url).href);
 
 /** A process that installs, and stops itself with a signal during a download. */
 const START = `
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runInstall } from ${module('../packages/cli/dist/docker/install.js')};
 import { runBackup } from ${module('../packages/cli/dist/docker/backup.js')};
-import { runRestore } from ${module('../packages/cli/dist/docker/restore.js')};
+import { runRestore, withArchive } from ${module('../packages/cli/dist/docker/restore.js')};
+import { archiveBytes } from ${module('./helpers/fake-engine.js')};
 import { discoverInstances } from ${module('../packages/cli/dist/docker/instance.js')};
 import { runUpdate } from ${module('../packages/cli/dist/docker/update.js')};
 import { fakeContext } from ${module('./helpers/fake-docker.js')};
@@ -424,6 +427,8 @@ const onEnd = (look) => {
   process.kill = (...args) => (look(), made.remove(), kill(...args));
 };
 const helpers = () => [...(made.docker.helpers ?? new Map()).values()];
+const restoreFrom = (from, instance) =>
+  withArchive(made.ctx, from, (archive) => runRestore(made.ctx, instance, archive, { replace: false }));
 const work = () => 'ended: ' + made.docker.hung.map((signal) => signal.aborted) +
   ', helper removed: ' + helpers().map((helper) => helper.removed);
 const stopDuring = (verb, signal) => {
@@ -557,9 +562,9 @@ describe('a signal during work in a helper container', () => {
     for (const container of made.docker.containers) container.State.Status = 'exited';
     const [instance] = await discoverInstances(made.ctx);
     const from = path.join(made.dir, 'b.tar.gz');
-    writeFileSync(from, 'archive');
+    writeFileSync(from, archiveBytes({}));
     onEnd(() => say(work()));`;
-  const restore = `await runRestore(made.ctx, instance, { from, replace: false });`;
+  const restore = `await restoreFrom(from, instance);`;
 
   test('during a restore: it says that the server is stopped and what its data is', async () => {
     const copying = await runScript(`${RESTORE} stopDuring('cp', 'SIGTERM'); ${restore}`);
@@ -580,19 +585,15 @@ describe('a signal during work in a helper container', () => {
   test('during a restore on a new computer: the volume that was made for it goes too', async () => {
     const ended = await runScript(`
       const from = path.join(made.dir, 'b.tar.gz');
-      const manifest = { version: 2, image: { digest: 'example.com/f@sha256:a1' } };
+      const digest = 'ghcr.io/foliwake/foliwake@sha256:' + 'a'.repeat(64);
       const compose = 'services: { foliwake: { labels: { dev.foliwake.instance: prod } } }';
-      const root = path.join(made.dir, 'root', '.backup-snapshots');
-      mkdirSync(path.join(root, '.instance'), { recursive: true });
-      writeFileSync(path.join(root, 'foliwake-backup.json'), JSON.stringify(manifest));
-      writeFileSync(path.join(root, '.instance', 'compose.yaml'), compose);
-      const names = ['foliwake-backup.json', '.instance/compose.yaml'].map((file) => '.backup-snapshots/' + file);
-      execFileSync('tar', ['-czf', from, ...names], { cwd: path.dirname(root) });
-      made.docker.newEngines.add('example.com/f@sha256:a1');
+      const settings = { '.env': '', 'compose.yaml': compose };
+      writeFileSync(from, archiveBytes({ image: { digest }, settings }));
+      made.docker.newEngines.add(digest);
       const left = () => [...made.docker.volumes, ...readdirSync(path.join(made.dir, 'docker'))];
       onEnd(() => (say(work()), say('left: ' + left())));
       stopDuring('start', 'SIGINT');
-      await runRestore(made.ctx, { name: 'prod', containers: [], volumes: [] }, { from, replace: false });`);
+      await restoreFrom(from, { name: 'prod', containers: [], volumes: [] });`);
     assert.equal(ended.signal, 'SIGINT');
     assert.deepEqual(ended.said.slice(-3), [
       'Nothing of prod was restored.',

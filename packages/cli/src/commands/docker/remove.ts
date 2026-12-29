@@ -6,7 +6,8 @@ export default class DockerRemove extends DockerCommand {
   static description = [
     "Stop and remove an instance's containers and network, and its settings on this computer. The data " +
       'volume is kept unless --delete-data (then the name is typed to confirm, or --yes without a terminal).',
-    'Backups in the default place stay. A kept volume shows in `docker list` as "data only"; `docker install <name>` offers to reuse it.',
+    'Backups in the default place stay. A kept volume shows in `docker list` as "data only"; ' +
+      '`docker install <name>` offers to reuse it.',
   ].join('\n');
 
   static examples = [

@@ -27,6 +27,7 @@ import { type Instance, containerOf, dataVolume } from './instance.js';
 import { composePlatform } from './platform.js';
 import { type DockerResult, failureText, printable } from './runner.js';
 import { backupsDir, instanceDir, readEnvFile } from './settings-files.js';
+import { shellWord } from './shell-word.js';
 import { step } from './step.js';
 
 /** The archive in the helper. */
@@ -134,7 +135,7 @@ function includedFile(given: string): Included {
     );
   }
   // `C:\proxy\Caddyfile` → `/C/proxy/Caddyfile`
-  const steps = file.split(path.sep).map((part) => part.replace(/:$/, ''));
+  const steps = file.replace(/^([A-Za-z]):\\/, '$1\\').split(path.sep);
   return { source: realpathSync(file), target: `${INCLUDED_IN_HELPER}/${steps.filter(Boolean).join('/')}` };
 }
 
@@ -144,10 +145,10 @@ const LOCAL_ENGINE = /^(unix|npipe|fd):|^tcp:\/\/(localhost|127\.0\.0\.1|\[::1\]
 async function checkEngineIsHere(ctx: DockerContext): Promise<void> {
   const asked = await ctx.docker.run(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
   const host = asked.code === 0 ? asked.stdout.trim() : '';
-  if (host === '' || LOCAL_ENGINE.test(host)) return;
+  if (LOCAL_ENGINE.test(host)) return;
+  const where = host === '' ? 'Docker does not say where the present one runs' : 'the present one runs elsewhere';
   throw new DockerUsageError(
-    '--include needs the Docker engine of this computer; the present one runs elsewhere. Without --include the ' +
-      'backup works there too.',
+    `--include needs the Docker engine of this computer; ${where}. Without --include the ` + 'backup works there too.',
   );
 }
 
@@ -287,14 +288,16 @@ export async function runBackup(
   const { file, isWhole } = await backupInstance(ctx, instance, { out, include });
   if (!isWhole) {
     ctx.out(`Backed up the data of ${instance.name} to ${file} (private: it holds the server's secrets).`);
-    ctx.out(`Restore it with \`foliwake docker restore ${instance.name} --from ${file}\` (the instance stopped).`);
+    ctx.out(
+      `Restore it with \`foliwake docker restore ${instance.name} --from ${shellWord(file)}\` (the instance stopped).`,
+    );
     return 0;
   }
   const what = include.length > 0 ? 'its data, its settings and the included files' : 'its data and its settings';
   ctx.out(`Backed up ${instance.name}, ${what}, to ${file} (private: it holds the server's secrets).`);
   ctx.out(
-    `Keep a copy away from this computer. \`foliwake docker restore --from ${path.basename(file)}\` brings the ` +
-      'instance back, on a new computer too.',
+    `Keep a copy away from this computer. \`foliwake docker restore --from ${shellWord(path.basename(file))}\` ` +
+      'brings the instance back, on a new computer too.',
   );
   return 0;
 }
