@@ -3,6 +3,7 @@
 import { sizeText } from '../files/transfer-text.js';
 import { nounOf } from '../media/item-kinds.js';
 import { textOf, wordsOf } from '../release-diff/known-codes.js';
+import type { MovedFile } from '../release-diff/moved-files.js';
 import type { ChangedPage, Detail } from '../release-diff/read-diff.js';
 
 export type Difference = NonNullable<ChangedPage['difference']>;
@@ -58,7 +59,7 @@ const changeText = (change: ItemChange): string =>
   wordsOf(ITEM_CHANGES, change.change, (shown) => (each) => `${shown}: ${bothSides(each)}`)(change);
 
 /** Losses first, of items and files together, so that a long list is never cut before them; an unknown change next. */
-const CHANGE_ORDER = ['removed', 'fewer', 'unknown', 'replaced', 'changed', 'other-versions', 'more', 'added'];
+const CHANGE_ORDER = ['removed', 'fewer', 'unknown', 'replaced', 'changed', 'other-versions', 'more', 'moved', 'added'];
 
 const rankOf = (change: string): number => CHANGE_ORDER.indexOf(CHANGE_ORDER.includes(change) ? change : 'unknown');
 
@@ -73,6 +74,9 @@ const itemLines = ({ items }: Difference, names: Detail['names']): NamedLine[] =
     change: change.change,
     line: `${nounOf(change.kind)} ${itemName(change, names)}: ${changeText(change)}`,
   }));
+
+const movedText = ({ path, version }: MovedFile): string =>
+  `moved into Media with the same content, as ${path}, version ${version}`;
 
 const ITEMS_NOT_COMPARED: Readonly<Record<Exclude<Difference['items']['state'], 'compared'>, string>> = {
   'record-missing': 'the record of their places is gone',
@@ -106,11 +110,14 @@ const fileText = (file: FileChange): string => wordsOf(FILE_CHANGES, file.change
 
 const besides = ({ companionOf }: FileChange): string => (companionOf === null ? '' : `, prepared for ${companionOf}`);
 
-const fileLines = ({ files }: Difference): NamedLine[] =>
-  files.changes.map((file) => ({
-    change: file.change,
-    line: `data file ${file.name}${besides(file)}: ${fileText(file)}`,
-  }));
+const fileLines = ({ files }: Difference, moved: readonly MovedFile[]): NamedLine[] =>
+  files.changes.map((file) => {
+    const now = moved.find(({ file: name }) => name === file.name);
+    return {
+      change: now ? 'moved' : file.change,
+      line: `data file ${file.name}${besides(file)}: ${now ? movedText(now) : fileText(file)}`,
+    };
+  });
 
 const FILES_NOT_COMPARED = { unreadable: 'their list or the record of one is damaged' };
 
@@ -145,12 +152,14 @@ export interface DifferenceContext {
   names: Detail['names'];
   /** New code waits in the preview (`code-waits`). */
   codeWaits: boolean;
+  /** The files of this page that only moved into Media. */
+  moved: readonly MovedFile[];
 }
 
 /** The named changes of a page, and the notes about the rest. */
 export function differenceLines(
   difference: Difference,
-  { names, codeWaits }: DifferenceContext,
+  { names, codeWaits, moved }: DifferenceContext,
 ): { named: string[]; notes: string[] } {
   const notes = [
     ...itemNotes(difference),
@@ -159,7 +168,7 @@ export function differenceLines(
     wordsOf(OTHER_NOTES, difference.other, (shown) => `The rest of the page: ${shown}`),
     difference.other === 'none' ? null : inputsNote(difference, codeWaits),
   ];
-  const changes = [...itemLines(difference, names), ...fileLines(difference)];
+  const changes = [...itemLines(difference, names), ...fileLines(difference, moved)];
   const named = changes.sort((a, b) => rankOf(a.change) - rankOf(b.change)).map(({ line }) => line);
   return { named, notes: notes.filter(isText) };
 }

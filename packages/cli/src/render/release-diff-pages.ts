@@ -53,10 +53,11 @@ function sharedLines({ shared }: ChangedPage): string[] {
   ];
 }
 
-function differsLines({ difference }: ChangedPage, { detail, page }: ReleaseDiff): string[] {
+function differsLines({ id, difference }: ChangedPage, { detail, page, movedToMedia }: ReleaseDiff): string[] {
   if (difference === null) return [];
   const codeWaits = detail.publication?.code === 'code-waits';
-  const { named, notes } = differenceLines(difference, { names: detail.names, codeWaits });
+  const moved = movedToMedia.filter((file) => file.page === id);
+  const { named, notes } = differenceLines(difference, { names: detail.names, codeWaits, moved });
   return [...cut(named, page === null ? MOST_CHANGES : named.length), ...notes];
 }
 
