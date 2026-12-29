@@ -5,6 +5,7 @@ import { failure, startFakeCoreServer } from './fake-core-server.js';
 
 export const SITE = 'my-site';
 export const SOURCE = 'old-docs';
+const NOW = '2026-12-29T10:00:00.000Z';
 export const REMOVABLE = '2027-01-05T10:00:00.000Z';
 
 const HEAD = { plugin: 'git-markdown', credentials: ['OLD_DOCS_TOKEN'] };
@@ -76,10 +77,11 @@ function refuseOutdated(state, expect) {
 
 function goOn(state) {
   if (state.lost.length > 0) {
+    if (state.lost.includes(SOURCE)) state.retired ??= NOW;
     state.lost = [];
     return;
   }
-  state.retired ??= '2026-12-29T10:00:00.000Z';
+  state.retired ??= NOW;
   if (state.inSettings && !state.isStuck) Object.assign(state, { inSettings: false, revision: 'sha256:2' });
   if (problemOf(state) === null) state.isChecked = true;
 }
@@ -92,7 +94,7 @@ const operationOf = ({ id, state, error }) => ({
   state,
   cancellable: false,
   cancelRequested: false,
-  startedAt: '2026-12-29T10:00:00.000Z',
+  startedAt: NOW,
   ...(error ? { error } : {}),
 });
 

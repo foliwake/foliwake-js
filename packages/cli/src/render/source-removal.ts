@@ -85,11 +85,19 @@ function repairLines(plan: RemovePlan): string[] {
   ];
 }
 
+/** The server holds nothing of it any more, or never did. */
+const isGone = ({ next, inSettings, pages, files }: RemovePlan): boolean =>
+  next === 'done' || (!inSettings && pages.owned === 0 && files.snapshots === 0);
+
+function bodyLines(plan: RemovePlan): string[] {
+  if (isRepair(plan)) return repairLines(plan);
+  return isGone(plan) ? [headLine(plan)] : [headLine(plan), ...goesLines(plan), ...staysLines(plan)];
+}
+
 function plainPlanLines(plan: RemovePlan): string[] {
   const { preview, refusals } = plan;
-  const body = isRepair(plan) ? repairLines(plan) : [headLine(plan), ...goesLines(plan), ...staysLines(plan)];
   return [
-    ...body,
+    ...bodyLines(plan),
     ...(preview?.problem ? [`The preview: ${preview.problem}`] : []),
     ...(plan.warnings.length === 0 ? [] : ['Warnings:', ...warningLines(plan)]),
     ...(refusals.length === 0 ? [] : ['What stands in the way:', ...refusalLines(plan)]),
@@ -101,7 +109,7 @@ function plainPlanLines(plan: RemovePlan): string[] {
 export const planLines = (plan: RemovePlan): string[] => plainPlanLines(plan).map(oneLine);
 
 const DONE: Readonly<Record<RemovalStep, (plan: RemovePlan) => string>> = {
-  repair: () => 'The lost removals were written back. The source you named was not removed by this.',
+  repair: () => 'The lost removals were written back, and nothing else was done.',
   remove: ({ source, site }) => `Source ${source} is out of site ${site}: nothing reads it any more.`,
   preview: ({ preview }) =>
     preview?.problem ? 'The preview is made.' : 'The preview is made, and it is as it should be.',

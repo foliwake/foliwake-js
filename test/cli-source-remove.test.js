@@ -195,7 +195,7 @@ describe('source remove: the steps', () => {
 });
 
 describe('source remove: lost removals', () => {
-  const lost = ['old-docs', 'older'];
+  const lost = ['older'];
 
   test('--confirm agrees to the repair alone: it stops after it, with the new plan', async (t) => {
     const server = await siteFor(t, { state: { lost } });
@@ -232,6 +232,24 @@ describe('source remove: lost removals', () => {
     ]);
     assert.equal(both.code, 0, both.stderr);
     assert.deepEqual(server.written(), [REMOVE, REMOVE, ...WHOLE]);
+  });
+
+  test('also of the source itself: its removal is asked about on its own', async (t) => {
+    const both = [SOURCE, 'older'];
+    const alone = await siteFor(t, { state: { lost: both } });
+    const { code, json } = await run(alone, ...CONFIRM, '--json');
+    assert.equal(code, 1);
+    assert.equal(json.outcome, 'repaired');
+    assert.deepEqual(json.steps, ['repair']);
+    assert.deepEqual(alone.written(), [REMOVE]);
+    const asked = await siteFor(t, { state: { lost: both } });
+    const no = await typed(asked, [
+      [WRITE_BACK, 'y'],
+      [TYPE_ID, 'y\r'],
+    ]);
+    assert.equal(no.code, 1);
+    assert.deepEqual(no.left, [], 'asked twice');
+    assert.deepEqual(asked.written(), [REMOVE]);
   });
 
   test('found only after the removal began: a new question, although the removal was agreed to', async (t) => {
