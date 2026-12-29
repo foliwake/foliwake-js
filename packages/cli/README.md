@@ -683,7 +683,9 @@ Warnings
   while the stored page is the same. Each has its addresses in the preview and on live, and its pictures and files by
   name and version (`replaced, version 2 → 3 at 1 place`).
 - A data file that a page had beside it and has from Media now, with the same content, is `moved into Media with the
-  same content`, and no warning calls it lost. With other content it is lost, and the item of Media is added.
+  same content`, and no warning calls it lost; `--json` has it as `movedToMedia`. Each new place of an item stands for
+  one file. How often a page linked the old file is not told, so look at a page that linked it twice. With other content,
+  or when Media does not tell, the file is lost and the item is added, as the server says.
 - A preview can go live in up to three ways: its pages on live's code, its pages with the new code, or, when a migration
   made it, as it is. A public address can go in one of them and stay in another, so each such warning says when. It is
   about a page that becomes a header or footer, a query index, the sitemap or the site icon. An address that

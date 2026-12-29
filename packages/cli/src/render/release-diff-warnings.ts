@@ -29,7 +29,9 @@ const lostPictures: NamesOf = (difference, names) => lostItems(difference, names
 
 const lostFiles: NamesOf = (difference, names, moved) => [
   ...lostItems(difference, names, ({ kind }) => kind !== 'image'),
-  ...difference.files.changes.filter((file) => isLoss(file) && !moved.has(file.name)).map(({ name }) => name),
+  ...difference.files.changes
+    .filter((file) => isLoss(file) && (file.companionOf !== null || !moved.has(file.name)))
+    .map(({ name }) => name),
 ];
 
 const LOST: Partial<Record<Warning['code'], NamesOf>> = {

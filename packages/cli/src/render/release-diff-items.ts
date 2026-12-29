@@ -112,7 +112,7 @@ const besides = ({ companionOf }: FileChange): string => (companionOf === null ?
 
 const fileLines = ({ files }: Difference, moved: readonly MovedFile[]): NamedLine[] =>
   files.changes.map((file) => {
-    const now = moved.find(({ file: name }) => name === file.name);
+    const now = file.companionOf === null ? moved.find(({ file: name }) => name === file.name) : undefined;
     return {
       change: now ? 'moved' : file.change,
       line: `data file ${file.name}${besides(file)}: ${now ? movedText(now) : fileText(file)}`,

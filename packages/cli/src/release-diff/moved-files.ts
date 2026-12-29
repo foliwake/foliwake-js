@@ -18,17 +18,35 @@ export interface MovedFile {
   version: number;
 }
 
+/** A place of a page that shows an item of Media only in the preview; each stands for one file at most. */
+interface NewPlace {
+  item: string;
+  path: string;
+  version: number;
+}
+
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** A file prepared for another one is left out: it is known by both names, and goes with the other. */
 const isGone = (file: FileChange): file is FileChange & { live: NonNullable<FileChange['live']> } =>
-  file.change === 'removed' && file.live !== null;
+  file.change === 'removed' && file.companionOf === null && SHA256.test(file.live?.sha256 ?? '');
 
+/** Pictures are left out: Media keeps their originals to itself and sends pictures made of them. */
 const isAdded = (item: ItemChange): item is ItemChange & { now: NonNullable<ItemChange['now']> } =>
-  item.change === 'added' && item.now !== null;
+  item.change === 'added' && item.kind !== 'image' && item.now !== null;
 
-/** What may be a move on a page: files that are gone, and items that are new there. */
+const isWhole = ({ state, details, count, changes }: Difference['items'] | Difference['files']): boolean =>
+  state === 'compared' && details === 'shown' && count === changes.length;
+
+const placesOf = ({ item, now, preview }: ItemChange & { now: NonNullable<ItemChange['now']> }): NewPlace[] =>
+  preview.flatMap(({ version, places }) => Array(places ?? 1).fill({ item, path: now.path, version }));
+
+/** What may be a move on a page whose lists are whole: files that are gone, and places that are new there. */
 function candidatesOf({ difference }: ChangedPage) {
-  const gone = difference?.files.changes.filter(isGone) ?? [];
-  const added = difference?.items.changes.filter(isAdded) ?? [];
-  return gone.length === 0 || added.length === 0 ? null : { gone, added };
+  if (difference === null || !isWhole(difference.items) || !isWhole(difference.files)) return null;
+  const gone = difference.files.changes.filter(isGone);
+  const places = difference.items.changes.filter(isAdded).flatMap(placesOf);
+  return gone.length === 0 || places.length === 0 ? null : { gone, places };
 }
 
 /** The SHA-256 of each version told, by `<item>@<version>`. */
@@ -46,19 +64,19 @@ async function contentsOf(core: CoreCaller, site: string, names: readonly string
 }
 
 function movedOn(page: ChangedPage, contents: ReadonlyMap<string, string>): MovedFile[] {
-  const { gone = [], added = [] } = candidatesOf(page) ?? {};
+  const { gone = [], places = [] } = candidatesOf(page) ?? {};
+  const free = [...places];
   return gone.flatMap(({ name, live }) => {
-    const places = added.flatMap(({ item, now, preview }) =>
-      preview.map(({ version }) => ({ page: page.id, file: name, item, path: now.path, version })),
-    );
-    const same = places.find(({ item, version }) => contents.get(`${item}@${version}`) === live.sha256);
-    return same ? [same] : [];
+    const at = free.findIndex(({ item, version }) => contents.get(`${item}@${version}`) === live.sha256);
+    if (at === -1) return [];
+    const [place] = free.splice(at, 1);
+    return [{ page: page.id, file: name, ...place! }];
   });
 }
 
 /** The files that only moved into Media. None when Media cannot be asked: the comparison stands without it. */
 export async function movedFiles(core: CoreCaller, site: string, pages: readonly ChangedPage[]): Promise<MovedFile[]> {
-  const names = pages.flatMap((page) => candidatesOf(page)?.added.map(({ now }) => now.path) ?? []);
+  const names = pages.flatMap((page) => candidatesOf(page)?.places.map(({ path }) => path) ?? []);
   if (names.length === 0) return [];
   const contents = await contentsOf(core, site, [...new Set(names)]).catch(() => null);
   return contents === null ? [] : pages.flatMap((page) => movedOn(page, contents));
@@ -66,14 +84,13 @@ export async function movedFiles(core: CoreCaller, site: string, pages: readonly
 
 const isLoss = ({ change }: { change: string }): boolean => change === 'removed' || change === 'fewer';
 
-/** Whether all that the page lost of files is known, and moved. */
+/** Whether all that the page lost of files is known, and moved: at least one did, and nothing else is lost. */
 function hasOnlyMoved({ id, difference }: ChangedPage, moved: readonly MovedFile[]): boolean {
-  if (difference === null) return false;
-  const { items, files } = difference;
-  const isKnown = [items, files].every(({ state, details }) => state === 'compared' && details === 'shown');
   const own = new Set(moved.filter(({ page }) => page === id).map(({ file }) => file));
-  const lostItems = items.changes.filter((item) => isLoss(item) && item.kind !== 'image');
-  return isKnown && lostItems.length === 0 && files.changes.filter(isLoss).every(({ name }) => own.has(name));
+  if (difference === null || own.size === 0) return false;
+  const lostItems = difference.items.changes.filter((item) => isLoss(item) && item.kind !== 'image');
+  const lostFiles = difference.files.changes.filter(isLoss);
+  return lostItems.length === 0 && lostFiles.every(({ name, companionOf }) => companionOf === null && own.has(name));
 }
 
 /** The warnings without those about lost files on pages whose files only moved. */
