@@ -15,8 +15,9 @@ older one it is refused; `--image` names a newer one. Without a name `docker res
 archive is of.
 
 `foliwake docker update` makes this backup before it writes the new settings, so the archive has the settings and the
-image that ran. An update that was stopped after Docker had switched the container is finished by the next one, with
-the refresh of the caches and the command that rolls back.
+image that ran. An update that was stopped after Docker had switched the container is settled by the next one, before
+it begins: finished, with the refresh of the caches and the command that rolls back, or taken back when the image
+before is asked for. `docker start` and `docker restart` refuse while the servers of both images are there.
 
 The commands that change or start an instance exclude each other on one computer: a second one is refused at once and
 says which one runs.
