@@ -58,8 +58,8 @@ Each command calls one operation of the server and prints the same text and `--j
 - `operation get | list | cancel | recover`
 - `credential set | list | rm`
 - `account keys create | list | revoke`
-- `docker install | list | status | start | stop | restart | logs | link | update | backup | restore | configure |
-  remove | exec`: Foliwake servers in Docker on this computer (see [Docker](#docker))
+- `docker install | list | status | start | stop | restart | logs | link | update | backup | restore | compare |
+  configure | remove | exec`: Foliwake servers in Docker on this computer (see [Docker](#docker))
 - `dev [--watch]`: the working files with live diagnostics, served by the engine in Docker (see [dev](#dev))
 - `dev --remote [preview|live]`, `dev --remote-url <url>`: your blocks over a deployed site's pages
 - `update [--check]`: this CLI to the latest @foliwake/cli on npm (see [Updates](#updates))
@@ -157,7 +157,7 @@ until it is healthy and prints the owner's one-time sign-in link. The work begin
 `docker` commands drive this computer's own `docker` and `docker compose`
 (Docker Desktop, OrbStack, colima or the Docker engine; Compose 2.24 or later) and find instances by their
 `dev.foliwake.*` labels. Those that need the engine run it in a container of the instance's image: `link` and
-`exec` in the server container, `backup` and `restore` in a helper container on the data volume. The engine's
+`exec` in the server container, `backup` and `restore` in a helper container on the data volume, `compare` in either. The engine's
 Docker guide describes every command.
 
 The `docker` commands name each longer step before it starts (`install`: the downloads, the start, reading the
@@ -172,6 +172,56 @@ settings only once the new server runs: when anything before fails, or you stop 
 there come back. A download of `docker install` that fails or is stopped leaves no settings of a new instance. Ctrl-C
 during a backup or a restore ends the work and removes its helper container; a restore says whether the data of the
 stopped server may have been changed.
+
+### Back up an instance and bring it back
+
+```sh
+foliwake docker backup                                       # the server keeps running
+foliwake docker backup --include /etc/caddy/Caddyfile        # with a file of this computer
+foliwake docker restore --from foliwake-<time>.tar.gz        # on a new computer: data and settings
+foliwake docker compare                                      # each site against its bucket; changes nothing
+foliwake docker start
+```
+
+`backup` writes one archive: the data volume, the instance's `.env` and `compose.yaml`, the files that `--include`
+names, and which image ran, with its digest. That is all a lost instance needs, but for a bucket on S3 or R2: back that
+up with your provider. The archive holds the server's secrets, among them the storage keys. It is private (0600) and
+**not encrypted**. By default it goes to `~/.config/foliwake/docker/<name>/backups/`, on the same computer: keep a copy
+elsewhere. `docker remove` leaves that folder where it is.
+
+- The instance's own engine makes the archive. An image from before this archives the data alone; the command then says
+  that the settings are not in it, and refuses `--include`.
+- An included file is mounted read-only into the helper container, so `--include` needs the Docker engine of this
+  computer. A database that is in use is refused: include a finished dump of it.
+- The archive is first written inside Docker, which needs room for it too. Whether it fits into its folder here is
+  checked before it is copied.
+
+`restore` never starts a server, and refuses while one runs.
+
+- **On a computer without the instance** the archive is enough: its name, a new data volume, and the settings come from
+  it. Included files go into `include/host/` of the settings folder. Then check `.env`, compare, and start. When the
+  restore fails, nothing of it is left.
+- **Into an instance that is here** only the data is restored; `--replace` deletes the present data first. The present
+  settings stay, unless `--settings` puts those of the archive in their place. Both ask for the name of the instance, or
+  need `--yes` without a terminal.
+- The image that the backup is of does the restore, by its digest. When it does not know such archives, or is a local
+  build that this Docker engine does not have, name the image that made the backup or a newer one: `--image <image>`.
+  A backup that `docker update` made while it left an older image needs that. The restored `.env` still names the image
+  that ran.
+- Archives of the data alone are restored as before, into an instance that was installed.
+
+`docker update` makes such a backup before it writes the new settings, so the archive has the settings and the image
+that ran. When the image that ran is too old for it, the new image makes the archive.
+
+**One command at a time.** `update`, `backup`, `restore`, `configure`, `remove`, `compare`, and the part of `install`
+that writes, exclude each other for one instance: a second one is refused at once and names the first. The lock ends
+with the process that holds it, also when that is killed. It covers one settings folder on one computer. It does **not**
+cover another computer, another user or another `FOLIWAKE_CONFIG_DIR` that manages the same Docker engine, nor `docker
+start`, `stop` and `restart`, nor Docker used by hand. There only the engine's own lock of the data volume is left: one
+backup or restore of the data at a time, and no start of a server during a restore. Manage an instance from one place.
+
+A command that was killed with `kill -9` cannot remove its helper container, `<name>-data-<8 characters>`, which may
+hold an archive with the secrets. `docker ps -a` shows it, and `docker rm -v <container>` removes it.
 
 ## dev
 
@@ -1415,11 +1465,19 @@ Serve working files with live diagnostics (http://127.0.0.1:3000)
 
 ### `foliwake docker backup [name]`
 
-Back up an instance's data volume to one .tar.gz on this computer: consistent copies of its databases,
+Back up an instance to one .tar.gz on this computer: its data, its settings (.env and compose.yaml), which image
 
+- `--include <value>`: a file of this computer to take along, such as a proxy configuration or a finished dump
+  (repeatable)
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--out <value>`: the archive to write (default:
   ~/.config/foliwake/docker/&lt;name&gt;/backups/&lt;name&gt;-&lt;time&gt;.tar.gz)
+
+### `foliwake docker compare [name]`
+
+Compare what an instance knows of each site with its bucket: the live and the preview release. It only reads.
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 
 ### `foliwake docker configure [name]`
 
@@ -1526,16 +1584,18 @@ Restart the containers of an instance
 
 ### `foliwake docker restore [name]`
 
-Restore a `docker backup` archive into an instance's data volume. The instance must be stopped.
+Bring an instance back from a `docker backup` archive. The server is left stopped, and must be stopped before.
 
 - `--from <value>`: the archive `docker backup` wrote
+- `--image <value>`: the image that restores (default: the one the backup is of); a newer one can too
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--replace`: delete the data the volume holds first (cannot be undone)
-- `--yes`: do not ask before --replace; required without a terminal
+- `--settings`: put the archive's .env and compose.yaml in place of the instance's present ones
+- `--yes`: do not ask before --replace or --settings; required without a terminal
 
 ### `foliwake docker start [name]`
 
-Start the containers of a stopped instance
+Start a stopped instance, or one that `docker restore` has brought back
 
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 
@@ -1553,9 +1613,9 @@ Stop the containers of an instance (data and settings stay)
 
 ### `foliwake docker update [name]`
 
-Pull the instance's image; when it changed, back up the data volume (`docker backup`), recreate the server and
+Pull the instance's image; when it changed, back up the instance (`docker backup`), recreate the server and
 
-- `--backup` / --no-backup: back up the data volume before the switch (default; --no-backup skips it)
+- `--backup` / --no-backup: back up the instance before the switch (default; --no-backup skips it)
 - `--image <value>`: pin another image (tag, digest, or the id of a local build), kept in the settings
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--pull <value>`: always (default): pull, a failed pull stops the update; missing: use the image if it is on this

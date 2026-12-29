@@ -402,7 +402,8 @@ const module = (file) => JSON.stringify(new URL(file, import.meta.url).href);
 
 /** A process that installs, and stops itself with a signal during a download. */
 const START = `
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runInstall } from ${module('../packages/cli/dist/docker/install.js')};
 import { runBackup } from ${module('../packages/cli/dist/docker/backup.js')};
@@ -574,6 +575,30 @@ describe('a signal during work in a helper container', () => {
       /^foliwake is stopped, as before; its data may be restored only in part\. .*restore it again: `.* --replace`\.$/,
     );
     assert.equal(state, 'ended: true, helper removed: true');
+  });
+
+  test('during a restore on a new computer: the volume that was made for it goes too', async () => {
+    const ended = await runScript(`
+      const from = path.join(made.dir, 'b.tar.gz');
+      const manifest = { version: 2, image: { digest: 'example.com/f@sha256:a1' } };
+      const compose = 'services: { foliwake: { labels: { dev.foliwake.instance: prod } } }';
+      const root = path.join(made.dir, 'root', '.backup-snapshots');
+      mkdirSync(path.join(root, '.instance'), { recursive: true });
+      writeFileSync(path.join(root, 'foliwake-backup.json'), JSON.stringify(manifest));
+      writeFileSync(path.join(root, '.instance', 'compose.yaml'), compose);
+      const names = ['foliwake-backup.json', '.instance/compose.yaml'].map((file) => '.backup-snapshots/' + file);
+      execFileSync('tar', ['-czf', from, ...names], { cwd: path.dirname(root) });
+      made.docker.newEngines.add('example.com/f@sha256:a1');
+      const left = () => [...made.docker.volumes, ...readdirSync(path.join(made.dir, 'docker'))];
+      onEnd(() => (say(work()), say('left: ' + left())));
+      stopDuring('start', 'SIGINT');
+      await runRestore(made.ctx, { name: 'prod', containers: [], volumes: [] }, { from, replace: false });`);
+    assert.equal(ended.signal, 'SIGINT');
+    assert.deepEqual(ended.said.slice(-3), [
+      'Nothing of prod was restored.',
+      'ended: true, helper removed: true',
+      'left: ',
+    ]);
   });
 
   test('while the helper is made: it is removed also when Docker makes it a moment later', async () => {

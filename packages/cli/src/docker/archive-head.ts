@@ -1,7 +1,7 @@
 // The first files of a backup archive, read on this computer before any engine runs: what the manifest says, to choose
 // the image that restores it, and which instance its settings are of. Nothing is unpacked, and nothing here decides
-// whether an archive is good: the engine's restore checks all of it. The manifest and the settings come before the data,
-// so of a large archive only the beginning is read.
+// whether an archive is good: the engine's restore checks all of it. The manifest and the settings come before the
+// data, so of a large archive only the beginning is read.
 import { createReadStream } from 'node:fs';
 import { createGunzip } from 'node:zlib';
 
@@ -13,7 +13,7 @@ export interface ArchiveHead {
   /** 1: the data alone; 2: a whole instance; a later one is of a newer engine. */
   version: number;
   madeAt: string | null;
-  /** The version of the engine that made the archive. */
+  /** The engine that made the archive: its version, and its build where it is known. */
   engine: string | null;
   /** The image that the server ran. */
   image: { ref: string | null; digest: string | null };
@@ -106,13 +106,19 @@ async function eachFile(
 
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
 
+function engineName(engine: unknown): string | null {
+  const { version, build } = (engine ?? {}) as Record<string, unknown>;
+  const name = textOrNull(version);
+  return name !== null && textOrNull(build) !== null ? `${name} (build ${String(build)})` : name;
+}
+
 function headOf(manifest: string): ArchiveHead {
   const { version = 1, madeAt, engine, image } = JSON.parse(manifest) as Record<string, unknown>;
   const { ref, digest } = (image ?? {}) as Record<string, unknown>;
   return {
     version: Number(version),
     madeAt: textOrNull(madeAt),
-    engine: textOrNull((engine as { version?: unknown } | undefined)?.version),
+    engine: engineName(engine),
     image: { ref: textOrNull(ref), digest: textOrNull(digest) },
     instance: null,
   };

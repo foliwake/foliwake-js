@@ -20,10 +20,11 @@ async function holdLock(configDir, name, command) {
     import { withInstanceLock } from ${LOCK_MODULE};
     const ctx = { env: { FOLIWAKE_CONFIG_DIR: ${JSON.stringify(configDir)} } };
     await withInstanceLock(ctx, ${JSON.stringify(name)}, ${JSON.stringify(command)}, () => {
-      process.stdout.write('held');
-      return new Promise(() => setInterval(() => {}, 1000));
+      // The lock of work that is only waited for must not be taken for garbage.
+      setTimeout(() => (globalThis.gc(), process.stdout.write('held')), 50);
+      return new Promise(() => setTimeout(() => process.exit(1), 60_000)); // no longer than the tests
     });`;
-  const child = spawn(process.execPath, ['--input-type=module', '--eval', source], {
+  const child = spawn(process.execPath, ['--expose-gc', '--input-type=module', '--eval', source], {
     stdio: ['ignore', 'pipe', 'inherit'],
     timeout: 60_000,
     killSignal: 'SIGKILL',
@@ -86,9 +87,10 @@ describe('the lock of an instance', () => {
     return made;
   }
 
-  test('a holder that was killed blocks nobody', async () => {
+  test('a holder that was killed blocks nobody', async (t) => {
     const made = await context();
     const holder = await holdLock(made.dir, 'shop', 'backup');
+    t.after(() => holder.kill());
     const work = () => withInstanceLock(made.ctx, 'shop', 'update', async () => 'done');
     await assert.rejects(work(), /`foliwake docker backup`/);
     await holder.kill();

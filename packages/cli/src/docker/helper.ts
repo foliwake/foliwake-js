@@ -1,5 +1,5 @@
-// The helper container of `docker backup` and `docker restore`: it runs the engine's own command on the data volume of an
-// instance. It has no network and no labels of the instance, and is removed afterwards, also when a signal ends this
+// The helper container of `docker backup` and `docker restore`: it runs the engine's own command on the data volume of
+// an instance. It has no network and no labels of the instance, and is removed afterwards, also when a signal ends this
 // process.
 import { randomBytes } from 'node:crypto';
 

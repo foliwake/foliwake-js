@@ -1,8 +1,7 @@
-// `remove [name] [--delete-data] [--yes]`: stop and remove the containers and the network
-// (`docker compose -p <name> down`) and this computer's settings folder, but for the backups in it. The data volume is kept
-// unless deleting it is asked for, and then only after the instance name is typed (in a terminal,
-// always) or with --delete-data --yes (without one). `list` shows a kept volume as "data only";
-// `install` reuses it.
+// `remove [name] [--delete-data] [--yes]`: stop and remove the containers and the network (`docker compose -p <name>
+// down`) and this computer's settings folder, but for the backups in it. The data volume is kept unless deleting it is
+// asked for, and then only after the instance name is typed (in a terminal, always) or with --delete-data --yes
+// (without one). `list` shows a kept volume as "data only"; `install` reuses it.
 import { askerOf } from './asker.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import { type Instance, dataVolume } from './instance.js';

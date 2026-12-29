@@ -8,18 +8,19 @@ import { type DockerContext, DockerFailure, DockerUsageError } from './context.j
 import { serverEnvironment } from './env-verify.js';
 import { type HelperImage, knowsInstanceArchives } from './helper.js';
 import { downloadMissing } from './images.js';
-import { type Instance, containerOf } from './instance.js';
+import { type ContainerInfo, type Instance, containerOf } from './instance.js';
 import { composePlatform } from './platform.js';
-import { type DockerResult, failureText } from './runner.js';
+import { type DockerResult, failureText, printable } from './runner.js';
 import { composeArgs, composeEnv, instanceDir, readEnvFile } from './settings-files.js';
 import { step } from './step.js';
 
 const COMPARE = ['data', 'compare'];
 
-async function checkEngine(ctx: DockerContext, name: string, helper: HelperImage): Promise<void> {
+/** `shown`: the image as a person knows it. */
+async function checkEngine(ctx: DockerContext, name: string, helper: HelperImage, shown: string): Promise<void> {
   if (await knowsInstanceArchives(ctx, helper)) return;
   throw new DockerUsageError(
-    `The engine of ${name} (${helper.image}) is older and cannot compare its sites with their buckets.`,
+    `The engine of ${name} (${printable(shown)}) is older and cannot compare its sites with their buckets.`,
   );
 }
 
@@ -38,7 +39,8 @@ async function imageOfSettings(ctx: DockerContext, name: string): Promise<Helper
 
 /** A container of the server's service that runs the comparison alone; it publishes no port. */
 async function compareStopped(ctx: DockerContext, { name, containers }: Instance): Promise<DockerResult> {
-  await checkEngine(ctx, name, await imageOfSettings(ctx, name));
+  const own = await imageOfSettings(ctx, name);
+  await checkEngine(ctx, name, own, own.image);
   const env = composeEnv(ctx.env);
   const helper = `${name}-data-${randomBytes(4).toString('hex')}`;
   const run = ['run', '--rm', '--no-deps', '-T', '--name', helper, 'foliwake', ...COMPARE];
@@ -54,8 +56,9 @@ async function compareStopped(ctx: DockerContext, { name, containers }: Instance
   }
 }
 
-async function compareRunning(ctx: DockerContext, name: string, id: string, helper: HelperImage) {
-  await checkEngine(ctx, name, helper);
+async function compareRunning(ctx: DockerContext, name: string, server: ContainerInfo): Promise<DockerResult> {
+  const { id, image, imageId, platform } = server;
+  await checkEngine(ctx, name, { image: imageId, platform }, image);
   return step(ctx, { doing: `Comparing the sites of ${name} with their buckets` }, (signal) =>
     ctx.docker.run(['exec', id, 'foliwake', ...COMPARE], { signal }),
   );
@@ -66,7 +69,7 @@ export async function runCompare(ctx: DockerContext, instance: Instance): Promis
   const server = containerOf(instance, 'server');
   const compared =
     server?.state === 'running'
-      ? await compareRunning(ctx, instance.name, server.id, { image: server.imageId, platform: server.platform })
+      ? await compareRunning(ctx, instance.name, server)
       : await compareStopped(ctx, instance);
   const lines = compared.stdout.trim();
   if (lines !== '') ctx.out(lines);

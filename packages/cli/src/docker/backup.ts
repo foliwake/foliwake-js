@@ -1,5 +1,5 @@
-// `docker backup`: an instance as one .tar.gz on this computer. The engine makes it (`foliwake data backup`), in a helper
-// container of the instance's own image with the data volume mounted (helper.ts), while the server may run.
+// `docker backup`: an instance as one .tar.gz on this computer. The engine makes it (`foliwake data backup`), in a
+// helper container of the instance's own image with the data volume mounted (helper.ts), while the server may run.
 //
 // The archive holds what brings a lost instance back: the data, its .env and compose.yaml, the files `--include` names,
 // and which image ran. An engine that is older archives the data alone, which is said. It holds the server's secrets:
@@ -146,8 +146,8 @@ async function checkEngineIsHere(ctx: DockerContext): Promise<void> {
   const host = asked.code === 0 ? asked.stdout.trim() : '';
   if (host === '' || LOCAL_ENGINE.test(host)) return;
   throw new DockerUsageError(
-    '--include needs the Docker engine of this computer; the present one runs elsewhere. Without --include the backup ' +
-      'works there too.',
+    '--include needs the Docker engine of this computer; the present one runs elsewhere. Without --include the ' +
+      'backup works there too.',
   );
 }
 

@@ -79,7 +79,7 @@ async function archiveOf(made, { name = 'prod', version = 2, image, included = {
   const root = mkdtempSync(path.join(made.dir, 'archive-'));
   const settings = path.join(root, '.backup-snapshots', '.instance');
   mkdirSync(settings, { recursive: true });
-  const about = { version, madeAt: '2026-12-01T10:00:00.000Z', engine: { version: '0.31.0', build: null } };
+  const about = { version, madeAt: '2026-12-01T10:00:00.000Z', engine: { version: '0.31.0', build: 'abc' } };
   const manifest = version === 1 ? { version, databases: [] } : { ...about, image: image ?? recorded() };
   writeFileSync(path.join(root, '.backup-snapshots', 'foliwake-backup.json'), JSON.stringify(manifest));
   const compose = await composeFile({ name, traces: 'none', cliVersion: '0.31.0' });
@@ -370,7 +370,7 @@ describe('docker restore on a computer without the instance', () => {
     const made = context();
     const from = await archiveOf(made, { version: 1 });
     const instance = await findInstance(made.ctx, 'prod');
-    await assert.rejects(runRestore(made.ctx, instance, { from }), /no Foliwake instance "prod".*data alone/);
+    await assert.rejects(runRestore(made.ctx, instance, { from }), /no Foliwake instance "prod".*no settings for one/);
     assert.deepEqual(made.docker.volumes, []);
   });
 
@@ -395,7 +395,10 @@ describe('the image of a restore', () => {
 
   test('an engine that does not know the archive is refused, with what to do', async () => {
     const { made, run } = await restoring();
-    await assert.rejects(run(), /is older and does not know archives .* Engine 0\.31\.0 made this one.*--image/s);
+    await assert.rejects(
+      run(),
+      /is older and does not know archives .* Engine 0\.31\.0 \(build abc\) made this one.*--image/s,
+    );
     assert.deepEqual(made.docker.volumes, []);
     assert.equal(helpers(made).length, 0);
   });
@@ -564,7 +567,7 @@ describe('docker compare', () => {
 
   test('an older engine is refused, and a failure without an answer is one', async () => {
     const older = await installed({ isNew: false });
-    await assert.rejects(runCompare(older.made.ctx, older.instance), /is older and cannot compare/);
+    await assert.rejects(runCompare(older.made.ctx, older.instance), /foliwake:main\) is older and cannot compare/);
     const failing = await installed();
     failing.made.docker.compared = { code: 1, stdout: '', stderr: 'no such folder' };
     await assert.rejects(runCompare(failing.made.ctx, failing.instance), /The comparison failed: no such folder/);
@@ -577,7 +580,7 @@ describe('the head of an archive', () => {
     const file = await archiveOf(made);
     const whole = readFileSync(file);
     const head = await readArchiveHead(file);
-    assert.deepEqual([head.version, head.instance, head.engine], [2, 'prod', '0.31.0']);
+    assert.deepEqual([head.version, head.instance, head.engine], [2, 'prod', '0.31.0 (build abc)']);
     writeFileSync(file, whole.subarray(0, whole.length - 20));
     assert.equal((await readArchiveHead(file)).instance, 'prod');
   });

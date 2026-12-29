@@ -49,7 +49,7 @@ const isSame = (one: string, two: string): boolean => {
   }
 };
 
-/** Refuses when an included file would take the place of another one. Settings are asked for by a flag, these are not. */
+/** Refuses when an included file would take the place of another one: the flag asks for the settings, not for these. */
 export function checkIncluded(ctx: DockerContext, name: string, staging: string): void {
   const dir = instanceDir(ctx.env, name);
   const isTaken = (file: string) =>

@@ -1,5 +1,5 @@
-// `docker restore`: the archive of `docker backup` back into an instance. The engine does it (`foliwake data restore`) in a
-// helper container on the data volume (helper.ts), and checks the whole archive before it changes anything.
+// `docker restore`: the archive of `docker backup` back into an instance. The engine does it (`foliwake data restore`)
+// in a helper container on the data volume (helper.ts), and checks the whole archive before it changes anything.
 //
 // Into an instance that is here: its data; its settings stay unless --settings asks for those of the archive. On a
 // computer without it: a new volume and the settings of the archive, from the archive alone. No server is started, and
@@ -108,8 +108,8 @@ function wantsSettings(ctx: DockerContext, instance: Instance, head: ArchiveHead
   if (head) return head.instance === name || volumes.length === 0;
   if (volumes.length > 0) return false;
   throw new DockerUsageError(
-    `There is no Foliwake instance "${name}" on this Docker engine, and this archive holds the data alone. Make the ` +
-      `instance first (\`foliwake docker install ${name}\`), stop it, then restore with --replace.`,
+    `There is no Foliwake instance "${name}" on this Docker engine, and this archive has no settings for one. Make ` +
+      `the instance first (\`foliwake docker install ${name}\`), stop it, then restore with --replace.`,
   );
 }
 
@@ -316,7 +316,8 @@ async function imageInSettings(ctx: DockerContext, name: string): Promise<string
 async function tellWithSettings(ctx: DockerContext, plan: Plan, instance: Instance): Promise<void> {
   const { name, file, whole } = plan;
   const image = await imageInSettings(ctx, name);
-  const start = instance.containers.length > 0 ? 'update' : 'start';
+  const isMade = instance.containers.length > 0;
+  const start = isMade ? `update ${name}   # applies the settings and starts it` : `start ${name}`;
   const ran = whole?.image.ref ? ` Its server ran ${printable(whole.image.ref)}.` : '';
   ctx.out(`Restored ${name} from ${file}: its data (volume ${dataVolume(name)}) and its settings.`);
   ctx.out(`The backup is of ${printable(whole?.madeAt ?? 'an unknown time')}.${ran} No server was started. Next:`);
@@ -324,9 +325,7 @@ async function tellWithSettings(ctx: DockerContext, plan: Plan, instance: Instan
   ctx.out(`     (FOLIWAKE_IMAGE is ${image ? printable(image) : 'not set'}).`);
   ctx.out('     The old server must not run any more: two servers must not publish into the same buckets.');
   ctx.out(`  2. foliwake docker compare ${name}   # each site against its bucket; changes nothing`);
-  ctx.out(
-    `  3. foliwake docker ${start} ${name}   # ${start === 'update' ? 'applies the settings and ' : ''}starts it`,
-  );
+  ctx.out(`  3. foliwake docker ${start}`);
   const included = includedDir(ctx.env, name);
   if (existsSync(included)) ctx.out(`The files that the backup took along are in ${included}.`);
 }

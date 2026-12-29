@@ -14,6 +14,9 @@ import { type ChooseOptions, type Instance, chooseInstance } from './instance.js
 import { printable } from './runner.js';
 import { instancesRoot } from './settings-files.js';
 
+/** The locks this process holds. A lock that nothing refers to is closed with its object, while its work still runs. */
+const held = new Set<LockedFile>();
+
 /** Who holds the lock; only told, never trusted: whether it is held says the lock alone. */
 interface Holder {
   pid: number;
@@ -61,6 +64,7 @@ export async function withInstanceLock<T>(
   const holderFile = path.join(folder, `${name}.json`);
   const lock = await LockedFile.open(path.join(folder, `${name}.lock`), { make: true });
   if (!(lock instanceof LockedFile)) throw busy(name, readHolder(holderFile));
+  held.add(lock);
   try {
     const holder: Holder = { pid: process.pid, command, since: new Date().toISOString() };
     writeFileSync(holderFile, `${JSON.stringify(holder)}\n`, { mode: 0o600 });
@@ -68,6 +72,7 @@ export async function withInstanceLock<T>(
   } finally {
     rmSync(holderFile, { force: true });
     lock.close();
+    held.delete(lock);
   }
 }
 
