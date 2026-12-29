@@ -22,6 +22,7 @@ export type PluginList = CoreOutput<'sources.plugins'>;
 export type PendingAnswer = CoreOutput<'sources.pending'>;
 export type ProbeAnswer = CoreOutput<'sources.probe'>;
 export type AddAnswer = CoreOutput<'sources.add'>;
+export type RemovePlan = CoreOutput<'sources.removePlan'>;
 export type BranchList = CoreOutput<'branches.list'>;
 export type BranchHistory = CoreOutput<'branches.history'>;
 export type Changes = CoreOutput<'content.changes'>;

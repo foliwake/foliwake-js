@@ -49,7 +49,8 @@ Each command calls one operation of the server and prints the same text and `--j
   a terminal, «Connect to a Foliwake server?»
 - `site list | status | show | set | edit | history | adopt | reset-storage | create | link | unlink`
 - `preview`, `publish [paths]` (= `project preview | publish` in a folder linked to a site), `project unpublish`
-- `source list | sync | pending | plugins | adopt-pages | add | check | mappings check`
+- `source list | sync | pending | plugins | adopt-pages | add | check | mappings check | remove`
+  (see [Remove a source for good](#remove-a-source-for-good))
 - `page check | changes | replace | unpreview | unpublish`
 - `code prepare | release | deploy | rollback`, `release diff | rollback`, `migration prepare | commit`
   (see [Before you publish](#before-you-publish))
@@ -887,6 +888,52 @@ from a project folder (older than file layer slice 4d, foliwake/foliwake#119) is
 batch check finds no files API, and then nothing is pushed or uploaded; or, for a folder without large or pointed
 files, it receives the push and refuses its data paths, and the preview does not change. Either way the CLI names
 the engine it needs.
+
+## Remove a source for good
+
+A content source that is paused and whose pages are off live can be taken out of its site:
+
+```sh
+foliwake source remove old-docs --dry-run   # the plan; nothing is changed
+foliwake source remove old-docs             # the plan, a question, then every step
+```
+
+The plan is the server's: what goes (its entry in the settings, its pages in the preview, its files on the server with
+their size and when they go), what stays, warnings, and each reason that blocks the removal with the way out. The
+removal cannot be undone, so you type the id of the source. Without a terminal, and with `--json`, `--confirm <id>`
+says the same. Then the command
+
+1. takes the source out of the site,
+2. makes a preview of every page and waits for it,
+3. lets the server compare that preview with the pages of live and of the other sources.
+
+A preview that differs stops it and the difference is told. The files go with the ordinary cleanup of the server, about
+a week after the removal. The command never publishes.
+
+**Interrupted?** Run the same command again. It asks the server for the plan, waits for a preview that is still being
+made, and does only what is left. When the answer to a step is lost, it asks for the plan as well and sends nothing
+twice.
+
+**When the plan changed** between the question and the step, the server refuses it (`SOURCE_REMOVE_CHANGED`). The new
+plan is shown and you are asked again.
+
+**Lost removals.** After an older state folder was restored, the server may have to write back removals that it lost
+before anything else. The command says so and asks for that alone: it removes nothing. Then it shows the plan of your
+source and asks again. `--confirm` counts for one question, so without a terminal the command stops after such a repair,
+or when the plan changed; run it again to go on.
+
+`--json` prints one object: `site`, `source`, `outcome`, `steps` (what this run did: `repair`, `remove`, `preview`,
+`compare`), `preview` (the operation of the preview it made and the problems of its pages, or `null`) and `plan`, as the
+server told it last. After a failure `error` is there too, and `outcome` is `null`.
+
+| Exit | `outcome`                                                                                            |
+| ---- | ---------------------------------------------------------------------------------------------------- |
+| 0    | `planned` (`--dry-run`), `waiting` (only the cleanup of the files is left), `done`                   |
+| 1    | `blocked`, `declined`, `repaired`, `changed`, `differs` (the preview), `incomplete`, or an `error`   |
+| 2    | a wrong command line, or no `--confirm` where nobody can be asked: nothing was changed               |
+
+It needs a server whose engine has `sources.removePlan` and `sources.remove`; an older one is answered with
+`PROCEDURE_UNKNOWN`.
 
 ## Compatibility
 
@@ -1917,6 +1964,18 @@ a snapshot or stored (core sources.pending)
 ### `foliwake source plugins`
 
 Registered content-source plugins, their versions and the planned catalog (core sources.plugins)
+
+### `foliwake source remove [source]`
+
+Take a disabled source with a remote upstream out of a site for good: it leaves the settings and the preview, and the
+server frees its files about a week later. It cannot be undone. Shows the plan first and asks for the source's id, makes
+a preview of every page and lets the server compare it; it never publishes. Run it again after an interruption: it goes
+on. Exits 1 when it is blocked, failed or not finished (core sources.removePlan, sources.remove)
+
+- `--confirm <value>`: the source id, typed again: agrees to the plan without a question (needed without a terminal). It
+  counts once: after lost removals were written back, or when the plan changed, the command stops
+- `--dry-run`: print the plan (what goes, what stays, what blocks it), change nothing
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 
 ### `foliwake source sync`
 
