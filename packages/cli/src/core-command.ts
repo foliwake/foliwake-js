@@ -401,14 +401,15 @@ export abstract class CoreCommand extends Command {
 
   /**
    * The one rule for what takes something off live or away for good: `--yes`, or a person's yes in a terminal. Where
-   * nobody can be asked it is refused, exit 2; no other flag stands for the yes, `--json` least of all.
+   * nobody can be asked it is refused, exit 2; no other flag stands for the yes, `--json` least of all. `unchanged`:
+   * what is true without the yes.
    */
-  protected async agreed(yes: boolean, question: string): Promise<boolean> {
+  protected async agreed(yes: boolean, question: string, unchanged = UNCHANGED): Promise<boolean> {
     if (yes) return true;
     const confirm = terminalConfirm({ json: this.jsonEnabled() });
-    if (!confirm) this.refuseUnasked(`Nobody can be asked here (no terminal, or --json): add --yes. ${UNCHANGED}`);
+    if (!confirm) this.refuseUnasked(`Nobody can be asked here (no terminal, or --json): add --yes. ${unchanged}`);
     if (await confirm(question)) return true;
-    this.log(UNCHANGED);
+    this.log(unchanged);
     return false;
   }
 

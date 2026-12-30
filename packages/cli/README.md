@@ -114,6 +114,20 @@ nobody who has no terminal. `--json` is only a format of the answer, and `--expe
 release you saw: none of them is a yes. Without a release, `release rollback --json` prints the plan and changes
 nothing.
 
+`operation recover` asks only when something may go live. A publication, rollback, unpublish or code release can stop on
+its way, so that nobody knows whether it arrived; finishing it may bring it live now. The command names each one: its
+pages, release or commit, when it began, and whether redirects go with it.
+
+- When nothing may go live, for example when only cache refreshes wait, it asks nothing and needs no `--yes`.
+- Else, without a terminal and with `--json`, it finishes nothing and exits 2. The list and the full command with `--yes`
+  are on stderr; with `--json` the answer has them too, in `mayGoLive` and `command`.
+- A yes is for the list that was shown. When another change stops meanwhile, nothing is finished yet: a terminal shows
+  the new list and asks again, and `--yes` alone exits 2.
+- When the list cannot be read, `mayGoLive` is `null`, and a yes is for whatever stopped on its way.
+- `--break-lock` removes the lock after the yes. When the list cannot be read or changes meanwhile, the question can come
+  after the lock was removed; the command then says so.
+- A server that is older than this question cannot tell what may go live. The command says so and goes on without a yes.
+
 `site delete`, `site reset-storage` and `source remove` want the id typed; `--confirm <id>` does the same in scripts.
 
 These do not ask, because pipelines run them or because they can be taken back: `code deploy`, `code release`,
@@ -1862,7 +1876,8 @@ The latest long operations of a site, newest first (core operations.list)
 ### `foliwake operation recover`
 
 Find out what happened to interrupted operations, finish the engine’s interrupted work and pending cache refreshes;
-never runs an operation again (core operations.recover)
+never runs an operation again. A publication, rollback, unpublish or code release that stopped on its way may go live
+now: it is named and asked about first (core operations.recover)
 
 - `--break-lock`: remove a state lock left by a process that is gone (on the server: needs the engine there)
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
@@ -1872,6 +1887,8 @@ never runs an operation again (core operations.recover)
 - `--wait`: also wait (bounded) for pending cache refreshes; those still pending then stay recorded and the exit status
   is 3
 - `--wait-timeout <value>`: limit of --wait in seconds (default: settle delay + 90 s)
+- `--yes`: do not ask about what may go live; required for that without a terminal and with --json (needless when only
+  cache refreshes wait)
 
 ### `foliwake org create [id]`
 

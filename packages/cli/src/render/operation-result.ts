@@ -60,7 +60,7 @@ export function longWriteReport(operation: Operation, verb: string): { lines: st
     return {
       lines: [
         `${operation.kind}: whether it committed is not known yet (${error?.code ?? 'COMMIT_UNKNOWN'}); \`${C} ` +
-          `operation recover\` finds out and never runs it again.`,
+          `operation recover\` finds out, asks before it may go live, and never runs it again.`,
       ],
       exitCode: 1,
     };
