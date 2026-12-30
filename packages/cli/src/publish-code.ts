@@ -79,11 +79,19 @@ function yesWithoutCode(newCode: NewCode): string {
   );
 }
 
+/** The server has the last word: it may keep the redirects of live, and says so then. */
+const redirectsGoLive = (redirects: RedirectChanges): string =>
+  `Redirects of the site go live with it when the server accepts them then: ${redirectsText(redirects)}.`;
+
+/** The second question, when only the preview prepared for the release shows these redirects. */
+export const redirectsQuestion = (redirects: RedirectChanges): string =>
+  `The reviewed preview did not show these redirects. ${redirectsGoLive(redirects)} Release all the same?`;
+
 /** The one question of `publish` when the preview has new code. */
 export function codeQuestion(pages: number, redirects: RedirectChanges | null = null): string {
   const what =
     pages === 0 ? 'Release it (it changes no page content)?' : `Release it together with ${pageCount(pages)}?`;
-  const more = redirects === null ? '' : ` Redirects of the site change with it: ${redirectsText(redirects)}.`;
+  const more = redirects === null ? '' : ` ${redirectsGoLive(redirects)}`;
   const effect = `It changes every page of the live site.${more}`;
   return `The preview has new site code (styles, scripts, blocks). ${what} ${effect}`;
 }
@@ -107,6 +115,11 @@ export function namedPages(pages: readonly string[]): string {
 export const notToldLine = (pages: readonly string[]): string =>
   `The server does not tell which pictures and files of Media these pages have in the preview: ${namedPages(pages)}. ` +
   'The release takes the versions that are current when it is made, which may be others than you looked at.';
+
+/** Said before the question whenever new code goes live: no answer of the server tells these texts. */
+export const TEXTS_NOT_COMPARED =
+  'Not compared with what you looked at: the texts that Media gives pictures, such as alt texts. The release takes ' +
+  'those that are current when it is made.';
 
 /** Said when only the pages of a preview with waiting code go live. */
 export const waitingLine = (newCode: NewCode, chosen: Selection, expect: string): string =>

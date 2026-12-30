@@ -238,7 +238,7 @@ describe('release diff: the pages', () => {
     const run = await diffOf([pageOf('page', 'changed')], { redirects });
     assertLines(run, [
       'Redirects of the whole site differ from live: 2 added, 1 changed. ' +
-        'They go live with new code or a migration, not with pages alone.',
+        'They go live with new code or a migration when the server accepts them then, not with pages alone.',
     ]);
     const same = await diffOf([], { redirects: { live: 4, preview: 4, added: 0, removed: 0, changed: 0 } });
     assert.doesNotMatch(same.stdout, /Redirects/);

@@ -11,6 +11,9 @@ When pages are named and none of them is there to publish, `foliwake publish` st
 released the new code alone. Pages named by ID or address need no `content/` folder.
 
 `foliwake publish` with new code checks that the pictures and data files of the chosen pages are still those of the
-reviewed preview, as far as the server tells them, and stops when one was replaced in Media since. It names the pages it
-cannot check before it asks. `release diff` and the question name redirects that go live with new code, when the server
-tells them.
+reviewed preview, as far as the server tells them, and stops when one was replaced in Media since. Before it asks, it
+names the pages of which the server does not tell all, and says that texts such as alt texts are not compared.
+
+`release diff` and the question name redirects that go live with new code when the server accepts them then. When only
+the preview prepared for the release shows them, a terminal asks a second time before anything goes live; with `--yes`
+the command goes on and says it. When the server keeps the redirects of live, its reason is printed.

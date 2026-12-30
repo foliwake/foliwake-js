@@ -84,7 +84,8 @@ describe('publish --json', () => {
       operation: null,
       messages: answer.messages,
     });
-    assert.equal(answer.messages.length, 1);
+    assert.equal(answer.messages.length, 2);
+    assert.match(answer.messages[1], /^Not compared with .* alt texts/);
     assert.match(
       answer.messages[0],
       /^The server does not tell which pictures and files of Media .*: home, notes, two\./,

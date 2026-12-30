@@ -30,6 +30,7 @@ import {
   codeQuestion,
   codeRoleRefusal,
   newCodeOf,
+  TEXTS_NOT_COMPARED,
   notToldLine,
   pageCount,
   refusalAdvice,
@@ -319,6 +320,7 @@ async function publishWithCode(
   if (redirects !== null) io.out(`  redirects of the whole site: ${redirectsText(redirects)}`);
   const untold = notTold(content);
   if (untold.length > 0) io.err(notToldLine(untold));
+  io.err(TEXTS_NOT_COMPARED);
   const newPages = newPagesOf(changed);
   if (choice === 'ask' && !(await request.confirm?.(codeQuestion(pages.length, redirects)))) {
     io.out('Nothing was published.');
@@ -326,8 +328,11 @@ async function publishWithCode(
     for (const line of byHandLines(newCode, chosen)) io.out(line);
     return nothingDone(0);
   }
-  const release = { site, reviewed: preview, content, newCode, pages, newPages, chosen: chosenIn(request) };
+  const chosen = chosenIn(request);
+  const confirm = choice === 'ask' ? request.confirm : null;
+  const release = { site, reviewed: preview, content, newCode, pages, newPages, chosen, confirm };
   const live = await publishOneRelease(core, release, io);
+  if (live === null) return nothingDone(0);
   return { ...nothingDone(0), outcome: 'published', pages, code: newCode.code, siteRelease: live.siteRelease };
 }
 

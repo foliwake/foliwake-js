@@ -99,7 +99,7 @@ function channelsOf(site, write, detailOf) {
   return { changes, preview, publish, unpublish };
 }
 
-function migrationOf(site, write) {
+function migrationOf(site, write, redirects) {
   const prepare = async (input) => {
     const work = () => site.prepareMigration(input);
     return asResult(write('migration.prepare', input, { kind: 'preview', code: input.code, work }));
@@ -109,7 +109,8 @@ function migrationOf(site, write) {
     const work = () => site.commitMigration();
     const refused = () => (site.losesLiveChanges() ? 'PUBLISH_SUPERSEDED' : null);
     const step = { kind: 'site_migration', code: input.expect.code, work, refused };
-    return asResult(write('migration.commit', input, step));
+    const result = asResult(write('migration.commit', input, step));
+    return redirects === undefined ? result : { ...result, redirects };
   };
   return { prepare, commit };
 }
@@ -130,6 +131,7 @@ function codeOf(site, write) {
  * - `recompiles: false`: new code changes no page, as a new style does.
  * - `detailOf`: called with the site for the detail of its preview ({ pages, redirects }); without it the server is
  *   older than such answers.
+ * - `redirectReport`: what the commit says became of the redirect table.
  * - `previewPages`: the preview was built for these pages only. `newCode: false`: it is on the live code.
  */
 export function fakeReleaseCore(options) {
@@ -142,7 +144,7 @@ export function fakeReleaseCore(options) {
   const core = {
     channels: channelsOf(site, write, options.detailOf),
     code: codeOf(site, write),
-    migration: migrationOf(site, write),
+    migration: migrationOf(site, write, options.redirectReport),
     sites: {
       access: async () => ({ site: SITE, actions: options.actions ?? ALL_ACTIONS }),
       status: async () => site.status(rows),

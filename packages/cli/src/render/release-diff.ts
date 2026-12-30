@@ -117,12 +117,12 @@ function noCommandText({ page }: ReleaseDiff, reason: NoCommand): string {
   return `a publication sends nothing of ${page.asked}. \`${C} release diff\` shows all that it sends`;
 }
 
-/** A publication of pages leaves the redirects of live; new code and a migration bring those of the preview. */
+/** A publication of pages leaves the redirects of live; new code and a migration may bring those of the preview. */
 function redirectLines({ detail }: ReleaseDiff): string[] {
   const changes = redirectChangesIn(detail);
   if (changes === null) return [];
   const what = `Redirects of the whole site differ from live: ${redirectsText(changes)}.`;
-  return [`${what} They go live with new code or a migration, not with pages alone.`];
+  return [`${what} They go live with new code or a migration when the server accepts them then, not with pages alone.`];
 }
 
 /** The listed pages that `publish` without new code does not send. */

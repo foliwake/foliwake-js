@@ -15,6 +15,7 @@ describe('publish with new site code is refused', () => {
     assert.match(run.err, /notes \(\/notes\)/);
     assert.doesNotMatch(run.err, /home \(/);
     assert.deepEqual(Object.keys(fake.site.preview.content).sort(), ['home', 'notes', 'two']);
+    assert.ok(run.err.includes('then run `foliwake publish content/home.md --page notes --with-code`'), run.err);
 
     await assertNeedsReview(fake, run.cwd);
   });

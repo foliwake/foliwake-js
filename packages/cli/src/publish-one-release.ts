@@ -18,8 +18,15 @@
 // is the other publication, so one rollback goes back to that.
 import type { CoreCaller, SiteStatus } from './core-types.js';
 import { ConnectRefused, type ConnectIO } from './connect.js';
-import { NOTHING_LIVE, type NewCode, type SourceInputs, namedPages, pageCount } from './publish-code.js';
-import { type Selection, previewAgain as previewAdvice } from './publish-command.js';
+import {
+  NOTHING_LIVE,
+  type NewCode,
+  type SourceInputs,
+  namedPages,
+  pageCount,
+  redirectsQuestion,
+} from './publish-code.js';
+import { EVERY_PAGE, type Selection, previewAgain as previewAdvice } from './publish-command.js';
 import { redirectsText } from './redirect-changes.js';
 import { type PreviewContent, changedSince, previewContent } from './reviewed-content.js';
 import { COMMAND } from './settings.js';
@@ -41,6 +48,8 @@ export interface OneRelease {
   newPages: string[];
   /** What was named on the command line, for the command that a refusal names. */
   chosen: Selection;
+  /** Asks the person who agreed to the release; null: the command line did. */
+  confirm: ((question: string) => Promise<boolean>) | null;
 }
 
 const previewAgain = ({ chosen }: OneRelease): string => previewAdvice(chosen, { withCode: true });
@@ -102,6 +111,12 @@ interface PreparedSet {
   expected: readonly string[];
 }
 
+/** The selection with these pages too; when nothing was chosen, all go live anyway. */
+function withPages({ paths, pages }: Selection, more: ReadonlyArray<{ id: string }>): Selection {
+  if (paths.length + pages.length === 0) return EVERY_PAGE;
+  return { paths, pages: [...pages, ...more.map(({ id }) => id)] };
+}
+
 /**
  * Refuses a prepared preview whose pages are not the reviewed choice: a chosen new page is missing, a live page is
  * gone, or a page has edits nobody chose or saw. With `select` the server compares pages by their source while new code
@@ -129,13 +144,13 @@ async function checkPages(core: CoreCaller, request: OneRelease, prepared: strin
       `${named(others)}.`,
     'New site code goes live with every live page as the sources have it, so their edits cannot wait.',
     NOTHING_LIVE,
-    `Run \`${C} preview\` and review it, then publish everything with \`${C} publish --with-code\`; or undo those ` +
-      'edits in content/ first.',
+    `To publish those edits too: ${previewAdvice(withPages(request.chosen, others), { withCode: true })}`,
+    'Or undo them in content/ first.',
   );
 }
 
-/** Refuses pictures and files that nobody looked at; says which redirects go live that the question did not name. */
-async function checkContent(core: CoreCaller, request: OneRelease, prepared: string, io: ConnectIO): Promise<void> {
+/** Refuses pictures and files that nobody looked at. Answers what the prepared preview has. */
+async function checkContent(core: CoreCaller, request: OneRelease, prepared: string): Promise<PreviewContent> {
   const { site, reviewed, content, pages } = request;
   const now = await previewContent(core, { site, preview: prepared }, pages);
   const changed = changedSince(content, now);
@@ -145,8 +160,20 @@ async function checkContent(core: CoreCaller, request: OneRelease, prepared: str
         `${namedPages(changed)}. Somebody may have replaced one in Media since.`,
       `${NOTHING_LIVE} ${previewAgain(request)}`,
     );
-  const [asked, brought] = [content.redirects, now.redirects].map((each) => (each ? redirectsText(each) : 'none'));
-  if (asked !== brought) io.err(`Redirects of the site that change with this release: ${brought}, not ${asked}.`);
+  return now;
+}
+
+/**
+ * Redirects that the reviewed preview did not show, as when the new code configures them: no other preview would show
+ * them, so this is no refusal. A person is asked about them; a command line that agreed is told. False: the person
+ * said no.
+ */
+async function agreeToRedirects(request: OneRelease, now: PreviewContent, io: ConnectIO): Promise<boolean> {
+  const [asked, brought] = [request.content.redirects, now.redirects].map((each) => each && redirectsText(each));
+  if (now.redirects === null || asked === brought) return true;
+  if (request.confirm !== null) return request.confirm(redirectsQuestion(now.redirects));
+  io.err(`Redirects that the reviewed preview did not show go live when the server accepts them: ${brought}.`);
+  return true;
 }
 
 const LOOK = `\`${C} site status\` shows the live release and the last operation of the site`;
@@ -248,20 +275,28 @@ async function refreshPreview(core: CoreCaller, request: OneRelease, prepared: s
 }
 
 /**
- * Makes the chosen pages and the new code live as one release. Throws ConnectRefused when nothing went live, and
- * OutcomeUnknown when the server did not say.
+ * Makes the chosen pages and the new code live as one release; null: a person said no to what the preparation showed.
+ * Throws ConnectRefused when nothing went live, and OutcomeUnknown when the server did not say.
  */
-export async function publishOneRelease(core: CoreCaller, request: OneRelease, io: ConnectIO): Promise<LiveRelease> {
+export async function publishOneRelease(
+  core: CoreCaller,
+  request: OneRelease,
+  io: ConnectIO,
+): Promise<LiveRelease | null> {
   const { site, newCode } = request;
   await checkSources(core, request);
   const prepared = await prepareChosen(core, request, io);
-  await checkContent(core, request, prepared, io);
+  if (!(await agreeToRedirects(request, await checkContent(core, request, prepared), io))) {
+    io.out(`Nothing was published. ${NOTHING_LIVE} ${previewAgain(request)}`);
+    return null;
+  }
   await checkPair(core, request, prepared);
   const answer = await answerOf(() =>
     core.migration.commit({ site, expect: { preview: prepared, code: newCode.code } }),
   );
   if (answer.outcome !== 'succeeded') throw releaseFailed(answer, request, prepared);
   reportRelease(request, answer, io);
+  if (answer.redirectsKept !== null) io.err(`The redirects of live stay: ${answer.redirectsKept}`);
   await refreshPreview(core, request, prepared, io);
   return { siteRelease: answer.siteRelease, generation: answer.generation };
 }
