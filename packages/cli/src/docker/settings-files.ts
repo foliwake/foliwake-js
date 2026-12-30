@@ -51,6 +51,19 @@ const BACKUPS = 'backups';
 
 export const backupsDir = (env: NodeJS.ProcessEnv, name: string): string => path.join(instanceDir(env, name), BACKUPS);
 
+/** The bucket of the encrypted copies, its key, and the public keys (remote/backup-env.ts). */
+const BACKUP_ENV = 'backup.env';
+/** What this computer knows about those copies (remote/state.ts, remote/local-archives.ts). */
+const BACKUP_STATE = 'backup-state';
+/** What stays when the settings of an instance go: its backups, and the way to those in the bucket. */
+const KEPT: readonly string[] = [BACKUPS, BACKUP_ENV, BACKUP_STATE];
+
+export const backupEnvFile = (env: NodeJS.ProcessEnv, name: string): string =>
+  path.join(instanceDir(env, name), BACKUP_ENV);
+
+export const backupStateDir = (env: NodeJS.ProcessEnv, name: string): string =>
+  path.join(instanceDir(env, name), BACKUP_STATE);
+
 const SETTINGS = ['.env', 'compose.yaml'] as const;
 
 /** Whether this computer has settings of the instance; one of the two files is enough to be careful with them. */
@@ -151,11 +164,11 @@ interface FilesSnapshot {
 /** What was there before a write: no folder (or one with backups alone), or both files exactly. */
 type PreviousFiles = { kind: 'none' } | { kind: 'files'; snapshot: FilesSnapshot };
 
-/** Whether the folder is not there, or holds nothing but the backups of an instance that was removed. */
+/** Whether the folder is not there, or holds nothing but what stays of an instance that was removed. */
 function isWithoutSettings(dir: string): boolean {
   if (!lstatSync(dir, { throwIfNoEntry: false })) return true;
   const names = readdirSync(dir);
-  return names.length > 0 && names.every((name) => name === BACKUPS);
+  return names.length > 0 && names.every((name) => KEPT.includes(name));
 }
 
 /**
@@ -214,23 +227,38 @@ export async function undoUnlessDone<T>(ctx: DockerContext, name: string, work: 
   }
 }
 
-/** Removes all in a settings folder but the backups, and the folder when it has none. */
+/** What in a settings folder a person may still need: backups, and the settings of the copies in a bucket. */
+function neededIn(dir: string): string[] {
+  const backups = path.join(dir, BACKUPS);
+  const hasBackups = existsSync(backups) && readdirSync(backups).length > 0;
+  return [...(hasBackups ? [backups] : []), path.join(dir, BACKUP_ENV)].filter((place) => existsSync(place));
+}
+
+/** Removes all in a settings folder but what stays, and the folder when nothing in it is needed. */
 function removeSettings(dir: string): void {
   const stats = lstatSync(dir, { throwIfNoEntry: false });
   if (!stats) return;
-  const isFolder = stats.isDirectory();
-  const isKept = isFolder && existsSync(path.join(dir, BACKUPS)) && readdirSync(path.join(dir, BACKUPS)).length > 0;
+  const isKept = stats.isDirectory() && neededIn(dir).length > 0;
   if (!isKept) return rmSync(dir, { recursive: true, force: true });
   for (const name of readdirSync(dir)) {
-    if (name !== BACKUPS) rmSync(path.join(dir, name), { recursive: true, force: true });
+    if (!KEPT.includes(name)) rmSync(path.join(dir, name), { recursive: true, force: true });
   }
 }
 
-/** Removes the settings of an instance; the folder of its backups when there are some, which stay. */
-export async function removeInstanceFiles(env: NodeJS.ProcessEnv, name: string): Promise<string | null> {
+/** What `docker remove` leaves of an instance on this computer. */
+export interface KeptFiles {
+  /** The folder of its backups; null: there are none. */
+  backups: string | null;
+  /** The settings of its copies in a bucket; null: there are none. */
+  backupEnv: string | null;
+}
+
+/** Removes the settings of an instance; its backups stay, and the settings of its copies in a bucket. */
+export async function removeInstanceFiles(env: NodeJS.ProcessEnv, name: string): Promise<KeptFiles> {
   const dir = instanceDir(env, name);
   removeSettings(dir);
-  return existsSync(dir) ? path.join(dir, BACKUPS) : null;
+  const isThere = (place: string): string | null => (existsSync(place) ? place : null);
+  return { backups: isThere(path.join(dir, BACKUPS)), backupEnv: isThere(path.join(dir, BACKUP_ENV)) };
 }
 
 /** `docker compose` with the instance's files; the process environment without our keys, so .env wins. */

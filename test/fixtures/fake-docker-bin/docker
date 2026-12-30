@@ -6,6 +6,8 @@
 // started. The image is on the engine unless FAKE_DOCKER_NO_IMAGE=1; then `pull` prints a line of progress, and fails
 // with $FAKE_DOCKER_PULL_STDERR when it is set, or with
 // FAKE_DOCKER_PULL_HANGS=1 writes its process id to $FAKE_DOCKER_LOG and hangs.
+// A helper container can be made, filled and removed; its `start` prints $FAKE_DOCKER_START_OUTPUT and exits with
+// $FAKE_DOCKER_START_EXIT (default 0).
 // With FAKE_DOCKER_INSTANCE=<name> a running instance of this name is there, and Compose answers its version.
 import { appendFileSync } from 'node:fs';
 
@@ -52,6 +54,11 @@ if (instance && command === 'compose' && args[1] === 'version') {
   process.stderr.write(process.env.FAKE_DOCKER_PULL_STDERR ?? '');
   if (process.env.FAKE_DOCKER_PULL_HANGS === '1') hang();
   else process.exitCode = process.env.FAKE_DOCKER_PULL_STDERR ? 1 : 0;
+} else if (command === 'start') {
+  process.stdout.write(process.env.FAKE_DOCKER_START_OUTPUT ?? '');
+  process.exitCode = Number(process.env.FAKE_DOCKER_START_EXIT ?? 0);
+} else if (['create', 'cp', 'rm'].includes(command)) {
+  process.exitCode = 0;
 } else if (command !== 'ps' && !(command === 'volume' && args[1] === 'ls')) {
   process.stderr.write(`fake docker: unexpected call: ${args.join(' ')}\n`);
   process.exit(125);

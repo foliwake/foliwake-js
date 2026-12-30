@@ -28,6 +28,14 @@ export interface DockerRunner {
   shown(args: readonly string[], call?: DockerCall): Promise<DockerResult>;
 }
 
+/** The settings of `docker backup-setup`: `docker` needs none of them, and its environment can be read. */
+const BACKUP_SETTING = /^FOLIWAKE_BACKUP_/;
+
+/** The environment of a docker process: the given one, without the key of a bucket. */
+export function clientEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !BACKUP_SETTING.test(key)));
+}
+
 /** Docker itself could not be started (not installed, not on PATH). */
 export class DockerMissing extends Error {}
 
@@ -41,7 +49,7 @@ export const execDocker: DockerRunner = {
       execFile(
         'docker',
         [...args],
-        { env: call.env ?? process.env, maxBuffer: MAX_OUTPUT, encoding: 'utf8', signal: call.signal },
+        { env: clientEnv(call.env), maxBuffer: MAX_OUTPUT, encoding: 'utf8', signal: call.signal },
         (error, stdout, stderr) => {
           const failure = error as (NodeJS.ErrnoException & { code?: unknown }) | null;
           if (failure && failure.code === 'ENOENT')
@@ -59,7 +67,7 @@ export const execDocker: DockerRunner = {
   },
   attached(args, call = {}) {
     return new Promise((resolve, reject) => {
-      const child = spawn('docker', [...args], { env: call.env ?? process.env, stdio: 'inherit' });
+      const child = spawn('docker', [...args], { env: clientEnv(call.env), stdio: 'inherit' });
       child.on('error', (error: NodeJS.ErrnoException) =>
         reject(error.code === 'ENOENT' ? new DockerMissing('The `docker` command was not found.') : error),
       );
@@ -67,12 +75,12 @@ export const execDocker: DockerRunner = {
     });
   },
   runNow(args) {
-    const ended = spawnSync('docker', [...args], { encoding: 'utf8', timeout: CLEANUP_MS });
+    const ended = spawnSync('docker', [...args], { env: clientEnv(), encoding: 'utf8', timeout: CLEANUP_MS });
     return { code: ended.status ?? 1, stdout: ended.stdout ?? '', stderr: ended.stderr ?? '' };
   },
-  shown(args, { env = process.env, signal } = {}) {
+  shown(args, { env, signal } = {}) {
     return new Promise((resolve, reject) => {
-      const child = spawn('docker', [...args], { env, signal, stdio: ['ignore', 2, 'pipe'] });
+      const child = spawn('docker', [...args], { env: clientEnv(env), signal, stdio: ['ignore', 2, 'pipe'] });
       let stderr = '';
       child.stderr!.setEncoding('utf8').on('data', (text: string) => (stderr += text));
       child.on('error', (error: NodeJS.ErrnoException) => {

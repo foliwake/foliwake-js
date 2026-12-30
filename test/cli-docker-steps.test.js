@@ -455,7 +455,7 @@ function runScript(body) {
 }
 
 describe('a signal during the download', () => {
-  for (const signal of ['SIGINT', 'SIGTERM']) {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     test(`${signal} during an install: the new settings go, which is said`, async () => {
       const ended = await runScript(`
         onEnd(() => say('folder: ' + existsSync(folder)));
@@ -510,7 +510,7 @@ describe('the file of a backup', () => {
 });
 
 describe('a signal during work in a helper container', () => {
-  for (const signal of ['SIGINT', 'SIGTERM']) {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     test(`${signal} during the backup of an update: ended, removed, the settings as they were`, async () => {
       const ended = await runScript(`
         await runInstall(made.ctx, request);
