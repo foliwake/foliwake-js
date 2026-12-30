@@ -165,15 +165,18 @@ describe('with the engine registered', () => {
     await mkdir(folder, { recursive: true });
     await writeFile(path.join(folder, 'foliwake.config.json'), '{}');
     const open = { FAKE_OPEN: JSON.stringify([answers.openWrite]) };
+    const site = `--site my-site --allow-live ${answers.openWrite.operation_id}`;
+    const named = (config) => `foliwake operation recover ${site} --config ${config} --json --yes`;
+    const found = `foliwake operation recover ${site} --json --yes`;
     const PLACES = [
-      [{ cwd: folder, env: open }, configIn(folder, 'foliwake.config.json')],
-      [{ env: { ...open, FOLIWAKE_CONFIG: 'site.json' } }, configIn(home.cwd, 'site.json')],
-      [{ env: { ...open, FOLIWAKE_CONFIG: '/data/site.json' } }, '/data/site.json'],
+      [{ cwd: folder, env: open }, `cd ${realpathSync(folder)} && FOLIWAKE_SERVER= FOLIWAKE_CONFIG= ${found}`],
+      [{ env: { ...open, FOLIWAKE_CONFIG: 'site.json' } }, named(configIn(home.cwd, 'site.json'))],
+      [{ env: { ...open, FOLIWAKE_CONFIG: '/data/site.json' } }, named('/data/site.json')],
     ];
-    for (const [options, config] of PLACES) {
+    for (const [options, command] of PLACES) {
       const run = await engine(['operation', 'recover', '--json'], options);
       assert.equal(run.code, 2, run.stderr);
-      assert.ok(run.json.command.includes(` --config ${config} `), run.json.command);
+      assert.equal(run.json.command, command);
     }
   });
 

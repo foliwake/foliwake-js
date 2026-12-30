@@ -70,9 +70,17 @@ async function liveWriteId(id: string): Promise<string> {
   });
 }
 
-/** The file that this run took its site from, as the engine chooses it: absolute, so that it is the same anywhere. */
-const localConfigFile = (flag: string | undefined): string =>
-  path.resolve(flag ?? (process.env.FOLIWAKE_CONFIG || 'foliwake.config.json'));
+/** The file named by `--config` or FOLIWAKE_CONFIG, absolute; null: the engine found one in this folder. */
+function namedConfigFile(flag: string | undefined): string | null {
+  const named = flag || process.env.FOLIWAKE_CONFIG;
+  return named ? path.resolve(named) : null;
+}
+
+/**
+ * Before the printed command, when the engine found the configuration in this folder: it is found there again, wherever
+ * the command is run. It is not named with `--config`, because the engine trusts a named file without a check.
+ */
+const inThisFolder = (): string => `cd ${shellWord(process.cwd())} && FOLIWAKE_SERVER= FOLIWAKE_CONFIG= `;
 
 export default class OperationRecover extends CoreCommand {
   static description =
@@ -215,10 +223,12 @@ export default class OperationRecover extends CoreCommand {
    */
   private commandWithYes(writes: LiveWrite[] | null, flags: RecoverFlags, input: RecoverInput): string {
     const liveWrites = writes?.map((write) => write.operation_id) ?? input.liveWrites;
+    const config = this.local ? namedConfigFile(flags.config) : null;
+    const start = this.local && config === null ? inThisFolder() : '';
     const words = [
-      `${COMMAND} operation recover`,
+      `${start}${COMMAND} operation recover`,
       ...(flags.input === undefined ? this.flagWords(input.site, liveWrites) : this.inputWords(input, liveWrites)),
-      ...(this.local ? [`--config ${shellWord(localConfigFile(flags.config))}`] : []),
+      ...(config === null ? [] : [`--config ${shellWord(config)}`]),
       ...(flags['break-lock'] && !this.isPastLock ? ['--break-lock'] : []),
       ...(flags.wait ? ['--wait'] : []),
       ...(flags['wait-timeout'] === undefined ? [] : [`--wait-timeout ${flags['wait-timeout']}`]),
