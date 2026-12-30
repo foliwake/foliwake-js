@@ -29,7 +29,8 @@ export default class AssetPush extends AssetCommand {
     'inode are unchanged since it was hashed is not hashed again; --verify hashes every file. A pointer file is ' +
     'written only from bytes read again at that moment, and an upload reads what it sends: both are counted apart. ' +
     'With --images each picture of the folder also becomes an item of the media catalog, named by its path in the ' +
-    'folder without the extension; a picture that is there already changes nothing.';
+    'folder without the extension; a picture that is there already changes nothing, but is sent ' +
+    'again when the server has lost its file.';
 
   static examples = [
     '<%= config.bin %> asset push',

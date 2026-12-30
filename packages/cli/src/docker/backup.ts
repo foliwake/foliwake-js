@@ -273,7 +273,9 @@ export async function backupInstance(
     if (maker.isWhole) await copySettingsIn(ctx, instance, helper);
     tellNotes(ctx, await runHelper(ctx, helper, 'backup', `Backing up ${maker.isWhole ? '' : 'the data of '}${name}`));
     await copyOut(ctx, helper, file);
-    outcome = `The backup is whole: ${file}.`;
+    outcome = maker.isWhole
+      ? `The backup is whole: ${file}.`
+      : `The backup is written, without the settings of ${name}: ${file}.`;
   });
   return { file, isWhole: maker.isWhole };
 }

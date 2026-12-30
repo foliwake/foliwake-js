@@ -393,16 +393,6 @@ export async function uploadFile(client: FilesClient, file: LocalFile, options: 
 }
 
 /**
- * Whether the store does not hold the file now, whatever else knows of it. It is the question an upload begins with, so
- * an upload that follows goes on from this answer.
- */
-export async function isMissing(client: FilesClient, file: StoredFile): Promise<boolean> {
-  const wait = waitForCheck(client, file);
-  wait.begin();
-  return (await batchUpload(client, file, wait)).status === 'missing';
-}
-
-/**
  * Waits for a file that the store has and the server has not accepted, when there is no copy of it here. An
  * `unverified` one is asked about with the upload batch, which starts its check and asks for no bytes of a stored file.
  */

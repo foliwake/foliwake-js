@@ -296,7 +296,7 @@ export async function addItem(
     const notSet = textsToSet(item, options);
     return notSet.length === 0 ? added : { ...added, notSet };
   }
-  if (outcome === 'changed') progress.changed = added;
+  if (outcome === 'changed' || isAgain) progress.changed = added; // saved, whatever becomes of the texts
   const texts = await withTexts(catalog, item, file, options);
   return texts === null ? added : addedAs(file, texts, { outcome: 'changed', ...how });
 }

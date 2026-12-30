@@ -544,6 +544,16 @@ describe('a signal during work in a helper container', () => {
     }
   });
 
+  test('after a backup of the data alone is in its place: it is not called whole', async () => {
+    const ended = await runScript(`
+      await runInstall(made.ctx, request);
+      const [instance] = await discoverInstances(made.ctx);
+      setInterval(() => {}, 1000); // the removal is no step, whose clock would keep the process
+      stopDuring('rm', 'SIGTERM');
+      await runBackup(made.ctx, instance, path.join(made.dir, 'b.tar.gz'));`);
+    assert.match(ended.said.at(-1), /^The backup is written, without the settings of foliwake: .*b\.tar\.gz\.$/);
+  });
+
   test('during the copy of a backup: the part that was written goes', async () => {
     const ended = await runScript(`
       await runInstall(made.ctx, request);

@@ -92,13 +92,14 @@ export default class AssetAdd extends AssetCommand {
     'server checks, or a file of any other type, which is only downloaded and which nobody checks. --as-file ' +
     'keeps a file of a known type as such a download too. A video needs a site that allows videos (files.allow); ' +
     'it is checked here before it is sent, and never becomes a download by itself. The same file again changes ' +
-    'nothing, its words only with --update; another one under a name that is there needs --update and becomes its ' +
-    'new version, when it is of the same kind. When several pages show the picture, they are named, and a terminal ' +
-    'asks before all of them change; without a terminal --all-pages is needed. A file outside this folder is ' +
-    'refused, but for a picture in the drafts folder of the project. For a data file without --as, a pointer ' +
-    '(<file>.ptr) stands for a large file in a source: commit the pointer, not the file. ' +
-    'The file is always read and hashed again; the pointer is written only after the server said the file is ' +
-    'stored. An interrupted upload goes on from the part the server has when the command runs again.';
+    'nothing, but is sent again when the server has lost it; its words change only with --update. Another one under ' +
+    'a name that is there needs --update and becomes its new version, when it is of the same kind. When several ' +
+    'pages show the picture, they are named, and a terminal asks before all of them change; without a terminal ' +
+    '--all-pages is needed. A file outside this folder is refused, but for a picture in the drafts folder of the ' +
+    'project. For a data file without --as, a pointer (<file>.ptr) stands for a large file in a source: commit the ' +
+    'pointer, not the file. The file is always read and hashed again; the pointer is written only after the server ' +
+    'said the file is stored. An interrupted upload goes on from the part the server has when the command runs ' +
+    'again.';
 
   static examples = [
     '<%= config.bin %> asset add left-arm.png --as signs/left-arm --alt "A driver signals a left turn"',

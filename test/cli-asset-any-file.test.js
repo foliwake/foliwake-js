@@ -486,19 +486,42 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
       assert.doesNotMatch(pushed.stdout, /b\.png/);
     });
 
-    test('an answer other than "missing" sends nothing, and no answer is an error', async () => {
+    test('only a file that the server says it has is there already; any other answer is told, exit 1', async () => {
       const project = await home.folder({ 'a.mp3': MP3 });
       const add = ['add', 'a.mp3', '--as', 'x', '--update'];
       await done(project, add);
       const sha256 = sha256Of(MP3);
-      const refused = { status: 'refused', code: 'CONTENT_DATA_TOO_LARGE', message: 'Not any more.' };
-      for (const answer of [{ status: 'verifying', retryAfter: 1 }, { status: 'unverified' }, refused]) {
+      const refusal = (code) => ({ status: 'refused', code, message: 'Not any more.' });
+      for (const [code, answer] of [
+        ['FILE_STORED_DIFFERENT', refusal('FILE_STORED_DIFFERENT')],
+        ['CONTENT_DATA_TOO_LARGE', refusal('CONTENT_DATA_TOO_LARGE')],
+        ['CHECK_UNFINISHED', { status: 'unverified', code: 'CHECK_UNFINISHED', message: 'It did not finish.' }],
+      ]) {
         api.state.batchAnswers.set(sha256, [answer]);
-        assert.match((await done(project, add)).stdout, /already there as x, version 1 \(nothing sent\)/);
+        const run = await failed(project, add);
+        assert.match(run.stderr, new RegExp(code));
+        assert.doesNotMatch(run.stdout, /already there/);
       }
-      const forbidden = { status: 403, body: { error: { code: 'ROLE_FORBIDS', message: 'You may not.' } } };
-      api.state.intercept = (request) => (request === 'POST /catalog/batch' ? forbidden : undefined);
-      assert.match((await failed(project, add)).stderr, /ROLE_FORBIDS/);
+      for (const [status, code] of [
+        [403, 'ROLE_FORBIDS'],
+        [507, 'FILE_SCRATCH_FULL'],
+      ]) {
+        const body = { error: { code, message: 'No.' } };
+        api.state.intercept = (request) => (request === 'POST /catalog/batch' ? { status, body } : undefined);
+        assert.match((await failed(project, add)).stderr, new RegExp(code));
+      }
+    });
+
+    test('that was sent again stays in the report when the words after it are refused', async () => {
+      const project = await home.folder({ 'a.mp3': MP3 });
+      await done(project, ['add', 'a.mp3', '--as', 'x']);
+      loseAll();
+      const forbidden = { status: 403, body: { error: { code: 'ROLE_FORBIDS', message: 'No.' } } };
+      api.state.intercept = (request) => (/media\.edit$/.test(request) ? forbidden : undefined);
+      const run = await failed(project, ['add', 'a.mp3', '--as', 'x', '--update', '--title', 'New', '--json']);
+      const [row] = run.json.failed;
+      assert.deepEqual([row.changed.storedAgain, row.changed.sent, row.notSet], [true, MP3.length, ['title']]);
+      assert.match(run.stderr, /This much is saved: a\.mp3: already there as x, version 1; .* it is stored again/);
     });
   });
 
