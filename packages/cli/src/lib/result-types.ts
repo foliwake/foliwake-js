@@ -25,6 +25,8 @@ export type OperationResult = {
     state: 'done' | 'pending' | 'not_required';
     reason: string | null;
   } | null;
+  /** What became of the redirect table; only a server with such tables says it. */
+  redirects?: { accepted: boolean; message?: string };
 };
 
 export type ResetStorageResult = {

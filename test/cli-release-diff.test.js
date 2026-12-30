@@ -233,6 +233,17 @@ describe('release diff: the pages', () => {
     assert.match(run.stdout, /^ {2}\/page {2}One No warnings\.\ufffd\[2J {2}\(page\)$/m);
   });
 
+  test('redirects that differ, as a newer server tells them: how many, and with what they go live', async () => {
+    const redirects = { live: 4, preview: 5, added: 2, removed: 0, changed: 1 };
+    const run = await diffOf([pageOf('page', 'changed')], { redirects });
+    assertLines(run, [
+      'Redirects of the whole site differ from live: 2 added, 1 changed. ' +
+        'They go live with new code or a migration when the server accepts them then, not with pages alone.',
+    ]);
+    const same = await diffOf([], { redirects: { live: 4, preview: 4, added: 0, removed: 0, changed: 0 } });
+    assert.doesNotMatch(same.stdout, /Redirects/);
+  });
+
   test('nothing differs: said, and no command', async () => {
     const run = await diffOf([]);
     assert.equal(run.code, 0);
@@ -697,7 +708,10 @@ describe('release diff: --page and exit codes', () => {
       assert.equal(json.pages.length, 3);
     }
     const text = await diffOf(pages, detail, ['--page', '/team']);
-    assert.match(text.stdout, /moved \(3 pages\), 2 of them not shown here\./);
+    assertLines(text, [
+      `foliwake publish --page team --expect ${PREVIEW}`,
+      'Sends team alone. Not sent: 2 other pages that the preview changes.',
+    ]);
     assert.doesNotMatch(text.stdout, /\/lost/);
   });
 
@@ -735,20 +749,48 @@ describe('release diff: --page and exit codes', () => {
     assert.doesNotMatch(whole.stdout, /About the whole preview/);
   });
 
-  test('a command says that it sends more than the page shown only when it does', async () => {
+  test('every command to publish names the page asked for, and none is given when nothing of it is sent', async () => {
+    const changed = [pageOf('page', 'changed'), pageOf('other', 'new'), pageOf('old', 'live-only')];
+    const swapped = [
+      pageOf('one', 'moved', { path: '/new', livePath: '/here' }),
+      pageOf('two', 'moved', { path: '/here', livePath: '/was' }),
+    ];
+    const alone = (flags) => `foliwake publish ${flags} --expect ${PREVIEW}`;
+    for (const [pages, asked, publication, commands] of [
+      [changed, 'page', PAGES_ONLY, [alone('--page page')]],
+      [changed, '/page', PAGES_AND_CODE, [alone('--page page --with-code')]],
+      [changed, '/other', CODE_WAITS, [alone('--page other'), alone('--page other --with-code')]],
+      [swapped, '/here', PAGES_ONLY, [alone('--page one --page two')]],
+      [changed, 'old', PAGES_ONLY, []],
+      [changed, 'old', CODE_WAITS, []],
+      [changed, '/same', PAGES_AND_CODE, []],
+    ]) {
+      const { json } = await diffOf(pages, { publication }, ['--page', asked, '--json']);
+      const printed = json.publish.commands.map(({ command }) => command);
+      assert.deepEqual(printed, commands, `${asked}, ${publication.code}`);
+      assert.equal(json.publish.reason, commands.length === 0 ? 'NOTHING_TO_PUBLISH' : null);
+    }
+    const text = await diffOf(changed, {}, ['--page', 'old']);
+    assertLines(text, [
+      'No command to publish: a publication sends nothing of old. `foliwake release diff` shows all that it sends.',
+    ]);
+  });
+
+  test('under a command stands what it sends of the page and what it leaves', async () => {
     const single = [pageOf('page', 'changed')];
     const publication = CODE_WAITS;
     const alone = await diffOf(single, { publication }, ['--page', 'page']);
     assertLines(alone, [
-      'Sends the pages that are new, changed or moved (1 page).',
+      'Sends page alone.',
       `Builds every live page again on code ${NEW_CODE}. All of it goes live as one release.`,
     ]);
     assert.doesNotMatch(alone.stdout, /not shown here/);
     const more = await diffOf([...single, pageOf('other', 'live-only')], { publication }, ['--page', 'page']);
     assertLines(more, [
-      'Sends the pages that are new, changed or moved (1 page).',
+      'Sends page alone.',
       `Builds every live page again on code ${NEW_CODE}. All of it goes live as one release. ` +
-        '1 page that differs is not shown here.',
+        '1 page that differs is not shown here. ' +
+        'It is refused when a live page that is not named has edits too: they cannot wait for later.',
     ]);
   });
 

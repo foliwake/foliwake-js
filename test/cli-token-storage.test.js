@@ -251,7 +251,7 @@ describe('signInHere (create, connect)', () => {
       createSite: true,
       server: fake.origin,
       relink: false,
-      prompts: {},
+      prompts: { input: process.stdin, output: process.stdout },
       signIn: (origin) => signInHere(origin, { insecureStorage: true }),
     };
     interruptAt = at;

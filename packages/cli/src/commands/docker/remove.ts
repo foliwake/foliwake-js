@@ -1,6 +1,7 @@
 import { Args, Flags } from '@oclif/core';
 
 import { DockerCommand } from '../../docker-command.js';
+import { yesFlag } from '../../terminal.js';
 
 export default class DockerRemove extends DockerCommand {
   static description = [
@@ -26,7 +27,7 @@ export default class DockerRemove extends DockerCommand {
     'delete-data': Flags.boolean({
       description: 'also delete its volumes: sites, accounts, storage (cannot be undone)',
     }),
-    yes: Flags.boolean({ description: 'do not ask; required without a terminal' }),
+    ...yesFlag('do not ask; required without a terminal'),
   };
 
   async run(): Promise<void> {

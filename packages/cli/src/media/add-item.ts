@@ -1,6 +1,7 @@
 // `foliwake asset add` for an item of the media catalog: the bytes go through the files API, the name into the site's
 // catalog. The name is asked for first and the bytes are sent only when the server says it does not have them, so
-// adding a stored file sends nothing.
+// adding a stored file sends nothing. That is asked also of a file that the item shows already: the storage may have
+// lost it.
 import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
 import type { FilesClient } from '../files/files-http.js';
@@ -8,7 +9,7 @@ import { HeldFile } from '../files/held-file.js';
 import { requireSound } from '../files/local-check.js';
 import type { Tally } from '../files/upload.js';
 import { type ItemFormat, aNounOf, isSameFile, kindOf, nounOf } from './item-kinds.js';
-import { type ItemFile, namedFile, requireCatalogFiles, sendItemFile } from './item-upload.js';
+import { type ItemFile, namedFile, requireCatalogFiles, sendItemFile, storedAgain } from './item-upload.js';
 import { RefusedFormat, hasWayOut } from './refused-format.js';
 import { restoreCommand } from './restore-command.js';
 import { type MadeRequest, changeOnce, codeOf, isOutdated, readOnce } from './requests.js';
@@ -60,6 +61,8 @@ export interface AddedItem {
   outcome: 'created' | 'changed' | 'unchanged';
   /** Bytes this command sent (0: the server had them). */
   sent: number;
+  /** The item showed this file already, but the storage had lost it: it was sent again. */
+  storedAgain?: true;
   /** The Markdown that names the item in a page. */
   reference: string;
   /** The texts given that the item keeps others of: it was there already, and nothing said to update it. */
@@ -239,7 +242,11 @@ export function referenceOf({ alt, path, kind, title }: Pick<MediaItem, 'alt' | 
 }
 
 /** What is told of a file that is in the catalog as `item`. */
-function addedAs(file: ItemFile, item: MediaItem, done: Pick<AddedItem, 'outcome' | 'sent'>): AddedItem {
+function addedAs(
+  file: ItemFile,
+  item: MediaItem,
+  done: Pick<AddedItem, 'outcome' | 'sent' | 'storedAgain'>,
+): AddedItem {
   const { path: name, sha256, bytes } = file;
   const { id, path, kind, current: version } = item;
   const added = { file: name, id, path, kind, version, sha256, bytes };
@@ -279,15 +286,17 @@ export async function addItem(
   if (there !== null && options.update) progress.notSet = textsToSet(there, options);
   const target = { name, isVersion: there !== null };
   const done = change === null ? null : await appliedOrAdvised(catalog, file, change, progress, target);
+  const isAgain = change === null && (await storedAgain(catalog.files, file, progress));
   const item = done?.item ?? there!;
   const outcome = done?.outcome ?? 'unchanged';
-  const added = addedAs(file, item, { outcome, sent: progress.sent });
+  const how = { sent: progress.sent, ...(isAgain ? { storedAgain: true as const } : {}) };
+  const added = addedAs(file, item, { outcome, ...how });
   if (outcome === 'created') return added;
   if (!options.update) {
     const notSet = textsToSet(item, options);
     return notSet.length === 0 ? added : { ...added, notSet };
   }
-  if (outcome === 'changed') progress.changed = added;
+  if (outcome === 'changed' || isAgain) progress.changed = added; // saved, whatever becomes of the texts
   const texts = await withTexts(catalog, item, file, options);
-  return texts === null ? added : addedAs(file, texts, { outcome: 'changed', sent: progress.sent });
+  return texts === null ? added : addedAs(file, texts, { outcome: 'changed', ...how });
 }

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { Args, Flags } from '@oclif/core';
 
-import { AssetCommand, type Confirm } from '../../asset-command.js';
+import { AssetCommand } from '../../asset-command.js';
 import { EndedCommand, type Problem, problemOf } from '../../asset-report.js';
 import { endsCommand } from '../../files/file-end.js';
 import type { Catalog } from '../../media/add-item.js';
@@ -16,6 +16,7 @@ import { bytesIn } from '../../media/plain-file.js';
 import { Unanswered, failureBehind } from '../../media/requests.js';
 import { doneLine, planLines } from '../../render/media-copy.js';
 import type { Refused } from '../../setting-hint.js';
+import { type Confirm, yesFlag } from '../../terminal.js';
 
 /** One item of the answer of --json: what the plan said, and what became of it when there was work. */
 interface ItemReport extends Partial<Omit<ImportedItem, 'name'>> {
@@ -66,7 +67,7 @@ export default class AssetImport extends AssetCommand {
   static flags = {
     ...AssetCommand.targetFlags,
     'dry-run': Flags.boolean({ description: 'only show the plan' }),
-    yes: Flags.boolean({ description: 'do not ask (scripts)' }),
+    ...yesFlag('do not ask (scripts)'),
   };
 
   async run(): Promise<ImportReport> {
@@ -104,7 +105,7 @@ export default class AssetImport extends AssetCommand {
     decisions: readonly Decision[],
     record: ImportRecord,
     items: ItemReport[],
-    confirm: Confirm,
+    confirm: Confirm | null,
   ): Promise<void> {
     const count = decisions.filter(({ work }) => work !== null).length;
     if (count === 0) return this.log('Nothing to import.');

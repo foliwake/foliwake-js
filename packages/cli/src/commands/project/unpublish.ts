@@ -1,6 +1,8 @@
 // `foliwake project unpublish` (project-publish.ts).
 import { Args, Command, Flags } from '@oclif/core';
 
+import { terminalConfirm, yesFlag } from '../../terminal.js';
+
 export default class ProjectUnpublish extends Command {
   static summary = 'Take the pages of the given files and folders off live';
 
@@ -21,12 +23,12 @@ export default class ProjectUnpublish extends Command {
 
   static flags = {
     expect: Flags.string({ description: 'the live release you saw (sr_…); default: live as it is now' }),
-    yes: Flags.boolean({ description: 'do not ask (scripts)' }),
+    ...yesFlag('do not ask (scripts)'),
   };
 
   async run(): Promise<unknown> {
     const { argv, flags } = await this.parse(ProjectUnpublish);
-    const { unpublishProject, terminalConfirm } = await import('../../project-publish.js');
+    const { unpublishProject } = await import('../../project-publish.js');
     const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
     (await import('../../project-folder.js')).announceLinkedSite();
@@ -37,7 +39,7 @@ export default class ProjectUnpublish extends Command {
         paths: argv as string[],
         expect: flags.expect,
         yes: flags.yes,
-        confirm: json ? null : terminalConfirm(process.stdin, process.stdout),
+        confirm: terminalConfirm({ json }),
       },
       commandIO((text) => this.log(text), json),
     );

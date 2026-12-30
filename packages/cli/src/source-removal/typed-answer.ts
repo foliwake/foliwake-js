@@ -1,6 +1,8 @@
 // One question in a terminal that is answered by typing a word.
 import { isCancel, text } from '@clack/prompts';
 
+import { questionStreams } from '../terminal.js';
+
 /** Resolves when nothing is left to wait for: the terminal was closed, and the question will never be answered. */
 const closed = (): { over: Promise<null>; forget: () => void } => {
   let resolve: () => void = () => {};
@@ -13,7 +15,7 @@ const closed = (): { over: Promise<null>; forget: () => void } => {
 export async function typedAnswer(message: string, placeholder: string): Promise<string | null> {
   const { over, forget } = closed();
   try {
-    const answer = await Promise.race([text({ message, placeholder }), over]);
+    const answer = await Promise.race([text({ ...questionStreams(), message, placeholder }), over]);
     return answer === null || isCancel(answer) ? null : String(answer ?? '').trim();
   } finally {
     forget();

@@ -2,7 +2,7 @@
 // and sends nothing; `--list` checks the list (media/batch-check.ts) and sends exactly what it says, or nothing.
 import { Args, Flags } from '@oclif/core';
 
-import { type Confirm, UsageError } from '../../asset-command.js';
+import { UsageError } from '../../asset-command.js';
 import { EndedCommand, type Problem, problemOf } from '../../asset-report.js';
 import { BatchCommand, draftNames } from '../../batch-command.js';
 import { endsCommand } from '../../files/file-end.js';
@@ -20,6 +20,7 @@ import { ALL_PAGES } from '../../media/replace-guard.js';
 import { Unanswered, failureBehind } from '../../media/requests.js';
 import type { PictureUsage } from '../../media/usage.js';
 import { batchLines, endLines, passedOverLine, pictures, sentLine } from '../../render/batch.js';
+import type { Confirm } from '../../terminal.js';
 
 /** One picture of the answer of --json; `outcome` is there when something was sent. */
 interface ItemReport {
@@ -163,7 +164,7 @@ export default class AssetSend extends BatchCommand {
     file: string,
     { list, digest }: ReadBatch,
     work: BatchWork,
-    { dryRun, confirm }: { dryRun: boolean; confirm: Confirm },
+    { dryRun, confirm }: { dryRun: boolean; confirm: Confirm | null },
   ): Promise<SendReport> {
     const { catalog, context } = work;
     const { origin: server, site } = catalog.files;
@@ -190,7 +191,7 @@ export default class AssetSend extends BatchCommand {
     { catalog, folder }: BatchWork,
     checked: readonly CheckedEntry[],
     report: SendReport,
-    confirm: Confirm,
+    confirm: Confirm | null,
   ): Promise<SendReport> {
     const count = checked.filter(isToBeSent).length;
     if (count === 0) {

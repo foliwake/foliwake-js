@@ -2,9 +2,10 @@
 // publish. Nothing here says more than the server's answer.
 import { isKnown, wordsOf } from '../release-diff/known-codes.js';
 import type { Detail } from '../release-diff/read-diff.js';
-import type { NoCommand, PublishCommand } from '../release-diff/publish-step.js';
+import { type NoCommand, type PublishCommand, sentPages } from '../release-diff/publish-step.js';
 import type { ReleaseDiff } from '../release-diff/release-diff.js';
 import { oneLine } from '../lib/plain-text.js';
+import { redirectChangesIn, redirectsText } from '../redirect-changes.js';
 import { COMMAND } from '../settings.js';
 import { counted } from './release-diff-items.js';
 import { pagesLines } from './release-diff-pages.js';
@@ -111,6 +112,19 @@ const NO_COMMAND: Readonly<Record<NoCommand, string>> = {
   FOLDER_NOT_LINKED: `\`${C} publish\` works in the folder that is linked to the site, and this one is not`,
 };
 
+function noCommandText({ page }: ReleaseDiff, reason: NoCommand): string {
+  if (reason !== 'NOTHING_TO_PUBLISH' || page === null) return NO_COMMAND[reason];
+  return `a publication sends nothing of ${page.asked}. \`${C} release diff\` shows all that it sends`;
+}
+
+/** A publication of pages leaves the redirects of live; new code and a migration may bring those of the preview. */
+function redirectLines({ detail }: ReleaseDiff): string[] {
+  const changes = redirectChangesIn(detail);
+  if (changes === null) return [];
+  const what = `Redirects of the whole site differ from live: ${redirectsText(changes)}.`;
+  return [`${what} They go live with new code or a migration when the server accepts them then, not with pages alone.`];
+}
+
 /** The listed pages that `publish` without new code does not send. */
 function notSentText({ detail, onlyLive }: ReleaseDiff): string {
   const roles = detail.pages.filter(({ change }) => change === 'role').length;
@@ -123,21 +137,27 @@ function notSentText({ detail, onlyLive }: ReleaseDiff): string {
 
 function pagesAloneText(diff: ReleaseDiff): string {
   const { pages, page } = diff;
-  const sends = `Sends the pages that are new, changed or moved (${counted(pages.length, 'page')})`;
-  if (page === null) return `${sends}.${notSentText(diff)}`;
-  const others = pages.filter(({ id }) => !page.ids.includes(id)).length;
-  return others === 0 ? `${sends}.` : `${sends}, ${others} of them not shown here.`;
+  if (page === null) {
+    return `Sends the pages that are new, changed or moved (${counted(pages.length, 'page')}).${notSentText(diff)}`;
+  }
+  const sent = sentPages(diff, page);
+  const others = pages.length - sent.length;
+  const left = others === 0 ? '' : ` Not sent: ${counted(others, 'other page')} that the preview changes.`;
+  return `Sends ${sent.map(({ id }) => id).join(' and ')} alone.${left}`;
 }
 
-/** Every page that differs is on live or new, so this sends all of them, shown here or not. */
-function withCodeText({ pages, page, detail }: ReleaseDiff, code: string): string {
-  const added = pages.filter(({ change }) => change === 'new').length;
+const OTHER_EDITS = 'It is refused when a live page that is not named has edits too: they cannot wait for later.';
+
+/** New code takes every live page, named or not; a new page goes along only when it is sent. */
+function withCodeText(diff: ReleaseDiff, code: string): string {
+  const { page, detail } = diff;
+  const added = sentPages(diff, page).filter(({ change }) => change === 'new').length;
   const adds = added === 0 ? '' : `, and adds the pages that are new in the preview (${counted(added, 'page')})`;
   const others = page === null ? 0 : detail.total - page.ids.length;
   const more =
     others === 0
       ? ''
-      : ` ${counted(others, 'page')} that ${others === 1 ? 'differs is' : 'differ are'} not shown here.`;
+      : ` ${counted(others, 'page')} that ${others === 1 ? 'differs is' : 'differ are'} not shown here. ${OTHER_EDITS}`;
   return `Builds every live page again on code ${code}${adds}. All of it goes live as one release.${more}`;
 }
 
@@ -153,11 +173,16 @@ function publishLines(diff: ReleaseDiff): string[] {
   const facts =
     publication === null
       ? []
-      : [codeText(publication), ...onlyLiveLines(diff, publication), ...blockedLines(publication)];
+      : [
+          codeText(publication),
+          ...onlyLiveLines(diff, publication),
+          ...redirectLines(diff),
+          ...blockedLines(publication),
+        ];
   const step =
     reason === null
       ? commands.flatMap((each) => commandLines(diff, each))
-      : [`No command to publish: ${NO_COMMAND[reason]}.`];
+      : [`No command to publish: ${noCommandText(diff, reason)}.`];
   return ['', 'Publishing', ...facts, ...step];
 }
 

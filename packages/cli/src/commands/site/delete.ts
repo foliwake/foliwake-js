@@ -33,7 +33,7 @@ export default class SiteDelete extends CoreCommand {
   static flags = {
     ...CoreCommand.siteFlags,
     confirm: Flags.string({
-      description: 'the site id, typed again: confirms without a question (needed without a terminal)',
+      description: 'the site id, typed again: confirms without a question (needed without a terminal and with --json)',
     }),
     force: Flags.boolean({ description: 'delete a site whose live release has pages (they stop being served)' }),
   };
@@ -47,13 +47,9 @@ export default class SiteDelete extends CoreCommand {
     return deleted;
   }
 
-  /** The site id typed in a terminal; without one, --confirm is needed. */
-  private async askSiteId(site: string): Promise<string> {
-    if (!process.stdin.isTTY || !process.stdout.isTTY)
-      this.error('Not a terminal: pass --confirm <site-id> to delete without being asked.', { exit: 2 });
-    const { isCancel, text } = await import('@clack/prompts');
-    const answer = await text({ message: `Type the site id (${site}) to delete the site`, placeholder: site });
-    if (isCancel(answer)) this.error('Cancelled; nothing was changed.', { exit: 1 });
-    return String(answer).trim();
+  /** The site id typed in a terminal; without one, and with --json, --confirm is needed. */
+  private askSiteId(site: string): Promise<string> {
+    const refusal = 'Not a terminal, or --json: pass --confirm <site-id> to delete without being asked.';
+    return this.typedSiteId(`Type the site id (${site}) to delete the site`, site, refusal);
   }
 }

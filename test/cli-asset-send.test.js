@@ -191,7 +191,9 @@ describe('foliwake asset send --list', { timeout: 290_000 }, () => {
     test('a terminal asks, and only a yes sends', async () => {
       const no = await folder.typing('n');
       assert.deepEqual([no.code, site.writes()], [1, []], no.stderr);
-      assert.match(no.stdout, /Send 3 pictures to site docs\?[^]*Nothing was sent\./);
+      assert.match(no.stderr, /Send 3 pictures to site docs\?/);
+      assert.match(no.stdout, /Nothing was sent\./);
+      assert.doesNotMatch(no.stdout, /Send 3 pictures to/, 'a question is no part of the answer');
       const yes = await folder.typing('y');
       assert.equal(yes.code, 0, yes.stderr);
       assert.match(yes.stdout, /\n3 done\n$/);

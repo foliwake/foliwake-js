@@ -14,6 +14,7 @@ import type { SiteFrom } from './project-folder.js';
 import type { Target } from './remote/servers.js';
 import { type Operation, waitInSlices } from './remote/wait-slices.js';
 import { COMMAND } from './settings.js';
+import { isAttended, questionStreams, terminalConfirm, yesFlag } from './terminal.js';
 
 /** Commit or end: a long sync or publication finishes long before; the wait stops nothing. */
 const COMMIT_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -23,6 +24,8 @@ const REMOTE_SETTLE_DELAY_MS = 30_000;
 const NO_SERVER =
   `No Foliwake server is named: pass --server, link this folder (\`${COMMAND} site link <id>\`), ` +
   `set FOLIWAKE_SERVER, or sign in with \`${COMMAND} login\`.`;
+
+const UNCHANGED = 'Nothing was changed.';
 
 /** The entry name of a command's trace: its words joined by dots (`code:deploy` → `code.deploy`). */
 const commandSpanName = (id: string | undefined): string => (id ?? 'command').replaceAll(':', '.');
@@ -83,6 +86,9 @@ export abstract class CoreCommand extends Command {
       exclusive: ['expect'],
     }),
   };
+
+  /** For a command that asks before it acts: see `agreed`. */
+  static yesFlag = yesFlag('do not ask; required without a terminal and with --json');
 
   static expectBranchFlags = {
     expect: Flags.string({
@@ -386,6 +392,38 @@ export abstract class CoreCommand extends Command {
   async finally(error: Error | undefined): Promise<unknown> {
     await this.local?.close();
     return super.finally(error);
+  }
+
+  /** Whether a person can be asked here. `--json` is for programs: what it prints is the answer, never a question. */
+  protected get canAsk(): boolean {
+    return !this.jsonEnabled() && isAttended();
+  }
+
+  /**
+   * The one rule for what takes something off live or away for good: `--yes`, or a person's yes in a terminal. Where
+   * nobody can be asked it is refused, exit 2; no other flag stands for the yes, `--json` least of all.
+   */
+  protected async agreed(yes: boolean, question: string): Promise<boolean> {
+    if (yes) return true;
+    const confirm = terminalConfirm({ json: this.jsonEnabled() });
+    if (!confirm) this.refuseUnasked(`Nobody can be asked here (no terminal, or --json): add --yes. ${UNCHANGED}`);
+    if (await confirm(question)) return true;
+    this.log(UNCHANGED);
+    return false;
+  }
+
+  /** The site id typed in a terminal, for what deletes a site or its storage; where nobody can be asked, `refusal`. */
+  protected async typedSiteId(message: string, site: string, refusal: string): Promise<string> {
+    if (!this.canAsk) this.refuseUnasked(refusal);
+    const { isCancel, text } = await import('@clack/prompts');
+    const answer = await text({ ...questionStreams(), message, placeholder: site });
+    if (isCancel(answer)) this.error('Cancelled; nothing was changed.', { exit: 1 });
+    return String(answer).trim();
+  }
+
+  protected refuseUnasked(message: string): never {
+    process.exitCode = 2; // with --json oclif exits 1 otherwise, whatever the error says
+    this.error(message, { exit: 2 });
   }
 
   protected noteProvisional(provisional: boolean): void {

@@ -386,7 +386,7 @@ describe('the platform of the containers', () => {
     made.out.length = 0;
     assert.equal(await runUpdate(made.ctx, now, undefined), 0);
     assert.match(made.out.join('\n'), /^foliwake is already up to date/);
-    assert.equal(await runBackup(made.ctx, now), 0);
+    assert.equal(await runBackup(made.ctx, now), 1, 'the data alone');
     assert.deepEqual(platformsOf(docker), [AMD, AMD], 'a backup runs on the platform of the server');
   });
 
@@ -542,6 +542,16 @@ describe('a signal during work in a helper container', () => {
         await runBackup(made.ctx, instance, out);`);
       assert.deepEqual(ended.said.slice(-2), ['No backup was written.', 'there: of another run']);
     }
+  });
+
+  test('after a backup of the data alone is in its place: it is not called whole', async () => {
+    const ended = await runScript(`
+      await runInstall(made.ctx, request);
+      const [instance] = await discoverInstances(made.ctx);
+      setInterval(() => {}, 1000); // the removal is no step, whose clock would keep the process
+      stopDuring('rm', 'SIGTERM');
+      await runBackup(made.ctx, instance, path.join(made.dir, 'b.tar.gz'));`);
+    assert.match(ended.said.at(-1), /^The backup is written, without the settings of foliwake: .*b\.tar\.gz\.$/);
   });
 
   test('during the copy of a backup: the part that was written goes', async () => {

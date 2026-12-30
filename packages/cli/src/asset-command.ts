@@ -18,6 +18,7 @@ import { harmless } from './lib/plain-text.js';
 import type { Target } from './remote/servers.js';
 import type { Refused } from './setting-hint.js';
 import { COMMAND } from './settings.js';
+import { type Confirm, terminalConfirm } from './terminal.js';
 
 const C = COMMAND;
 
@@ -36,9 +37,6 @@ export interface AssetTargetFlags {
   server?: string | undefined;
   site?: string | undefined;
 }
-
-/** Asks a person; null: the command line answered already. */
-export type Confirm = ((message: string) => Promise<boolean>) | null;
 
 export abstract class AssetCommand extends Command {
   static enableJsonFlag = true;
@@ -125,7 +123,7 @@ export abstract class AssetCommand extends Command {
     const guard = (this.guard ??= await this.replaceGuard(how.allPages));
     const options = { ...how.options, beforeReplace: (item: MediaItem) => guard.check(catalog, item) };
     const added = await addItem(catalog, source, how.name, options, how.progress);
-    if (how.quiet && added.outcome === 'unchanged') return added;
+    if (how.quiet && added.outcome === 'unchanged' && !added.storedAgain) return added;
     this.log(addedLine(added));
     if (!how.quiet) this.log(`  ${added.reference}`);
     return added;
@@ -133,16 +131,14 @@ export abstract class AssetCommand extends Command {
 
   private async replaceGuard(allPages: boolean): Promise<ReplaceGuard> {
     const { ReplaceGuard } = await import('./media/replace-guard.js');
-    const { terminalConfirm } = await import('./project-publish.js');
-    const confirm = this.jsonEnabled() ? null : terminalConfirm(process.stdin, process.stdout);
+    const confirm = terminalConfirm({ json: this.jsonEnabled() });
     return new ReplaceGuard({ allPages, confirm, say: (line) => this.say(line) });
   }
 
   /** How to ask before anything is sent. Refused with `notAsked` when nobody answered and there is nobody to ask. */
-  protected async question(isAnswered: boolean, notAsked: string): Promise<Confirm> {
+  protected async question(isAnswered: boolean, notAsked: string): Promise<Confirm | null> {
     if (isAnswered) return null;
-    const { terminalConfirm } = await import('./project-publish.js');
-    const confirm = this.jsonEnabled() ? null : terminalConfirm(process.stdin, process.stdout);
+    const confirm = terminalConfirm({ json: this.jsonEnabled() });
     if (!confirm) throw new UsageError(notAsked);
     return confirm;
   }

@@ -100,6 +100,24 @@ in that commit, and the output says so; with `--no-code` they come from the file
   `site create --json` the creation that succeeded, in `operation` and `result`. The reason and the `foliwake site set`
   commands that set them are on stderr, also with `--json`.
 
+### Commands that ask first
+
+What takes something off live, or away for good, asks in a terminal before it does it: `release rollback`,
+`code rollback`, `page unpublish`, `project unpublish`, `account keys revoke` and `credential rm`; `publish`,
+`page replace`, `source add` and `asset import` ask too. Without a terminal, and with `--json`, nobody is asked. The
+command then needs `--yes`; without it, it changes nothing and exits 2. `--yes` takes no value: `--yes=false` is
+refused. A question is read from stdin and written to stderr, so `foliwake … | tee log` still asks;
+`foliwake docker …` and `foliwake create` write theirs to stdout, so with a pipe they do not. `--interactive` asks
+nobody who has no terminal. `--json` is only a format of the answer, and `--expect` and `--latest-live` only say which
+release you saw: none of them is a yes. Without a release, `release rollback --json` prints the plan and changes
+nothing.
+
+`site delete`, `site reset-storage` and `source remove` want the id typed; `--confirm <id>` does the same in scripts.
+
+These do not ask, because pipelines run them or because they can be taken back: `code deploy`, `code release`,
+`migration commit` and `branch update | delete`, which name the release, selection or run they go by; `code prepare`,
+which makes the first release of a new site, without pages; `page unpreview`, `asset trash` and `operation cancel`.
+
 ## Which server a command calls
 
 1. `--server <origin or host>`;
@@ -192,8 +210,10 @@ up with your provider. The archive holds the server's secrets, among them the st
 **not encrypted**. By default it goes to `~/.config/foliwake/docker/<name>/backups/`, on the same computer: keep a copy
 elsewhere. `docker remove` leaves that folder where it is.
 
-- The instance's own engine makes the archive. An image from before this archives the data alone; the command then says
-  that the settings are not in it, and refuses `--include`.
+- The instance's own engine makes the archive. An image from before this archives the data alone, and so does any image
+  when the settings are not on this computer. That backup is written, and the command says that the settings are not in
+  it and exits 1, so that a nightly job fails. With `--include` it is refused and nothing is written. The backup that
+  `docker update` makes by itself does not stop the update for this.
 - An included file is mounted read-only into the helper container, so `--include` needs the Docker engine of this
   computer. A database that is in use is refused: include a finished dump of it.
 - The archive is first written inside Docker, which needs room for it too. Whether it fits into its folder here is
@@ -307,6 +327,11 @@ foliwake asset push --images                              # every picture of con
 - Without `--as` the name is the path below `content/` without the extension, in small letters: accents go, and other
   characters become `-` (`Signs/Left arm (final).png` is `signs/left-arm-final`). A picture elsewhere needs `--as`.
 - Nothing is written in the project. The bytes are sent only when the server does not have them.
+- The server is asked for the bytes also when the item shows this file already. When its storage has lost them, `add`
+  and `push --images` send them again and say so (`storedAgain` in the row of `--json`); the item stays as it is. When
+  the server does not say in the end that it has the file, for example because it refuses it now, the command says why
+  and exits 1. A server that is too old to be asked is taken at its word. `asset send` and `asset import` do not ask
+  this for a file that is there already: run `asset add` for it.
 - The same picture under the same name again changes nothing. Another picture under a name that is there is refused
   without `--update`: the catalog does not know which file an item came from. A picture that another item shows is
   not made a second item, but refused with the name of that item, unless `--allow-duplicate` is given. That holds for new
@@ -838,7 +863,13 @@ Warnings
   live: the list holds for live as it was read. No command is a promise that the server accepts the publication.
 - A code of a newer server that this version does not know is shown as it is. When it says what a publication does,
   there is no command: update the CLI.
+- Redirects are of the whole site. When the server tells that the preview changes some, their number is said. They go
+  live with new code or a migration when the server accepts them then: it keeps those of live, for example, when
+  left-out rows were not agreed to. `foliwake publish` of pages alone leaves those of live.
 - `--page <address or id>` shows one page alone. An address on live that another page has in the preview shows both.
+  The command to publish then names that page too (`foliwake publish --page setup --expect sr_…`) and sends no other
+  one. With `--with-code` every live page is still built again on the new code, and the publication is refused when a
+  live page that is not named has edits. There is no command when a publication sends nothing of the page.
   Warnings about the whole preview stay, under a heading of their own.
 - The text cuts long lists and says how many entries are left; `--json` and `--page` cut nothing.
 
@@ -851,7 +882,8 @@ warning), and besides it:
 
 - `site`, and `addresses`: where the preview and live are open, each `null` when it is not known;
 - `page`: with `--page`, `{ "asked", "ids" }`; `ids` is empty when the page does not differ. `detail.pages` and
-  `detail.warnings` are then about that page (or, with `page: null`, the whole preview), and all else is still whole;
+  `detail.warnings` are then about that page (or, with `page: null`, the whole preview), `publish` sends that page
+  alone, and all else is still whole;
 - `publish`: `{ "commands": [{ "command", "code" }], "reason" }`. `code` is the new code that goes live with the pages,
   or `null`. Without a command, `reason` is `NOTHING_LIVE`, `UNKNOWN_CODE`, `PREVIEW_MOVED`, `LIVE_MOVED`, `BLOCKED`,
   `NOTHING_TO_PUBLISH` or `FOLDER_NOT_LINKED`.
@@ -865,7 +897,7 @@ whole), `DETAIL_UNSUPPORTED` (the server is older than this command), or the ser
 `foliwake publish --json` (and `project publish --json`) answers one object, also when nothing was published, and
 `project unpublish --json` answers the same one:
 
-- `outcome`: `published` (or `unpublished`); `nothing` (there was nothing to do); `refused` (exit 1, live did not
+- `outcome`: `published` (or `unpublished`); `nothing` (there was nothing to do); `refused` (exit 1 or 2, live did not
   change); or `unknown` (exit 1, the server did not say whether live changed: look at `foliwake site status` before you
   run the command again);
 - `pages`: the IDs of the pages that went live (or off live), `[]` when none did. New code can go live with no page in
@@ -877,6 +909,23 @@ whole), `DETAIL_UNSUPPORTED` (the server is older than this command), or the ser
   with new code;
 - `messages`: what people get on stderr: the reason of a refusal and what to do, or a warning of a publication that
   succeeded, for example that the preview could not be built again after it.
+
+With pages named, by file or with `--page`, nothing else is chosen: when none of them is there to publish, nothing goes
+live, new code neither (`nothing`, exit 0). When nobody agreed to a publication (no `--yes`, or no `--with-code` where
+there is new code) the outcome is `refused` with exit 2.
+
+**With new code, what goes live is not the reviewed preview itself.** The server builds the pages again on that code,
+from the same source snapshots and with the versions of Media that are current then.
+
+- The command compares the chosen pages with the reviewed preview, and stops before anything goes live when an item of
+  Media has another version or number of places, a data file other bytes, or a page other stored picture files. Each of
+  these is compared as far as the server tells it.
+- The server does not tell all of it of pages that are not on live yet, of pages whose records are damaged, to a role
+  that may not read Media, or when it is older. The command names those pages before it asks.
+- Texts that Media gives a picture, such as alt texts, are never compared. The command says so before it asks.
+- The redirects of the site go live too when the server accepts them then; the question says how many change. When only
+  the preview prepared for the release shows them, a terminal asks a second time before anything goes live. With `--yes`
+  the command goes on and says it. When the server does not take the redirects as they are, what it says is printed.
 
 New code and pages go live in one release (`migration.prepare`, then `migration.commit`), and one `release rollback`
 takes back both. The command checks that live is still the release it started from, right before it commits. The
@@ -1134,8 +1183,10 @@ and account.keys.ci)
 
 ### `foliwake account keys revoke [key]`
 
-Revoke a key at once: a CI key of an organisation you administer (ci_…), or one of your signed-in computers (key_…)
-(core account.keys.revoke)
+Revoke a key at once: a CI key of an organisation you administer (ci_…), or one of your signed-in computers (key_…). It
+cannot be undone, so it asks first (core account.keys.revoke)
+
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake asset add`
 
@@ -1377,8 +1428,8 @@ code.release)
 
 ### `foliwake code rollback [to]`
 
-Make earlier live code live again; pages stay as they are; refused when live is not the release you expected (core
-code.rollback)
+Make earlier live code live again; pages stay as they are. Asks first. Refused when live is not the release you expected
+(core code.rollback)
 
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
@@ -1386,6 +1437,7 @@ code.rollback)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--wait-timeout <value>`: limit of the wait for this write's cache refresh, in seconds (default: settle delay + 30 s);
   still pending then: exit 3, `operation recover` finishes it
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake connect`
 
@@ -1395,7 +1447,7 @@ Link this project folder to a site on your Foliwake server: a new one or an exis
 - `--force`: replace the link of a folder that is linked already
 - `--insecure-storage`: keep the token of a sign-in in a 0600 file even when a system keychain works (without one, the
   file is used anyway)
-- `--interactive` / --no-interactive: ask for what the flags leave open (default: only when stdin and stdout are a
+- `--interactive` / --no-interactive: ask for what the flags leave open (default: only when stdin and stderr are a
   terminal)
 - `--link <value>`: link the folder to this existing site
 - `--org <value>`: the new site's organisation (default: the only one where you may create sites; several: asked in a
@@ -1441,7 +1493,10 @@ Credentials the content sources use: set or not, from the environment or stored;
 
 ### `foliwake credential rm [name]`
 
-Removes a stored credential (the installation's owner); refused while a source uses it (core credentials.remove)
+Removes a stored credential (the installation's owner); refused while a source uses it. Its value is gone then, so it
+asks first (core credentials.remove)
+
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake credential set [name]`
 
@@ -1758,7 +1813,7 @@ and preview/publish (core sources.replacePage)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--with <value>`: the native ID of the source item that should feed it (a Drive file ID; `source sync --json` lists
   the items' native_id)
-- `--yes`: apply the plan without asking (required when not in a terminal)
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake page unpreview`
 
@@ -1776,7 +1831,7 @@ version there again. Refused when the preview is not the one you expected (core 
 
 ### `foliwake page unpublish [pages]`
 
-Remove pages from the live site; refused when live is not the release you expected (core channels.unpublish)
+Remove pages from the live site. Asks first. Refused when live is not the release you expected (core channels.unpublish)
 
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
@@ -1784,6 +1839,7 @@ Remove pages from the live site; refused when live is not the release you expect
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--wait-timeout <value>`: limit of the wait for this write's cache refresh, in seconds (default: settle delay + 30 s);
   still pending then: exit 3, `operation recover` finishes it
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake project preview`
 
@@ -1796,6 +1852,7 @@ Preview this project's pages on its site's server (a folder linked with site cre
 Publish the pages your last preview changed (or the pages of the given files and folders) to live
 
 - `--expect <value>`: the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made
+- `--page <id|address>`: publish this page: its id, or its address in the preview (may be given several times)
 - `--with-code`: also release the preview's new site code (styles, scripts, blocks), in one release with the pages
 - `--yes`: do not ask (scripts)
 
@@ -1819,8 +1876,8 @@ could not be compared, or only in part (core channels.changes)
 ### `foliwake release rollback [to]`
 
 Make an earlier site release live again, code and pages as they were, as a new release. Without a release: one step back
-(undo the latest change to live: the release live before it), after showing what changes and asking. Refused when live
-is not the release you expected (core channels.rollback)
+(undo the latest change to live: the release live before it), after showing what changes and asking. With a release it
+asks too. Refused when live is not the release you expected (core channels.rollback)
 
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
@@ -1828,7 +1885,7 @@ is not the release you expected (core channels.rollback)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--wait-timeout <value>`: limit of the wait for this write's cache refresh, in seconds (default: settle delay + 30 s);
   still pending then: exit 3, `operation recover` finishes it
-- `--yes`: one step back without asking (required when not in a terminal; with --json: act, not only plan)
+- `--yes`: do not ask; required without a terminal and with --json (one step back with --json and without it: the plan)
 
 ### `foliwake servers`
 
@@ -1864,7 +1921,7 @@ Delete a site from the server (an admin of its organisation): its settings and h
 set aside, its bucket is kept for the operator to empty. Refused while it works, has live pages (unless --force) or
 memberships, invitations or CI keys name it (core sites.delete)
 
-- `--confirm <value>`: the site id, typed again: confirms without a question (needed without a terminal)
+- `--confirm <value>`: the site id, typed again: confirms without a question (needed without a terminal and with --json)
 - `--force`: delete a site whose live release has pages (they stop being served)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 
@@ -1905,7 +1962,8 @@ Recreate a site's storage in one action: archive its state, delete its objects i
 prepare its code (release 1) and sync its sources. Publishes nothing: live is EMPTY (no pages) until you publish again.
 Prints the plan first and asks for the site id (the installation's owner only; core sites.resetStorage)
 
-- `--confirm <value>`: the site id, typed again: confirms the reset without a question (needed without a terminal)
+- `--confirm <value>`: the site id, typed again: confirms the reset without a question (needed without a terminal and
+  with --json)
 - `--dry-run`: print the plan (what is lost, what is done) and change nothing
 - `--rev <value>`: the commit to prepare again (default: the commit live code came from, else HEAD)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)

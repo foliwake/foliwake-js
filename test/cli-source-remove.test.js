@@ -49,16 +49,19 @@ function typed(server, answers, ...args) {
   let stdout = '';
   let stderr = '';
   let read = 0;
-  child.stderr.on('data', (chunk) => (stderr += chunk));
-  child.stdout.on('data', (chunk) => {
-    stdout += chunk;
-    if (left.length === 0 || !left[0][0].test(stdout.slice(read))) return;
-    read = stdout.length;
+  let atQuestion = null;
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+    if (left.length === 0 || !left[0][0].test(stderr.slice(read))) return;
+    read = stderr.length;
     const [, text] = left.shift();
     const isLast = left.length === 0;
+    // The command waits now: what is on stdout stood there before the first question was answered.
+    setTimeout(() => (atQuestion ??= stdout), 50);
     setTimeout(() => (isLast ? child.stdin.end(text) : child.stdin.write(text)), 50);
   });
-  return new Promise((resolve) => child.on('close', (code) => resolve({ code, stdout, stderr, left })));
+  return new Promise((resolve) => child.on('close', (code) => resolve({ code, stdout, stderr, left, atQuestion })));
 }
 
 const blockedBy = (code, message) => ({ code, message, pages: [{ id: 'a1', path: '/old/a' }], more: 4 });
@@ -127,7 +130,10 @@ describe('source remove: the yes', () => {
     const server = await siteFor(t);
     const wrong = await typed(server, [[TYPE_ID, 'yes\r']]);
     assert.equal(wrong.code, 1, wrong.stderr);
-    assert.match(wrong.stdout, /What goes:[^]*Type the source id[^]*Nothing was changed\./);
+    assert.match(wrong.atQuestion, /What goes:[^]*What stays:[^]*Next:/, 'the plan stands before the question');
+    assert.doesNotMatch(wrong.atQuestion, /Nothing was changed/);
+    assert.match(wrong.stderr, /Type the source id/);
+    assert.match(wrong.stdout, /What goes:[^]*Nothing was changed\./);
     assert.deepEqual(server.written(), []);
     const right = await typed(server, [[TYPE_ID, `${SOURCE}\r`]]);
     assert.equal(right.code, 0, right.stderr);
