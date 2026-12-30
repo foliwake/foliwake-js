@@ -19,14 +19,22 @@ const RECOVERED = {
   cacheRefresh: { state: 'none' },
 };
 
+/** `FAKE_OPEN`: the changes that stopped on their way to live, as JSON; `FAKE_UNREAD`: they cannot be read. */
+const open = JSON.parse(process.env.FAKE_OPEN ?? '[]');
+const recover = ({ liveWrites }) => {
+  const isOpen = liveWrites && open.some((write) => !liveWrites.includes(write.operation_id));
+  if (isOpen) throw Object.assign(new FakeLocalFailure('not confirmed'), { code: 'RECOVERY_NOT_CONFIRMED' });
+  return { engine: RECOVERED, operations: [] };
+};
+
 const ANSWERS = {
   whoami: () => ({ principal: 'operator', installation: true, memberships: [] }),
   'sites.list': () => answers.sitesList,
   'sites.status': (input) => {
-    if (input.site === 'broken') throw new FakeLocalFailure('the fake engine failed');
-    return answers.siteStatus;
+    if (input.site === 'broken' || process.env.FAKE_UNREAD) throw new FakeLocalFailure('the fake engine failed');
+    return { ...answers.siteStatus, operations: open };
   },
-  'operations.recover': () => ({ engine: RECOVERED, operations: [] }),
+  'operations.recover': recover,
 };
 
 const caller = (prefix = []) =>
@@ -94,7 +102,11 @@ registerLocalRuntime({
       core: caller(),
       sites: async () => [{ id: 'my-site' }],
       settleDelayMs: async () => 1000,
-      breakLock: async (site) => `Removed the state lock of ${site} (fake).`,
+      breakLock: async (site) => {
+        trace('breakLock');
+        if (process.env.FAKE_NO_LOCK) return 'No state lock was held.';
+        return `Removed the state lock of ${site} (fake).`;
+      },
       close: async () => trace('close'),
     };
   },
