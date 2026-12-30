@@ -114,18 +114,22 @@ nobody who has no terminal. `--json` is only a format of the answer, and `--expe
 release you saw: none of them is a yes. Without a release, `release rollback --json` prints the plan and changes
 nothing.
 
-`operation recover` asks only when something may go live. A publication, rollback, unpublish or code release can stop on
-its way, so that nobody knows whether it arrived; finishing it may bring it live now. The command names each one: its
-pages, release or commit, when it began, and whether redirects go with it.
+`operation recover` asks only when something may go live. A publication, rollback, unpublish or code release can stop
+on its way, so that nobody knows whether it arrived; recovery may bring it live now. The command names each one: its
+pages, release or commit, when it began, and redirects that go with it. The server does not always know about
+redirects; where none are named, the command says that they may change too.
 
 - When nothing may go live, for example when only cache refreshes wait, it asks nothing and needs no `--yes`.
-- Else, without a terminal and with `--json`, it finishes nothing and exits 2. The list and the full command with `--yes`
-  are on stderr; with `--json` the answer has them too, in `mayGoLive` and `command`.
-- A yes is for the list that was shown. When another change stops meanwhile, nothing is finished yet: a terminal shows
-  the new list and asks again, and `--yes` alone exits 2.
-- When the list cannot be read, `mayGoLive` is `null`, and a yes is for whatever stopped on its way.
-- `--break-lock` removes the lock after the yes. When the list cannot be read or changes meanwhile, the question can come
-  after the lock was removed; the command then says so.
+- Else, without a terminal and with `--json`, it settles nothing and exits 2. The list and a full command with `--yes`
+  are on stderr. With `--json` the answer has them too, in `mayGoLive` and `command`; `redirects` there is `true`, or
+  `null` when the server does not say.
+- That command names the listed changes with `--allow-live <id>,<id>`. When another change may go live by the time it
+  runs, it settles nothing, prints the new list and exits 2, in a terminal too. `--allow-live` alone is no yes.
+- A yes is for the list that was shown. When another change stops while the command runs, a terminal shows the new list
+  and asks again, and `--yes` alone exits 2.
+- When the list cannot be read, `mayGoLive` is `null`, and a yes is for whatever stopped on its way, unless
+  `--allow-live` names the changes.
+- `--break-lock` comes after the yes. When the list cannot be read or changes meanwhile, the question can come after it.
 - A server that is older than this question cannot tell what may go live. The command says so and goes on without a yes.
 
 `site delete`, `site reset-storage` and `source remove` want the id typed; `--confirm <id>` does the same in scripts.
@@ -1875,10 +1879,12 @@ The latest long operations of a site, newest first (core operations.list)
 
 ### `foliwake operation recover`
 
-Find out what happened to interrupted operations, finish the engine’s interrupted work and pending cache refreshes;
+Check interrupted operations and try to settle them, with the engine’s interrupted work and pending cache refreshes;
 never runs an operation again. A publication, rollback, unpublish or code release that stopped on its way may go live
 now: it is named and asked about first (core operations.recover)
 
+- `--allow-live <op_…,op_…>`: the interrupted changes that may go live, as the command listed them; refused when another
+  one may too. It is no yes: see --yes
 - `--break-lock`: remove a state lock left by a process that is gone (on the server: needs the engine there)
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)

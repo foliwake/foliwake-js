@@ -1,4 +1,4 @@
-import { Flags } from '@oclif/core';
+import { Errors, Flags } from '@oclif/core';
 
 import { CoreCommand } from '../../core-command.js';
 import { NEEDS_ENGINE } from '../../core-flags.js';
@@ -41,17 +41,34 @@ interface RecoverFlags {
   input?: string | undefined;
 }
 
-interface Asking {
-  isAgain: boolean;
+interface Asked {
   flags: RecoverFlags;
-  command: string;
+  input: RecoverInput;
+}
+
+type Asking = Asked & { isAgain: boolean };
+type Refusal = Asked & { why: string };
+
+const NOBODY = 'It may go live, and nobody can be asked here (no terminal, or --json): add --yes.';
+const CHANGED = 'What may go live is no longer what --yes agreed to: look at the list again.';
+const UNNAMED = 'Something may go live that the command line does not name (--allow-live, or liveWrites of --input).';
+
+/** The ID of an operation of the engine, as `sites.status` lists it. */
+const LIVE_WRITE_ID = /^op_[0-9a-f]{32}$/;
+
+async function liveWriteId(id: string): Promise<string> {
+  if (LIVE_WRITE_ID.test(id)) return id;
+  process.exitCode = 2; // with --json oclif exits 1 otherwise, whatever the error says
+  throw new Errors.CLIError(`--allow-live takes IDs such as op_…, separated by commas. Nothing was changed.`, {
+    exit: 2,
+  });
 }
 
 export default class OperationRecover extends CoreCommand {
   static description =
-    'Find out what happened to interrupted operations, finish the engine’s interrupted work and pending cache ' +
-    'refreshes; never runs an operation again. A publication, rollback, unpublish or code release that stopped on its ' +
-    'way may go live now: it is named and asked about first (core operations.recover)';
+    'Check interrupted operations and try to settle them, with the engine’s interrupted work and pending cache ' +
+    'refreshes; never runs an operation again. A publication, rollback, unpublish or code release that stopped ' +
+    'on its way may go live now: it is named and asked about first (core operations.recover)';
 
   static examples = [
     '<%= config.bin %> operation recover --wait',
@@ -72,6 +89,15 @@ export default class OperationRecover extends CoreCommand {
         ? 'first remove a state lock left by a process that is gone (for example on another host name)'
         : 'remove a state lock left by a process that is gone (on the server: needs the engine there)',
     }),
+    'allow-live': Flags.string({
+      multiple: true,
+      delimiter: ',',
+      helpValue: 'op_…,op_…',
+      parse: liveWriteId,
+      description:
+        'the interrupted changes that may go live, as the command listed them; refused when another one may too. ' +
+        'It is no yes: see --yes',
+    }),
     ...CoreCommand.timingsFlag,
     ...CoreCommand.inputFlag,
     ...yesFlag(
@@ -82,16 +108,22 @@ export default class OperationRecover extends CoreCommand {
 
   /** What nobody agreed to, and the command that does: for the answer of `--json`. */
   private notAgreed: { mayGoLive: object[] | null; command: string } | null = null;
-  private isLockRemoved = false;
+  /** The step of `--break-lock` was done, whether or not there was a lock. */
+  private isPastLock = false;
 
   async run(): Promise<unknown> {
     const { flags } = await this.parse(OperationRecover);
     if (flags['break-lock'] && !this.local) this.error(`--break-lock ${BREAK_LOCK_HERE}`, { exit: 2 });
     const input = await this.resolveInput(flags.input, async () => {
-      const { site } = await this.siteInput(flags.site);
-      if (!flags.wait) return { site, waitMs: null };
+      const allowed = flags['allow-live'];
+      const named = {
+        ...(await this.siteInput(flags.site)),
+        ...(allowed === undefined ? {} : { liveWrites: allowed }),
+      };
+      const { site } = named;
+      if (!flags.wait) return { ...named, waitMs: null };
       return {
-        site,
+        ...named,
         waitMs:
           flags['wait-timeout'] === undefined
             ? (await this.settleDelayMs(site)) + 90_000
@@ -116,7 +148,11 @@ export default class OperationRecover extends CoreCommand {
         return this.core.operations.recover({ ...others, site, waitMs, ...limit });
       },
       status: () => this.core.sites.status({ site }),
-      agree: (list, isAgain) => this.agreeTo(list, { isAgain, flags, command: this.commandWithYes(site, flags) }),
+      agree: (list, isAgain) => this.agreeTo(list, { isAgain, flags, input }),
+      refuseUnnamed: (list) => {
+        this.sayList(list, false);
+        return this.refuseList(list, { why: UNNAMED, flags, input });
+      },
       failureOf,
       tellOlder: () => this.say(OLDER_SERVER),
       breakLock: flags['break-lock'] && local ? () => this.breakLock(local, site) : null,
@@ -124,52 +160,54 @@ export default class OperationRecover extends CoreCommand {
     return recoverAgreed(ports, { named, hasOtherFields: Object.keys(others).length > 0 });
   }
 
+  /** The engine's line says whether there was a lock; with `--json` it goes to stderr. */
   private async breakLock(local: LocalCore, site: string): Promise<void> {
-    this.log(await local.breakLock(site));
-    this.isLockRemoved = true;
+    const line = await local.breakLock(site);
+    if (this.jsonEnabled()) this.say(line);
+    else this.log(line);
+    this.isPastLock = true;
+  }
+
+  private sayList(list: LiveList, isAgain: boolean): void {
+    const isUnread = 'unread' in list;
+    const lines = isUnread ? unreadWriteLines(list.unread) : liveWriteLines(list.writes, list.status, isAgain);
+    for (const line of lines) this.say(line);
   }
 
   /** `--yes` agrees to the first list; one that changed since is asked about, or refused where nobody can be asked. */
-  private async agreeTo(list: LiveList, { isAgain, flags, command }: Asking): Promise<boolean> {
+  private async agreeTo(list: LiveList, { isAgain, flags, input }: Asking): Promise<boolean> {
     const isGiven = flags.yes && !isAgain;
-    const lines =
-      'unread' in list
-        ? unreadWriteLines(list.unread)
-        : liveWriteLines(
-            list.writes.map((write) => liveWriteText(write, list.status)),
-            isAgain,
-          );
-    for (const line of lines) this.say(line);
-    if (!isGiven && !this.canAsk) this.refuseList(list, { isAgain, command });
-    return this.agreed(isGiven, 'Finish it? It may go live.', this.unchanged);
+    this.sayList(list, isAgain);
+    if (!isGiven && !this.canAsk) this.refuseList(list, { why: isAgain ? CHANGED : NOBODY, flags, input });
+    return this.agreed(isGiven, 'Try to finish it? It may go live.', this.unchanged);
   }
 
   /** What is true when it ends without a yes. */
   private get unchanged(): string {
-    return this.isLockRemoved ? 'Only the lock was removed.' : 'Nothing was changed.';
+    return this.isPastLock ? 'No operation was changed.' : 'Nothing was changed.';
   }
 
   /** The command stands on a line of its own: the lines of an error are broken at the width of the terminal. */
-  private refuseList(list: LiveList, { isAgain, command }: Pick<Asking, 'isAgain' | 'command'>): never {
-    this.notAgreed = {
-      mayGoLive: 'unread' in list ? null : harmlessAnswer(list.writes.map(writeJson(list.status))),
-      command,
-    };
-    this.say(`To finish it:\n  ${command}`);
-    const why = isAgain
-      ? 'What may go live is no longer what --yes agreed to. Look at the list and run the command again.'
-      : 'It may go live, and nobody can be asked here (no terminal, or --json): add --yes.';
+  private refuseList(list: LiveList, { why, flags, input }: Refusal): never {
+    const isUnread = 'unread' in list;
+    const command = this.commandWithYes(isUnread ? null : list.writes, flags, input);
+    const mayGoLive = isUnread ? null : harmlessAnswer(list.writes.map(writeJson(list.status)));
+    this.notAgreed = { mayGoLive, command };
+    this.say(`To agree to it:\n  ${command}`);
     this.refuseUnasked(`${why} ${this.unchanged}`);
   }
 
-  /** This command line with `--yes`, for the same site wherever it is run. A lock is not removed twice. */
-  private commandWithYes(site: string, flags: RecoverFlags): string {
-    const target = this.local ? `--site ${shellWord(site)}` : targetFlagsOf({ origin: this.target.origin, site });
+  /**
+   * This command line with `--yes`, for the same site wherever it is run and for these changes alone: one that stops
+   * before it is run is not agreed to. `writes` null: they could not be read. The lock is not removed twice.
+   */
+  private commandWithYes(writes: LiveWrite[] | null, flags: RecoverFlags, input: RecoverInput): string {
+    const liveWrites = writes?.map((write) => write.operation_id) ?? input.liveWrites;
     const words = [
       `${COMMAND} operation recover`,
-      flags.input === undefined ? target : this.inputWords(flags.input),
+      ...(flags.input === undefined ? this.flagWords(input.site, liveWrites) : this.inputWords(input, liveWrites)),
       ...(flags.config === undefined ? [] : [`--config ${shellWord(flags.config)}`]),
-      ...(flags['break-lock'] && !this.isLockRemoved ? ['--break-lock'] : []),
+      ...(flags['break-lock'] && !this.isPastLock ? ['--break-lock'] : []),
       ...(flags.wait ? ['--wait'] : []),
       ...(flags['wait-timeout'] === undefined ? [] : [`--wait-timeout ${flags['wait-timeout']}`]),
       ...(this.jsonEnabled() ? ['--json'] : []),
@@ -178,10 +216,16 @@ export default class OperationRecover extends CoreCommand {
     return oneLine(words.join(' '));
   }
 
-  /** `--input` names the site itself. */
-  private inputWords(input: string): string {
-    const words = `--input ${shellWord(input)}`;
-    return this.local ? words : `${words} --server ${shellWord(this.target.origin)}`;
+  private flagWords(site: string, liveWrites: string[] | undefined): string[] {
+    const target = this.local ? `--site ${shellWord(site)}` : targetFlagsOf({ origin: this.target.origin, site });
+    return liveWrites === undefined ? [target] : [target, `--allow-live ${shellWord(liveWrites.join(','))}`];
+  }
+
+  /** `--input` names the site itself, and overrides `--allow-live`. */
+  private inputWords(input: RecoverInput, liveWrites: string[] | undefined): string[] {
+    const json = JSON.stringify(liveWrites === undefined ? input : { ...input, liveWrites });
+    const words = [`--input ${shellWord(json)}`];
+    return this.local ? words : [...words, `--server ${shellWord(this.target.origin)}`];
   }
 
   protected toErrorJson(error: unknown): unknown {
@@ -189,12 +233,12 @@ export default class OperationRecover extends CoreCommand {
   }
 }
 
-/** A change that may go live, in the answer of `--json`. */
+/** A change that may go live, in the answer of `--json`. `redirects` null: the server does not say. */
 const writeJson = (status: SiteStatus) => (write: LiveWrite) => ({
   id: write.operation_id,
   kind: write.kind,
   pages: write.pages,
   startedAt: write.created_at,
-  redirects: write.redirects === true,
+  redirects: write.redirects ?? null,
   text: liveWriteText(write, status),
 });

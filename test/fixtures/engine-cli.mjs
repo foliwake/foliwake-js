@@ -104,6 +104,7 @@ registerLocalRuntime({
       settleDelayMs: async () => 1000,
       breakLock: async (site) => {
         trace('breakLock');
+        if (process.env.FAKE_NO_LOCK) return 'No state lock was held.';
         return `Removed the state lock of ${site} (fake).`;
       },
       close: async () => trace('close'),

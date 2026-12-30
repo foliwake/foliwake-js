@@ -136,7 +136,8 @@ describe('with the engine registered', () => {
     assert.equal(refused.code, 2, refused.stderr);
     assert.deepEqual(steps(refused), []);
     assert.match(unwrapped(refused.stderr), /add --yes\. Nothing was changed\./);
-    const command = 'foliwake operation recover --site my-site --config x.json --break-lock --wait --yes';
+    const ids = `--allow-live ${write.operation_id}`;
+    const command = `foliwake operation recover --site my-site ${ids} --config x.json --break-lock --wait --yes`;
     assert.ok(refused.stderr.includes(`\n  ${command}\n`), refused.stderr);
     const agreed = await engine([...args, '--yes'], { env });
     assert.equal(agreed.code, 0, agreed.stderr);
@@ -144,12 +145,22 @@ describe('with the engine registered', () => {
     assert.deepEqual(steps(agreed), ['local: breakLock', `local: operations.recover ${JSON.stringify(input)}`]);
   });
 
-  test('recover --break-lock: what is found only after the lock was removed is refused as such', async () => {
-    const env = { FAKE_OPEN: JSON.stringify([answers.openWrite]), FAKE_UNREAD: '1' };
+  test('recover --break-lock: what is found only after the lock step claims no removed lock', async () => {
+    const env = { FAKE_OPEN: JSON.stringify([answers.openWrite]), FAKE_UNREAD: '1', FAKE_NO_LOCK: '1' };
     const run = await engine(['operation', 'recover', '--break-lock', '--config', 'x.json', '--json'], { env });
     assert.equal(run.code, 2, run.stderr);
-    assert.match(run.json.error.message, /add --yes\. Only the lock was removed\./);
+    assert.match(run.json.error.message, /add --yes\. No operation was changed\./);
     assert.equal(run.json.command, 'foliwake operation recover --site my-site --config x.json --json --yes');
+    assert.match(run.stderr, /^No state lock was held\.$/m);
+  });
+
+  test('recover --break-lock: what --allow-live leaves out is refused before the lock step', async () => {
+    const env = { FAKE_OPEN: JSON.stringify([answers.openWrite]) };
+    const args = ['--break-lock', '--config', 'x.json', '--allow-live', `op_${'9'.repeat(32)}`, '--yes'];
+    const run = await engine(['operation', 'recover', ...args], { env });
+    assert.equal(run.code, 2, run.stderr);
+    assert.match(unwrapped(run.stderr), /does not name .* Nothing was changed\./);
+    assert.ok(!localCalls(run.stderr).some((line) => /breakLock|operations\.recover/.test(line)), run.stderr);
   });
 
   test("a local failure is the engine's core error; --timings goes to the engine", async () => {

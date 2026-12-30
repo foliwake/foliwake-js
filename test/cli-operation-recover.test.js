@@ -70,9 +70,19 @@ describe('operation recover', () => {
 
   const cli = (...args) => runCli([...COMMAND, ...args], { env, cwd: home.cwd });
   const sent = () => fake.rpcCalls('operations.recover').map(({ input }) => input.liveWrites);
+  /** The requests about the site in their order: what each recovery agreed to, and each reading of the status. */
+  const order = () =>
+    fake.requests
+      .filter(({ path }) => /operations\.recover|sites\.status/.test(path))
+      .map(({ path, input }) => (path.endsWith('status') ? 'status' : input.liveWrites));
   const oneLine = (text) => text.replace(/\s*›?\s+/g, ' ');
-  const withYes = (...more) =>
-    [`foliwake operation recover --site ${SITE} --server ${fake.origin} --wait --wait-timeout 5`, ...more].join(' ');
+  /** The command that is printed for these changes. */
+  const bound = (digits, ...more) =>
+    [
+      `foliwake operation recover --site ${SITE} --server ${fake.origin}`,
+      `--allow-live ${digits.map(idOf).join(',')} --wait --wait-timeout 5`,
+      ...more,
+    ].join(' ');
 
   /** Runs the command as in a terminal; each step waits for its words after those of the step before. */
   function inTerminal(args, steps) {
@@ -96,14 +106,14 @@ describe('operation recover', () => {
       }),
     );
   }
-  const FIRST = /Finish it\?/;
-  const SECOND = /This is the list now[^]*Finish it\?/;
+  const FIRST = /Try to finish it\?/;
+  const SECOND = /This is the list now[^]*Try to finish it\?/;
 
   test('nothing may go live: nothing is asked and nothing can go live, also without a terminal', async () => {
     site.open = [writeOf('1', { kind: 'preview' }), writeOf('2', { kind: 'recovery_purge' })];
     const run = await cli();
     assert.equal(run.code, 0, run.stderr);
-    assert.deepEqual(sent(), [[]]);
+    assert.deepEqual(order(), [[]]);
     assert.doesNotMatch(run.stderr, /go live/);
     site.pending = 2;
     const pending = await cli('--json');
@@ -115,13 +125,13 @@ describe('operation recover', () => {
     site.open = [writeOf('1', { redirects: true })];
     const run = await cli();
     assert.equal(run.code, 2, run.stderr);
-    assert.deepEqual(sent(), [[]], 'the request agreed to nothing');
+    assert.deepEqual(order(), [[], 'status'], 'the request agreed to nothing');
     const text = 'Publication of 2 pages: help, about, and redirects (started 2026-';
     assert.ok(run.stderr.includes(`  - ${text}`), run.stderr);
     assert.match(oneLine(run.stderr), /nobody can be asked here .*: add --yes\. Nothing was changed\./);
-    assert.ok(run.stderr.includes(`\n  ${withYes('--yes')}\n`), run.stderr);
+    assert.ok(run.stderr.includes(`\n  ${bound(['1'], '--yes')}\n`), run.stderr);
 
-    const [, ...words] = withYes('--yes').split(' ');
+    const [, ...words] = bound(['1'], '--yes').split(' ');
     const again = await runCli(words, { env, cwd: home.cwd });
     assert.equal(again.code, 0, again.stderr);
     assert.deepEqual(sent().at(-1), [idOf('1')]);
@@ -132,10 +142,10 @@ describe('operation recover', () => {
     const { code, json } = await cli('--json');
     assert.equal(code, 2);
     assert.match(json.error.message, /add --yes\. Nothing was changed\./);
-    assert.equal(json.command, withYes('--json', '--yes'));
+    assert.equal(json.command, bound(['1'], '--json', '--yes'));
     const { text, ...write } = json.mayGoLive[0];
     const { pages, created_at: startedAt } = openWrite;
-    assert.deepEqual(write, { id: idOf('1'), kind: 'content_publish', pages, startedAt, redirects: false });
+    assert.deepEqual(write, { id: idOf('1'), kind: 'content_publish', pages, startedAt, redirects: null });
     assert.match(text, /^Publication of 2 pages: help, about \(started /);
     const agreed = await cli('--json', '--yes');
     assert.equal(agreed.code, 0, agreed.stderr);
@@ -143,23 +153,56 @@ describe('operation recover', () => {
     assert.equal(agreed.json.mayGoLive, undefined);
   });
 
-  test('--input: the printed command keeps it, and its liveWrites are never exceeded', async () => {
+  test('the printed command does not agree to a change that stopped after it was printed', async () => {
+    site.open = [writeOf('1')];
+    const refused = await cli('--json');
+    site.open.push(writeOf('2', { pages: ['news'] }));
+    fake.requests.length = 0;
+    const [, ...words] = refused.json.command.split(' ');
+    const again = await runCli(words, { env, cwd: home.cwd });
+    assert.equal(again.code, 2, again.stderr);
+    assert.deepEqual(order(), [[], 'status'], 'nothing was agreed to');
+    assert.match(again.json.error.message, /does not name .*Nothing was changed\./);
+    assert.equal(again.json.command, bound(['1', '2'], '--json', '--yes'));
+    const [, ...both] = again.json.command.split(' ');
+    assert.equal((await runCli(both, { env, cwd: home.cwd })).code, 0);
+    assert.deepEqual(sent().at(-1), [idOf('1'), idOf('2')]);
+  });
+
+  test('--allow-live is no yes, takes IDs only, and may name what is settled already', async () => {
+    site.open = [writeOf('1')];
+    const unasked = await cli('--allow-live', idOf('1'));
+    assert.equal(unasked.code, 2);
+    assert.match(oneLine(unasked.stderr), /add --yes\. Nothing was changed\./);
+    const wrong = await cli('--allow-live', 'all', '--yes', '--json');
+    assert.equal(wrong.code, 2);
+    assert.match(wrong.json.error.message, /--allow-live takes IDs/);
+    assert.deepEqual(sent(), [[]]);
+    site.open = [];
+    assert.equal((await cli('--allow-live', idOf('1'), '--yes')).code, 0);
+  });
+
+  test('--input: its liveWrites are never exceeded, and the printed command names what was listed', async () => {
     site.open = [writeOf('1'), writeOf('2')];
-    const input = JSON.stringify({ site: SITE, waitMs: null });
-    const recoverWith = (json, ...more) =>
-      runCli(['operation', 'recover', '--input', json, ...more], { env, cwd: home.cwd });
-    const refused = await recoverWith(input, '--json');
-    const command = `foliwake operation recover --input '${input}' --server ${fake.origin} --json --yes`;
-    assert.equal(refused.json.command, command);
-    const named = JSON.stringify({ site: SITE, waitMs: null, liveWrites: [idOf('1')] });
-    const less = await recoverWith(named, '--json', '--yes');
-    assert.equal(less.code, 1);
-    assert.equal(less.json.error.code, 'RECOVERY_NOT_CONFIRMED');
+    const input = (more) => JSON.stringify({ site: SITE, waitMs: null, ...more });
+    const command = (json) => `foliwake operation recover --input '${json}' --server ${fake.origin} --json --yes`;
+    const both = command(input({ liveWrites: [idOf('1'), idOf('2')] }));
+    for (const more of [{}, { liveWrites: [idOf('1')] }]) {
+      const yes = more.liveWrites ? ['--yes'] : [];
+      const args = ['operation', 'recover', '--input', input(more), '--json', ...yes];
+      const run = await runCli(args, { env, cwd: home.cwd });
+      assert.equal(run.code, 2, run.stderr);
+      assert.equal(run.json.command, both);
+    }
     assert.deepEqual(sent(), [[], []]);
   });
 
   test('in a terminal: a no changes nothing, a yes sends exactly what was shown', async () => {
-    site.open = [writeOf('1'), writeOf('2', { kind: 'unpublish' }), writeOf('3', { kind: 'preview' })];
+    site.open = [
+      writeOf('1'),
+      writeOf('2', { kind: 'unpublish', state: 'commit_pending' }),
+      writeOf('3', { kind: 'preview' }),
+    ];
     const no = await inTerminal([], [{ words: FIRST, key: 'n' }]);
     assert.equal(no.code, 0, no.stderr);
     assert.match(no.stdout, /Nothing was changed\./);
@@ -178,7 +221,7 @@ describe('operation recover', () => {
     const run = await inTerminal([], steps);
     assert.equal(run.code, 0, run.stderr);
     assert.match(run.stderr, /This is the list now\.[^]*Publication of 1 page: news/);
-    assert.deepEqual(sent(), [[], [idOf('1')], [idOf('1'), idOf('2')]]);
+    assert.deepEqual(order(), [[], 'status', [idOf('1')], 'status', [idOf('1'), idOf('2')]]);
   });
 
   test('--yes is for the first list alone: without a terminal a new one is refused, exit 2', async () => {
@@ -191,6 +234,7 @@ describe('operation recover', () => {
       run.json.mayGoLive.map(({ id }) => id),
       [idOf('1'), idOf('2')],
     );
+    assert.equal(run.json.command, bound(['1', '2'], '--json', '--yes'));
     assert.deepEqual(sent(), [[], [idOf('1')]]);
   });
 
@@ -216,13 +260,57 @@ describe('operation recover', () => {
     assert.deepEqual(sent(), [[], [], undefined]);
   });
 
+  test('the list cannot be read and the named changes are not enough: one yes, then the refusal', async () => {
+    site.open = [writeOf('1'), writeOf('2')];
+    site.unread = 'STORE_UNAVAILABLE';
+    const steps = [FIRST, FIRST, FIRST].map((words) => ({ words, key: 'y' }));
+    const run = await inTerminal(['--allow-live', idOf('1')], steps);
+    assert.equal(run.code, 1, run.stderr);
+    assert.match(run.stderr, /RECOVERY_NOT_CONFIRMED/);
+    assert.deepEqual(order(), [[], 'status', [idOf('1')], 'status']);
+  });
+
   test('an older server: works as before without --yes, and it is said that nobody can be asked', async () => {
     site.isOlder = true;
     site.open = [writeOf('1')];
     const run = await cli();
     assert.equal(run.code, 0, run.stderr);
     assert.match(run.stderr, /This server is older than this command and cannot tell what may go live/);
-    assert.deepEqual(sent(), [[], undefined]);
+    assert.deepEqual(order(), [[], undefined]);
+  });
+
+  test('only the exact refusal of the first request is taken for an older server', async () => {
+    const key = { path: '', message: 'holds an unknown key' };
+    const REFUSALS = [undefined, [], [key, { path: 'waitMs', message: 'is too long' }], [{ ...key, path: 'site' }]];
+    for (const fields of REFUSALS) {
+      site.atNext = [
+        () => {
+          const error = invalid();
+          error.coreError.fields = fields;
+          throw error;
+        },
+      ];
+      fake.requests.length = 0;
+      const run = await cli('--json');
+      assert.equal(run.code, 1, run.stderr);
+      assert.equal(run.json.error.code, 'INVALID_INPUT');
+      assert.deepEqual(order(), [[]], JSON.stringify(fields));
+    }
+    site.open = [writeOf('1')];
+    site.atNext = [null, () => (site.isOlder = true)];
+    fake.requests.length = 0;
+    const late = await cli('--yes', '--json');
+    assert.equal(late.json.error.code, 'INVALID_INPUT');
+    assert.deepEqual(order(), [[], 'status', [idOf('1')]]);
+  });
+
+  test('redirects that the server does not name are said to be unknown', async () => {
+    site.open = [writeOf('1')];
+    assert.match((await cli()).stderr, /the server does not say whether they change too/);
+    site.open = [writeOf('1', { redirects: true })];
+    const named = await cli('--json');
+    assert.doesNotMatch(named.stderr, /does not say whether/);
+    assert.equal(named.json.mayGoLive[0].redirects, true);
   });
 
   test('a wrong field of --input is not taken for an older server', async () => {

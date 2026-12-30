@@ -1,5 +1,5 @@
 // The changes that stopped on their way to live, for the question of `operation recover`: what each one is, its pages,
-// version or commit, when it began, and whether redirects go with it. The dashboard says the same before «Finish it».
+// version or commit, when it began, and the redirects that the server names. The dashboard asks the same.
 import type { SiteStatus } from '../core-types.js';
 import { oneLine } from '../lib/plain-text.js';
 
@@ -57,15 +57,19 @@ export const liveWriteText = (write: LiveWrite, status: SiteStatus): string =>
   oneLine(`${changeText(write, status)}${redirectsText(write)} (started ${timeText(write.created_at)})`);
 
 const MAY_GO_LIVE =
-  'Finishing looks first. What did not arrive may go live now, as it was confirmed then. Everything else of this ' +
-  'site that stopped halfway is closed too. Nothing is started again.';
+  'Recovery first checks what arrived. What did not arrive may go live now, as it was confirmed then. It also tries ' +
+  'to settle the other interrupted work of this site. No operation is started again.';
+
+const REDIRECTS_UNKNOWN = 'Where no redirects are named, the server does not say whether they change too.';
 
 /** What is said before the question. `isAgain`: another change stopped after a yes. */
-export function liveWriteLines(texts: readonly string[], isAgain: boolean): string[] {
+export function liveWriteLines(writes: readonly LiveWrite[], status: SiteStatus, isAgain: boolean): string[] {
+  const isUnknown = writes.some(({ redirects }) => !redirects);
   return [
     ...(isAgain ? ['Something else stopped meanwhile, so nothing was finished yet. This is the list now.'] : []),
     'This stopped on its way to live, and whether it arrived is not known:',
-    ...texts.map((text) => `  - ${text}`),
+    ...writes.map((write) => `  - ${liveWriteText(write, status)}`),
+    ...(isUnknown ? [REDIRECTS_UNKNOWN] : []),
     MAY_GO_LIVE,
   ];
 }
@@ -73,5 +77,6 @@ export function liveWriteLines(texts: readonly string[], isAgain: boolean): stri
 /** The same when the server knows of such changes and the list cannot be read. */
 export const unreadWriteLines = (reason: string): string[] => [
   `Something stopped on its way to live, and what it is could not be read: ${oneLine(reason)}`,
+  'A yes is for whatever stopped on its way, also what stops until then, unless the command line names the changes.',
   MAY_GO_LIVE,
 ];
