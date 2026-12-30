@@ -200,8 +200,67 @@ test('chrome: page paths of header and footer; anything else refuses the file', 
   ]);
 });
 
+const redirects = (tables) => `version: 1\nredirects:\n  from:\n${tables}`;
+
+test('redirects: CSV files and tabs of a Sheet, with the source `content` by default', () => {
+  const { config } = parse(redirects('    - path: moves.csv\n    - { source: articles, path: Moves, tab: Old }\n'));
+  assert.deepEqual(config.redirects, [
+    { source: 'content', path: 'moves.csv', tab: null },
+    { source: 'articles', path: 'Moves', tab: 'Old' },
+  ]);
+  const decomposed = parse(redirects('    - path: "cafe\\u0301/moves.csv"\n')).config.redirects;
+  assert.equal(decomposed[0].path, 'caf\u00e9/moves.csv', 'a path in NFC');
+  const most = Array.from({ length: 32 }, (_, i) => `    - path: moves-${i}.csv\n`).join('');
+  assert.equal(parse(redirects(most)).config.redirects.length, 32);
+  assert.equal(Object.hasOwn(parse('version: 1\n').config, 'redirects'), false, 'no key: none');
+});
+
+test('redirects: the engine rules, each problem at its table', () => {
+  const list = /redirects: needs a from list with 1 to 32 tables/;
+  const table = /redirects\.from: needs a relative CSV or Sheet path, optional source and a tab only for a Sheet/;
+  const tooMany = Array.from({ length: 33 }, (_, i) => `    - path: moves-${i}.csv\n`).join('');
+  assertRefused([
+    ['version: 1\nredirects:\n', list],
+    ['version: 1\nredirects: moves.csv\n', list],
+    ['version: 1\nredirects: [moves.csv]\n', list],
+    ['version: 1\nredirects: {}\n', list],
+    ['version: 1\nredirects:\n  from: moves.csv\n', list],
+    ['version: 1\nredirects:\n  from: []\n', list],
+    ['version: 1\nredirects:\n  to: [{ path: moves.csv }]\n', list],
+    ['version: 1\nredirects:\n  from: [{ path: moves.csv }]\n  status: 301\n', list],
+    [redirects(tooMany), list],
+    ...[
+      'moves.csv',
+      '{}',
+      '{ path: ../x }',
+      '{ path: ./x.csv }',
+      '{ path: a//x.csv }',
+      '{ path: /root }',
+      '{ path: "a\\\\x.csv" }',
+      '{ path: "x.csv?a" }',
+      '{ path: "x.csv#a" }',
+      '{ path: x.json }',
+      '{ path: x.JSONL }',
+      '{ path: 7 }',
+      '{ path: x.csv, tab: A }',
+      '{ path: Moves, tab: "" }',
+      '{ path: Moves, sheet: Old }',
+      '{ path: x.csv, source: Articles }',
+      `{ path: ${'a'.repeat(513)} }`,
+      `{ path: Moves, tab: ${'a'.repeat(101)} }`,
+      `{ path: x.csv, source: ${'a'.repeat(41)} }`,
+    ].map((item) => [redirects(`    - ${item}\n`), table]),
+    [redirects('    - path: moves.csv\n    - path: moves.csv\n'), /redirects\.from: lists the same table twice/],
+    [redirects('    - path: moves.csv\n    - { path: moves.csv, source: content }\n'), /lists the same table twice/],
+  ]);
+  const [problem] = parse(redirects('    - path: moves.csv\n    - path: x.json\n')).problems;
+  assert.deepEqual([problem.field, problem.line, problem.column], ['redirects.from', 5, 7]);
+});
+
 test('every key at once, and problems at the line and column of the value', () => {
-  const all = `${SETTINGS}authoring: blocks-v3\nhead:\n  fields: [number]\nchrome:\n  header: /nav\n`;
+  const pages = 'authoring: blocks-v3\nhead:\n  fields: [number]\nchrome:\n  header: /nav\n';
+  const tables = 'redirects:\n  from: [{ path: moves.csv }]\n';
+  const all = `${SETTINGS}${pages}${tables}`;
   assert.equal(problemsOf(all), '');
   const [problem] = parse('version: 1\nchrome:\n  header: nav\n').problems;
   assert.deepEqual({ line: problem.line, column: problem.column, field: problem.field }, {
