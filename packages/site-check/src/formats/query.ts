@@ -3,7 +3,7 @@
 //
 //   version: 1
 //   indices:
-//     <name>: { include: [<glob>…], exclude: [<glob>…], target: /<…>.json, properties: [<built-in>…] }
+//     <name>: { include: [<glob>…], exclude: [<glob>…], target: /<…>.json, properties: [<property>…] }
 //   sitemap: { source: <index name> }
 //
 // Unknown keys are refused at every level; the YAML subset is the strict one of yaml.ts (no tags, anchors,
@@ -40,7 +40,20 @@ export type QueryProperty = (typeof QUERY_PROPERTIES)[number];
 // Front matter keys that are neither built-in properties nor page fields: an index cannot list them.
 const NOT_PROPERTIES: readonly string[] = ['path', 'template', 'authoring'];
 
-/** Whether `property` is a built-in property; any other declared property reads the page field of that name. */
+/**
+ * Computed row properties: values the engine works out for a page, not text the author wrote. Their names have a
+ * dot, which no page field name has. `image.src` is the URL of the page image.
+ */
+export const QUERY_COMPUTED_PROPERTIES = ['image.src'] as const;
+export type QueryComputedProperty = (typeof QUERY_COMPUTED_PROPERTIES)[number];
+
+/** Whether `property` is a computed property. */
+export function isComputedProperty(property: string): property is QueryComputedProperty {
+  const computed: readonly string[] = QUERY_COMPUTED_PROPERTIES;
+  return computed.includes(property);
+}
+
+/** Whether `property` is a built-in property. One that is neither built-in nor computed reads a page field. */
 export function isBuiltInProperty(property: string): property is QueryProperty {
   const builtIn: readonly string[] = QUERY_PROPERTIES;
   return builtIn.includes(property);
@@ -49,7 +62,7 @@ export function isBuiltInProperty(property: string): property is QueryProperty {
 export const QUERY_LIMITS = Object.freeze({
   fileBytes: 64 * 1024,
   indexes: 10,
-  properties: 10,
+  properties: 20,
   globsPerList: 20,
   globLength: 200,
   targetLength: 200,
@@ -61,7 +74,7 @@ export interface QueryIndexConfig {
   include: string[];
   exclude: string[];
   target: string;
-  /** Built-in properties (QUERY_PROPERTIES) and page field names, in declared order. */
+  /** Built-in (QUERY_PROPERTIES) and computed (QUERY_COMPUTED_PROPERTIES) properties and page field names, in order. */
   properties: string[];
 }
 
@@ -318,16 +331,20 @@ function readTarget(found: Field | undefined, owner: unknown, field: string, at:
   return value;
 }
 
-// A declared property: a built-in property or the name of a page field.
-const isPropertyName = (name: string): boolean =>
+// A declared property: a built-in property, a computed property or the name of a page field.
+const isPropertyName = (name: string): boolean => isComputedProperty(name) || isPageFieldName(name);
+const isPageFieldName = (name: string): boolean =>
   name.length <= PAGE_FIELD_NAME_MAX_LENGTH && PAGE_FIELD_NAME_PATTERN.test(name);
 const PROPERTY_RULE =
-  `use a built-in property (${QUERY_PROPERTIES.join(', ')}) or a page field name ` +
+  `use a built-in property (${QUERY_PROPERTIES.join(', ')}), ` +
+  `a computed property (${QUERY_COMPUTED_PROPERTIES.join(', ')}) or a page field name ` +
   `(a lower-case letter, then lower-case letters, digits and _, at most ${PAGE_FIELD_NAME_MAX_LENGTH} characters)`;
 
 function readProperties(found: Field | undefined, owner: unknown, field: string, at: Report): string[] | null {
   if (!found) {
-    const kinds = `built-in properties (${QUERY_PROPERTIES.join(', ')}) and page field names`;
+    const kinds =
+      `built-in properties (${QUERY_PROPERTIES.join(', ')}), ` +
+      `computed properties (${QUERY_COMPUTED_PROPERTIES.join(', ')}) and page field names`;
     at(owner, field, `\`properties\` is required: a list of ${kinds}; \`path\` is always included`);
     return null;
   }
