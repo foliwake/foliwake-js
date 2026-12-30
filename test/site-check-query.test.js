@@ -47,7 +47,7 @@ test('the specification example parses into indices in declared order and a site
     ],
   );
   assert.deepEqual(config.indices[1].exclude, []);
-  assert.deepEqual(config.sitemap, { source: 'default' });
+  assert.deepEqual(config.sitemap, { source: 'default', target: '/sitemap.xml' });
   assert.equal(parse(SPEC_EXAMPLE.replace(/sitemap:\n {2}source: default\n/, '')).config.sitemap, null);
 });
 
@@ -151,7 +151,29 @@ test('index names, targets (normalised, unique, reserved) and properties (built-
   for (const key of ['template', 'authoring'])
     assert.match(problemsOf(props(`[${key}]`)), new RegExp(`"${key}" is a front matter key the index cannot list`));
   assert.match(problemsOf(props('title')), /must be a list/);
-  assert.match(problemsOf(props(`[${Array(11).fill('title').join(', ')}]`)), /at most 10/);
+});
+
+const withProperties = (list) =>
+  oneIndex(`    include: ["/**"]\n    target: /a.json\n    properties: [${list.join(', ')}]\n`);
+
+test('image.src is the one computed property; every other name with a dot is refused with the allowed names', () => {
+  const listed = ['image', 'image.src', 'title'];
+  assert.deepEqual(parse(withProperties(listed)).config.indices[0].properties, listed);
+  assert.match(problemsOf(withProperties(['image.src', 'image.src'])), /"image\.src" is listed twice/);
+  const dotted = ['image.srcset', 'image.alt', 'image.', '.src', 'Image.src', 'image.src.x', 'title.src'];
+  for (const name of dotted) {
+    const allowed =
+      `property "${name}" is not a property name; use a built-in property (id, title, description, lang), ` +
+      'a computed property (image.src) or a page field name (a lower-case letter, then lower-case letters, digits ' +
+      'and _, at most 32 characters)';
+    assert.ok(problemsOf(withProperties([name])).endsWith(allowed), problemsOf(withProperties([name])));
+  }
+});
+
+test('an index lists at most 20 properties', () => {
+  const names = (count) => Array.from({ length: count }, (_, i) => `field_${i}`);
+  assert.equal(parse(withProperties(names(20))).config.indices[0].properties.length, 20);
+  assert.match(problemsOf(withProperties(names(21))), /21 properties are listed; at most 20 are allowed/);
 });
 
 test('encoding: strict UTF-8 (a U+FFFD character in a comment is valid; malformed bytes are not)', () => {
@@ -280,4 +302,42 @@ test('pathological globs stay within the matching bound', () => {
   assert.equal(globMatches(star, `/${'a'.repeat(100)}`), false);
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
   assert.ok(ms < 200, `bounded matching took ${ms} ms`);
+});
+
+test('sitemap.target: an .xml path outside the reserved prefixes; default /sitemap.xml', () => {
+  const withTarget = (target) =>
+    SPEC_EXAMPLE.replace('  source: default\n', `  source: default\n  target: ${target}\n`);
+  assert.deepEqual(parse(withTarget('/news/sitemap.xml')).config.sitemap, {
+    source: 'default',
+    target: '/news/sitemap.xml',
+  });
+  assert.match(problemsOf(withTarget('/news/sitemap.json')), /sitemap\.target.*must end in \.xml/);
+  assert.match(problemsOf(withTarget('news/sitemap.xml')), /sitemap\.target.*absolute path/);
+  assert.match(problemsOf(withTarget('/media/sitemap.xml')), /sitemap\.target.*reserved prefix \/media\//);
+  assert.match(problemsOf(withTarget('/News/Sitemap.xml')), /sitemap\.target.*normalised path/);
+  assert.match(problemsOf(withTarget('[1]')), /sitemap\.target.*must be a path/);
+});
+
+test('sitemap.target beside image.src, every refused form, and a target without a source', () => {
+  const withSitemap = (fields) => `${withProperties(['title', 'image.src'])}sitemap:\n${fields}`;
+  const { config } = parse(withSitemap('  source: a\n  target: /news/sitemap.xml\n'));
+  assert.deepEqual(config.sitemap, { source: 'a', target: '/news/sitemap.xml' });
+  assert.equal(parse(withSitemap('  source: a\n')).config.sitemap.target, '/sitemap.xml');
+  const normalised =
+    'must be a normalised path: lower-case segments of a-z, 0-9, -, _ and . that do not start with a dot ' +
+    '(no empty, . or .. segments)';
+  const refused = {
+    '/news/sitemap.json': 'must end in .xml',
+    'news/sitemap.xml': 'must be an absolute path (start with /)',
+    '/news//sitemap.xml': normalised,
+    '/news/../sitemap.xml': normalised,
+    '/news/.xml': normalised,
+    '/code/sitemap.xml': 'is under the reserved prefix /code/',
+    [`/${'a'.repeat(200)}.xml`]: 'is longer than 200 characters',
+  };
+  for (const [target, problem] of Object.entries(refused)) {
+    const found = problemsOf(withSitemap(`  source: a\n  target: ${target}\n`));
+    assert.ok(found.endsWith(`sitemap.target: target ${JSON.stringify(target)} ${problem}`), found);
+  }
+  assert.match(problemsOf(withSitemap('  target: /news/sitemap.xml\n')), /`sitemap\.source` is required/);
 });
