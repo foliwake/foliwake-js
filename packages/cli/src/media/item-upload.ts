@@ -2,10 +2,19 @@
 // where a large file goes in parts and is resumed. A server older than that section takes pictures only, each whole.
 import type { CoreInput } from '@foliwake/core-contract';
 
+import { waitForCheck } from '../files/acceptance.js';
 import { isOlderEngineAnswer } from '../files/ensure-blobs.js';
 import { type BlobId, checkBlobs } from '../files/files-api.js';
 import { type FilesClient, call, filesUrl, forCatalog, unexpectedAnswer } from '../files/files-http.js';
-import { type LocalFile, type Tally, countedPut, uploadFile, wholeFile } from '../files/upload.js';
+import {
+  type LocalFile,
+  type ObjectAnswer,
+  type Tally,
+  batchUpload,
+  countedPut,
+  uploadFile,
+  wholeFile,
+} from '../files/upload.js';
 import { type ItemFormat, kindOf } from './item-kinds.js';
 import { codeOf } from './requests.js';
 
@@ -71,17 +80,29 @@ export async function sendItemFile(files: FilesClient, file: ItemFile, tally: Ta
   }
 }
 
-/**
- * Sends the file of an item once more when the storage lost it, which the catalog does not know; whether it was sent.
- * Returns only once the server says that it has the file: a refusal, a check that does not end and any other answer is
- * thrown. A server older than the uploads for the catalog cannot be asked: its item is taken as it is.
- */
-export async function storedAgain(files: FilesClient, file: ItemFile, tally: Tally): Promise<boolean> {
-  const before = tally.sent;
+/** The first question of an upload; null: the server is older than the uploads for the catalog. */
+async function firstAnswer(client: FilesClient, file: ItemFile): Promise<ObjectAnswer | null> {
+  const wait = waitForCheck(client, file);
+  wait.begin();
   try {
-    await uploadFile(forCatalog(files), file, { tally });
+    return await batchUpload(client, file, wait);
   } catch (error) {
     if (!isOlderEngineAnswer(error)) throw error;
+    return null;
   }
-  return tally.sent > before;
+}
+
+/**
+ * Has the server store the file of an item again when its storage lost it, which the catalog does not know; whether it
+ * had. Returns only once the server says that it has the file: whatever fails after its first answer is thrown. An
+ * older server cannot be asked: its item is taken as it is.
+ */
+export async function storedAgain(files: FilesClient, file: ItemFile, tally: Tally): Promise<boolean> {
+  const client = forCatalog(files);
+  const first = await firstAnswer(client, file);
+  if (first === null) return false;
+  const before = tally.sent;
+  await uploadFile(client, file, { tally, first });
+  // Nothing is sent when all parts of an interrupted upload were there; a file can also get lost during the wait.
+  return first.status === 'missing' || tally.sent > before;
 }

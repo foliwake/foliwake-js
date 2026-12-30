@@ -512,6 +512,37 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
       }
     });
 
+    const refusedAs = (status, code) => ({ status, body: { error: { code, message: 'No.' } } });
+    for (const [what, bytes, pattern, answer] of [
+      ['the PUT', MP3, /^PUT \/catalog\//, refusedAs(405, 'METHOD_NOT_ALLOWED')],
+      ['the completion', LARGE, /complete$/, refusedAs(404, 'NOT_FOUND')],
+    ]) {
+      test(`after the answer "missing" a failure of ${what} is told, also one as of an older server`, async () => {
+        const project = await home.folder({ 'a.mp3': bytes });
+        const add = ['add', 'a.mp3', '--as', 'x', '--update'];
+        await done(project, add);
+        loseAll();
+        api.state.intercept = (request) => (pattern.test(request) ? answer : undefined);
+        const run = await failed(project, add);
+        assert.doesNotMatch(run.stdout, /already there/);
+        assert.equal(api.state.stored.size, 0);
+      });
+    }
+
+    test('of which only the completion was left: it is stored again, though this run sends nothing', async () => {
+      const project = await home.folder({ 'a.mp3': LARGE });
+      const add = ['add', 'a.mp3', '--as', 'x', '--update', '--title', 'New'];
+      await done(project, ['add', 'a.mp3', '--as', 'x']);
+      loseAll();
+      const refuse = (pattern) => (request) => (pattern.test(request) ? refusedAs(403, 'ROLE_FORBIDS') : undefined);
+      api.state.intercept = refuse(/complete$/);
+      await failed(project, add);
+      api.state.intercept = refuse(/media\.edit$/);
+      const [row] = (await failed(project, [...add, '--json'])).json.failed;
+      assert.deepEqual([row.changed.storedAgain, row.sent], [true, 0]);
+      assert.equal(api.state.stored.size, 1);
+    });
+
     test('that was sent again stays in the report when the words after it are refused', async () => {
       const project = await home.folder({ 'a.mp3': MP3 });
       await done(project, ['add', 'a.mp3', '--as', 'x']);

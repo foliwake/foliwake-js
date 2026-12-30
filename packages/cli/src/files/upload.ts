@@ -45,7 +45,7 @@ type UploadAction =
 
 type SessionAction = Extract<UploadAction, { partBytes: number }>;
 
-type ObjectAnswer =
+export type ObjectAnswer =
   | { sha256: string; status: 'present' }
   | Pending
   | { sha256: string; status: 'missing'; upload: UploadAction }
@@ -76,7 +76,7 @@ function fitsFile(answer: ObjectAnswer, file: BlobId): boolean {
 }
 
 /** The `upload` batch of one file. */
-async function batchUpload(client: FilesClient, file: BlobId, wait: Wait): Promise<ObjectAnswer> {
+export async function batchUpload(client: FilesClient, file: BlobId, wait: Wait): Promise<ObjectAnswer> {
   const { sha256, bytes, ext } = file;
   const json = JSON.stringify({ operation: 'upload', objects: [{ sha256, bytes, ext }] });
   const answer = await call(client, `${filesUrl(client)}/batch`, { method: 'POST', json, wait });
@@ -315,7 +315,7 @@ interface Upload {
   last: Pending | null;
   tally: Tally;
   triesLeft: number;
-  first: Pending | null;
+  first: ObjectAnswer | null;
 }
 
 const lostAfterSending = (): FilesApiError =>
@@ -368,8 +368,8 @@ async function step(upload: Upload): Promise<boolean> {
 export interface UploadOptions {
   /** Counts the bytes sent, also of an upload that fails. */
   tally?: Tally;
-  /** The server checks the stored file already: only the end of that check is waited for, and no other is begun. */
-  first?: Pending | null;
+  /** What the server said of the file already, such as that its check runs: it is not asked for that again. */
+  first?: ObjectAnswer | null;
 }
 
 /**
