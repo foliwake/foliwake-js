@@ -432,6 +432,76 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
     });
   });
 
+  describe('a file that an item shows and the storage lost', () => {
+    const FILES = [
+      ['a picture', 'a.png', MP3, []],
+      ['a recording', 'a.mp3', MP3, []],
+      ['a large recording, in parts', 'a.mp3', LARGE, []],
+      ['a download', 'a.pdf', PDF, []],
+      ['a recording kept as a download', 'a.mp3', MP3, ['--as-file']],
+    ];
+    /** All of the storage is gone, and the uploads that are over with it. */
+    const loseAll = () => {
+      api.state.stored.clear();
+      api.state.sessions.clear();
+    };
+    for (const [what, file, bytes, flags] of FILES) {
+      for (const update of [[], ['--update']]) {
+        test(`${what}: ${['add', ...update].join(' ')} stores it again and changes no item`, async () => {
+          const project = await home.folder({ [file]: bytes });
+          const add = ['add', file, '--as', 'x', ...flags, ...update];
+          await done(project, add);
+          const [[key]] = [...api.state.stored];
+          const item = structuredClone(catalog().find('x'));
+          loseAll();
+          const told = await done(project, add);
+          assert.match(
+            told.stdout,
+            /already there as x, version 1; the server had lost the file, and it is stored again/,
+          );
+          assert.deepEqual(api.state.stored.get(key), bytes);
+          assert.deepEqual(catalog().find('x'), item);
+
+          loseAll();
+          const [row] = (await done(project, [...add, '--json'])).json.added;
+          assert.deepEqual([row.outcome, row.storedAgain, row.sent], ['unchanged', true, bytes.length]);
+          const [same] = (await done(project, [...add, '--json'])).json.added;
+          assert.deepEqual([same.outcome, same.storedAgain, same.sent], ['unchanged', undefined, 0]);
+        });
+      }
+    }
+
+    test('with new words both are told; push --images names the picture that it stored again', async () => {
+      const project = await home.folder({ 'content/a.png': MP3, 'content/b.png': PDF });
+      await done(project, ['push', '--images']);
+      api.state.stored.delete(`${sha256Of(MP3)}.png`);
+      const words = await done(project, ['add', 'content/a.png', '--update', '--alt', 'New']);
+      assert.match(
+        words.stdout,
+        /a is updated, now at version 1; the server had lost the file, and it is stored again/,
+      );
+      api.state.stored.delete(`${sha256Of(MP3)}.png`);
+      const pushed = await done(project, ['push', '--images']);
+      assert.match(pushed.stdout, /^a\.png: .*stored again/m);
+      assert.doesNotMatch(pushed.stdout, /b\.png/);
+    });
+
+    test('an answer other than "missing" sends nothing, and no answer is an error', async () => {
+      const project = await home.folder({ 'a.mp3': MP3 });
+      const add = ['add', 'a.mp3', '--as', 'x', '--update'];
+      await done(project, add);
+      const sha256 = sha256Of(MP3);
+      const refused = { status: 'refused', code: 'CONTENT_DATA_TOO_LARGE', message: 'Not any more.' };
+      for (const answer of [{ status: 'verifying', retryAfter: 1 }, { status: 'unverified' }, refused]) {
+        api.state.batchAnswers.set(sha256, [answer]);
+        assert.match((await done(project, add)).stdout, /already there as x, version 1 \(nothing sent\)/);
+      }
+      const forbidden = { status: 403, body: { error: { code: 'ROLE_FORBIDS', message: 'You may not.' } } };
+      api.state.intercept = (request) => (request === 'POST /catalog/batch' ? forbidden : undefined);
+      assert.match((await failed(project, add)).stderr, /ROLE_FORBIDS/);
+    });
+  });
+
   describe('an older server', () => {
     beforeEach(() => (catalog().takesFiles = false));
 
@@ -451,6 +521,14 @@ describe('foliwake asset, files of any type', { timeout: 300_000 }, () => {
       assert.deepEqual([run.json.added[0].outcome, run.json.added[0].sent], ['created', LARGE.length]);
       assert.deepEqual(requests(/^PUT/), [`PUT /${sha256Of(LARGE)}.png`]);
       assert.match((await done(project, ['ls'])).stdout, /^a +image +png/);
+    });
+
+    test('is not asked for a lost file: a picture that is there is taken as it is', async () => {
+      const project = await home.folder({ 'content/a.png': MP3 });
+      await done(project, ['add', 'content/a.png']);
+      const again = await done(project, ['add', 'content/a.png', '--update']);
+      assert.match(again.stdout, /already there as a, version 1 \(nothing sent\)/);
+      assert.equal(requests(/^PUT/).length, 1);
     });
   });
 

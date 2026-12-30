@@ -5,7 +5,7 @@ import type { CoreInput } from '@foliwake/core-contract';
 import { isOlderEngineAnswer } from '../files/ensure-blobs.js';
 import { type BlobId, checkBlobs } from '../files/files-api.js';
 import { type FilesClient, call, filesUrl, forCatalog, unexpectedAnswer } from '../files/files-http.js';
-import { type LocalFile, type Tally, countedPut, uploadFile, wholeFile } from '../files/upload.js';
+import { type LocalFile, type Tally, countedPut, isMissing, uploadFile, wholeFile } from '../files/upload.js';
 import { type ItemFormat, kindOf } from './item-kinds.js';
 import { codeOf } from './requests.js';
 
@@ -69,4 +69,18 @@ export async function sendItemFile(files: FilesClient, file: ItemFile, tally: Ta
     if (!isPicture(file)) throw new NoCatalogFiles(files);
     await sendWhole(files, file, tally);
   }
+}
+
+/**
+ * Sends the file of an item once more when the storage lost it; whether it did. The catalog does not know of such a
+ * loss. A server older than the uploads for the catalog cannot be asked: its item is taken as it is.
+ */
+export async function storedAgain(files: FilesClient, file: ItemFile, tally: Tally): Promise<boolean> {
+  const client = forCatalog(files);
+  const isLost = await isMissing(client, file).catch((error: unknown) => {
+    if (isOlderEngineAnswer(error)) return false;
+    throw error;
+  });
+  if (isLost) await uploadFile(client, file, { tally });
+  return isLost;
 }

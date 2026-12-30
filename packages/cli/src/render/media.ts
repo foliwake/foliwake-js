@@ -75,12 +75,13 @@ export function itemLines(item: MediaItem): string[] {
   ];
 }
 
-export function addedLine({ file, path, version, outcome, sent }: AddedItem): string {
+export function addedLine({ file, path, version, outcome, sent, storedAgain }: AddedItem): string {
   const bytes = sent === 0 ? 'nothing sent' : `${sizeOf(sent)} sent`;
   const lines = {
     created: `added as ${path}`,
     changed: `${path} is updated, now at version ${version}`,
     unchanged: `already there as ${path}, version ${version}`,
   };
-  return `${file}: ${lines[outcome]} (${bytes})`;
+  const again = storedAgain ? '; the server had lost the file, and it is stored again' : '';
+  return `${file}: ${lines[outcome]}${again} (${bytes})`;
 }

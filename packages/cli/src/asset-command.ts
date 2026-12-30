@@ -125,7 +125,7 @@ export abstract class AssetCommand extends Command {
     const guard = (this.guard ??= await this.replaceGuard(how.allPages));
     const options = { ...how.options, beforeReplace: (item: MediaItem) => guard.check(catalog, item) };
     const added = await addItem(catalog, source, how.name, options, how.progress);
-    if (how.quiet && added.outcome === 'unchanged') return added;
+    if (how.quiet && added.outcome === 'unchanged' && !added.storedAgain) return added;
     this.log(addedLine(added));
     if (!how.quiet) this.log(`  ${added.reference}`);
     return added;

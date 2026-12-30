@@ -322,6 +322,10 @@ foliwake asset push --images                              # every picture of con
 - Without `--as` the name is the path below `content/` without the extension, in small letters: accents go, and other
   characters become `-` (`Signs/Left arm (final).png` is `signs/left-arm-final`). A picture elsewhere needs `--as`.
 - Nothing is written in the project. The bytes are sent only when the server does not have them.
+- The server is asked for the bytes also when the item shows this file already. When its storage has lost them, `add`
+  and `push --images` send them again and say so (`storedAgain` in the row of `--json`); the item stays as it is. A
+  server that is too old to be asked is taken at its word. `asset send` and `asset import` do not ask this for a file that
+  is there already: run `asset add` for it.
 - The same picture under the same name again changes nothing. Another picture under a name that is there is refused
   without `--update`: the catalog does not know which file an item came from. A picture that another item shows is
   not made a second item, but refused with the name of that item, unless `--allow-duplicate` is given. That holds for new
