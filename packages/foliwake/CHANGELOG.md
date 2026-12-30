@@ -1,5 +1,17 @@
 # foliwake
 
+## 0.31.0
+
+### Patch Changes
+
+- Updated dependencies [bcfb273]
+- Updated dependencies [ecc4f60]
+- Updated dependencies [a63fca6]
+- Updated dependencies [bcfb273]
+- Updated dependencies [bcfb273]
+- Updated dependencies [bcfb273]
+  - @foliwake/cli@0.31.0
+
 ## 0.30.0
 
 ### Patch Changes

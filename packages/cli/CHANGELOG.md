@@ -1,5 +1,104 @@
 # @foliwake/cli
 
+## 0.31.0
+
+### Minor Changes
+
+- bcfb273: `foliwake docker backup` exits 1 when it could save only the data, because the image is older or the settings are not on
+  this computer. The backup is written as before, and the command says that the settings are not in it. A nightly job now
+  notices. The backup that `docker update` makes by itself goes on as before.
+- ecc4f60: `foliwake docker backup` saves a whole instance: the data, its settings (`.env` and `compose.yaml`), which image ran,
+  and files that `--include` names. The server keeps running. `foliwake docker restore --from <archive>` brings the
+  instance back from that one file, on a new computer too, and leaves it stopped, on the exact image that ran; `foliwake
+  docker start` then makes its containers from the restored settings. Into an instance that exists it restores the data
+  and leaves the settings. `--image` names another image to restore with. The new `foliwake docker compare` compares
+  each site with its bucket and changes nothing. All of this needs a Foliwake image that knows such archives. With an
+  older one `backup` saves the data alone, as before, and says so. Older archives can still be restored.
+  
+  `docker restore --replace` needs an image that checks the whole archive before it touches the present data. With an
+  older one it is refused; `--image` names a newer one. Without a name `docker restore` takes the instance that a new
+  archive is of.
+  
+  `foliwake docker update` makes this backup before it writes the new settings, so the archive has the settings and the
+  image that ran. An update that was stopped after Docker had switched the container is settled by the next one, before
+  it begins: finished, with the refresh of the caches and the command that rolls back, or taken back when the image
+  before is asked for. `docker start` and `docker restart` refuse while the servers of both images are there.
+  
+  The commands that change or start an instance exclude each other on one computer: a second one is refused at once and
+  says which one runs.
+  
+  `foliwake docker remove` no longer deletes the backups in the settings folder of the instance. A helper container that
+  could not be removed is named, with the command that removes it.
+- a63fca6: Encrypted copies of a Docker instance in a bucket of their own. `foliwake docker backup-setup` asks for the bucket, its
+  key and public keys of `age`, tries them, and keeps them in a private `backup.env`. `foliwake docker backup --to-remote`
+  makes the archive of the whole instance, encrypts it, uploads it and reads it back; its exit code is 0 only when the new
+  copy is good and recorded, and `--keep-local <n>` then deletes older archives of this command whose copy was verified.
+  `foliwake docker backup-status` tells the age of the last good copy and exits 1 when there is none or it is older than
+  30 hours; `docker status` has a line about it. `foliwake docker backup-timer` prints a systemd timer and a cron line for
+  every night. `foliwake docker restore --from-remote backup.env --identity <key>` brings the instance back on a new
+  computer that has nothing but these two files. On Windows this works in WSL. All of this needs a Foliwake image whose
+  engine knows encrypted copies.
+  
+  `foliwake docker remove` also leaves `backup.env` in the settings folder, and names it.
+  
+  The commands clean up after themselves when the terminal or the SSH connection is lost (SIGHUP), as after Ctrl-C.
+  
+  `@foliwake/core-contract` is that of the engine's main: `redirects.check` and `redirects.test`, the optional
+  `liveWrites` of `operations.recover`, and the optional `abandoned` of an operation.
+- bcfb273: `foliwake release diff --page <page>` printed a command that published every changed page. It now prints one for that
+  page alone. For this `foliwake publish` has `--page <id or address>`, which may be given several times and also names a
+  page that has no file in the folder. The commands that `foliwake publish` advises after a refusal, or when new code
+  waits in the preview, name the files and pages that were chosen as well.
+  
+  When pages are named and none of them is there to publish, `foliwake publish` stops, also with `--with-code`: before, it
+  released the new code alone. Pages named by ID or address need no `content/` folder.
+  
+  `foliwake publish` with new code checks that the pictures and data files of the chosen pages are still those of the
+  reviewed preview, as far as the server tells them, and stops when one was replaced in Media since. Before it asks, it
+  names the pages of which the server does not tell all, and says that texts such as alt texts are not compared.
+  
+  `release diff` and the question name redirects that go live with new code when the server accepts them then. When only
+  the preview prepared for the release shows them, a terminal asks a second time before anything goes live; with `--yes`
+  the command goes on and says it. When the server does not take the redirects as they are, what it says is printed.
+- bcfb273: `foliwake asset add`, with and without `--update`, and `asset push --images` ask the server for the bytes of a file also
+  when its item shows that file already. When the storage has lost them, the file is sent again and the command says that
+  it is stored again (`storedAgain` with `--json`). The item does not change. Before, nothing was sent.
+  When the server does not say that it has the file, because it refuses it or cannot check it, the command says so and
+  exits 1.
+- bcfb273: **BREAKING** `foliwake release rollback <release>`, `code rollback`, `page unpublish`, `account keys revoke` and
+  `credential rm` acted at once, also with `--json`. They now ask in a terminal, and need `--yes` without one or with
+  `--json`; else they change nothing and exit 2. Add `--yes` to scripts that run them.
+  
+  These still do not ask, since pipelines run them or they can be taken back: `code deploy`, `code release`,
+  `migration commit`, `branch update`, `branch delete`, `code prepare` (which makes the first release of a new site),
+  `page unpreview`, `asset trash` and `operation cancel`.
+  
+  **BREAKING** `publish` and `project unpublish` exit 2 instead of 1 when nobody agreed: without a terminal and `--yes`,
+  and with `--yes` alone where there is new code. With `--json`, `source add` and a refusal for a missing `--yes` or
+  `--confirm` exit 2 too, instead of 1.
+  
+  `--yes=false`, `--yes=0` and any other value counted as a yes. `--yes` with a value is now refused by every command.
+  
+  Questions are written to stderr. A command whose stdout goes into a pipe or a file asks in the terminal, where most
+  commands refused. `foliwake docker …` and `foliwake create` go on asking on stdout, and only when that is a terminal.
+  `--interactive` no longer asks where there is no terminal. `login --json` never asks for the server.
+  With `--json`, `page replace`, `site delete` and `site reset-storage` no longer ask; they need `--yes` or `--confirm`.
+
+### Patch Changes
+
+- Updated dependencies [a63fca6]
+- Updated dependencies [2e79f36]
+- Updated dependencies [8636d75]
+- Updated dependencies [5cf7ba8]
+- Updated dependencies [2e79f36]
+- Updated dependencies [23508ca]
+  - @foliwake/core-contract@0.31.0
+  - @foliwake/site-check@0.31.0
+  - create-foliwake@0.31.0
+  - @foliwake/block-kit@0.31.0
+  - @foliwake/blocks-contract@0.31.0
+  - @foliwake/server@0.31.0
+
 ## 0.30.0
 
 ### Minor Changes

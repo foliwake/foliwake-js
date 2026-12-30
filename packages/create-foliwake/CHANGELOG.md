@@ -5,6 +5,20 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.31.0
+
+### Patch Changes
+
+- 23508ca: The agent skill in new projects explains the warning `MARKDOWN_BLOCK_AS_TEXT`: a block that is shown as plain text.
+- Updated dependencies [a63fca6]
+- Updated dependencies [2e79f36]
+- Updated dependencies [8636d75]
+- Updated dependencies [5cf7ba8]
+- Updated dependencies [2e79f36]
+  - @foliwake/core-contract@0.31.0
+  - @foliwake/site-check@0.31.0
+  - @foliwake/block-kit@0.31.0
+
 ## 0.30.0
 
 ### Patch Changes

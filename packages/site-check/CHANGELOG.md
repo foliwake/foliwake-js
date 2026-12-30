@@ -5,6 +5,37 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.31.0
+
+### Minor Changes
+
+- 2e79f36: `query.yaml`: an index can list `image.src`, the address of a page's picture, and up to 20 properties (10 before). Any
+  other name with a dot is refused, and the message names what is allowed.
+  Update every server that publishes the site first. An older engine refuses a code release with `image.src`, and one with
+  an index of 11 to 20 properties. With such a release live it can neither publish nor preview the site, so make a release
+  live that has neither before you go back to an older engine.
+- 8636d75: **BREAKING** for code that builds a `SiteConfig` itself: it now has the required field `pageImage`. Add
+  `pageImage: null` to keep what you had.
+  
+  `site.yaml`: `pageImage: first` is accepted. A page that names no `image` then has the first picture of its body as its
+  page image, in link previews and in indexes with `image.src`. Any other value is refused, and the message names what is
+  allowed. `parseSiteConfig` returns the setting as `pageImage`, `null` when the file does not have it.
+  Update every server and Worker of the site first: an older engine refuses such a code release, and an older Worker
+  answers `503` for live pages.
+- 5cf7ba8: `site.yaml`: `redirects.from`, the tables of old and new addresses, is accepted and checked by the engine's rules.
+  Before, the check refused `redirects` as an unknown key, although the engine takes it. `parseSiteConfig` returns the
+  tables as `redirects`; the field is absent when the file does not have the key.
+- 2e79f36: **BREAKING** for code that builds a `QueryConfig` itself: `sitemap` now has the required field `target`. Add
+  `target: '/sitemap.xml'` to keep the address you had.
+  
+  `query.yaml`: `sitemap.target`, the path the sitemap is served at (such as `/news/sitemap.xml`), is accepted and checked
+  by the engine's rules. Before, the check refused it as an unknown key, although the engine takes it. `parseQueryConfig`
+  returns it as `sitemap.target`, `/sitemap.xml` when the file names none.
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.31.0
+
 ## 0.30.0
 
 ### Patch Changes
