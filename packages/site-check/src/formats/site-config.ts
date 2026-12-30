@@ -18,6 +18,8 @@
 //   chrome:                       # the pages whose bodies are every page's <header> and <footer>
 //     header: /nav
 //     footer: /footer
+//   redirects:                    # the tables of old and new addresses (redirect-settings.ts)
+//     from: [{ path: moves.csv }]
 //
 // `authoring` is the default dialect of the site's pages; front matter overrides it per page.
 // No file, or no key, means the default of that key. Pure: no store, no clock, no environment.
@@ -25,6 +27,7 @@ import { BLOCKS_ENTRY_RULE, type BlocksEntry, parseBlocksEntry } from './blocks-
 import { AUTHORING_DIALECTS, PAGE_FIELD_NAME_MAX_LENGTH, PAGE_FIELD_NAME_PATTERN } from './constants.js';
 import { assetPrefixProblem } from './delivery-paths.js';
 import { globProblem } from './query.js';
+import { type RedirectSource, readRedirects } from './redirect-settings.js';
 import { CHROME_SLOTS, type SiteChrome, chromePathProblem } from './site-chrome.js';
 import { HEAD_SETTING_KEYS, type SiteHead, readHeadSettings } from './site-head.js';
 import {
@@ -42,6 +45,7 @@ import {
   yamlProblems,
 } from './yaml.js';
 
+export type { RedirectSource } from './redirect-settings.js';
 export type { SiteChrome } from './site-chrome.js';
 export type { SiteHead, ThemeColors } from './site-head.js';
 
@@ -76,6 +80,8 @@ export interface SiteConfig {
   head: SiteHead | null;
   /** The fragment pages of the site's header and footer (`chrome`); null: pages have none. */
   chrome: SiteChrome | null;
+  /** The tables of old and new addresses (`redirects.from`), in this order; no key: the file has no `redirects`. */
+  redirects?: RedirectSource[];
 }
 
 /** The settings of a site without `site.yaml`, or of a file with only `version: 1`. */
@@ -95,7 +101,7 @@ export type SiteConfigResult =
 type Recorder = ReturnType<typeof problemRecorder>;
 type Pair = { key: unknown; value: unknown };
 
-const ROOT_KEYS = ['version', 'authoring', 'delivery', 'links', 'blocks', 'head', 'chrome'];
+const ROOT_KEYS = ['version', 'authoring', 'delivery', 'links', 'blocks', 'head', 'chrome', 'redirects'];
 const DELIVERY_KEYS = ['assetPrefix', 'csp'];
 const LINKS_KEYS = ['external'];
 const HEAD_KEYS = ['fields', ...HEAD_SETTING_KEYS];
@@ -281,6 +287,10 @@ function readChrome(pair: Pair | undefined, at: Recorder): SiteChrome | null {
   return chrome;
 }
 
+function readRedirectTables(pair: Pair | undefined, at: Recorder): Pick<SiteConfig, 'redirects'> {
+  return pair ? { redirects: readRedirects(pair.value, at) } : {};
+}
+
 // The settings of a root mapping; every problem goes to `at`.
 function readSettings(root: { items: unknown[] }, at: Recorder): SiteConfig {
   const fields = pairsOf(root, ROOT_KEYS, null, at);
@@ -292,6 +302,7 @@ function readSettings(root: { items: unknown[] }, at: Recorder): SiteConfig {
     blocks: readBlocks(fields.get('blocks'), at),
     ...readHead(fields.get('head'), at),
     chrome: readChrome(fields.get('chrome'), at),
+    ...readRedirectTables(fields.get('redirects'), at),
   };
 }
 
