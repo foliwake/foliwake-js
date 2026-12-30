@@ -17,5 +17,6 @@ and with `--yes` alone where there is new code. With `--json`, `source add` and 
 `--yes=false`, `--yes=0` and any other value counted as a yes. `--yes` with a value is now refused by every command.
 
 Questions are written to stderr. A command whose stdout goes into a pipe or a file asks in the terminal, where most
-commands refused or took their defaults (also `foliwake docker install`: `--no-interactive` keeps it from asking).
+commands refused. `foliwake docker …` and `foliwake create` go on asking on stdout, and only when that is a terminal.
+`--interactive` no longer asks where there is no terminal. `login --json` never asks for the server.
 With `--json`, `page replace`, `site delete` and `site reset-storage` no longer ask; they need `--yes` or `--confirm`.

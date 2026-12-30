@@ -85,7 +85,7 @@ export default class Login extends Command {
   /** The server as typed, or asked for in a terminal; without either, a usage error. */
   private async typedServer(typed: string | undefined): Promise<string> {
     if (typed !== undefined) return typed;
-    const asked = isAttended() ? await askServer() : null;
+    const asked = !this.jsonEnabled() && isAttended() ? await askServer() : null;
     if (asked === null) this.error(NO_SERVER, { exit: 2 });
     return asked;
   }

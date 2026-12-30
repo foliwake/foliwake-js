@@ -22,7 +22,7 @@ import { type PromptStreams, askConnect, askNewSiteId, askServer } from './lib/p
 import { shellWord } from './lib/shell-word.js';
 import { cloudConfigured, serverOrigin } from './remote/servers.js';
 import { COMMAND, setting } from './settings.js';
-import { questionStreams } from './terminal.js';
+import type { QuestionStreams } from './terminal.js';
 
 export interface ConnectStep {
   /** The project folder, as created. */
@@ -42,7 +42,8 @@ export interface ConnectStep {
   repository?: string | undefined;
   /** Create the site without the project settings it cannot take (`connect --skip-settings`). */
   skipSettings?: boolean | undefined;
-  prompts: PromptStreams;
+  /** Where it asks; `interactive` was decided by these. */
+  prompts: QuestionStreams;
   signIn: (origin: string) => Promise<boolean>;
   /** In a terminal: told the server once it is known (--server, FOLIWAKE_SERVER or the answer). */
   onServer?: (origin: string) => void;
@@ -53,7 +54,7 @@ export interface ConnectStep {
 type Run = (server: string | null, site?: string) => Promise<number>;
 
 function relinkOf(step: ConnectStep) {
-  const ask = terminalQuestions(questionStreams(), { ask: step.interactive });
+  const ask = terminalQuestions(step.prompts, { ask: step.interactive });
   return { relink: step.relink, confirmRelink: ask.confirmRelink, pickOrg: ask.pickOrg };
 }
 

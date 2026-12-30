@@ -8,7 +8,7 @@ import { Command, Flags } from '@oclif/core';
 import { ServerAddressError, serverOrigin } from '../remote/servers.js';
 import { COMMAND } from '../settings.js';
 import { insecureStorageFlag } from '../sign-in-flags.js';
-import { isAttended, questionStreams } from '../terminal.js';
+import { mayAsk, questionStreams } from '../terminal.js';
 
 type Linked = { server: string | null; site: string; created: boolean };
 
@@ -102,8 +102,7 @@ export default class Connect extends Command {
   }
 
   private interactiveOf(asked: boolean | undefined): boolean {
-    const tty = isAttended();
-    return (asked ?? tty) && !this.jsonEnabled() && tty;
+    return !this.jsonEnabled() && mayAsk(asked, questionStreams());
   }
 
   private async refuseLinked(cwd: string, force: boolean): Promise<void> {

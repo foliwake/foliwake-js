@@ -1,5 +1,6 @@
 // Where a person is asked: the question is read from stdin and drawn on stderr, so a command whose stdout goes into a
-// pipe or a file can ask too, and nothing of a question gets into its answer. Every question of a command goes here.
+// pipe or a file can ask too, and nothing of a question gets into its answer. `foliwake create` and `foliwake docker`
+// draw theirs on stdout. Whether anybody can be asked is always decided by the streams that the question goes to.
 import type { Readable, Writable } from 'node:stream';
 
 import { Errors, Flags } from '@oclif/core';
@@ -15,9 +16,13 @@ export const questionStreams = (): QuestionStreams => ({ input: process.stdin, o
 export const isAttended = ({ input, output }: QuestionStreams = questionStreams()): boolean =>
   input.isTTY === true && output.isTTY === true;
 
+/** The same for a command with --interactive: it only turns the questions off, and asks nobody who is not there. */
+export const mayAsk = (interactive: boolean | undefined, streams: QuestionStreams): boolean =>
+  interactive !== false && isAttended(streams);
+
 export type Confirm = (question: string) => Promise<boolean>;
 
-/** A yes/no question, No unless `initialValue`; null when nobody can be asked, or `json`: a program reads the answer. */
+/** A yes/no question, No unless `initialValue`; null when nobody can be asked, or with `json`, for a program. */
 export function terminalConfirm({ json = false, initialValue = false } = {}): Confirm | null {
   const streams = questionStreams();
   if (json || !isAttended(streams)) return null;
@@ -28,7 +33,7 @@ export function terminalConfirm({ json = false, initialValue = false } = {}): Co
   };
 }
 
-/** Runs before a flag is taken: `--yes=false` would be a yes for oclif, which drops the value or takes it for a name. */
+/** Runs before the flag is taken: oclif reads `--yes=false` as a yes, and drops the value or takes it for a name. */
 async function plainYes(isGiven: boolean, { argv }: { argv: string[] }): Promise<boolean> {
   const valued = argv.find((word) => word.startsWith('--yes='));
   if (valued === undefined) return isGiven;
