@@ -42,9 +42,10 @@ const NOT_PROPERTIES: readonly string[] = ['path', 'template', 'authoring'];
 
 /**
  * Computed row properties: values the engine works out for a page, not text the author wrote. Their names have a
- * dot, which no page field name has. `image.src` is the URL of the page image.
+ * dot, which no page field name has. `image.src` is the URL of the page image, and `image.srcset` its sizes, the
+ * text of a `srcset` attribute.
  */
-export const QUERY_COMPUTED_PROPERTIES = ['image.src'] as const;
+export const QUERY_COMPUTED_PROPERTIES = ['image.src', 'image.srcset'] as const;
 export type QueryComputedProperty = (typeof QUERY_COMPUTED_PROPERTIES)[number];
 
 /** Whether `property` is a computed property. */
