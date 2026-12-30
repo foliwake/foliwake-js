@@ -160,7 +160,7 @@ test('image.src is the one computed property; every other name with a dot is ref
   const listed = ['image', 'image.src', 'title'];
   assert.deepEqual(parse(withProperties(listed)).config.indices[0].properties, listed);
   assert.match(problemsOf(withProperties(['image.src', 'image.src'])), /"image\.src" is listed twice/);
-  const dotted = ['image.srcset', 'image.alt', 'image.', '.src', 'Image.src', 'image.src.x', 'title.src', 'pageImage'];
+  const dotted = ['image.srcset', 'image.alt', 'image.', '.src', 'Image.src', 'image.src.x', 'title.src'];
   for (const name of dotted) {
     const allowed =
       `property "${name}" is not a property name; use a built-in property (id, title, description, lang), ` +
