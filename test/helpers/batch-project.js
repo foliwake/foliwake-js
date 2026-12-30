@@ -91,8 +91,8 @@ function cleanEnv(env) {
 }
 
 /** Runs a command in what it takes for a terminal and types `key` at the question that has these words. */
-export function typeInto(args, { cwd, env }, key, question = 'to site') {
-  const command = ['--import', AS_TERMINAL, ENGINE_BIN, ...args];
+export function typeInto(args, { cwd, env }, key, question = 'to site', bin = ENGINE_BIN) {
+  const command = ['--import', AS_TERMINAL, bin, ...args];
   const child = spawn(process.execPath, command, { cwd, env: cleanEnv(env) });
   const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
   let [stdout, stderr, isAsked] = ['', '', false];

@@ -8,12 +8,13 @@ export default class ProjectPublish extends Command {
     `In a folder linked to a site: with no paths, the pages the last \`foliwake preview\` of ` +
     `this folder changed, refused when the preview changed since; with paths (files or folders under content/), ` +
     `their pages; --page names a page by its id or address, also one that has no file here. Lists them and asks in ` +
-    `a terminal; --yes for scripts. --expect sr_… publishes a preview you reviewed elsewhere. When the preview was built with new site code (the last commit's styles, scripts or ` +
-    `blocks, not live yet), that code goes live with the pages in one release, which one \`release rollback\` ` +
-    `undoes: the one question names both, and scripts pass --yes --with-code (--yes alone refuses). That release ` +
-    `takes every live page as the sources have it, so it is refused when you chose some pages and another live ` +
-    `page has edits too. Code that a migration prepared waits in the preview: then the pages go live alone, also ` +
-    `with --yes, unless you pass --with-code. --json answers what happened in outcome. In a linked folder, ` +
+    `a terminal; --yes for scripts. --expect sr_… publishes a preview you reviewed elsewhere. When ` +
+    `the preview was built with new site code (the last commit's styles, scripts or blocks, not live yet), that code ` +
+    `goes live with the pages in one release, which one \`release rollback\` undoes: the one question names both, ` +
+    `and scripts pass --yes --with-code (--yes alone refuses). That release takes every live page as the sources ` +
+    `have it, so it is refused when you chose some pages and another live page has edits too. Code that a migration ` +
+    `prepared waits in the preview: then the pages go live alone, also with --yes, unless you pass --with-code. ` +
+    `--json answers what happened in outcome. In a linked folder, ` +
     `\`foliwake publish\` runs this command.`;
 
   static examples = [

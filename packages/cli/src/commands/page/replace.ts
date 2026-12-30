@@ -1,7 +1,6 @@
 import { Flags } from '@oclif/core';
 
 import { CoreCommand } from '../../core-command.js';
-import { terminalConfirm } from '../../project-publish.js';
 
 export default class PageReplace extends CoreCommand {
   static description =
@@ -23,7 +22,7 @@ export default class PageReplace extends CoreCommand {
         "items' native_id)",
       required: true,
     }),
-    yes: Flags.boolean({ description: 'apply the plan without asking (required when not in a terminal)' }),
+    ...CoreCommand.yesFlag,
   };
 
   async run(): Promise<unknown> {
@@ -43,14 +42,7 @@ export default class PageReplace extends CoreCommand {
       if (plan.drops !== null) this.log(`  the unpublished page ${plan.drops} loses this item`);
       for (const warning of planned.warnings) this.log(`  ${warning.code}: ${warning.message}`);
     }
-    if (!flags.yes) {
-      const confirm = terminalConfirm(process.stdin, process.stdout);
-      if (!confirm) this.error('Not in a terminal: add --yes to apply this plan.', { exit: 2 });
-      if (!(await confirm(`Replace the item that feeds ${plan.pageId}?`))) {
-        if (!this.jsonEnabled()) this.log('Nothing was changed.');
-        return planned;
-      }
-    }
+    if (!(await this.agreed(flags.yes, `Replace the item that feeds ${plan.pageId}?`))) return planned;
     const applied = await this.core.sources.replacePage({
       ...input,
       confirm: true,

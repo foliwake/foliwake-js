@@ -96,7 +96,7 @@ export default class SourceRemove extends CoreCommand {
       this.isConfirmed = false;
       return 'yes';
     }
-    if (this.jsonEnabled() || !process.stdin.isTTY || !process.stdout.isTTY) return 'nobody';
+    if (!this.canAsk) return 'nobody';
     return (await this.askTyped(plan)) ? 'yes' : 'no';
   }
 

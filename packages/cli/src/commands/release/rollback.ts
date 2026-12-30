@@ -1,5 +1,6 @@
 // `foliwake release rollback`: make an earlier site release live again (core channels.rollback).
-// With a release (`sr_…`): that one, expecting the live release named by --expect or --latest-live, as before.
+// With a release (`sr_…`): that one, expecting the live release named by --expect or --latest-live, once --yes or a
+// person in a terminal agrees.
 // Without one: one step back (../../rollback-decision.ts): the plan is shown, then asked in a terminal; --yes acts
 // without asking, and --json without --yes prints the plan and changes nothing.
 import { Args, Flags } from '@oclif/core';
@@ -14,14 +15,14 @@ export default class ReleaseRollback extends CoreCommand {
   static description =
     'Make an earlier site release live again, code and pages as they were, as a new release. Without a release: ' +
     'one step back (undo the latest change to live: the release live before it), after showing what changes and ' +
-    'asking. Refused when live is not the release you expected (core channels.rollback)';
+    'asking. With a release it asks too. Refused when live is not the release you expected (core channels.rollback)';
 
   static examples = [
     '<%= config.bin %> release rollback   # one step back: shows the plan, then asks',
     '<%= config.bin %> release rollback --yes   # one step back without asking (scripts)',
     '<%= config.bin %> release rollback --json   # the plan as JSON; nothing changes',
     '<%= config.bin %> release rollback sr_… --expect sr_…',
-    '<%= config.bin %> release rollback sr_… --latest-live',
+    '<%= config.bin %> release rollback sr_… --latest-live --yes --json   # scripts',
   ];
 
   static args = {
@@ -34,7 +35,8 @@ export default class ReleaseRollback extends CoreCommand {
     ...CoreCommand.refreshWaitFlag,
     ...CoreCommand.inputFlag,
     yes: Flags.boolean({
-      description: 'one step back without asking (required when not in a terminal; with --json: act, not only plan)',
+      description:
+        'do not ask; required without a terminal and with --json (one step back with --json and without it: the plan)',
     }),
   };
 
@@ -45,6 +47,7 @@ export default class ReleaseRollback extends CoreCommand {
       const { site } = await this.siteInput(flags.site);
       return { site, to: args.to as string, expect: { live: await this.expectedLive(site, flags) } };
     });
+    if (!(await this.agreed(flags.yes, `Make ${input.to} live again, code and pages?`))) return null;
     return this.rollBack(input, flags['wait-timeout']);
   }
 

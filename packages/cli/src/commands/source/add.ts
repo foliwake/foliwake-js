@@ -114,9 +114,7 @@ export default class SourceAdd extends CoreCommand {
   /** --yes, or a person who says yes in a terminal; a failed connection is said before the question. */
   private async confirmed(yes: boolean, probe: ProbeAnswer): Promise<boolean> {
     if (yes) return true;
-    if (!process.stdin.isTTY || this.jsonEnabled()) {
-      throw new Errors.CLIError('Add --yes to save without a terminal (or --check-only to save nothing).', { exit: 2 });
-    }
+    if (!this.canAsk) this.refuseUnasked('Add --yes to save without a terminal (or --check-only to save nothing).');
     const warning = probe.connection?.ok === false ? ' The connection check failed;' : '';
     const answer = await confirm({ message: `${warning} Save source ${probe.source} to site ${probe.site}?`.trim() });
     return !isCancel(answer) && answer === true;

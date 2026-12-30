@@ -24,6 +24,8 @@ const NO_SERVER =
   `No Foliwake server is named: pass --server, link this folder (\`${COMMAND} site link <id>\`), ` +
   `set FOLIWAKE_SERVER, or sign in with \`${COMMAND} login\`.`;
 
+const UNCHANGED = 'Nothing was changed.';
+
 /** The entry name of a command's trace: its words joined by dots (`code:deploy` → `code.deploy`). */
 const commandSpanName = (id: string | undefined): string => (id ?? 'command').replaceAll(':', '.');
 
@@ -82,6 +84,11 @@ export abstract class CoreCommand extends Command {
       description: 'expect the live release as it is now (read once, before the request)',
       exclusive: ['expect'],
     }),
+  };
+
+  /** For a command that asks before it acts: see `agreed`. */
+  static yesFlag = {
+    yes: Flags.boolean({ description: 'do not ask; required without a terminal and with --json' }),
   };
 
   static expectBranchFlags = {
@@ -386,6 +393,38 @@ export abstract class CoreCommand extends Command {
   async finally(error: Error | undefined): Promise<unknown> {
     await this.local?.close();
     return super.finally(error);
+  }
+
+  /** Whether a person can be asked here. `--json` is for programs: what it prints is the answer, never a question. */
+  protected get canAsk(): boolean {
+    return !this.jsonEnabled() && process.stdin.isTTY === true && process.stdout.isTTY === true;
+  }
+
+  /**
+   * The one rule for what takes something off live or away for good: `--yes`, or a person's yes in a terminal. Where
+   * nobody can be asked it is refused, exit 2; no other flag stands for the yes, `--json` least of all.
+   */
+  protected async agreed(yes: boolean, question: string): Promise<boolean> {
+    if (yes) return true;
+    if (!this.canAsk) this.refuseUnasked(`Nobody can be asked here (no terminal, or --json): add --yes. ${UNCHANGED}`);
+    const { terminalConfirm } = await import('./project-publish.js');
+    if (await terminalConfirm(process.stdin, process.stdout)?.(question)) return true;
+    this.log(UNCHANGED);
+    return false;
+  }
+
+  /** The site id typed in a terminal, for what deletes a site or its storage; where nobody can be asked, `refusal`. */
+  protected async typedSiteId(message: string, site: string, refusal: string): Promise<string> {
+    if (!this.canAsk) this.refuseUnasked(refusal);
+    const { isCancel, text } = await import('@clack/prompts');
+    const answer = await text({ message, placeholder: site });
+    if (isCancel(answer)) this.error('Cancelled; nothing was changed.', { exit: 1 });
+    return String(answer).trim();
+  }
+
+  protected refuseUnasked(message: string): never {
+    process.exitCode = 2; // with --json oclif exits 1 otherwise, whatever the error says
+    this.error(message, { exit: 2 });
   }
 
   protected noteProvisional(provisional: boolean): void {

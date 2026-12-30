@@ -20,7 +20,8 @@ export default class SiteResetStorage extends CoreCommand {
   static flags = {
     ...CoreCommand.siteFlags,
     confirm: Flags.string({
-      description: 'the site id, typed again: confirms the reset without a question (needed without a terminal)',
+      description:
+        'the site id, typed again: confirms the reset without a question (needed without a terminal and with --json)',
     }),
     'dry-run': Flags.boolean({ description: 'print the plan (what is lost, what is done) and change nothing' }),
     rev: Flags.string({
@@ -50,16 +51,9 @@ export default class SiteResetStorage extends CoreCommand {
     return operation;
   }
 
-  /** The site id typed in a terminal; without one, --confirm is needed. */
-  private async askSiteId(site: string): Promise<string> {
-    if (!process.stdin.isTTY || !process.stdout.isTTY)
-      this.error('Not a terminal: pass --confirm <site-id> to reset without being asked.', { exit: 2 });
-    const { isCancel, text } = await import('@clack/prompts');
-    const answer = await text({
-      message: `Type the site id (${site}) to delete its storage and archive its state`,
-      placeholder: site,
-    });
-    if (isCancel(answer)) this.error('Cancelled; nothing was changed.', { exit: 1 });
-    return String(answer).trim();
+  /** The site id typed in a terminal; without one, and with --json, --confirm is needed. */
+  private askSiteId(site: string): Promise<string> {
+    const refusal = 'Not a terminal, or --json: pass --confirm <site-id> to reset without being asked.';
+    return this.typedSiteId(`Type the site id (${site}) to delete its storage and archive its state`, site, refusal);
   }
 }

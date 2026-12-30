@@ -122,14 +122,14 @@ describe('remote commands with FOLIWAKE_SERVER and FOLIWAKE_TOKEN (CI)', () => {
   });
 
   test('release rollback: a mutation, followed to its commit in slices; the release report', async () => {
-    const run = await cli(['release', 'rollback', SR_OLD, '--expect', SR]);
+    const run = await cli(['release', 'rollback', SR_OLD, '--expect', SR, '--yes']);
     assert.equal(run.code, 0, run.stderr);
     assert.equal(run.stdout, `Rolled back to ${SR_OLD} (${SR}, generation 8).\n`);
     const [call] = fake.rpcCalls('channels.rollback');
     assert.equal(call.method, 'POST');
     assert.deepEqual(call.input, { site: 'my-site', to: SR_OLD, expect: { live: SR } });
     assert.ok(fake.rpcCalls('operations.wait').length >= 1);
-    const json = await cli(['release', 'rollback', SR_OLD, '--expect', SR, '--json']);
+    const json = await cli(['release', 'rollback', SR_OLD, '--expect', SR, '--yes', '--json']);
     assert.equal(json.json.kind, 'rollback');
   });
 

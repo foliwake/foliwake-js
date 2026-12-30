@@ -100,6 +100,21 @@ in that commit, and the output says so; with `--no-code` they come from the file
   `site create --json` the creation that succeeded, in `operation` and `result`. The reason and the `foliwake site set`
   commands that set them are on stderr, also with `--json`.
 
+### Commands that ask first
+
+What takes something off live, or away for good, asks in a terminal before it does it: `release rollback`,
+`code rollback`, `page unpublish`, `project unpublish`, `account keys revoke` and `credential rm`; `publish`,
+`page replace`, `source add` and `asset import` ask too. Without a terminal, and with `--json`, nobody is asked. The
+command then needs `--yes`; without it, it changes nothing and exits 2 (`publish` and `project unpublish`: 1).
+`--json` is only a format of the answer, and `--expect` and `--latest-live` only say which release you saw: none of
+them is a yes. Without a release, `release rollback --json` prints the plan and changes nothing.
+
+`site delete`, `site reset-storage` and `source remove` want the id typed; `--confirm <id>` does the same in scripts.
+
+These do not ask, because pipelines run them or because they can be taken back: `code deploy`, `code release`,
+`migration commit` and `branch update | delete`, which name the release, selection or run they go by;
+`page unpreview`, `asset trash` and `operation cancel`.
+
 ## Which server a command calls
 
 1. `--server <origin or host>`;
@@ -1138,8 +1153,10 @@ and account.keys.ci)
 
 ### `foliwake account keys revoke [key]`
 
-Revoke a key at once: a CI key of an organisation you administer (ci_…), or one of your signed-in computers (key_…)
-(core account.keys.revoke)
+Revoke a key at once: a CI key of an organisation you administer (ci_…), or one of your signed-in computers (key_…). It
+cannot be undone, so it asks first (core account.keys.revoke)
+
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake asset add`
 
@@ -1381,8 +1398,8 @@ code.release)
 
 ### `foliwake code rollback [to]`
 
-Make earlier live code live again; pages stay as they are; refused when live is not the release you expected (core
-code.rollback)
+Make earlier live code live again; pages stay as they are. Asks first. Refused when live is not the release you expected
+(core code.rollback)
 
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
@@ -1390,6 +1407,7 @@ code.rollback)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--wait-timeout <value>`: limit of the wait for this write's cache refresh, in seconds (default: settle delay + 30 s);
   still pending then: exit 3, `operation recover` finishes it
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake connect`
 
@@ -1445,7 +1463,10 @@ Credentials the content sources use: set or not, from the environment or stored;
 
 ### `foliwake credential rm [name]`
 
-Removes a stored credential (the installation's owner); refused while a source uses it (core credentials.remove)
+Removes a stored credential (the installation's owner); refused while a source uses it. Its value is gone then, so it
+asks first (core credentials.remove)
+
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake credential set [name]`
 
@@ -1762,7 +1783,7 @@ and preview/publish (core sources.replacePage)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--with <value>`: the native ID of the source item that should feed it (a Drive file ID; `source sync --json` lists
   the items' native_id)
-- `--yes`: apply the plan without asking (required when not in a terminal)
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake page unpreview`
 
@@ -1780,7 +1801,7 @@ version there again. Refused when the preview is not the one you expected (core 
 
 ### `foliwake page unpublish [pages]`
 
-Remove pages from the live site; refused when live is not the release you expected (core channels.unpublish)
+Remove pages from the live site. Asks first. Refused when live is not the release you expected (core channels.unpublish)
 
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
@@ -1788,6 +1809,7 @@ Remove pages from the live site; refused when live is not the release you expect
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--wait-timeout <value>`: limit of the wait for this write's cache refresh, in seconds (default: settle delay + 30 s);
   still pending then: exit 3, `operation recover` finishes it
+- `--yes`: do not ask; required without a terminal and with --json
 
 ### `foliwake project preview`
 
@@ -1824,8 +1846,8 @@ could not be compared, or only in part (core channels.changes)
 ### `foliwake release rollback [to]`
 
 Make an earlier site release live again, code and pages as they were, as a new release. Without a release: one step back
-(undo the latest change to live: the release live before it), after showing what changes and asking. Refused when live
-is not the release you expected (core channels.rollback)
+(undo the latest change to live: the release live before it), after showing what changes and asking. With a release it
+asks too. Refused when live is not the release you expected (core channels.rollback)
 
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
@@ -1833,7 +1855,7 @@ is not the release you expected (core channels.rollback)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--wait-timeout <value>`: limit of the wait for this write's cache refresh, in seconds (default: settle delay + 30 s);
   still pending then: exit 3, `operation recover` finishes it
-- `--yes`: one step back without asking (required when not in a terminal; with --json: act, not only plan)
+- `--yes`: do not ask; required without a terminal and with --json (one step back with --json and without it: the plan)
 
 ### `foliwake servers`
 
@@ -1869,7 +1891,7 @@ Delete a site from the server (an admin of its organisation): its settings and h
 set aside, its bucket is kept for the operator to empty. Refused while it works, has live pages (unless --force) or
 memberships, invitations or CI keys name it (core sites.delete)
 
-- `--confirm <value>`: the site id, typed again: confirms without a question (needed without a terminal)
+- `--confirm <value>`: the site id, typed again: confirms without a question (needed without a terminal and with --json)
 - `--force`: delete a site whose live release has pages (they stop being served)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 
@@ -1910,7 +1932,8 @@ Recreate a site's storage in one action: archive its state, delete its objects i
 prepare its code (release 1) and sync its sources. Publishes nothing: live is EMPTY (no pages) until you publish again.
 Prints the plan first and asks for the site id (the installation's owner only; core sites.resetStorage)
 
-- `--confirm <value>`: the site id, typed again: confirms the reset without a question (needed without a terminal)
+- `--confirm <value>`: the site id, typed again: confirms the reset without a question (needed without a terminal and
+  with --json)
 - `--dry-run`: print the plan (what is lost, what is done) and change nothing
 - `--rev <value>`: the commit to prepare again (default: the commit live code came from, else HEAD)
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
