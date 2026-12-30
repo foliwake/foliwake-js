@@ -386,7 +386,7 @@ describe('the platform of the containers', () => {
     made.out.length = 0;
     assert.equal(await runUpdate(made.ctx, now, undefined), 0);
     assert.match(made.out.join('\n'), /^foliwake is already up to date/);
-    assert.equal(await runBackup(made.ctx, now), 0);
+    assert.equal(await runBackup(made.ctx, now), 1, 'the data alone');
     assert.deepEqual(platformsOf(docker), [AMD, AMD], 'a backup runs on the platform of the server');
   });
 

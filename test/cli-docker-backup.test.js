@@ -35,7 +35,7 @@ const created = (docker) => [...(docker.helpers ?? new Map()).entries()];
 
 test('backup: a helper of the server image on the data volume, no network; the archive is private', async () => {
   const { made, instance } = await installed();
-  assert.equal(await runBackup(made.ctx, instance), 0);
+  assert.equal(await runBackup(made.ctx, instance), 1, 'the settings are not in it');
   const [[, helper]] = created(made.docker);
   assert.ok(helper.started && helper.removed, 'started, then removed');
   assert.deepEqual(helper.args.slice(helper.args.indexOf('-v'), helper.args.indexOf('-v') + 2), [

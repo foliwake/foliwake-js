@@ -158,20 +158,23 @@ describe('docker backup of a whole instance', () => {
     assert.equal(partMode, 0o700, 'while it is written, nobody else reaches it');
   });
 
-  test('an older engine: the data alone, and it is said that the settings are missing', async () => {
+  test('an older engine: the data alone, exit 1, and it is said that the settings are missing', async () => {
     const { made, instance } = await installed({ isNew: false });
-    assert.equal(await runBackup(made.ctx, instance), 0);
+    assert.equal(await runBackup(made.ctx, instance), 1);
     const [helper] = helpers(made);
     assert.ok(!helper.args.includes('--instance'));
     assert.equal(archiveIn(helper).settings, null);
     assert.match(made.err[0], /^The settings of foliwake are NOT in this backup.* engine is older/);
     assert.match(made.out[0], /^Backed up the data of foliwake to /);
+    assert.equal(readdirSync(path.join(settingsDir(made), 'backups')).length, 1, 'it is written all the same');
+    assert.match(made.err.at(-1), /^This backup is not whole: the settings of foliwake are not in it/);
   });
 
-  test('settings that are on another computer: the data alone, and it is said', async () => {
+  test('settings that are on another computer: the data alone, exit 1, and it is said', async () => {
     const { made, instance } = await installed();
     rmSync(settingsDir(made), { recursive: true });
-    assert.equal(await runBackup(made.ctx, instance, path.join(made.dir, 'b.tar.gz')), 0);
+    assert.equal(await runBackup(made.ctx, instance, path.join(made.dir, 'b.tar.gz')), 1);
+    assert.match(made.err.at(-1), /the settings of foliwake are not in it/);
     assert.match(made.err[0], /NOT in this backup.* not on this computer/);
   });
 
@@ -278,6 +281,7 @@ describe('the backup of docker update', () => {
     const { made, helper } = await updated({ own: false, next: false });
     assert.ok(!helper.args.includes('--instance'));
     assert.match(said(made), /NOT in this backup/);
+    assert.doesNotMatch(said(made), /exit code/, 'the update goes on');
     assert.equal(made.out.at(-1), ROLLBACK);
   });
 

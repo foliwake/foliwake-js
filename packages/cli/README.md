@@ -207,8 +207,10 @@ up with your provider. The archive holds the server's secrets, among them the st
 **not encrypted**. By default it goes to `~/.config/foliwake/docker/<name>/backups/`, on the same computer: keep a copy
 elsewhere. `docker remove` leaves that folder where it is.
 
-- The instance's own engine makes the archive. An image from before this archives the data alone; the command then says
-  that the settings are not in it, and refuses `--include`.
+- The instance's own engine makes the archive. An image from before this archives the data alone, and so does any image
+  when the settings are not on this computer. That backup is written, and the command says that the settings are not in
+  it and exits 1, so that a nightly job fails. With `--include` it is refused and nothing is written. The backup that
+  `docker update` makes by itself does not stop the update for this.
 - An included file is mounted read-only into the helper container, so `--include` needs the Docker engine of this
   computer. A database that is in use is refused: include a finished dump of it.
 - The archive is first written inside Docker, which needs room for it too. Whether it fits into its folder here is

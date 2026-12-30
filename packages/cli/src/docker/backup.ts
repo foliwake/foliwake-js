@@ -278,7 +278,7 @@ export async function backupInstance(
   return { file, isWhole: maker.isWhole };
 }
 
-/** `docker backup [name] [--out FILE] [--include FILE …]`. */
+/** `docker backup [name] [--out FILE] [--include FILE …]`: exit 1 when the backup is not of the whole instance. */
 export async function runBackup(
   ctx: DockerContext,
   instance: Instance,
@@ -291,7 +291,8 @@ export async function runBackup(
     ctx.out(
       `Restore it with \`foliwake docker restore ${instance.name} --from ${shellWord(file)}\` (the instance stopped).`,
     );
-    return 0;
+    ctx.err(`This backup is not whole: the settings of ${instance.name} are not in it (exit code 1).`);
+    return 1;
   }
   const what = include.length > 0 ? 'its data, its settings and the included files' : 'its data and its settings';
   ctx.out(`Backed up ${instance.name}, ${what}, to ${file} (private: it holds the server's secrets).`);
