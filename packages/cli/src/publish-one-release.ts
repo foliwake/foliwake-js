@@ -18,12 +18,12 @@
 import type { CoreCaller, SiteStatus } from './core-types.js';
 import { ConnectRefused, type ConnectIO } from './connect.js';
 import { NOTHING_LIVE, type NewCode, type SourceInputs, pageCount } from './publish-code.js';
+import { type Selection, publishCommand } from './publish-command.js';
 import { COMMAND } from './settings.js';
 import { OutcomeUnknown, type StepAnswer, answerOf } from './step-answer.js';
 import { waitForCommit } from './remote/wait-slices.js';
 
 const C = COMMAND;
-const PREVIEW_AGAIN = `Run \`${C} preview\`, review it, then run \`${C} publish --with-code\`.`;
 
 /** The reviewed preview with its code, and the pages chosen from it. */
 export interface OneRelease {
@@ -34,7 +34,12 @@ export interface OneRelease {
   pages: string[];
   /** Every page of the preview that is not on live, chosen or not. */
   newPages: string[];
+  /** What was named on the command line, for the command that a refusal names. */
+  chosen: Selection;
 }
+
+const previewAgain = ({ chosen }: OneRelease): string =>
+  `Run \`${C} preview\`, review it, then run \`${publishCommand(chosen, { withCode: true })}\`.`;
 
 export interface LiveRelease {
   siteRelease: string | null;
@@ -63,7 +68,7 @@ async function checkSources(core: CoreCaller, request: OneRelease): Promise<void
   if (!moved) return;
   throw refusal(
     `The pages of preview ${request.reviewed} changed on the server since it was built (${moved}).`,
-    `${NOTHING_LIVE} ${PREVIEW_AGAIN}`,
+    `${NOTHING_LIVE} ${previewAgain(request)}`,
   );
 }
 
@@ -106,12 +111,12 @@ async function checkPages(core: CoreCaller, request: OneRelease, prepared: strin
   if (missing.length > 0)
     throw refusal(
       `The prepared preview lacks chosen pages: ${missing.join(', ')}.`,
-      `${NOTHING_LIVE} ${PREVIEW_AGAIN}`,
+      `${NOTHING_LIVE} ${previewAgain(request)}`,
     );
   if (changes.onlyLive.length > 0)
     throw refusal(
       `The prepared preview would take pages off live: ${named(changes.onlyLive)}.`,
-      `${NOTHING_LIVE} ${PREVIEW_AGAIN}`,
+      `${NOTHING_LIVE} ${previewAgain(request)}`,
     );
   const others = (changes.selected ?? []).filter((page) => !set.expected.includes(page.id));
   if (others.length === 0) return;
@@ -127,13 +132,14 @@ async function checkPages(core: CoreCaller, request: OneRelease, prepared: strin
 
 const LOOK = `\`${C} site status\` shows the live release and the last operation of the site`;
 
-function preparationFailed(answer: StepAnswer, code: string): ConnectRefused {
+function preparationFailed(answer: StepAnswer, request: OneRelease): ConnectRefused {
+  const { code } = request.newCode;
   if (answer.outcome === 'unknown')
     return new OutcomeUnknown(
       [
         `The server did not say whether it prepared the pages on code ${code} (${answer.reason}): outcome unknown.`,
         'This command published nothing: preparing changes the preview only.',
-        `${LOOK}. When that has finished: ${PREVIEW_AGAIN}`,
+        `${LOOK}. When that has finished: ${previewAgain(request)}`,
       ].join('\n'),
     );
   const next =
@@ -142,7 +148,7 @@ function preparationFailed(answer: StepAnswer, code: string): ConnectRefused {
         `\`${C} page unpublish <id> --latest-live\`.`
       : 'Solve what it says first.';
   const lead = `Preparing the pages on code ${code} did not succeed (${answer.reason}).`;
-  return refusal(lead, NOTHING_LIVE, `${next} ${PREVIEW_AGAIN}`);
+  return refusal(lead, NOTHING_LIVE, `${next} ${previewAgain(request)}`);
 }
 
 /** Steps 2 and 3 for one set of new pages; `from` is the preview this one replaces. */
@@ -150,21 +156,22 @@ async function prepare(core: CoreCaller, request: OneRelease, from: string, set:
   const { site, newCode } = request;
   const before = await core.sites.status({ site });
   if (before.preview?.site_release !== from)
-    throw refusal(`The preview is no longer ${from}.`, `${NOTHING_LIVE} ${PREVIEW_AGAIN}`);
+    throw refusal(`The preview is no longer ${from}.`, `${NOTHING_LIVE} ${previewAgain(request)}`);
   const revision = newCode.commit ? { sourceRevision: newCode.commit } : {};
   const answer = await answerOf(() =>
     core.migration.prepare({ site, code: newCode.code, add: [...set.add], ...revision }),
   );
-  if (answer.outcome !== 'succeeded' || !answer.siteRelease) throw preparationFailed(answer, newCode.code);
+  if (answer.outcome !== 'succeeded' || !answer.siteRelease) throw preparationFailed(answer, request);
   await checkPair(core, request, answer.siteRelease);
   await checkPages(core, request, answer.siteRelease, set);
   return answer.siteRelease;
 }
 
 /** The prepared preview is the current one and still for the live release that was read before asking. */
-async function checkPair(core: CoreCaller, { site, newCode }: OneRelease, prepared: string): Promise<void> {
+async function checkPair(core: CoreCaller, request: OneRelease, prepared: string): Promise<void> {
+  const { site, newCode } = request;
   const difference = preparedDifference(await core.sites.status({ site }), prepared, newCode);
-  if (difference) throw refusal(`${difference}.`, `${NOTHING_LIVE} ${PREVIEW_AGAIN}`);
+  if (difference) throw refusal(`${difference}.`, `${NOTHING_LIVE} ${previewAgain(request)}`);
 }
 
 /**
@@ -182,16 +189,16 @@ async function prepareChosen(core: CoreCaller, request: OneRelease, io: ConnectI
   return prepare(core, request, complete, { add, expected: seen });
 }
 
-function releaseFailed(answer: StepAnswer, prepared: string): ConnectRefused {
+function releaseFailed(answer: StepAnswer, request: OneRelease, prepared: string): ConnectRefused {
   if (answer.outcome === 'unknown')
     return new OutcomeUnknown(
       [
         `The server did not say whether preview ${prepared} went live (${answer.reason}): outcome unknown.`,
         `Code and pages went live together, or not at all. ${LOOK}: look at it before you publish again.`,
-        `When live has the new code and the pages, nothing is left to do. Otherwise: ${PREVIEW_AGAIN}`,
+        `When live has the new code and the pages, nothing is left to do. Otherwise: ${previewAgain(request)}`,
       ].join('\n'),
     );
-  return refusal(`The release did not succeed (${answer.reason}).`, `${NOTHING_LIVE} ${PREVIEW_AGAIN}`);
+  return refusal(`The release did not succeed (${answer.reason}).`, `${NOTHING_LIVE} ${previewAgain(request)}`);
 }
 
 function reportRelease(request: OneRelease, live: StepAnswer, io: ConnectIO): void {
@@ -233,7 +240,7 @@ export async function publishOneRelease(core: CoreCaller, request: OneRelease, i
   const answer = await answerOf(() =>
     core.migration.commit({ site, expect: { preview: prepared, code: newCode.code } }),
   );
-  if (answer.outcome !== 'succeeded') throw releaseFailed(answer, prepared);
+  if (answer.outcome !== 'succeeded') throw releaseFailed(answer, request, prepared);
   reportRelease(request, answer, io);
   await refreshPreview(core, request, prepared, io);
   return { siteRelease: answer.siteRelease, generation: answer.generation };

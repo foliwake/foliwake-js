@@ -1,7 +1,8 @@
 // How to publish the preview that was compared: the commands `foliwake publish` takes for it in the linked folder, or
 // why none is given. A command is given only when it is known what it would send.
-import { COMMAND } from '../settings.js';
+import { EVERY_PAGE, publishCommand } from '../publish-command.js';
 import { isKnown } from './known-codes.js';
+import type { AskedPage } from './one-page.js';
 import type { Detail, WholeDiff } from './read-diff.js';
 
 type Publication = NonNullable<Detail['publication']>;
@@ -39,14 +40,25 @@ const ONLY_LIVE: Readonly<Record<Publication['onlyLive'], true>> = { stay: true,
 
 const isUnderstood = ({ code, onlyLive }: Publication): boolean => isKnown(WAYS, code) && isKnown(ONLY_LIVE, onlyLive);
 
-function commandsFor({ preview, pages, detail }: WholeDiff): PublishCommand[] {
+/** The pages asked about that a publication sends; without `--page`, all that it sends. */
+export function sentPages({ pages }: Pick<WholeDiff, 'pages'>, asked: AskedPage | null): WholeDiff['pages'] {
+  return asked === null ? pages : pages.filter(({ id }) => asked.ids.includes(id));
+}
+
+function commandsFor(diff: WholeDiff, asked: AskedPage | null): PublishCommand[] {
+  const { preview, detail } = diff;
   const { publication } = detail;
   if (publication === null || !isUnderstood(publication)) return [];
-  const expect = `--expect ${preview}`;
-  const alone = { command: `${COMMAND} publish ${expect}`, code: null };
-  const withCode = { command: `${COMMAND} publish --with-code ${expect}`, code: publication.newCode };
+  const sent = sentPages(diff, asked);
+  if (asked !== null && sent.length === 0) return [];
+  const selection = asked === null ? EVERY_PAGE : { paths: [], pages: sent.map(({ id }) => id) };
+  const alone = { command: publishCommand(selection, { expect: preview }), code: null };
+  const withCode = {
+    command: publishCommand(selection, { expect: preview, withCode: true }),
+    code: publication.newCode,
+  };
   const ways = WAYS[publication.code];
-  return [...(ways.alone && pages.length > 0 ? [alone] : []), ...(ways.withCode ? [withCode] : [])];
+  return [...(ways.alone && sent.length > 0 ? [alone] : []), ...(ways.withCode ? [withCode] : [])];
 }
 
 function reasonAgainst({ detail }: WholeDiff): NoCommand | null {
@@ -59,9 +71,12 @@ function reasonAgainst({ detail }: WholeDiff): NoCommand | null {
   return publication.blocked?.length ? 'BLOCKED' : null;
 }
 
-/** `isLinked`: this folder is linked to the site that was compared, which `publish` needs. */
-export function publishStep(diff: WholeDiff, isLinked: boolean): PublishStep {
-  const commands = commandsFor(diff);
+/**
+ * `asked`: the page of `--page`; the commands then send that page alone. `isLinked`: this folder is linked to the site
+ * that was compared, which `publish` needs.
+ */
+export function publishStep(diff: WholeDiff, asked: AskedPage | null, isLinked: boolean): PublishStep {
+  const commands = commandsFor(diff, asked);
   const nothing = commands.length === 0 ? 'NOTHING_TO_PUBLISH' : null;
   const reason = reasonAgainst(diff) ?? nothing ?? (isLinked ? null : 'FOLDER_NOT_LINKED');
   return { commands: reason === null ? commands : [], reason };

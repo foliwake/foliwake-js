@@ -12,6 +12,7 @@ import type { Readable, Writable } from 'node:stream';
 
 import type { ChannelChanges, CoreCaller, Operation } from './core-types.js';
 import { operationProblemLines } from './render/operation-problems.js';
+import type { Selection } from './publish-command.js';
 import { COMMAND } from './settings.js';
 import { frontMatterId } from './lib/front-matter.js';
 import { ConnectRefused, type ConnectIO, signedInTo } from './connect.js';
@@ -44,6 +45,8 @@ export interface PublishRequest {
   cwd: string;
   env: NodeJS.ProcessEnv;
   paths: string[];
+  /** `--page`: more pages, by ID or by address in the preview. */
+  pages?: string[];
   expect?: string | undefined;
   yes: boolean;
   /** With `yes`: also release the new site code the preview was built with (never without it). */
@@ -106,7 +109,11 @@ async function confirmed(request: PublishRequest, question: string): Promise<boo
 interface Verbs {
   done: string;
   failed: string;
+  /** What was named on the command line, for the command that a refusal names. */
+  chosen?: Selection;
 }
+
+const chosenIn = ({ paths, pages = [] }: PublishRequest): Selection => ({ paths, pages });
 
 async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promise<number> {
   const result = operation.result as
@@ -118,7 +125,7 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
         `(${operation.state}${operation.error ? `: ${operation.error.code}: ${operation.error.message}` : ''}).`,
     );
     for (const line of operationProblemLines(operation)) io.err(line);
-    const advice = refusalAdvice(operation.error);
+    const advice = refusalAdvice(operation.error, verbs.chosen);
     if (advice) io.err(advice);
     return 1;
   }
@@ -223,10 +230,22 @@ async function changedPagesOf(core: CoreCaller, site: string, preview: string): 
   return new Map(changes.pages.map((page) => [page.id, page]));
 }
 
-/** With no paths, every changed page; with paths, their pages that the preview changes. */
+/** The changed page of `--page`: an address begins with `/`, an ID never does. */
+function changedPage(changed: ChangedPages, asked: string): string | undefined {
+  if (!asked.startsWith('/')) return changed.get(asked)?.id;
+  return [...changed.values()].find(({ path: address }) => address === asked)?.id;
+}
+
+/** With nothing named, every changed page; else those of the paths and of `--page` that the preview changes. */
 async function chosenPages(request: PublishRequest, changed: ChangedPages, io: ConnectIO): Promise<string[]> {
-  if (request.paths.length === 0) return [...changed.keys()];
+  const named = request.pages ?? [];
+  if (request.paths.length === 0 && named.length === 0) return [...changed.keys()];
   const pages: string[] = [];
+  for (const asked of named) {
+    const id = changedPage(changed, asked);
+    if (id !== undefined) pages.push(id);
+    else io.err(`${asked}: nothing to publish (not in this preview, or live has it as it is).`);
+  }
   for (const { file, id } of await pagesOf(request.cwd, request.paths)) {
     if (changed.has(id)) pages.push(id);
     else io.err(`${file}: nothing to publish (not in this preview, or live has it as it is).`);
@@ -276,7 +295,7 @@ async function publishWithCode(
   const { core, site, preview, pages, changed } = publication;
   const choice = await decideCode(request, publication, newCode);
   if (choice === 'pages') {
-    io.out(waitingLine(newCode));
+    io.out(waitingLine(newCode, chosenIn(request)));
     return publishPages(request, publication, io);
   }
   listPages(io, preview, pages, changed);
@@ -288,7 +307,7 @@ async function publishWithCode(
     for (const line of byHandLines(newCode, chosen)) io.out(line);
     return nothingDone(0);
   }
-  const release = { site, reviewed: preview, newCode, pages, newPages };
+  const release = { site, reviewed: preview, newCode, pages, newPages, chosen: chosenIn(request) };
   const live = await publishOneRelease(core, release, io);
   return { ...nothingDone(0), outcome: 'published', pages, code: newCode.code, siteRelease: live.siteRelease };
 }
@@ -309,6 +328,7 @@ async function publishPages(request: PublishRequest, publication: Publication, i
   const verbs = {
     done: `Published ${pageCount(pages.length)}`,
     failed: `Publishing ${pageCount(pages.length)} failed`,
+    chosen: chosenIn(request),
   };
   return operationOutcome(operation, { done: 'published', pages, exit: await finish(operation, io, verbs) });
 }

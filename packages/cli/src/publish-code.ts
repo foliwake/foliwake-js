@@ -2,6 +2,7 @@
 // commit's code (the preview records `prepared_for_code`), or a migration prepared it and the code waits there for its
 // release (`preview_update: migration`). The release itself is publish-one-release.ts.
 import type { CoreCaller, SiteStatus } from './core-types.js';
+import { EVERY_PAGE, type Selection, publishCommand } from './publish-command.js';
 import { COMMAND } from './settings.js';
 
 const C = COMMAND;
@@ -91,9 +92,9 @@ export function codeLine(newCode: NewCode): string {
 }
 
 /** Said when only the pages of a preview with waiting code go live. */
-export const waitingLine = (newCode: NewCode): string =>
+export const waitingLine = (newCode: NewCode, chosen: Selection = EVERY_PAGE): string =>
   `New site code ${newCode.code} waits in this preview and stays off live: ` +
-  `\`${C} publish --with-code\` releases it together with the pages.`;
+  `\`${publishCommand(chosen, { withCode: true })}\` releases it together with the pages.`;
 
 const ROLE_REFUSAL =
   'Your role may not release code to live: that needs an admin, or a developer allowed to change live. ' +
@@ -118,13 +119,17 @@ export function byHandLines(newCode: NewCode, newPages: readonly string[]): stri
 }
 
 /** What a refused publication tells the author to do next, from the refusal's code and message. */
-export function refusalAdvice(error: { code: string; message: string } | null | undefined): string | null {
+export function refusalAdvice(
+  error: { code: string; message: string } | null | undefined,
+  chosen: Selection = EVERY_PAGE,
+): string | null {
   if (!error) return null;
   const preparedFor = /prepared for code (cd_[0-9a-f]+)/.exec(error.message)?.[1];
   if (error.code === 'PUBLISH_PREVIEW_CHANGED' && preparedFor)
     return (
-      `The preview has new site code ${preparedFor} that is not live: run \`${C} publish\` in a terminal to ` +
-      `release it together with the pages, or \`${C} publish --yes --with-code\`.`
+      `The preview has new site code ${preparedFor} that is not live: run \`${publishCommand(chosen)}\` in a ` +
+      `terminal to release it together with the pages, or ` +
+      `\`${publishCommand(chosen, { yes: true, withCode: true })}\`.`
     );
   if (error.code === 'PUBLISH_CODE_CHANGED')
     return `Live code changed since this preview: run \`${C} preview\` again, review it, then publish.`;

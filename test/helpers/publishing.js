@@ -35,7 +35,15 @@ async function linkedFolder() {
 }
 
 export async function publish(fake, options = {}) {
-  const { paths = [], yes = true, withCode = true, answer = null, expect, cwd = await linkedFolder() } = options;
+  const {
+    paths = [],
+    pages = [],
+    yes = true,
+    withCode = true,
+    answer = null,
+    expect,
+    cwd = await linkedFolder(),
+  } = options;
   const out = [];
   const err = [];
   const questions = [];
@@ -45,7 +53,7 @@ export async function publish(fake, options = {}) {
   };
   const io = { out: (text = '') => out.push(text), err: (text = '') => err.push(text), callerFor: () => fake.core };
   const confirm = answer === null ? null : ask;
-  const outcome = await publishProject({ cwd, env: {}, paths, expect, yes, withCode, confirm }, io);
+  const outcome = await publishProject({ cwd, env: {}, paths, pages, expect, yes, withCode, confirm }, io);
   return { outcome, out: out.join('\n'), err: err.join('\n'), questions, cwd };
 }
 

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import { publishAdvice } from '../packages/cli/dist/project-preview.js';
-import { codeChoice, codeQuestion, newCodeOf, refusalAdvice } from '../packages/cli/dist/publish-code.js';
+import { codeChoice, codeQuestion, newCodeOf, refusalAdvice, waitingLine } from '../packages/cli/dist/publish-code.js';
 import { preparedDifference, sourcesMoved } from '../packages/cli/dist/publish-one-release.js';
 
 const REVIEWED = `sr_${'1'.repeat(32)}`;
@@ -103,6 +103,15 @@ describe('the decision', () => {
     const plain = publishAdvice(status(previewVersion({ prepared_for_code: undefined })), REVIEWED, COMMIT);
     assert.match(plain.join('\n'), /`foliwake publish`.*`foliwake publish content\/<file>\.md`/);
     assert.doesNotMatch(plain.join('\n'), /page-id|on the server/);
+  });
+
+  test('code that waits: the command that releases it names the pages that were chosen', () => {
+    const chosen = { paths: ['content/a b.md'], pages: ['two'] };
+    assert.match(waitingLine(NEW_CODE_OF_REVIEWED), /`foliwake publish --with-code`/);
+    assert.match(
+      waitingLine(NEW_CODE_OF_REVIEWED, chosen),
+      /`foliwake publish 'content\/a b\.md' --page two --with-code`/,
+    );
   });
 
   test('after a refusal: prepared-for code names the command that works, not "run preview again"', () => {

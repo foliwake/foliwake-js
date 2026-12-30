@@ -53,7 +53,7 @@ export async function releaseDiff(core: CoreCaller, { site, page, isLinked }: Di
     return { read: whole, asked: found };
   });
   const shown = asked === null ? read.diff : narrowedTo(read, asked);
-  const publish = publishStep(read.diff, isLinked);
+  const publish = publishStep(read.diff, asked, isLinked);
   const movedToMedia = await movedFiles(core, site, shown.detail.pages);
   const detail = { ...shown.detail, warnings: withoutMoved(shown.detail, movedToMedia) };
   return { site, ...shown, detail, addresses: await addressesOf(core, site), page: asked, publish, movedToMedia };

@@ -7,8 +7,8 @@ export default class ProjectPublish extends Command {
   static description =
     `In a folder linked to a site: with no paths, the pages the last \`foliwake preview\` of ` +
     `this folder changed, refused when the preview changed since; with paths (files or folders under content/), ` +
-    `their pages. Lists them and asks in a terminal; --yes for scripts. --expect sr_… publishes a preview you ` +
-    `reviewed elsewhere. When the preview was built with new site code (the last commit's styles, scripts or ` +
+    `their pages; --page names a page by its id or address, also one that has no file here. Lists them and asks in ` +
+    `a terminal; --yes for scripts. --expect sr_… publishes a preview you reviewed elsewhere. When the preview was built with new site code (the last commit's styles, scripts or ` +
     `blocks, not live yet), that code goes live with the pages in one release, which one \`release rollback\` ` +
     `undoes: the one question names both, and scripts pass --yes --with-code (--yes alone refuses). That release ` +
     `takes every live page as the sources have it, so it is refused when you chose some pages and another live ` +
@@ -20,6 +20,7 @@ export default class ProjectPublish extends Command {
     '<%= config.bin %> publish',
     '<%= config.bin %> publish content/index.md',
     '<%= config.bin %> publish content/lessons/ --yes',
+    '<%= config.bin %> publish --page /lessons/signs',
     '<%= config.bin %> publish --yes --with-code',
   ];
 
@@ -34,6 +35,12 @@ export default class ProjectPublish extends Command {
   static flags = {
     expect: Flags.string({
       description: 'the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made',
+    }),
+    page: Flags.string({
+      helpValue: 'id|address',
+      description: 'publish this page: its id, or its address in the preview (may be given several times)',
+      multiple: true,
+      multipleNonGreedy: true,
     }),
     yes: Flags.boolean({ description: 'do not ask (scripts)' }),
     'with-code': Flags.boolean({
@@ -53,6 +60,7 @@ export default class ProjectPublish extends Command {
         cwd: process.cwd(),
         env: process.env,
         paths: argv as string[],
+        pages: flags.page,
         expect: flags.expect,
         yes: flags.yes,
         withCode: flags['with-code'],

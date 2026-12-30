@@ -91,6 +91,22 @@ describe('publish --json', () => {
     assert.equal(answer.operation.kind, 'publish');
   });
 
+  test('--page sends that page alone, by id or by address, also without a file of it here', async () => {
+    for (const [page, sent] of [
+      ['two', 'two'],
+      ['/home', 'home'],
+    ]) {
+      const { code, answer } = await publish({ sources: EDITED, newCode: false }, '--page', page);
+      assert.equal(code, 0);
+      assert.deepEqual(answer.pages, [sent]);
+      assert.deepEqual(fake.site.live.pages, { ...LIVE, [sent]: EDITED[sent] });
+    }
+    const { answer } = await publish({ sources: EDITED, newCode: false }, '--page', 'notes');
+    assert.equal(answer.outcome, 'nothing');
+    assert.match(answer.messages.join('\n'), /^notes: nothing to publish/);
+    assert.deepEqual(fake.site.live.pages, LIVE);
+  });
+
   test('nothing to publish', async () => {
     const { code, answer } = await publish({ sources: LIVE, newCode: false });
     assert.equal(code, 0);

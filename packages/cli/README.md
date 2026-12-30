@@ -839,6 +839,9 @@ Warnings
 - A code of a newer server that this version does not know is shown as it is. When it says what a publication does,
   there is no command: update the CLI.
 - `--page <address or id>` shows one page alone. An address on live that another page has in the preview shows both.
+  The command to publish then names that page too (`foliwake publish --page setup --expect sr_…`) and sends no other
+  one. With `--with-code` every live page is still built again on the new code, and the publication is refused when a
+  live page that is not named has edits. There is no command when a publication sends nothing of the page.
   Warnings about the whole preview stay, under a heading of their own.
 - The text cuts long lists and says how many entries are left; `--json` and `--page` cut nothing.
 
@@ -851,7 +854,8 @@ warning), and besides it:
 
 - `site`, and `addresses`: where the preview and live are open, each `null` when it is not known;
 - `page`: with `--page`, `{ "asked", "ids" }`; `ids` is empty when the page does not differ. `detail.pages` and
-  `detail.warnings` are then about that page (or, with `page: null`, the whole preview), and all else is still whole;
+  `detail.warnings` are then about that page (or, with `page: null`, the whole preview), `publish` sends that page
+  alone, and all else is still whole;
 - `publish`: `{ "commands": [{ "command", "code" }], "reason" }`. `code` is the new code that goes live with the pages,
   or `null`. Without a command, `reason` is `NOTHING_LIVE`, `UNKNOWN_CODE`, `PREVIEW_MOVED`, `LIVE_MOVED`, `BLOCKED`,
   `NOTHING_TO_PUBLISH` or `FOLDER_NOT_LINKED`.
@@ -1796,6 +1800,7 @@ Preview this project's pages on its site's server (a folder linked with site cre
 Publish the pages your last preview changed (or the pages of the given files and folders) to live
 
 - `--expect <value>`: the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made
+- `--page <id|address>`: publish this page: its id, or its address in the preview (may be given several times)
 - `--with-code`: also release the preview's new site code (styles, scripts, blocks), in one release with the pages
 - `--yes`: do not ask (scripts)
 
