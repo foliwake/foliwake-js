@@ -25,6 +25,7 @@ test('a valid file gives the default dialect; no authoring key gives no default'
   assert.deepEqual(parse('version: 1\n').config, DEFAULT_SITE_CONFIG);
   assert.deepEqual(DEFAULT_SITE_CONFIG, {
     authoring: null,
+    pageImage: null,
     delivery: { assetPrefix: null, csp: 'off' },
     externalLinks: [],
     blocks: null,
@@ -34,6 +35,11 @@ test('a valid file gives the default dialect; no authoring key gives no default'
   });
   const blocks = 'version: 1\nblocks:\n  entry: scripts/blocks.js\n  contract: 2\n  eventPrefix: demo\n';
   assert.deepEqual(parse(blocks).config.blocks, { entry: 'scripts/blocks.js', contract: 2, eventPrefix: 'demo' });
+});
+
+test('`pageImage: first` is read; without the key it is off', () => {
+  assert.equal(parse('version: 1\npageImage: first\n').config.pageImage, 'first');
+  assert.equal(parse('version: 1\n').config.pageImage, null);
 });
 
 test('invalid files are refused, naming the problem', () => {
@@ -46,7 +52,9 @@ test('invalid files are refused, naming the problem', () => {
     ['version: 1\nauthoring: blocks-v9\n', /blocks-v9/],
     ['version: 1\nauthoring: [blocks-v3]\n', /authoring/],
     ['version: 1\ntheme: dark\n', /unknown key "theme"/],
-    ['version: 1\npageImage: first\n', /unknown key "pageImage"/],
+    ['version: 1\npageImage: largest\n', /pageImage: unknown value "largest"; allowed: first/],
+    ['version: 1\npageImage:\n', /pageImage: unknown value null/],
+    ['version: 1\npageImage: [first]\n', /pageImage: unknown value/],
     ['- a\n', /mapping/],
     ['', /mapping/],
     ['version: 1\nversion: 1\n', /./],
