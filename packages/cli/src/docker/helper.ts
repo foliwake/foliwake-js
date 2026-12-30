@@ -1,6 +1,6 @@
 // The helper container of `docker backup` and `docker restore`: it runs the engine's own command on the data volume of
-// an instance. It has no network and no labels of the instance, and is removed afterwards, also when a signal ends this
-// process.
+// an instance, or its commands about the encrypted copies in a bucket (remote/engine.ts). It has no labels of the
+// instance, and a network only for a bucket. It is removed afterwards, also when a signal ends this process.
 import { randomBytes } from 'node:crypto';
 
 import { onInterrupt } from '../files/interrupt.js';
@@ -24,6 +24,8 @@ export interface HelperRequest {
   /** Values of `--mount`. */
   mounts?: readonly string[];
   user?: string;
+  /** With a network, to reach a bucket; otherwise it has none. */
+  isOnline?: boolean;
   /** `foliwake <args>` in the image. */
   args: readonly string[];
   /** After a signal has ended the work and the helper is gone: puts the rest right; what to say. */
@@ -57,8 +59,10 @@ function tellLeft(ctx: DockerContext, name: string, removed: DockerResult): void
   );
 }
 
-function createOptions(name: string, { image, volume, mounts = [], user }: HelperRequest): string[] {
-  const options = ['--name', name, '--network', 'none'];
+function createOptions(name: string, request: HelperRequest): string[] {
+  const { image, volume, mounts = [], user, isOnline = false } = request;
+  const options = ['--name', name];
+  if (!isOnline) options.push('--network', 'none');
   if (volume !== null) options.push('-v', `${volume}:/data`);
   for (const mount of mounts) options.push('--mount', mount);
   if (image.platform) options.push('--platform', image.platform);
@@ -105,9 +109,13 @@ export async function copyStep(
   if (copied.code !== 0) throw new DockerFailure(`${failed}: ${failureText(copied)}`);
 }
 
-/** Starts the helper and waits for its end. */
+/** Starts the helper and waits for its end; whether it did its work says the exit code. */
+export const startHelper = (ctx: DockerContext, name: string, doing: string): Promise<DockerResult> =>
+  step(ctx, { doing }, (signal) => ctx.docker.run(['start', '-a', name], { signal }));
+
+/** Starts the helper and waits for its end; throws when it failed. */
 export async function runHelper(ctx: DockerContext, name: string, what: string, doing: string): Promise<DockerResult> {
-  const ran = await step(ctx, { doing }, (signal) => ctx.docker.run(['start', '-a', name], { signal }));
+  const ran = await startHelper(ctx, name, doing);
   if (ran.code !== 0) throw new DockerFailure(`The ${what} failed: ${failureText(ran)}`);
   return ran;
 }
@@ -116,14 +124,27 @@ export async function runHelper(ctx: DockerContext, name: string, what: string, 
 const DOCKER_FAILED = 125;
 
 /**
- * Whether the engine in this image archives and restores a whole instance, and compares one with its buckets: these
- * came together. It is asked itself, by its help: a tag or a version would only be a guess.
+ * Whether the engine in this image has the command `data <command>` with the flag `flag`. It is asked itself, by its
+ * help: a tag or a version would only be a guess.
  */
-export async function knowsInstanceArchives(ctx: DockerContext, { image, platform }: HelperImage): Promise<boolean> {
+async function hasCommand(
+  ctx: DockerContext,
+  { image, platform }: HelperImage,
+  command: string,
+  flag: string,
+): Promise<boolean> {
   const options = ['--rm', '--network', 'none', ...(platform ? ['--platform', platform] : [])];
-  const asked = await ctx.docker.run(['run', ...options, image, 'data', 'backup', '--help']);
+  const asked = await ctx.docker.run(['run', ...options, image, 'data', command, '--help']);
   if (asked.code === DOCKER_FAILED) {
     throw new DockerFailure(`The engine of ${image} could not be asked what it can do: ${failureText(asked)}`);
   }
-  return asked.code === 0 && asked.stdout.includes('--instance');
+  return asked.code === 0 && asked.stdout.includes(flag);
 }
+
+/** Whether it archives and restores a whole instance, and compares one with its buckets: these came together. */
+export const knowsInstanceArchives = (ctx: DockerContext, image: HelperImage): Promise<boolean> =>
+  hasCommand(ctx, image, 'backup', '--instance');
+
+/** Whether it keeps encrypted copies in a bucket: `backup-send`, `-check`, `-status` and `-fetch` came together. */
+export const knowsRemoteCopies = (ctx: DockerContext, image: HelperImage): Promise<boolean> =>
+  hasCommand(ctx, image, 'backup-send', '--settings');

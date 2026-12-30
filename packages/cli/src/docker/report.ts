@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 
 import type { DockerContext } from './context.js';
 import { type ContainerInfo, type Instance, containerOf, dataVolume } from './instance.js';
+import { copiesLine } from './remote/status.js';
 import { printable } from './runner.js';
 import { instanceDir, readEnvFile } from './settings-files.js';
 
@@ -89,6 +90,8 @@ export interface InstanceStatus extends InstanceSummary {
   cli: string | null;
   /** The instance's Varnish (`--cache varnish`): where the live sites are cached; null without one. */
   cache: string | null;
+  /** The encrypted copies in a bucket, when they are set up: whether there is a good one that is new enough. */
+  copies: string | null;
 }
 
 /** `Varnish http://<address>:<port>` of the instance's cache container, or null. */
@@ -117,6 +120,7 @@ export async function instanceStatus(ctx: DockerContext, instance: Instance): Pr
     settings: files ? dir : null,
     cli: server?.cli ?? null,
     cache: cacheText(instance),
+    copies: await copiesLine(ctx, instance),
   };
 }
 
@@ -145,6 +149,7 @@ export function statusLines(status: InstanceStatus): string[] {
         '(files missing on this computer: start, stop, restart, logs, link and remove work; ' +
           'update and configure do not)',
     ],
+    ['Encrypted copy', status.copies],
     ['Written by', status.cli ? `foliwake ${status.cli}` : null],
   ];
   const shown = lines.filter(([, value]) => value !== null).map(([key, value]) => `  ${key.padEnd(15)}${value}`);

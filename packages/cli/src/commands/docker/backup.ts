@@ -9,12 +9,15 @@ export default class DockerBackup extends DockerCommand {
     "The server keeps running. The archive holds the server's secrets and is not encrypted: it is private (0600); keep",
     'it so. A bucket on S3 or R2 is not in it. With an older Foliwake image, or when the settings are not on this',
     'computer, it holds the data alone: the command says so and exits 1.',
+    'With --to-remote an encrypted copy also goes to the bucket that `docker backup-setup` was told, and is read back.',
+    'Exit code 0 then means that this new copy is good and recorded; for anything else it is 1 or 2.',
   ].join('\n');
 
   static examples = [
     '<%= config.bin %> docker backup',
     '<%= config.bin %> docker backup staging --out ./staging.tar.gz',
     '<%= config.bin %> docker backup --include /etc/caddy/Caddyfile --include ./cms-dump.sql',
+    '<%= config.bin %> docker backup --to-remote --keep-local 7',
   ];
 
   static args = {
@@ -33,14 +36,27 @@ export default class DockerBackup extends DockerCommand {
       multiple: true,
       multipleNonGreedy: true,
     }),
+    'to-remote': Flags.boolean({ description: 'also send an encrypted copy to the bucket (`docker backup-setup`)' }),
+    'keep-local': Flags.integer({
+      description:
+        'once the copy is good, keep only so many of the archives that --to-remote made in the default place on ' +
+        'this computer (default: all)',
+      min: 1,
+      dependsOn: ['to-remote'],
+      exclusive: ['out'],
+    }),
   };
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerBackup);
     const ctx = await this.dockerContext(flags.interactive);
+    const { out, include } = flags;
     const { runBackup } = await import('../../docker/backup.js');
+    const { runRemoteBackup } = await import('../../docker/remote/send.js');
     process.exitCode = await this.withInstance(ctx, args.name, 'backup', { allowDataOnly: true }, (instance) =>
-      runBackup(ctx, instance, flags.out, flags.include),
+      flags['to-remote']
+        ? runRemoteBackup(ctx, instance, { out, include, keepLocal: flags['keep-local'] })
+        : runBackup(ctx, instance, out, include),
     );
   }
 }

@@ -24,9 +24,10 @@ import { serverEnvironment } from './env-verify.js';
 import { type HelperImage, copyStep, knowsInstanceArchives, runHelper, withHelper } from './helper.js';
 import { downloadMissing, imageFacts } from './images.js';
 import { type Instance, containerOf, dataVolume } from './instance.js';
+import { type Mounted, checkEngineIsHere, mountOf } from './mounts.js';
 import { composePlatform } from './platform.js';
 import { type DockerResult, failureText, printable } from './runner.js';
-import { backupsDir, instanceDir, readEnvFile } from './settings-files.js';
+import { backupEnvFile, backupsDir, instanceDir, readEnvFile } from './settings-files.js';
 import { shellWord } from './shell-word.js';
 import { step } from './step.js';
 
@@ -61,7 +62,7 @@ function putNew(from: string, file: string): void {
 const inGigabytes = (bytes: number): string => `${(bytes / 1e9).toFixed(1)} GB`;
 
 /** Refuses the copy when the archive does not fit; when Docker does not tell its size, the copy itself finds out. */
-async function checkRoom(ctx: DockerContext, helper: string, folder: string): Promise<void> {
+export async function checkRoom(ctx: DockerContext, helper: string, folder: string, advice: string): Promise<void> {
   // All that a helper writes into its own layer is the archive.
   const inspected = await ctx.docker.run(['container', 'inspect', '--size', '--format', '{{.SizeRw}}', helper]);
   const size = Number(inspected.stdout.trim() || Number.NaN);
@@ -70,7 +71,7 @@ async function checkRoom(ctx: DockerContext, helper: string, folder: string): Pr
   if (inspected.code !== 0 || !(size > free)) return;
   throw new DockerFailure(
     `The backup does not fit into ${folder}: it has ${inGigabytes(size)}, ${inGigabytes(free)} are free. ` +
-      'Nothing was written; choose another place with --out.',
+      `Nothing was written; ${advice}.`,
   );
 }
 
@@ -79,7 +80,7 @@ async function checkRoom(ctx: DockerContext, helper: string, folder: string): Pr
  * it, and moved when it is whole: a failure or a signal removes that folder and nothing else.
  */
 async function copyOut(ctx: DockerContext, helper: string, file: string): Promise<void> {
-  await checkRoom(ctx, helper, path.dirname(file));
+  await checkRoom(ctx, helper, path.dirname(file), 'choose another place with --out');
   const folder = mkdtempSync(path.join(path.dirname(file), '.foliwake-backup-'));
   const removeFolder = (): void => rmSync(folder, { recursive: true, force: true });
   const release = onInterrupt(removeFolder);
@@ -110,12 +111,8 @@ function newBackupFile(ctx: DockerContext, name: string, out: string | undefined
   return file;
 }
 
-/** A file of this computer that the archive takes along. */
-interface Included {
-  source: string;
-  /** Where the helper has it. */
-  target: string;
-}
+/** A file of this computer that the archive takes along; `target`: where the helper has it. */
+type Included = Mounted;
 
 /** What SQLite keeps beside a database that is in use, or was when its program was killed. */
 const SIDE_FILES = ['-wal', '-journal'];
@@ -139,30 +136,18 @@ function includedFile(given: string): Included {
   return { source: realpathSync(file), target: `${INCLUDED_IN_HELPER}/${steps.filter(Boolean).join('/')}` };
 }
 
-const LOCAL_ENGINE = /^(unix|npipe|fd):|^tcp:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/;
+const samePlace = (one: string, two: string): boolean => existsSync(two) && realpathSync(two) === one;
 
-/** A mount is of the computer where the engine runs: from another one it would bring a wrong file, or none. */
-async function checkEngineIsHere(ctx: DockerContext): Promise<void> {
-  const asked = await ctx.docker.run(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
-  const host = asked.code === 0 ? asked.stdout.trim() : '';
-  if (LOCAL_ENGINE.test(host)) return;
-  const where = host === '' ? 'Docker does not say where the present one runs' : 'the present one runs elsewhere';
-  throw new DockerUsageError(
-    `--include needs the Docker engine of this computer; ${where}. Without --include the ` + 'backup works there too.',
-  );
-}
-
-async function includedFiles(ctx: DockerContext, given: readonly string[]): Promise<Included[]> {
+async function includedFiles(ctx: DockerContext, name: string, given: readonly string[]): Promise<Included[]> {
   if (given.length === 0) return [];
-  await checkEngineIsHere(ctx);
-  return given.map(includedFile);
+  await checkEngineIsHere(ctx, '--include', ' Without --include the backup works there too.');
+  const files = given.map(includedFile);
+  // Whoever has the archive must not have the key of the bucket with the copies.
+  if (files.some(({ source }) => samePlace(source, backupEnvFile(ctx.env, name)))) {
+    throw new DockerUsageError('--include: backup.env holds the key of the backups and does not belong into one.');
+  }
+  return files;
 }
-
-/** One value of `--mount` is a line of CSV: a path may have a comma or a quote. */
-const csvField = (text: string): string => (/[",]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
-
-const mountOf = ({ source, target }: Included): string =>
-  ['type=bind', `source=${source}`, `target=${target}`, 'readonly'].map(csvField).join(',');
 
 /** The image the server runs, for the manifest: its name, and its digest, or the id of a local build. */
 async function runningImage(ctx: DockerContext, instance: Instance, own: HelperImage): Promise<string[]> {
@@ -221,6 +206,8 @@ export interface BackupRequest {
   include?: readonly string[];
   /** The image that `docker update` switches to: it makes the backup when the present one cannot make a whole one. */
   next?: HelperImage;
+  /** Refuse, before anything is made, when only the data could be saved. */
+  mustBeWhole?: boolean;
 }
 
 export interface MadeBackup {
@@ -245,12 +232,18 @@ async function copySettingsIn(ctx: DockerContext, { name }: Instance, helper: st
 export async function backupInstance(
   ctx: DockerContext,
   instance: Instance,
-  { out, include = [], next }: BackupRequest = {},
+  { out, include = [], next, mustBeWhole = false }: BackupRequest = {},
 ): Promise<MadeBackup> {
   const { name } = instance;
-  const included = await includedFiles(ctx, include);
+  const included = await includedFiles(ctx, name, include);
   const own = await ownImage(ctx, instance);
   const maker = await chooseMaker(ctx, instance, own, next);
+  if (!maker.isWhole && mustBeWhole) {
+    throw new DockerUsageError(
+      `The settings of ${name} cannot be saved: ${maker.why}. The data alone does not bring a lost server back. ` +
+        'No backup was made.',
+    );
+  }
   if (!maker.isWhole) tellDataAlone(ctx, instance, maker.why, included);
   const file = newBackupFile(ctx, name, out);
   const args = ['data', 'backup', '--data', '/data', '--out', IN_HELPER];

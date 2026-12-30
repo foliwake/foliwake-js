@@ -7,15 +7,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import YAML from 'yaml';
 
 import { copyOutSettings, runEngine } from './fake-engine.js';
+import { isRemoteCommand, runRemoteEngine } from './fake-remote-engine.js';
 
 export const LINK = 'http://localhost:8080/auth/api/magic-link/verify?token=fake-one-time-token';
+
+/** The mode of a file of this computer; null: it is one of a helper. */
+const modeOf = (file) => (existsSync(file) ? statSync(file).mode & 0o777 : null);
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
 const fail = (stderr, code = 1) => ({ code, stdout: '', stderr });
@@ -128,6 +132,8 @@ export class FakeDocker {
     this.engineHost = 'unix:///var/run/docker.sock';
     /** The images (names or ids) whose engine archives a whole instance; the others are older engines. */
     this.newEngines = new Set();
+    /** Whether those engines also know encrypted copies in a bucket (fake-remote-engine.js). */
+    this.knowsCopies = true;
     /** What `data compare` answers. */
     this.compared = ok('mytest live: the same, r1\n');
     /** What is in each data volume, as one text; a new volume has nothing. */
@@ -248,6 +254,9 @@ export class FakeDocker {
     // `foliwake dev` in Docker: the throwaway container of the engine's dev; nothing to model, it ends at once.
     if (first === 'run' && args.includes('--help')) {
       const isNew = this.isNewEngine(args[args.indexOf('data') - 1]);
+      if (args.includes('backup-send')) {
+        return isNew && this.knowsCopies ? ok('--settings=<value>\n') : fail('Command data:backup-send not found.', 2);
+      }
       return ok(`USAGE\n  $ foliwake data backup --out=<value>${isNew ? ' [--instance=<value>]' : ''}\n`);
     }
     if (first === 'run') return ok();
@@ -374,12 +383,13 @@ export class FakeDocker {
       helper.started = true;
       this.onHelperStart?.(helper);
       if (this.helperFails) return fail(this.helperFails);
+      if (isRemoteCommand(helper)) return runRemoteEngine(this, helper);
       const problem = runEngine(this, helper);
       return problem === null ? ok('done\n') : fail(problem);
     }
     if (verb === 'cp') {
       const [from, to] = args.slice(1);
-      this.copied = [...(this.copied ?? []), { from, to }];
+      this.copied = [...(this.copied ?? []), { from, to, mode: modeOf(from) }];
       return this.copyFile(from, to);
     }
     const helper = this.helpers.get(args.at(-1));
@@ -400,6 +410,7 @@ export class FakeDocker {
     const { files } = this.helpers.get(source);
     if (this.copyOutFails) return fail(this.copyOutFails);
     if (file.endsWith('/.')) copyOutSettings(files, to);
+    else if (files[`/${file}`] === undefined) return fail(`Could not find the file /${file} in container`);
     else writeFileSync(to, files[`/${file}`]);
     return ok();
   }
