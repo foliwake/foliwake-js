@@ -4,7 +4,7 @@ import type { ChannelChanges } from './core-types.js';
 
 type Detail = NonNullable<ChannelChanges['detail']>;
 
-/** Numbers of rows of the redirect table, by source path (docs/contracts/release-diff.md of the engine). */
+/** Numbers of rows of the redirect table, by source path, as the engine's comparison of releases tells them. */
 export interface RedirectChanges {
   added: number;
   removed: number;
