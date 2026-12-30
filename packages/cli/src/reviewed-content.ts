@@ -114,11 +114,14 @@ export async function previewContent(
 export const notTold = ({ pages }: PreviewContent): string[] =>
   [...pages].filter(([, page]) => !isTold(page)).map(([id]) => id);
 
-/** Whether a page has fewer picture files than on live only since it was looked at. */
-const losesPictures = (id: string, reviewed: PreviewContent, prepared: PreviewContent): boolean =>
-  prepared.fewerPictures.has(id) &&
-  !reviewed.fewerPictures.has(id) &&
-  (reviewed.pages.get(id)?.pictureFiles ?? 'not-known') !== 'not-known';
+const knowsPictures = (id: string, { pages }: PreviewContent): boolean =>
+  (pages.get(id)?.pictureFiles ?? 'not-known') !== 'not-known';
+
+/** Whether only one of the two has fewer picture files than live. */
+const lossDiffers = (id: string, reviewed: PreviewContent, prepared: PreviewContent): boolean =>
+  knowsPictures(id, reviewed) &&
+  knowsPictures(id, prepared) &&
+  reviewed.fewerPictures.has(id) !== prepared.fewerPictures.has(id);
 
 /** The pages that differ, and those that were told whole in `reviewed` and are not in `prepared`. */
 export function changedSince(reviewed: PreviewContent, prepared: PreviewContent): string[] {
@@ -127,6 +130,6 @@ export function changedSince(reviewed: PreviewContent, prepared: PreviewContent)
     return now === null || (isTold(before) && !isTold(now)) || isKnownToDiffer(before, now);
   };
   return [...reviewed.pages]
-    .filter(([id, page]) => isChanged(page, prepared.pages.get(id) ?? null) || losesPictures(id, reviewed, prepared))
+    .filter(([id, page]) => isChanged(page, prepared.pages.get(id) ?? null) || lossDiffers(id, reviewed, prepared))
     .map(([id]) => id);
 }

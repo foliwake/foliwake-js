@@ -107,17 +107,23 @@ describe('publish --with-code: what was looked at', () => {
     });
   }
 
-  test('fewer stored picture files than on live since: stopped, also when both are said to differ', async () => {
-    const page = shown({ pictureFiles: 'differ' });
-    const warnings = [{ code: 'PAGE_FEWER_PICTURE_FILES', page: 'home' }];
-    const fake = telling({ pages: [page] }, { pages: [page], warnings });
-    const run = await publish(fake);
-    assertLiveUnchanged(fake, run);
-    assert.deepEqual(fake.writes(), ['migration.prepare']);
-    assert.match(run.err, /are not known to be those of preview sr_\w+ any more: home\./);
-    const seen = await publish(telling({ pages: [page], warnings }));
-    assert.equal(seen.outcome.exit, 0, 'the loss was looked at');
-  });
+  for (const [what, before, since] of [
+    ['fewer stored picture files than on live', false, true],
+    ['no longer fewer stored picture files than on live', true, false],
+  ]) {
+    test(`${what} since: stopped, also when both previews are said to differ`, async () => {
+      const page = shown({ pictureFiles: 'differ' });
+      const loss = { code: 'PAGE_FEWER_PICTURE_FILES', page: 'home' };
+      const told = (isFewer) => ({ pages: [page], warnings: isFewer ? [loss] : [] });
+      const fake = telling(told(before), told(since));
+      const run = await publish(fake);
+      assertLiveUnchanged(fake, run);
+      assert.deepEqual(fake.writes(), ['migration.prepare']);
+      assert.match(run.err, /are not known to be those of preview sr_\w+ any more: home\./);
+      const seen = await publish(telling(told(since)));
+      assert.equal(seen.outcome.exit, 0, 'nothing changed since it was looked at');
+    });
+  }
 
   test('of two changed pages only the one named with --page is compared', async () => {
     const both = (version) =>
