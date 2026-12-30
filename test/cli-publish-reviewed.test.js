@@ -107,6 +107,18 @@ describe('publish --with-code: what was looked at', () => {
     });
   }
 
+  test('fewer stored picture files than on live since: stopped, also when both are said to differ', async () => {
+    const page = shown({ pictureFiles: 'differ' });
+    const warnings = [{ code: 'PAGE_FEWER_PICTURE_FILES', page: 'home' }];
+    const fake = telling({ pages: [page] }, { pages: [page], warnings });
+    const run = await publish(fake);
+    assertLiveUnchanged(fake, run);
+    assert.deepEqual(fake.writes(), ['migration.prepare']);
+    assert.match(run.err, /are not known to be those of preview sr_\w+ any more: home\./);
+    const seen = await publish(telling({ pages: [page], warnings }));
+    assert.equal(seen.outcome.exit, 0, 'the loss was looked at');
+  });
+
   test('of two changed pages only the one named with --page is compared', async () => {
     const both = (version) =>
       ['home', 'notes'].map((id) =>
@@ -135,7 +147,9 @@ describe('publish --with-code: what was looked at', () => {
       assert.equal(run.err.match(said)?.[1], pages, run.err);
       const at = (text) => run.events.findIndex((event) => text.test(event));
       const question = run.events.indexOf('?');
-      assert.ok(at(said) < question && at(/texts that Media gives pictures/) < question, run.events.join('\n'));
+      const texts = at(/^Not compared with .* such as alt texts\./);
+      assert.ok(at(said) !== -1 && at(said) < question, run.events.join('\n'));
+      assert.ok(texts !== -1 && texts < question, run.events.join('\n'));
       assert.deepEqual(fake.writes(), []);
       const agreed = await publish(fake, { yes: false, answer: true });
       assert.equal(agreed.outcome.exit, 0, agreed.err);
@@ -195,14 +209,14 @@ describe('publish --with-code: redirects', () => {
     assert.deepEqual([run.outcome.exit, run.questions.length], [0, 1]);
   });
 
-  test('that the server kept as they are on live: its reason is printed', async () => {
+  test('that the server did not take as they are: what it says is printed, and no more', async () => {
     const message = 'Kept live redirects. Review the omitted rows and confirm their omission.';
     const detailOf = () => ({ pages: [], redirects });
     const release = (redirectReport) =>
       publish(fakeReleaseCore({ live: LIVE, sources: SOURCES, detailOf, redirectReport }));
     const kept = await release({ accepted: false, message });
     assert.equal(kept.outcome.exit, 0, kept.err);
-    assert.ok(kept.err.includes(`The redirects of live stay: ${message}`), kept.err);
-    assert.doesNotMatch((await release({ accepted: true })).err, /redirects of live stay/);
+    assert.ok(kept.err.includes(`The new redirects were not taken as they are: ${message}`), kept.err);
+    assert.doesNotMatch((await release({ accepted: true })).err, /redirects were not taken/);
   });
 });

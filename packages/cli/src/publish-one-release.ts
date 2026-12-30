@@ -249,8 +249,7 @@ function releaseFailed(answer: StepAnswer, request: OneRelease, prepared: string
 
 function reportRelease(request: OneRelease, live: StepAnswer, io: ConnectIO): void {
   const { pages, newPages } = request;
-  const what =
-    pages.length === 0 ? 'Released the new code' : `Published ${pageCount(pages.length)} with the new code`;
+  const what = pages.length === 0 ? 'Released the new code' : `Published ${pageCount(pages.length)} with the new code`;
   io.out(`${what}: live is release ${live.generation ?? '?'} (${live.siteRelease ?? '?'}).`);
   const left = newPages.filter((page) => !pages.includes(page));
   if (left.length > 0) io.out(`Not published: ${left.join(', ')} (not chosen).`);
@@ -296,7 +295,7 @@ export async function publishOneRelease(
   );
   if (answer.outcome !== 'succeeded') throw releaseFailed(answer, request, prepared);
   reportRelease(request, answer, io);
-  if (answer.redirectsKept !== null) io.err(`The redirects of live stay: ${answer.redirectsKept}`);
+  if (answer.redirectsNote !== null) io.err(`The new redirects were not taken as they are: ${answer.redirectsNote}`);
   await refreshPreview(core, request, prepared, io);
   return { siteRelease: answer.siteRelease, generation: answer.generation };
 }

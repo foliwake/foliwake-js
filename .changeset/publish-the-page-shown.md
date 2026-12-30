@@ -16,4 +16,4 @@ names the pages of which the server does not tell all, and says that texts such 
 
 `release diff` and the question name redirects that go live with new code when the server accepts them then. When only
 the preview prepared for the release shows them, a terminal asks a second time before anything goes live; with `--yes`
-the command goes on and says it. When the server keeps the redirects of live, its reason is printed.
+the command goes on and says it. When the server does not take the redirects as they are, what it says is printed.

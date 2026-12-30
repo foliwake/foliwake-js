@@ -17,6 +17,8 @@ type Places = ItemChange['live'];
 export interface PreviewContent {
   /** Page → how it differs from live; null: the server tells nothing. */
   pages: ReadonlyMap<string, Difference | null>;
+  /** The pages with fewer stored picture files than on live. */
+  fewerPictures: ReadonlySet<string>;
   redirects: RedirectChanges | null;
 }
 
@@ -88,6 +90,10 @@ async function readOrOlder(core: CoreCaller, about: { site: string; preview: str
   }
 }
 
+/** «differ» can also hide a loss: the server warns of it apart. */
+const fewerPicturesIn = ({ warnings }: ReadDiff['diff']['detail']): Set<string> =>
+  new Set(warnings.flatMap(({ code, page }) => (code === 'PAGE_FEWER_PICTURE_FILES' && page !== null ? [page] : [])));
+
 /** What `preview` has on `pages`. */
 export async function previewContent(
   core: CoreCaller,
@@ -95,16 +101,24 @@ export async function previewContent(
   pages: readonly string[],
 ): Promise<PreviewContent> {
   const read = await readOrOlder(core, about);
-  if (read === null) return { pages: new Map(pages.map((id) => [id, null])), redirects: null };
+  if (read === null) {
+    return { pages: new Map(pages.map((id) => [id, null])), fewerPictures: new Set(), redirects: null };
+  }
   const { detail } = read.diff;
   const rows = new Map(detail.pages.map((page) => [page.id, page.difference]));
   const contents = pages.map((id) => [id, rows.has(id) ? rows.get(id)! : AS_LIVE] as const);
-  return { pages: new Map(contents), redirects: redirectChangesIn(detail) };
+  return { pages: new Map(contents), fewerPictures: fewerPicturesIn(detail), redirects: redirectChangesIn(detail) };
 }
 
 /** The pages of which the server does not tell everything that is compared. */
 export const notTold = ({ pages }: PreviewContent): string[] =>
   [...pages].filter(([, page]) => !isTold(page)).map(([id]) => id);
+
+/** Whether a page has fewer picture files than on live only since it was looked at. */
+const losesPictures = (id: string, reviewed: PreviewContent, prepared: PreviewContent): boolean =>
+  prepared.fewerPictures.has(id) &&
+  !reviewed.fewerPictures.has(id) &&
+  (reviewed.pages.get(id)?.pictureFiles ?? 'not-known') !== 'not-known';
 
 /** The pages that differ, and those that were told whole in `reviewed` and are not in `prepared`. */
 export function changedSince(reviewed: PreviewContent, prepared: PreviewContent): string[] {
@@ -112,5 +126,7 @@ export function changedSince(reviewed: PreviewContent, prepared: PreviewContent)
     if (before === null) return false;
     return now === null || (isTold(before) && !isTold(now)) || isKnownToDiffer(before, now);
   };
-  return [...reviewed.pages].filter(([id, page]) => isChanged(page, prepared.pages.get(id) ?? null)).map(([id]) => id);
+  return [...reviewed.pages]
+    .filter(([id, page]) => isChanged(page, prepared.pages.get(id) ?? null) || losesPictures(id, reviewed, prepared))
+    .map(([id]) => id);
 }

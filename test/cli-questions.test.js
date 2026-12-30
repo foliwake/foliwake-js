@@ -1,5 +1,5 @@
-// Who can be asked is decided by the streams that a question is drawn on (packages/cli/src/terminal.ts): stderr for most
-// commands, stdout for `foliwake docker` and `foliwake create`. --interactive asks nobody who is not there.
+// Who can be asked is decided by the streams that a question is drawn on (packages/cli/src/terminal.ts): stderr for
+// most commands, stdout for `foliwake docker` and `foliwake create`. --interactive asks nobody who is not there.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { after, before, test } from 'node:test';

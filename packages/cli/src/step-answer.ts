@@ -31,8 +31,8 @@ export interface StepAnswer {
   siteRelease: string | null;
   generation: number | null;
   refreshPending: boolean;
-  /** Why the release has not the redirects of its preview; null: the server says nothing of that. */
-  redirectsKept: string | null;
+  /** What the server says when it did not take the redirects of the preview as they are; null: it says nothing. */
+  redirectsNote: string | null;
 }
 
 const without = (outcome: StepAnswer['outcome'], code: string, message: string): StepAnswer => ({
@@ -42,7 +42,7 @@ const without = (outcome: StepAnswer['outcome'], code: string, message: string):
   siteRelease: null,
   generation: null,
   refreshPending: false,
-  redirectsKept: null,
+  redirectsNote: null,
 });
 
 function outcomeOf(result: OperationResult): StepAnswer['outcome'] {
@@ -57,8 +57,8 @@ function reasonOf(result: OperationResult): string {
 }
 
 /** A server with redirect tables reports what became of them. */
-function redirectsKeptIn({ redirects }: OperationResult): string | null {
-  return redirects?.accepted === false ? (redirects.message ?? 'the server did not accept the new ones.') : null;
+function redirectsNoteIn({ redirects }: OperationResult): string | null {
+  return redirects?.accepted === false ? (redirects.message ?? 'the server does not say why.') : null;
 }
 
 const answered = (result: OperationResult): StepAnswer => ({
@@ -68,7 +68,7 @@ const answered = (result: OperationResult): StepAnswer => ({
   siteRelease: result.siteRelease,
   generation: result.generation,
   refreshPending: result.delivery?.state === 'pending',
-  redirectsKept: redirectsKeptIn(result),
+  redirectsNote: redirectsNoteIn(result),
 });
 
 /** Sends the step once and returns its answer; a refusal is an answer too. */

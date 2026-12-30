@@ -925,7 +925,7 @@ from the same source snapshots and with the versions of Media that are current t
 - Texts that Media gives a picture, such as alt texts, are never compared. The command says so before it asks.
 - The redirects of the site go live too when the server accepts them then; the question says how many change. When only
   the preview prepared for the release shows them, a terminal asks a second time before anything goes live. With `--yes`
-  the command goes on and says it. When the server keeps the redirects of live, its reason is printed.
+  the command goes on and says it. When the server does not take the redirects as they are, what it says is printed.
 
 New code and pages go live in one release (`migration.prepare`, then `migration.commit`), and one `release rollback`
 takes back both. The command checks that live is still the release it started from, right before it commits. The
