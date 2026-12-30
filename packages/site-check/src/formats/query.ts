@@ -4,7 +4,7 @@
 //   version: 1
 //   indices:
 //     <name>: { include: [<glob>…], exclude: [<glob>…], target: /<…>.json, properties: [<property>…] }
-//   sitemap: { source: <index name> }
+//   sitemap: { source: <index name>, target: /<…>.xml }   # target: default /sitemap.xml
 //
 // Unknown keys are refused at every level; the YAML subset is the strict one of yaml.ts (no tags, anchors,
 // aliases, merge keys or duplicate keys). Pure: no store, no clock, no environment.
@@ -82,8 +82,12 @@ export interface QueryIndexConfig {
 export interface QueryConfig {
   schema: typeof QUERY_SCHEMA;
   indices: QueryIndexConfig[];
-  sitemap: { source: string } | null;
+  /** `target` is DEFAULT_SITEMAP_TARGET unless the file names another. */
+  sitemap: { source: string; target: string } | null;
 }
+
+/** Where the sitemap is served when `sitemap.target` names no other path. */
+export const DEFAULT_SITEMAP_TARGET = '/sitemap.xml';
 
 export type QueryConfigResult =
   { config: QueryConfig; problems?: undefined } | { config?: undefined; problems: FileProblem[] };
@@ -99,7 +103,7 @@ const TARGET_SEGMENT_RULE =
 const GLOB_SEGMENT = /^[a-z0-9_*-]+$/;
 const ROOT_KEYS = new Set(['version', 'indices', 'sitemap']);
 const INDEX_KEYS = new Set(['include', 'exclude', 'target', 'properties']);
-const SITEMAP_KEYS = new Set(['source']);
+const SITEMAP_KEYS = new Set(['source', 'target']);
 
 /** Parses and checks the bytes of `query.yaml`. Every problem is reported; a config only when there is none. */
 export function parseQueryConfig(bytes: Uint8Array): QueryConfigResult {
@@ -167,47 +171,7 @@ export function parseQueryConfig(bytes: Uint8Array): QueryConfigResult {
     }
   }
 
-  let sitemap: QueryConfig['sitemap'] = null;
-  const sitemapField = rootFields.get('sitemap');
-  if (sitemapField) {
-    if (!isMap(sitemapField.value))
-      at(
-        sitemapField.value ?? sitemapField.key,
-        'sitemap',
-        `\`sitemap\` must be a mapping with \`source\`, found ${describeNode(sitemapField.value)}`,
-      );
-    else {
-      const fields = fieldsOf(sitemapField.value, 'sitemap', SITEMAP_KEYS, at);
-      const source = fields.get('source');
-      if (!source)
-        at(
-          sitemapField.value,
-          'sitemap.source',
-          '`sitemap.source` is required: the name of the index the sitemap lists',
-        );
-      else {
-        const name = isScalar(source.value) ? source.value.value : undefined;
-        const declared =
-          indices.some((index) => index.name === name) ||
-          (isMap(indicesField?.value) &&
-            indicesField.value.items.some((p) => isPair(p) && isScalar(p.key) && p.key.value === name));
-        if (typeof name !== 'string')
-          at(
-            source.value ?? source.key,
-            'sitemap.source',
-            `\`sitemap.source\` must be an index name, found ${describeNode(source.value)}`,
-          );
-        else if (!declared)
-          at(
-            source.value,
-            'sitemap.source',
-            `\`sitemap.source\` names index "${name}", which is not declared in \`indices\``,
-          );
-        else sitemap = { source: name };
-      }
-    }
-  }
-
+  const sitemap = readSitemap(rootFields.get('sitemap'), indicesField, indices, at);
   if (problems.length > 0) return { problems };
   return { config: { schema: QUERY_SCHEMA, indices, sitemap } };
 }
@@ -241,6 +205,73 @@ function fieldsOf(
     fields.set(name, { key: pair.key, value: pair.value });
   }
   return fields;
+}
+
+// Whether the index `name` is declared, also when its definition has problems of its own.
+function isDeclaredIndex(
+  name: unknown,
+  indicesField: Field | undefined,
+  indices: readonly QueryIndexConfig[],
+): boolean {
+  if (indices.some((index) => index.name === name)) return true;
+  const declared = isMap(indicesField?.value) ? indicesField.value.items : [];
+  return declared.some((pair) => isPair(pair) && isScalar(pair.key) && pair.key.value === name);
+}
+
+function readSitemapSource(
+  source: Field,
+  indicesField: Field | undefined,
+  indices: readonly QueryIndexConfig[],
+  at: Report,
+): string | null {
+  const name = isScalar(source.value) ? source.value.value : undefined;
+  if (typeof name !== 'string') {
+    const found = describeNode(source.value);
+    at(source.value ?? source.key, 'sitemap.source', `\`sitemap.source\` must be an index name, found ${found}`);
+    return null;
+  }
+  if (!isDeclaredIndex(name, indicesField, indices)) {
+    const message = `\`sitemap.source\` names index "${name}", which is not declared in \`indices\``;
+    at(source.value, 'sitemap.source', message);
+    return null;
+  }
+  return name;
+}
+
+function readSitemapTarget(found: Field | undefined, at: Report): string | null {
+  if (!found) return DEFAULT_SITEMAP_TARGET;
+  const value = isScalar(found.value) ? found.value.value : undefined;
+  if (typeof value !== 'string') {
+    at(found.value ?? found.key, 'sitemap.target', `target must be a path, found ${describeNode(found.value)}`);
+    return null;
+  }
+  const problem = sitemapTargetProblem(value);
+  if (problem === null) return value;
+  at(found.value, 'sitemap.target', `target ${JSON.stringify(value)} ${problem}`);
+  return null;
+}
+
+function readSitemap(
+  sitemapField: Field | undefined,
+  indicesField: Field | undefined,
+  indices: readonly QueryIndexConfig[],
+  at: Report,
+): QueryConfig['sitemap'] {
+  if (!sitemapField) return null;
+  if (!isMap(sitemapField.value)) {
+    const message = `\`sitemap\` must be a mapping with \`source\`, found ${describeNode(sitemapField.value)}`;
+    at(sitemapField.value ?? sitemapField.key, 'sitemap', message);
+    return null;
+  }
+  const fields = fieldsOf(sitemapField.value, 'sitemap', SITEMAP_KEYS, at);
+  const source = fields.get('source');
+  if (!source) {
+    at(sitemapField.value, 'sitemap.source', '`sitemap.source` is required: the name of the index the sitemap lists');
+    return null;
+  }
+  const name = readSitemapSource(source, indicesField, indices, at);
+  const target = readSitemapTarget(fields.get('target'), at);
+  return name !== null && target !== null ? { source: name, target } : null;
 }
 
 function readIndex(node: unknown, keyNode: unknown, field: string, at: Report): Omit<QueryIndexConfig, 'name'> | null {
@@ -395,6 +426,22 @@ export function targetProblem(target: string): string | null {
   const prefix = RESERVED_PREFIXES.find((p) => target === p || target.startsWith(`${p}/`));
   if (prefix) return `is under the reserved prefix ${prefix}/`;
   return null;
+}
+
+// A normalised absolute path outside the reserved prefixes, at most targetLength characters.
+function servedPathProblem(target: string): string | null {
+  if (target.length > QUERY_LIMITS.targetLength) return `is longer than ${QUERY_LIMITS.targetLength} characters`;
+  if (!target.startsWith('/')) return 'must be an absolute path (start with /)';
+  const segments = target.slice(1).split('/');
+  if (segments.some((s) => !TARGET_SEGMENT.test(s))) return TARGET_SEGMENT_RULE;
+  const prefix = RESERVED_PREFIXES.find((p) => target === p || target.startsWith(`${p}/`));
+  return prefix ? `is under the reserved prefix ${prefix}/` : null;
+}
+
+/** Why `target` is not an allowed sitemap target (null: it is), such as `/news/sitemap.xml`. */
+export function sitemapTargetProblem(target: string): string | null {
+  if (!target.endsWith('.xml')) return 'must end in .xml';
+  return servedPathProblem(target);
 }
 
 /** Why `glob` is not a valid bounded glob (null: it is). */
