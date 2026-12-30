@@ -3,13 +3,13 @@
 // person in a terminal agrees.
 // Without one: one step back (../../rollback-decision.ts): the plan is shown, then asked in a terminal; --yes acts
 // without asking, and --json without --yes prints the plan and changes nothing.
-import { Args, Flags } from '@oclif/core';
+import { Args } from '@oclif/core';
 
 import { CoreCommand } from '../../core-command.js';
-import { terminalConfirm } from '../../project-publish.js';
 import { longWriteReport } from '../../render/operation-result.js';
 import { type RollbackInput, StepBackNeedsYes, decideStepBack } from '../../rollback-decision.js';
 import { StepBackRefused } from '../../rollback-step.js';
+import { terminalConfirm, yesFlag } from '../../terminal.js';
 
 export default class ReleaseRollback extends CoreCommand {
   static description =
@@ -34,10 +34,9 @@ export default class ReleaseRollback extends CoreCommand {
     ...CoreCommand.expectLiveFlags,
     ...CoreCommand.refreshWaitFlag,
     ...CoreCommand.inputFlag,
-    yes: Flags.boolean({
-      description:
-        'do not ask; required without a terminal and with --json (one step back with --json and without it: the plan)',
-    }),
+    ...yesFlag(
+      'do not ask; required without a terminal and with --json (one step back with --json and without it: the plan)',
+    ),
   };
 
   async run(): Promise<unknown> {
@@ -68,7 +67,7 @@ export default class ReleaseRollback extends CoreCommand {
         expected: flags.expect,
         yes: flags.yes,
         json: this.jsonEnabled(),
-        confirm: terminalConfirm(process.stdin, process.stdout),
+        confirm: terminalConfirm(),
         log: (line) => this.log(line),
       }),
     );

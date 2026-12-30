@@ -283,7 +283,7 @@ describe('where a picture is used', { timeout: 300_000 }, () => {
             assert.deepEqual([versions(), uploads()], [1, 0]);
             const env = { ...home.env, FAKE_NAMED: JSON.stringify(second) };
             const declined = await typeInto(['asset', ...words], { cwd, env }, 'n', 'on every page');
-            assert.match(declined.stdout, /Replace the picture on every page that shows it\?/);
+            assert.match(declined.stderr, /Replace the picture on every page that shows it\?/);
             assert.deepEqual([declined.code, versions(), uploads()], [1, 1, 0], declined.stderr);
           });
         }

@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
 
-import { confirm, isCancel } from '@clack/prompts';
 import { Errors, Flags } from '@oclif/core';
 
 import type { AddAnswer } from '../../core-types.js';
@@ -10,6 +9,7 @@ import { addLines } from '../../render/add.js';
 import { probeLines } from '../../render/probe.js';
 import { type EntryFlags, entryOf } from '../../source-entry.js';
 import { entryFlags } from '../../source-flags.js';
+import { terminalConfirm, yesFlag } from '../../terminal.js';
 
 const usable = (probe: ProbeAnswer): boolean => Object.keys(probe.fields).length === 0;
 
@@ -65,7 +65,7 @@ export default class SourceAdd extends CoreCommand {
     ...entryFlags({ required: true }),
     'check-only': Flags.boolean({ description: 'check and print, save nothing' }),
     force: Flags.boolean({ description: 'save even when the connection check fails' }),
-    yes: Flags.boolean({ description: 'save without asking (scripts)' }),
+    ...yesFlag('save without asking (scripts)'),
   };
 
   async run(): Promise<unknown> {
@@ -114,9 +114,9 @@ export default class SourceAdd extends CoreCommand {
   /** --yes, or a person who says yes in a terminal; a failed connection is said before the question. */
   private async confirmed(yes: boolean, probe: ProbeAnswer): Promise<boolean> {
     if (yes) return true;
-    if (!this.canAsk) this.refuseUnasked('Add --yes to save without a terminal (or --check-only to save nothing).');
+    const confirm = terminalConfirm({ json: this.jsonEnabled() });
+    if (!confirm) this.refuseUnasked('Add --yes to save without a terminal (or --check-only to save nothing).');
     const warning = probe.connection?.ok === false ? ' The connection check failed;' : '';
-    const answer = await confirm({ message: `${warning} Save source ${probe.source} to site ${probe.site}?`.trim() });
-    return !isCancel(answer) && answer === true;
+    return confirm(`${warning} Save source ${probe.source} to site ${probe.site}?`.trim());
   }
 }

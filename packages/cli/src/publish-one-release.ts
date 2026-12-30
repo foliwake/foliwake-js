@@ -3,7 +3,8 @@
 //   1. the sources still select the snapshots the reviewed preview was built from;
 //   2. `migration.prepare` rebuilds every live page, and the chosen new pages, on the new code as the preview;
 //   3. that preview holds the reviewed content on the reviewed code, every chosen page and every live page, and changes
-//      no page that was not chosen;
+//      no page that was not chosen; what the server tells of the pictures and files of the chosen pages is as in the
+//      reviewed one (reviewed-content.ts);
 //   4. live and the preview are still the ones of steps 2 and 3, and `migration.commit` makes exactly that pair live;
 //   5. the preview is built again on the code that is live now, for the server only: it may hold newer sources, so the
 //      folder never takes it as reviewed, and the next publication needs a new `foliwake preview`. Without this step
@@ -17,8 +18,10 @@
 // is the other publication, so one rollback goes back to that.
 import type { CoreCaller, SiteStatus } from './core-types.js';
 import { ConnectRefused, type ConnectIO } from './connect.js';
-import { NOTHING_LIVE, type NewCode, type SourceInputs, pageCount } from './publish-code.js';
-import { type Selection, publishCommand } from './publish-command.js';
+import { NOTHING_LIVE, type NewCode, type SourceInputs, namedPages, pageCount } from './publish-code.js';
+import { type Selection, previewAgain as previewAdvice } from './publish-command.js';
+import { redirectsText } from './redirect-changes.js';
+import { type PreviewContent, changedSince, previewContent } from './reviewed-content.js';
 import { COMMAND } from './settings.js';
 import { OutcomeUnknown, type StepAnswer, answerOf } from './step-answer.js';
 import { waitForCommit } from './remote/wait-slices.js';
@@ -29,6 +32,8 @@ const C = COMMAND;
 export interface OneRelease {
   site: string;
   reviewed: string;
+  /** What the reviewed preview has on the chosen pages. */
+  content: PreviewContent;
   newCode: NewCode;
   /** The chosen pages the preview changes. */
   pages: string[];
@@ -38,8 +43,7 @@ export interface OneRelease {
   chosen: Selection;
 }
 
-const previewAgain = ({ chosen }: OneRelease): string =>
-  `Run \`${C} preview\`, review it, then run \`${publishCommand(chosen, { withCode: true })}\`.`;
+const previewAgain = ({ chosen }: OneRelease): string => previewAdvice(chosen, { withCode: true });
 
 export interface LiveRelease {
   siteRelease: string | null;
@@ -128,6 +132,21 @@ async function checkPages(core: CoreCaller, request: OneRelease, prepared: strin
     `Run \`${C} preview\` and review it, then publish everything with \`${C} publish --with-code\`; or undo those ` +
       'edits in content/ first.',
   );
+}
+
+/** Refuses pictures and files that nobody looked at; says which redirects go live that the question did not name. */
+async function checkContent(core: CoreCaller, request: OneRelease, prepared: string, io: ConnectIO): Promise<void> {
+  const { site, reviewed, content, pages } = request;
+  const now = await previewContent(core, { site, preview: prepared }, pages);
+  const changed = changedSince(content, now);
+  if (changed.length > 0)
+    throw refusal(
+      `Pictures or files of these pages are not known to be those of preview ${reviewed} any more: ` +
+        `${namedPages(changed)}. Somebody may have replaced one in Media since.`,
+      `${NOTHING_LIVE} ${previewAgain(request)}`,
+    );
+  const [asked, brought] = [content.redirects, now.redirects].map((each) => (each ? redirectsText(each) : 'none'));
+  if (asked !== brought) io.err(`Redirects of the site that change with this release: ${brought}, not ${asked}.`);
 }
 
 const LOOK = `\`${C} site status\` shows the live release and the last operation of the site`;
@@ -236,6 +255,7 @@ export async function publishOneRelease(core: CoreCaller, request: OneRelease, i
   const { site, newCode } = request;
   await checkSources(core, request);
   const prepared = await prepareChosen(core, request, io);
+  await checkContent(core, request, prepared, io);
   await checkPair(core, request, prepared);
   const answer = await answerOf(() =>
     core.migration.commit({ site, expect: { preview: prepared, code: newCode.code } }),

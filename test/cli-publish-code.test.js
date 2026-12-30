@@ -107,11 +107,10 @@ describe('the decision', () => {
 
   test('code that waits: the command that releases it names the pages that were chosen', () => {
     const chosen = { paths: ['content/a b.md'], pages: ['two'] };
-    assert.match(waitingLine(NEW_CODE_OF_REVIEWED), /`foliwake publish --with-code`/);
-    assert.match(
-      waitingLine(NEW_CODE_OF_REVIEWED, chosen),
-      /`foliwake publish 'content\/a b\.md' --page two --with-code`/,
-    );
+    const every = waitingLine(NEW_CODE_OF_REVIEWED, { paths: [], pages: [] }, REVIEWED);
+    assert.ok(every.includes(`\`foliwake publish --with-code --expect ${REVIEWED}\``), every);
+    const some = waitingLine(NEW_CODE_OF_REVIEWED, chosen, REVIEWED);
+    assert.ok(some.includes(`publish 'content/a b.md' --page two --with-code --expect ${REVIEWED}\``), some);
   });
 
   test('after a refusal: prepared-for code names the command that works, not "run preview again"', () => {
@@ -120,9 +119,15 @@ describe('the decision', () => {
       message: `Preview ${REVIEWED} was prepared for code ${NEW_CODE} (preview --code), but …`,
     });
     assert.match(preparedFor, /--yes --with-code/);
-    assert.doesNotMatch(preparedFor, /run it again/);
-    assert.match(refusalAdvice({ code: 'PUBLISH_CODE_CHANGED', message: '…' }), /preview` again/);
-    assert.match(refusalAdvice({ code: 'PUBLISH_PREVIEW_CHANGED', message: 'The preview changed' }), /run it again/);
+    assert.doesNotMatch(preparedFor, /foliwake preview/);
+    const chosen = { paths: [], pages: ['two'] };
+    const again = /Run `foliwake preview`, review it, then run `foliwake publish --page two`\./;
+    for (const error of [
+      { code: 'PUBLISH_CODE_CHANGED', message: '…' },
+      { code: 'PUBLISH_PREVIEW_CHANGED', message: 'The preview changed' },
+    ]) {
+      assert.match(refusalAdvice(error, chosen, REVIEWED), again);
+    }
     assert.equal(refusalAdvice({ code: 'PUBLISH_NOT_PREVIEWED', message: '…' }), null);
     assert.equal(refusalAdvice(null), null);
   });

@@ -49,11 +49,11 @@ function typed(server, answers, ...args) {
   let stdout = '';
   let stderr = '';
   let read = 0;
-  child.stderr.on('data', (chunk) => (stderr += chunk));
-  child.stdout.on('data', (chunk) => {
-    stdout += chunk;
-    if (left.length === 0 || !left[0][0].test(stdout.slice(read))) return;
-    read = stdout.length;
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+    if (left.length === 0 || !left[0][0].test(stderr.slice(read))) return;
+    read = stderr.length;
     const [, text] = left.shift();
     const isLast = left.length === 0;
     setTimeout(() => (isLast ? child.stdin.end(text) : child.stdin.write(text)), 50);
@@ -127,7 +127,8 @@ describe('source remove: the yes', () => {
     const server = await siteFor(t);
     const wrong = await typed(server, [[TYPE_ID, 'yes\r']]);
     assert.equal(wrong.code, 1, wrong.stderr);
-    assert.match(wrong.stdout, /What goes:[^]*Type the source id[^]*Nothing was changed\./);
+    assert.match(wrong.stdout, /What goes:[^]*Nothing was changed\./);
+    assert.match(wrong.stderr, /Type the source id/);
     assert.deepEqual(server.written(), []);
     const right = await typed(server, [[TYPE_ID, `${SOURCE}\r`]]);
     assert.equal(right.code, 0, right.stderr);

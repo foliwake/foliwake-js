@@ -13,6 +13,7 @@ import { PACKAGE_NAME, npmLatest } from '../update/npm-latest.js';
 import { findNpm, isExecutableFile, npmGlobalRoot, runNpm } from '../update/package-manager.js';
 import { type SelfUpdateDeps, SelfUpdateRefused, selfUpdate } from '../update/self-update.js';
 import { cliVersion } from '../version.js';
+import { terminalConfirm, yesFlag } from '../terminal.js';
 
 /** The registry answers in well under a second; this is for slow networks, not for the notices. */
 const REGISTRY_TIMEOUT_MS = 10_000;
@@ -57,14 +58,6 @@ function installedVersion(folder: string): string | null {
   }
 }
 
-async function askInTerminal(question: string): Promise<boolean> {
-  const { confirm, isCancel } = await import('@clack/prompts');
-  const answer = await confirm({ message: question, initialValue: true });
-  return !isCancel(answer) && answer === true;
-}
-
-const isTerminal = (): boolean => process.stdin.isTTY === true && process.stdout.isTTY === true;
-
 const ownNpm = (): string | null =>
   findNpm({ env: process.env, execPath: process.execPath, isExecutable: isExecutableFile });
 
@@ -85,7 +78,7 @@ export default class Update extends Command {
 
   static flags = {
     check: Flags.boolean({ description: 'only say the installed and latest versions and the command it would run' }),
-    yes: Flags.boolean({ description: 'run the update without being asked (needed without a terminal)' }),
+    ...yesFlag('run the update without being asked (needed without a terminal)'),
   };
 
   async run(): Promise<unknown> {
@@ -122,7 +115,7 @@ export default class Update extends Command {
       writable: isWritable,
       findNpm: ownNpm,
       ownsFolder,
-      confirm: isTerminal() && !json ? askInTerminal : null,
+      confirm: terminalConfirm({ json, initialValue: true }),
       exec: (executable, args, cwd) => runNpm(executable, args, cwd, json),
       installedVersion,
       // With --json stdout holds the answer only.

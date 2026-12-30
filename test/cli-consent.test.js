@@ -1,8 +1,10 @@
-// The commands that take something off live, or away for good, ask first (`agreed` of packages/cli/src/core-command.ts):
+// The commands that take something off live, or away for good, ask first (`agreed`, packages/cli/src/core-command.ts):
 // without a terminal, and with --json, they need --yes and else change nothing, exit 2. No other flag is a yes.
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
+import { Config } from '../packages/cli/node_modules/@oclif/core/lib/index.js';
 import * as answers from './fixtures/cli-answers.js';
 import { typeInto } from './helpers/batch-project.js';
 import { BIN, cliHome, runCli } from './helpers/cli.js';
@@ -105,12 +107,40 @@ describe('commands that ask first', () => {
       const no = await typed(args, 'n', '?');
       assert.equal(no.code, 0, no.stderr);
       assert.match(no.stdout, /Nothing was changed\./);
+      assert.doesNotMatch(no.stdout, /\?/, 'the question is not in what stdout is piped to');
       assert.equal(sent(procedure).length, count + 1);
       const yes = await typed(args, 'y', '?');
       assert.equal(yes.code, 0, yes.stderr);
       assert.equal(sent(procedure).length, count + 2);
     });
   }
+
+  test('--yes with a value is no yes, for every command that has the flag', async () => {
+    const config = await Config.load(path.dirname(path.dirname(BIN)));
+    const ids = config.commands.filter(({ flags }) => flags.yes !== undefined).map(({ id }) => id);
+    assert.ok(ids.length >= 14, ids.join());
+    const before = fake.requests.length;
+    for (const id of ids) {
+      for (const more of [[], ...(config.findCommand(id).enableJsonFlag ? [['--json']] : [])]) {
+        const run = await cli([...id.split(':'), '--yes=false', ...more]);
+        assert.equal(run.code, 2, `${id} ${more}: ${run.stdout}${run.stderr}`);
+        const said = `${run.stdout}${run.stderr}`.replace(/\s*›?\s+/g, ' ');
+        assert.match(said, /--yes=false: --yes takes no value; leave it out to say no\. Nothing was changed\./, id);
+      }
+    }
+    assert.equal(fake.requests.length, before, 'no server was asked');
+  });
+
+  test('--yes=…: each form is refused, also beside --input and a plain --yes', async () => {
+    const [, , [args, procedure]] = COMMANDS;
+    const count = sent(procedure).length;
+    for (const words of [['--yes=false'], ['--yes=0'], ['--yes='], ['--yes=true'], ['--yes', '--yes=false']]) {
+      const run = await cli([...args, ...words, '--json']);
+      assert.equal(run.code, 2, words.join(' '));
+      assert.match(run.json.error.message, /--yes takes no value/);
+    }
+    assert.equal(sent(procedure).length, count);
+  });
 
   test('a site and its storage: the id is typed, never where --json asks for an answer', async () => {
     for (const [command, procedure] of [

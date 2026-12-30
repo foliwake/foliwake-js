@@ -15,7 +15,7 @@ export const EVERY_PAGE: Selection = { paths: [], pages: [] };
 
 export interface PublishHow {
   /** The preview that was looked at. */
-  expect?: string;
+  expect?: string | undefined;
   yes?: boolean;
   withCode?: boolean;
 }
@@ -31,3 +31,7 @@ export function publishCommand({ paths, pages }: Selection, { expect, yes, withC
     ...(expect === undefined ? [] : [`--expect ${expect}`]),
   ].join(' ');
 }
+
+/** What to do when only a new preview helps. `publish` then takes that one, so no reviewed release is named. */
+export const previewAgain = (chosen: Selection, how: Omit<PublishHow, 'expect'> = {}): string =>
+  `Run \`${COMMAND} preview\`, review it, then run \`${publishCommand(chosen, how)}\`.`;

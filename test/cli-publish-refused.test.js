@@ -64,8 +64,12 @@ describe('publish with new site code is refused', () => {
     const fail = { 'channels.publish': 'PUBLISH_PREVIEW_CHANGED' };
     const refused = fakeReleaseCore({ live: LIVE, sources: EDITED, newCode: false, fail, failMessage });
     const { err } = await publish(refused, chosen);
-    assert.ok(err.includes(`run \`${words}\` in a terminal`), err);
-    assert.ok(err.includes(`\`${words} --yes --with-code\``), err);
+    assert.ok(err.includes(`run \`${words} --expect ${REVIEWED}\` in a terminal`), err);
+    assert.ok(err.includes(`\`${words} --yes --with-code --expect ${REVIEWED}\``), err);
+
+    const forbids = { 'code.prepare': true, 'code.release': false, 'publish.live': true };
+    const author = await publish(fakeReleaseCore({ live: LIVE, sources: EDITED, actions: forbids }), chosen);
+    assert.ok(author.err.includes(`and run \`${words} --with-code --expect ${REVIEWED}\``), author.err);
   });
 
   test('a live page without its source: the error, and how to take the page off live', async () => {

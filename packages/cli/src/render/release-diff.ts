@@ -5,6 +5,7 @@ import type { Detail } from '../release-diff/read-diff.js';
 import { type NoCommand, type PublishCommand, sentPages } from '../release-diff/publish-step.js';
 import type { ReleaseDiff } from '../release-diff/release-diff.js';
 import { oneLine } from '../lib/plain-text.js';
+import { redirectChangesIn, redirectsText } from '../redirect-changes.js';
 import { COMMAND } from '../settings.js';
 import { counted } from './release-diff-items.js';
 import { pagesLines } from './release-diff-pages.js';
@@ -116,6 +117,14 @@ function noCommandText({ page }: ReleaseDiff, reason: NoCommand): string {
   return `a publication sends nothing of ${page.asked}. \`${C} release diff\` shows all that it sends`;
 }
 
+/** A publication of pages leaves the redirects of live; new code and a migration bring those of the preview. */
+function redirectLines({ detail }: ReleaseDiff): string[] {
+  const changes = redirectChangesIn(detail);
+  if (changes === null) return [];
+  const what = `Redirects of the whole site differ from live: ${redirectsText(changes)}.`;
+  return [`${what} They go live with new code or a migration, not with pages alone.`];
+}
+
 /** The listed pages that `publish` without new code does not send. */
 function notSentText({ detail, onlyLive }: ReleaseDiff): string {
   const roles = detail.pages.filter(({ change }) => change === 'role').length;
@@ -164,7 +173,12 @@ function publishLines(diff: ReleaseDiff): string[] {
   const facts =
     publication === null
       ? []
-      : [codeText(publication), ...onlyLiveLines(diff, publication), ...blockedLines(publication)];
+      : [
+          codeText(publication),
+          ...onlyLiveLines(diff, publication),
+          ...redirectLines(diff),
+          ...blockedLines(publication),
+        ];
   const step =
     reason === null
       ? commands.flatMap((each) => commandLines(diff, each))

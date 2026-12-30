@@ -14,6 +14,7 @@ import type { SiteFrom } from './project-folder.js';
 import type { Target } from './remote/servers.js';
 import { type Operation, waitInSlices } from './remote/wait-slices.js';
 import { COMMAND } from './settings.js';
+import { isAttended, questionStreams, terminalConfirm, yesFlag } from './terminal.js';
 
 /** Commit or end: a long sync or publication finishes long before; the wait stops nothing. */
 const COMMIT_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -87,9 +88,7 @@ export abstract class CoreCommand extends Command {
   };
 
   /** For a command that asks before it acts: see `agreed`. */
-  static yesFlag = {
-    yes: Flags.boolean({ description: 'do not ask; required without a terminal and with --json' }),
-  };
+  static yesFlag = yesFlag('do not ask; required without a terminal and with --json');
 
   static expectBranchFlags = {
     expect: Flags.string({
@@ -397,7 +396,7 @@ export abstract class CoreCommand extends Command {
 
   /** Whether a person can be asked here. `--json` is for programs: what it prints is the answer, never a question. */
   protected get canAsk(): boolean {
-    return !this.jsonEnabled() && process.stdin.isTTY === true && process.stdout.isTTY === true;
+    return !this.jsonEnabled() && isAttended();
   }
 
   /**
@@ -406,9 +405,9 @@ export abstract class CoreCommand extends Command {
    */
   protected async agreed(yes: boolean, question: string): Promise<boolean> {
     if (yes) return true;
-    if (!this.canAsk) this.refuseUnasked(`Nobody can be asked here (no terminal, or --json): add --yes. ${UNCHANGED}`);
-    const { terminalConfirm } = await import('./project-publish.js');
-    if (await terminalConfirm(process.stdin, process.stdout)?.(question)) return true;
+    const confirm = terminalConfirm({ json: this.jsonEnabled() });
+    if (!confirm) this.refuseUnasked(`Nobody can be asked here (no terminal, or --json): add --yes. ${UNCHANGED}`);
+    if (await confirm(question)) return true;
     this.log(UNCHANGED);
     return false;
   }
@@ -417,7 +416,7 @@ export abstract class CoreCommand extends Command {
   protected async typedSiteId(message: string, site: string, refusal: string): Promise<string> {
     if (!this.canAsk) this.refuseUnasked(refusal);
     const { isCancel, text } = await import('@clack/prompts');
-    const answer = await text({ message, placeholder: site });
+    const answer = await text({ ...questionStreams(), message, placeholder: site });
     if (isCancel(answer)) this.error('Cancelled; nothing was changed.', { exit: 1 });
     return String(answer).trim();
   }

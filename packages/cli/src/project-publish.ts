@@ -8,11 +8,10 @@
 // --yes --with-code (publish-code.ts, publish-one-release.ts).
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import type { Readable, Writable } from 'node:stream';
 
 import type { ChannelChanges, CoreCaller, Operation } from './core-types.js';
 import { operationProblemLines } from './render/operation-problems.js';
-import type { Selection } from './publish-command.js';
+import { type Selection, previewAgain, publishCommand } from './publish-command.js';
 import { COMMAND } from './settings.js';
 import { frontMatterId } from './lib/front-matter.js';
 import { ConnectRefused, type ConnectIO, signedInTo } from './connect.js';
@@ -31,12 +30,15 @@ import {
   codeQuestion,
   codeRoleRefusal,
   newCodeOf,
+  notToldLine,
   pageCount,
   refusalAdvice,
   waitingLine,
 } from './publish-code.js';
 import { followPublication } from './follow-publication.js';
 import { publishOneRelease } from './publish-one-release.js';
+import { redirectsText } from './redirect-changes.js';
+import { notTold, previewContent } from './reviewed-content.js';
 import { OutcomeUnknown } from './step-answer.js';
 
 const C = COMMAND;
@@ -96,10 +98,13 @@ async function pagesOf(cwd: string, paths: readonly string[]): Promise<Array<{ f
   return found;
 }
 
+/** Nobody agreed, and nobody can be asked: exit 2, as in every command (terminal.ts). */
+class NotAgreed extends ConnectRefused {}
+
 async function confirmed(request: PublishRequest, question: string): Promise<boolean> {
   if (request.yes) return true;
   if (!request.confirm)
-    throw new ConnectRefused(
+    throw new NotAgreed(
       `Not a terminal: pass --yes to ${question.toLowerCase().replace(/\?$/, '')} without being asked.`,
     );
   return request.confirm(question);
@@ -109,8 +114,9 @@ async function confirmed(request: PublishRequest, question: string): Promise<boo
 interface Verbs {
   done: string;
   failed: string;
-  /** What was named on the command line, for the command that a refusal names. */
+  /** What was named on the command line and the preview it was chosen from, for the command that a refusal names. */
   chosen?: Selection;
+  expect?: string;
 }
 
 const chosenIn = ({ paths, pages = [] }: PublishRequest): Selection => ({ paths, pages });
@@ -125,7 +131,7 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
         `(${operation.state}${operation.error ? `: ${operation.error.code}: ${operation.error.message}` : ''}).`,
     );
     for (const line of operationProblemLines(operation)) io.err(line);
-    const advice = refusalAdvice(operation.error, verbs.chosen);
+    const advice = refusalAdvice(operation.error, verbs.chosen, verbs.expect);
     if (advice) io.err(advice);
     return 1;
   }
@@ -219,12 +225,15 @@ function reviewedPreview(request: PublishRequest, last: LastPreview | null): str
 
 type ChangedPages = Map<string, ChannelChanges['pages'][number]>;
 
-async function changedPagesOf(core: CoreCaller, site: string, preview: string): Promise<ChangedPages> {
+async function changedPagesOf(
+  core: CoreCaller,
+  site: string,
+  preview: string,
+  chosen: Selection,
+): Promise<ChangedPages> {
   const changes = await core.channels.changes({ site, preview }).catch((error: unknown) => {
     if ((error as { coreError?: { code: string } }).coreError?.code === 'PREVIEW_CHANGED')
-      throw new ConnectRefused(
-        `The preview changed since your last \`${C} preview\`; run it again, review it, then publish.`,
-      );
+      throw new ConnectRefused(`The preview changed since it was reviewed. ${previewAgain(chosen)}`);
     throw error;
   });
   return new Map(changes.pages.map((page) => [page.id, page]));
@@ -236,17 +245,21 @@ function changedPage(changed: ChangedPages, asked: string): string | undefined {
   return [...changed.values()].find(({ path: address }) => address === asked)?.id;
 }
 
+/** Whether pages were named: then nothing else goes live, also when none of them is there to publish. */
+const isNarrowed = ({ paths, pages = [] }: PublishRequest): boolean => paths.length + pages.length > 0;
+
 /** With nothing named, every changed page; else those of the paths and of `--page` that the preview changes. */
 async function chosenPages(request: PublishRequest, changed: ChangedPages, io: ConnectIO): Promise<string[]> {
   const named = request.pages ?? [];
-  if (request.paths.length === 0 && named.length === 0) return [...changed.keys()];
+  if (!isNarrowed(request)) return [...changed.keys()];
   const pages: string[] = [];
   for (const asked of named) {
     const id = changedPage(changed, asked);
     if (id !== undefined) pages.push(id);
     else io.err(`${asked}: nothing to publish (not in this preview, or live has it as it is).`);
   }
-  for (const { file, id } of await pagesOf(request.cwd, request.paths)) {
+  const files = request.paths.length === 0 ? [] : await pagesOf(request.cwd, request.paths); // only they need content/
+  for (const { file, id } of files) {
     if (changed.has(id)) pages.push(id);
     else io.err(`${file}: nothing to publish (not in this preview, or live has it as it is).`);
   }
@@ -274,13 +287,14 @@ const newPagesOf = (changed: ChangedPages): string[] =>
 /** The decision about new code; throws when the flags or the caller's role refuse it. */
 async function decideCode(
   request: PublishRequest,
-  { core, site }: Publication,
+  { core, site, preview }: Publication,
   newCode: NewCode,
 ): Promise<Exclude<CodeChoice, object>> {
   const terminal = request.confirm !== null;
   const choice = codeChoice(newCode, { yes: request.yes, withCode: request.withCode === true, terminal });
-  if (typeof choice === 'object') throw new ConnectRefused(choice.refused);
-  const roleRefusal = choice === 'pages' ? null : await codeRoleRefusal(core, site);
+  if (typeof choice === 'object') throw new NotAgreed(choice.refused);
+  const command = publishCommand(chosenIn(request), { expect: preview, withCode: true });
+  const roleRefusal = choice === 'pages' ? null : await codeRoleRefusal(core, site, command);
   if (roleRefusal) throw new ConnectRefused(roleRefusal);
   return choice;
 }
@@ -295,19 +309,24 @@ async function publishWithCode(
   const { core, site, preview, pages, changed } = publication;
   const choice = await decideCode(request, publication, newCode);
   if (choice === 'pages') {
-    io.out(waitingLine(newCode, chosenIn(request)));
+    io.out(waitingLine(newCode, chosenIn(request), preview));
     return publishPages(request, publication, io);
   }
   listPages(io, preview, pages, changed);
   io.out(codeLine(newCode));
+  const content = await previewContent(core, { site, preview }, pages);
+  const { redirects } = content;
+  if (redirects !== null) io.out(`  redirects of the whole site: ${redirectsText(redirects)}`);
+  const untold = notTold(content);
+  if (untold.length > 0) io.err(notToldLine(untold));
   const newPages = newPagesOf(changed);
-  if (choice === 'ask' && !(await request.confirm?.(codeQuestion(pages.length)))) {
+  if (choice === 'ask' && !(await request.confirm?.(codeQuestion(pages.length, redirects)))) {
     io.out('Nothing was published.');
     const chosen = newPages.filter((page) => pages.includes(page));
     for (const line of byHandLines(newCode, chosen)) io.out(line);
     return nothingDone(0);
   }
-  const release = { site, reviewed: preview, newCode, pages, newPages, chosen: chosenIn(request) };
+  const release = { site, reviewed: preview, content, newCode, pages, newPages, chosen: chosenIn(request) };
   const live = await publishOneRelease(core, release, io);
   return { ...nothingDone(0), outcome: 'published', pages, code: newCode.code, siteRelease: live.siteRelease };
 }
@@ -329,6 +348,7 @@ async function publishPages(request: PublishRequest, publication: Publication, i
     done: `Published ${pageCount(pages.length)}`,
     failed: `Publishing ${pageCount(pages.length)} failed`,
     chosen: chosenIn(request),
+    expect: preview,
   };
   return operationOutcome(operation, { done: 'published', pages, exit: await finish(operation, io, verbs) });
 }
@@ -339,8 +359,12 @@ export function publishProject(request: PublishRequest, stdio: ConnectIO): Promi
     const last = await lastPreviewOf(request.cwd, connection);
     const preview = reviewedPreview(request, last);
     const { core } = await signedInTo({ server: connection.server, env: request.env }, io);
-    const changed = await changedPagesOf(core, connection.site, preview);
+    const changed = await changedPagesOf(core, connection.site, preview, chosenIn(request));
     const pages = await chosenPages(request, changed, io);
+    if (pages.length === 0 && isNarrowed(request)) {
+      io.out('Nothing was published: the preview changes none of the pages you named.');
+      return nothingDone(0);
+    }
     const publication = { core, site: connection.site, preview, pages, changed };
     const commit = last?.siteRelease === preview ? last.commit : null;
     const newCode = newCodeOf(await core.sites.status({ site: connection.site }), preview, commit);
@@ -377,23 +401,10 @@ export function unpublishProject(request: PublishRequest, stdio: ConnectIO): Pro
 function failure(error: unknown, io: ConnectIO): number {
   if (error instanceof ConnectRefused) {
     io.err(error.message);
-    return 1;
+    return error instanceof NotAgreed ? 2 : 1;
   }
   const coreError = (error as { coreError?: { code: string; message: string } }).coreError;
   if (!coreError) throw error;
   io.err(`${coreError.code}: ${coreError.message}`);
   return 1;
-}
-
-/** A yes/no question in a terminal (null when stdin or stdout is not one). */
-export function terminalConfirm(
-  stdin: Readable & { isTTY?: boolean },
-  stdout: Writable & { isTTY?: boolean },
-): PublishRequest['confirm'] {
-  if (!stdin.isTTY || !stdout.isTTY) return null;
-  return async (message) => {
-    const { confirm, isCancel } = await import('@clack/prompts');
-    const answer = await confirm({ input: stdin, output: stdout, message, initialValue: false });
-    return !isCancel(answer) && answer === true;
-  };
 }

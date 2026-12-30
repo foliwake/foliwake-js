@@ -5,6 +5,7 @@ import { Args, Command, Flags } from '@oclif/core';
 import type { CreateRequest, CreateResult } from 'create-foliwake';
 
 import { insecureStorageFlag } from '../sign-in-flags.js';
+import { questionStreams } from '../terminal.js';
 
 interface ConnectFlags {
   'create-site': boolean;
@@ -205,7 +206,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
               server,
               relink: flags.relink,
               org: flags.org,
-              prompts: { input: process.stdin, output: process.stdout },
+              prompts: questionStreams(),
               signIn: (origin) => signInHere(origin, { insecureStorage: flags['insecure-storage'] }),
               onServer: (origin) => (known = origin),
             },

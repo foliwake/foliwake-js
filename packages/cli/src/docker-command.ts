@@ -11,7 +11,7 @@ export abstract class DockerCommand extends Command {
   static baseFlags = {
     interactive: Flags.boolean({
       allowNo: true,
-      description: 'ask for missing values (default: only when stdin and stdout are a terminal)',
+      description: 'ask for missing values (default: only when stdin and stderr are a terminal)',
       helpGroup: 'GLOBAL',
     }),
   };

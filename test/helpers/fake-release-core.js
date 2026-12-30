@@ -60,14 +60,21 @@ function writer(site, { fail = {}, failMessage, lose = [], hooks = {}, after = {
   return { calls, rows, write };
 }
 
-function channelsOf(site, write) {
+/** The detail of an answer, whole in one part; `redirects` only when there are any, as the engine leaves it out. */
+function wholeDetail({ pages, ...more }) {
+  const known = { warnings: [], complete: true, partsKnown: true, addressesGone: [], names: null };
+  return { ...known, total: pages.length, pages, cursor: null, ...more };
+}
+
+function channelsOf(site, write, detailOf) {
   const requirePreview = (id) => {
     if (id !== site.preview.id) throw refusal('PREVIEW_CHANGED', 'The preview changed.');
   };
-  const changes = async ({ preview, select }) => {
+  const changes = async ({ preview, select, detail }) => {
     requirePreview(preview);
     const gone = Object.keys(site.live.pages).filter((id) => site.preview.content[id] === undefined);
     const answer = { preview, live: site.live.id, pages: site.changes(false) };
+    if (detail && detailOf) answer.detail = wholeDetail(detailOf(site));
     const onlyLive = gone.map((id) => ({ id, path: `/${id}` }));
     if (!select) return { ...answer, onlyLive };
     const selected = site.changes(site.waits).map((page) => ({ ...page, status: page.change }));
@@ -121,6 +128,8 @@ function codeOf(site, write) {
  * - `lose`: procedures whose answer is lost after the server did the work; `operations.wait` too.
  * - `hooks`, `after`: procedure → called with the site before and after its work.
  * - `recompiles: false`: new code changes no page, as a new style does.
+ * - `detailOf`: called with the site for the detail of its preview ({ pages, redirects }); without it the server is
+ *   older than such answers.
  * - `previewPages`: the preview was built for these pages only. `newCode: false`: it is on the live code.
  */
 export function fakeReleaseCore(options) {
@@ -131,7 +140,7 @@ export function fakeReleaseCore(options) {
     return asFinished(rows.find((row) => row.id === id));
   };
   const core = {
-    channels: channelsOf(site, write),
+    channels: channelsOf(site, write, options.detailOf),
     code: codeOf(site, write),
     migration: migrationOf(site, write),
     sites: {

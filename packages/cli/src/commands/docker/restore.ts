@@ -1,6 +1,7 @@
 import { Args, Flags } from '@oclif/core';
 
 import { DockerCommand } from '../../docker-command.js';
+import { yesFlag } from '../../terminal.js';
 
 export default class DockerRestore extends DockerCommand {
   static description = [
@@ -29,7 +30,7 @@ export default class DockerRestore extends DockerCommand {
     image: Flags.string({
       description: 'the image that restores (default: the one the backup is of); a newer one can too',
     }),
-    yes: Flags.boolean({ description: 'do not ask before --replace; required without a terminal' }),
+    ...yesFlag('do not ask before --replace; required without a terminal'),
   };
 
   async run(): Promise<void> {

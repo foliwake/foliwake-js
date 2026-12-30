@@ -1,6 +1,8 @@
 // `foliwake project publish` (project-publish.ts), and `foliwake publish` in a linked folder.
 import { Args, Command, Flags } from '@oclif/core';
 
+import { terminalConfirm, yesFlag } from '../../terminal.js';
+
 export default class ProjectPublish extends Command {
   static summary = 'Publish the pages your last preview changed (or the pages of the given files and folders) to live';
 
@@ -43,7 +45,7 @@ export default class ProjectPublish extends Command {
       multiple: true,
       multipleNonGreedy: true,
     }),
-    yes: Flags.boolean({ description: 'do not ask (scripts)' }),
+    ...yesFlag('do not ask (scripts)'),
     'with-code': Flags.boolean({
       description: "also release the preview's new site code (styles, scripts, blocks), in one release with the pages",
     }),
@@ -51,7 +53,7 @@ export default class ProjectPublish extends Command {
 
   async run(): Promise<unknown> {
     const { argv, flags } = await this.parse(ProjectPublish);
-    const { publishProject, terminalConfirm } = await import('../../project-publish.js');
+    const { publishProject } = await import('../../project-publish.js');
     const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
     (await import('../../project-folder.js')).announceLinkedSite();
@@ -65,7 +67,7 @@ export default class ProjectPublish extends Command {
         expect: flags.expect,
         yes: flags.yes,
         withCode: flags['with-code'],
-        confirm: json ? null : terminalConfirm(process.stdin, process.stdout),
+        confirm: terminalConfirm({ json }),
       },
       commandIO((text) => this.log(text), json),
     );

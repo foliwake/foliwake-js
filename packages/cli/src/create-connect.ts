@@ -22,6 +22,7 @@ import { type PromptStreams, askConnect, askNewSiteId, askServer } from './lib/p
 import { shellWord } from './lib/shell-word.js';
 import { cloudConfigured, serverOrigin } from './remote/servers.js';
 import { COMMAND, setting } from './settings.js';
+import { questionStreams } from './terminal.js';
 
 export interface ConnectStep {
   /** The project folder, as created. */
@@ -52,7 +53,7 @@ export interface ConnectStep {
 type Run = (server: string | null, site?: string) => Promise<number>;
 
 function relinkOf(step: ConnectStep) {
-  const ask = terminalQuestions({ input: process.stdin, output: process.stdout }, { ask: step.interactive });
+  const ask = terminalQuestions(questionStreams(), { ask: step.interactive });
   return { relink: step.relink, confirmRelink: ask.confirmRelink, pickOrg: ask.pickOrg };
 }
 

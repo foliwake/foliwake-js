@@ -233,6 +233,17 @@ describe('release diff: the pages', () => {
     assert.match(run.stdout, /^ {2}\/page {2}One No warnings\.\ufffd\[2J {2}\(page\)$/m);
   });
 
+  test('redirects that differ, as a newer server tells them: how many, and with what they go live', async () => {
+    const redirects = { live: 4, preview: 5, added: 2, removed: 0, changed: 1 };
+    const run = await diffOf([pageOf('page', 'changed')], { redirects });
+    assertLines(run, [
+      'Redirects of the whole site differ from live: 2 added, 1 changed. ' +
+        'They go live with new code or a migration, not with pages alone.',
+    ]);
+    const same = await diffOf([], { redirects: { live: 4, preview: 4, added: 0, removed: 0, changed: 0 } });
+    assert.doesNotMatch(same.stdout, /Redirects/);
+  });
+
   test('nothing differs: said, and no command', async () => {
     const run = await diffOf([]);
     assert.equal(run.code, 0);

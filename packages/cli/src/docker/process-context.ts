@@ -4,21 +4,21 @@ import type { DockerContext } from './context.js';
 import { DockerCancelled, DockerFailure, DockerUsageError } from './context.js';
 import { DockerMissing, execDocker } from './runner.js';
 import { cliVersion } from '../version.js';
+import { isAttended, questionStreams } from '../terminal.js';
 
 /**
  * This process as a DockerContext; questions only when `interactive` (default: a terminal). `plain`: no progress is
  * drawn, only lines are printed (--json).
  */
 export function processDockerContext(interactive: boolean | undefined, plain = false): DockerContext {
-  const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
   return {
     docker: execDocker,
     env: process.env,
     out: (line = '') => void process.stdout.write(`${line}\n`),
     err: (line = '') => void process.stderr.write(`${line}\n`),
     progress: { output: process.stderr, plain },
-    interactive: interactive ?? terminal,
-    prompts: { input: process.stdin, output: process.stdout },
+    interactive: interactive ?? isAttended(),
+    prompts: questionStreams(),
     cliVersion: cliVersion(),
   };
 }

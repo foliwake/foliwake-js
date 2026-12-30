@@ -8,6 +8,7 @@ import { Command, Flags } from '@oclif/core';
 import { ServerAddressError, serverOrigin } from '../remote/servers.js';
 import { COMMAND } from '../settings.js';
 import { insecureStorageFlag } from '../sign-in-flags.js';
+import { isAttended, questionStreams } from '../terminal.js';
 
 type Linked = { server: string | null; site: string; created: boolean };
 
@@ -80,7 +81,7 @@ export default class Connect extends Command {
     'insecure-storage': insecureStorageFlag(),
     interactive: Flags.boolean({
       allowNo: true,
-      description: 'ask for what the flags leave open (default: only when stdin and stdout are a terminal)',
+      description: 'ask for what the flags leave open (default: only when stdin and stderr are a terminal)',
     }),
   };
 
@@ -101,7 +102,7 @@ export default class Connect extends Command {
   }
 
   private interactiveOf(asked: boolean | undefined): boolean {
-    const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
+    const tty = isAttended();
     return (asked ?? tty) && !this.jsonEnabled() && tty;
   }
 
@@ -139,7 +140,7 @@ export default class Connect extends Command {
       org: flags.org,
       repository: flags.repository,
       skipSettings: flags['skip-settings'],
-      prompts: { input: process.stdin, output: process.stdout },
+      prompts: questionStreams(),
       signIn: (origin: string) => signInHere(origin, { insecureStorage: flags['insecure-storage'] }),
       onLinked,
     };

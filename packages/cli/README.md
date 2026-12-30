@@ -105,15 +105,16 @@ in that commit, and the output says so; with `--no-code` they come from the file
 What takes something off live, or away for good, asks in a terminal before it does it: `release rollback`,
 `code rollback`, `page unpublish`, `project unpublish`, `account keys revoke` and `credential rm`; `publish`,
 `page replace`, `source add` and `asset import` ask too. Without a terminal, and with `--json`, nobody is asked. The
-command then needs `--yes`; without it, it changes nothing and exits 2 (`publish` and `project unpublish`: 1).
-`--json` is only a format of the answer, and `--expect` and `--latest-live` only say which release you saw: none of
-them is a yes. Without a release, `release rollback --json` prints the plan and changes nothing.
+command then needs `--yes`; without it, it changes nothing and exits 2. `--yes` takes no value: `--yes=false` is
+refused. A question is read from stdin and written to stderr, so `foliwake … | tee log` still asks. `--json` is only a
+format of the answer, and `--expect` and `--latest-live` only say which release you saw: none of them is a yes.
+Without a release, `release rollback --json` prints the plan and changes nothing.
 
 `site delete`, `site reset-storage` and `source remove` want the id typed; `--confirm <id>` does the same in scripts.
 
 These do not ask, because pipelines run them or because they can be taken back: `code deploy`, `code release`,
-`migration commit` and `branch update | delete`, which name the release, selection or run they go by;
-`page unpreview`, `asset trash` and `operation cancel`.
+`migration commit` and `branch update | delete`, which name the release, selection or run they go by; `code prepare`,
+which makes the first release of a new site, without pages; `page unpreview`, `asset trash` and `operation cancel`.
 
 ## Which server a command calls
 
@@ -325,9 +326,10 @@ foliwake asset push --images                              # every picture of con
   characters become `-` (`Signs/Left arm (final).png` is `signs/left-arm-final`). A picture elsewhere needs `--as`.
 - Nothing is written in the project. The bytes are sent only when the server does not have them.
 - The server is asked for the bytes also when the item shows this file already. When its storage has lost them, `add`
-  and `push --images` send them again and say so (`storedAgain` in the row of `--json`); the item stays as it is. A
-  server that is too old to be asked is taken at its word. `asset send` and `asset import` do not ask this for a file that
-  is there already: run `asset add` for it.
+  and `push --images` send them again and say so (`storedAgain` in the row of `--json`); the item stays as it is. When
+  the server does not say in the end that it has the file, for example because it refuses it now, the command says why
+  and exits 1. A server that is too old to be asked is taken at its word. `asset send` and `asset import` do not ask
+  this for a file that is there already: run `asset add` for it.
 - The same picture under the same name again changes nothing. Another picture under a name that is there is refused
   without `--update`: the catalog does not know which file an item came from. A picture that another item shows is
   not made a second item, but refused with the name of that item, unless `--allow-duplicate` is given. That holds for new
@@ -859,6 +861,8 @@ Warnings
   live: the list holds for live as it was read. No command is a promise that the server accepts the publication.
 - A code of a newer server that this version does not know is shown as it is. When it says what a publication does,
   there is no command: update the CLI.
+- Redirects are of the whole site. When the server tells that the preview changes some, their number is said. They go
+  live with new code or a migration; `foliwake publish` of pages alone leaves those of live.
 - `--page <address or id>` shows one page alone. An address on live that another page has in the preview shows both.
   The command to publish then names that page too (`foliwake publish --page setup --expect sr_…`) and sends no other
   one. With `--with-code` every live page is still built again on the new code, and the publication is refused when a
@@ -890,7 +894,7 @@ whole), `DETAIL_UNSUPPORTED` (the server is older than this command), or the ser
 `foliwake publish --json` (and `project publish --json`) answers one object, also when nothing was published, and
 `project unpublish --json` answers the same one:
 
-- `outcome`: `published` (or `unpublished`); `nothing` (there was nothing to do); `refused` (exit 1, live did not
+- `outcome`: `published` (or `unpublished`); `nothing` (there was nothing to do); `refused` (exit 1 or 2, live did not
   change); or `unknown` (exit 1, the server did not say whether live changed: look at `foliwake site status` before you
   run the command again);
 - `pages`: the IDs of the pages that went live (or off live), `[]` when none did. New code can go live with no page in
@@ -902,6 +906,18 @@ whole), `DETAIL_UNSUPPORTED` (the server is older than this command), or the ser
   with new code;
 - `messages`: what people get on stderr: the reason of a refusal and what to do, or a warning of a publication that
   succeeded, for example that the preview could not be built again after it.
+
+With pages named, by file or with `--page`, nothing else is chosen: when none of them is there to publish, nothing goes
+live, new code neither (`nothing`, exit 0). When nobody agreed to a publication (no `--yes`, or no `--with-code` where
+there is new code) the outcome is `refused` with exit 2.
+
+**With new code, what goes live is not the reviewed preview itself.** The server builds the pages again on that code,
+from the same source snapshots and with the versions of Media that are current then. The command compares the chosen
+pages with the reviewed preview, and stops before anything goes live when an item of Media has another version or
+number of places, or a data file other bytes. The server does not tell this of pages that are not on live yet, nor to
+a role that may not read Media, nor when it is older; the command names those pages before it asks. It never tells the
+texts that Media gives a picture, such as its alt text. The redirects of the site go live too; the question names how
+many change, and the command says when the new code brings others.
 
 New code and pages go live in one release (`migration.prepare`, then `migration.commit`), and one `release rollback`
 takes back both. The command checks that live is still the release it started from, right before it commits. The
@@ -1423,7 +1439,7 @@ Link this project folder to a site on your Foliwake server: a new one or an exis
 - `--force`: replace the link of a folder that is linked already
 - `--insecure-storage`: keep the token of a sign-in in a 0600 file even when a system keychain works (without one, the
   file is used anyway)
-- `--interactive` / --no-interactive: ask for what the flags leave open (default: only when stdin and stdout are a
+- `--interactive` / --no-interactive: ask for what the flags leave open (default: only when stdin and stderr are a
   terminal)
 - `--link <value>`: link the folder to this existing site
 - `--org <value>`: the new site's organisation (default: the only one where you may create sites; several: asked in a
@@ -1513,7 +1529,7 @@ Back up an instance to one .tar.gz on this computer: its data, its settings and 
 
 - `--include <value>`: a file of this computer to take along, such as a proxy configuration or a finished dump
   (repeatable)
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 - `--out <value>`: the archive to write (default:
   ~/.config/foliwake/docker/&lt;name&gt;/backups/&lt;name&gt;-&lt;time&gt;.tar.gz)
 
@@ -1521,7 +1537,7 @@ Back up an instance to one .tar.gz on this computer: its data, its settings and 
 
 Compare what an instance knows of each site with its bucket: the live and the preview release. It only reads.
 
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 
 ### `foliwake docker configure [name]`
 
@@ -1533,7 +1549,7 @@ its .env are kept.
 - `--cache-port <value>`: with --cache varnish: its port (default: the first free one from 8090)
 - `--domain <value>`: sites at &lt;site&gt;.live.&lt;domain&gt; and &lt;site&gt;.preview.&lt;domain&gt;
 - `--image <value>`: the image (tag or digest)
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 - `--jaeger-port <value>`: with --traces jaeger: the UI port on 127.0.0.1
 - `--jaeger-store <value>`: with --traces jaeger: in memory (default) or on disk for a week
 - `--otlp-endpoint <value>`: with --traces external: the OTLP/HTTP endpoint (headers from $OTEL_EXPORTER_OTLP_HEADERS or
@@ -1550,7 +1566,7 @@ its .env are kept.
 Run the foliwake CLI inside an instance's server container (it reads the container's settings):
 `docker exec [name] -- <args>`
 
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 
 ### `foliwake docker install [name]`
 
@@ -1563,7 +1579,7 @@ Install a Foliwake instance in Docker: questions, then pull, start, and the owne
 - `--domain <value>`: sites at &lt;site&gt;.live.&lt;domain&gt; and &lt;site&gt;.preview.&lt;domain&gt; (default: the
   public origin's host)
 - `--image <value>`: the image: a tag, digest or local build (default ghcr.io/foliwake/foliwake:main; never asked)
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 - `--jaeger-port <value>`: with --traces jaeger: the UI port on 127.0.0.1 (default: the first free one from 16686)
 - `--jaeger-store <value>`: with --traces jaeger: keep traces in memory (default) or on disk for a week
 - `--open` / --no-open: open the owner's sign-in link in the browser (default: asked in a terminal, else no)
@@ -1593,20 +1609,20 @@ Install a Foliwake instance in Docker: questions, then pull, start, and the owne
 A new one-time sign-in link (15 minutes) for the owner or another account of an instance
 
 - `--email <value>`: the account's e-mail address (default: the owner of the instance)
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 
 ### `foliwake docker list`
 
 Foliwake instances on this Docker engine, found by their labels (removed ones whose data was kept: "data only")
 
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 
 ### `foliwake docker logs [name]`
 
 The log of an instance's server (or its Jaeger); it holds one-time sign-in links, so keep it private
 
 - `--follow`: keep printing new lines
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 - `--service <value>`: which service (default foliwake)
 - `--since <value>`: only lines since a time or duration (e.g. 10m, 2026-11-13T10:00:00)
 - `--tail <value>`: only the last N lines
@@ -1617,14 +1633,14 @@ Stop and remove an instance's containers and network, and its settings on this c
 --delete-data (then the name is typed to confirm, or --yes without a terminal).
 
 - `--delete-data`: also delete its volumes: sites, accounts, storage (cannot be undone)
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 - `--yes`: do not ask; required without a terminal
 
 ### `foliwake docker restart [name]`
 
 Restart the containers of an instance
 
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 
 ### `foliwake docker restore [name]`
 
@@ -1632,7 +1648,7 @@ Bring an instance back from a `docker backup` archive, and leave its server stop
 
 - `--from <value>`: the archive `docker backup` wrote
 - `--image <value>`: the image that restores (default: the one the backup is of); a newer one can too
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 - `--replace`: put the backup in the place of the data that is there (cannot be undone)
 - `--yes`: do not ask before --replace; required without a terminal
 
@@ -1640,19 +1656,19 @@ Bring an instance back from a `docker backup` archive, and leave its server stop
 
 Start a stopped instance, or one that `docker restore` has brought back
 
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 
 ### `foliwake docker status [name]`
 
 State, health, image, ports, address, traces and data of an instance; secrets only as "set"
 
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 
 ### `foliwake docker stop [name]`
 
 Stop the containers of an instance (data and settings stay)
 
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 
 ### `foliwake docker update [name]`
 
@@ -1660,7 +1676,7 @@ Pull the instance's image; when it changed, back up the instance (`docker backup
 
 - `--backup` / --no-backup: back up the instance before the switch (default; --no-backup skips it)
 - `--image <value>`: pin another image (tag, digest, or the id of a local build), kept in the settings
-- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stderr are a terminal)
 - `--pull <value>`: always (default): pull, a failed pull stops the update; missing: use the image if it is on this
   engine already (e.g. the id of a local build to roll back to)
 

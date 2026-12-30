@@ -12,6 +12,7 @@ import {
 } from '../remote/servers.js';
 import { COMMAND } from '../settings.js';
 import { insecureStorageFlag } from '../sign-in-flags.js';
+import { isAttended, questionStreams } from '../terminal.js';
 
 const NO_SERVER =
   `Name the server to sign in to: \`${COMMAND} login <origin or host>\`, e.g. https://foliwake.example.`;
@@ -19,7 +20,11 @@ const NO_SERVER =
 /** Asks for the server's address in a terminal; null when cancelled or empty. */
 async function askServer(): Promise<string | null> {
   const { isCancel, text } = await import('@clack/prompts');
-  const answer = await text({ message: 'Address of your Foliwake server', placeholder: 'https://foliwake.example' });
+  const answer = await text({
+    ...questionStreams(),
+    message: 'Address of your Foliwake server',
+    placeholder: 'https://foliwake.example',
+  });
   return isCancel(answer) || !answer.trim() ? null : answer.trim();
 }
 
@@ -80,8 +85,7 @@ export default class Login extends Command {
   /** The server as typed, or asked for in a terminal; without either, a usage error. */
   private async typedServer(typed: string | undefined): Promise<string> {
     if (typed !== undefined) return typed;
-    const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
-    const asked = tty ? await askServer() : null;
+    const asked = isAttended() ? await askServer() : null;
     if (asked === null) this.error(NO_SERVER, { exit: 2 });
     return asked;
   }
