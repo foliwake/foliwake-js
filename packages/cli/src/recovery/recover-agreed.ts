@@ -28,6 +28,8 @@ export interface RecoveryPorts {
   failureOf: (error: unknown) => Promise<CoreFailure>;
   /** The server does not know `liveWrites`: said before the request goes without it. */
   tellOlder: () => void;
+  /** The server does not know `liveWrites`, and so cannot keep to the named changes. */
+  refuseOlder: () => never;
   /** Removes the state lock of a process that is gone; null: not asked for. */
   breakLock: (() => Promise<void>) | null;
 }
@@ -107,7 +109,7 @@ export async function recoverAgreed(ports: RecoveryPorts, limits: RecoveryLimits
   }
 
   if (ports.breakLock && !(await breakLock(ports.breakLock))) return null;
-  const mayBeOlder = !isAgain && named === undefined && !hasOtherFields;
+  const mayBeOlder = !isAgain && !hasOtherFields;
   for (let isFirst = true; ; isFirst = false) {
     try {
       return await ports.recover(confirmed);
@@ -118,6 +120,7 @@ export async function recoverAgreed(ports: RecoveryPorts, limits: RecoveryLimits
       if (!(await agreeAnew(error))) return null;
     }
   }
+  if (named !== undefined) ports.refuseOlder();
   ports.tellOlder();
   return ports.recover(undefined);
 }

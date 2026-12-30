@@ -279,6 +279,31 @@ describe('operation recover', () => {
     assert.deepEqual(order(), [[], undefined]);
   });
 
+  test('an older server cannot keep to named changes: refused with the reason, nothing changed', async () => {
+    site.isOlder = true;
+    site.open = [writeOf('1')];
+    const input = JSON.stringify({ site: SITE, waitMs: null, liveWrites: [idOf('1')] });
+    const named = [
+      [...COMMAND, '--allow-live', idOf('1')],
+      ['operation', 'recover', '--input', input],
+    ];
+    for (const args of named) {
+      fake.requests.length = 0;
+      const run = await runCli([...args, '--yes', '--json'], { env, cwd: home.cwd });
+      assert.equal(run.code, 2, run.stderr);
+      assert.match(run.json.error.message, /older than this command and cannot keep to .* Nothing was changed\./);
+      assert.deepEqual(order(), [[]]);
+    }
+  });
+
+  test('--allow-live with --input is refused before any request: the limit would be lost', async () => {
+    site.open = [writeOf('1'), writeOf('2')];
+    const input = JSON.stringify({ site: SITE, waitMs: null });
+    const run = await cli('--allow-live', idOf('1'), '--input', input, '--yes');
+    assert.equal(run.code, 2, run.stderr);
+    assert.deepEqual(order(), []);
+  });
+
   test('only the exact refusal of the first request is taken for an older server', async () => {
     const key = { path: '', message: 'holds an unknown key' };
     const REFUSALS = [undefined, [], [key, { path: 'waitMs', message: 'is too long' }], [{ ...key, path: 'site' }]];

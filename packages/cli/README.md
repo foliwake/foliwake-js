@@ -131,6 +131,8 @@ redirects; where none are named, the command says that they may change too.
   `--allow-live` names the changes.
 - `--break-lock` comes after the yes. When the list cannot be read or changes meanwhile, the question can come after it.
 - A server that is older than this question cannot tell what may go live. The command says so and goes on without a yes.
+  With `--allow-live` it refuses and exits 2, because such a server cannot keep to the named changes.
+- `--allow-live` and `--input` do not go together: name the changes in the `liveWrites` of `--input`.
 
 `site delete`, `site reset-storage` and `source remove` want the id typed; `--confirm <id>` does the same in scripts.
 
@@ -1884,7 +1886,7 @@ never runs an operation again. A publication, rollback, unpublish or code releas
 now: it is named and asked about first (core operations.recover)
 
 - `--allow-live <op_…,op_…>`: the interrupted changes that may go live, as the command listed them; refused when another
-  one may too. It is no yes: see --yes
+  one may too. It is no yes: see --yes. With --input, name them in its liveWrites
 - `--break-lock`: remove a state lock left by a process that is gone (on the server: needs the engine there)
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)

@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { Errors, Flags } from '@oclif/core';
 
 import { CoreCommand } from '../../core-command.js';
@@ -49,6 +51,10 @@ interface Asked {
 type Asking = Asked & { isAgain: boolean };
 type Refusal = Asked & { why: string };
 
+const OLDER_CANNOT_LIMIT =
+  'This server is older than this command and cannot keep to the changes that you named, so it recovered nothing. ' +
+  'Update the server first. Without the names whatever stopped on its way may go live, and nobody is asked.';
+
 const NOBODY = 'It may go live, and nobody can be asked here (no terminal, or --json): add --yes.';
 const CHANGED = 'What may go live is no longer what --yes agreed to: look at the list again.';
 const UNNAMED = 'Something may go live that the command line does not name (--allow-live, or liveWrites of --input).';
@@ -63,6 +69,10 @@ async function liveWriteId(id: string): Promise<string> {
     exit: 2,
   });
 }
+
+/** The file that this run took its site from, as the engine chooses it: absolute, so that it is the same anywhere. */
+const localConfigFile = (flag: string | undefined): string =>
+  path.resolve(flag ?? (process.env.FOLIWAKE_CONFIG || 'foliwake.config.json'));
 
 export default class OperationRecover extends CoreCommand {
   static description =
@@ -92,11 +102,12 @@ export default class OperationRecover extends CoreCommand {
     'allow-live': Flags.string({
       multiple: true,
       delimiter: ',',
+      exclusive: ['input'],
       helpValue: 'op_…,op_…',
       parse: liveWriteId,
       description:
         'the interrupted changes that may go live, as the command listed them; refused when another one may too. ' +
-        'It is no yes: see --yes',
+        'It is no yes: see --yes. With --input, name them in its liveWrites',
     }),
     ...CoreCommand.timingsFlag,
     ...CoreCommand.inputFlag,
@@ -154,6 +165,7 @@ export default class OperationRecover extends CoreCommand {
         return this.refuseList(list, { why: UNNAMED, flags, input });
       },
       failureOf,
+      refuseOlder: () => this.refuseUnasked(`${OLDER_CANNOT_LIMIT} ${this.unchanged}`),
       tellOlder: () => this.say(OLDER_SERVER),
       breakLock: flags['break-lock'] && local ? () => this.breakLock(local, site) : null,
     };
@@ -206,7 +218,7 @@ export default class OperationRecover extends CoreCommand {
     const words = [
       `${COMMAND} operation recover`,
       ...(flags.input === undefined ? this.flagWords(input.site, liveWrites) : this.inputWords(input, liveWrites)),
-      ...(flags.config === undefined ? [] : [`--config ${shellWord(flags.config)}`]),
+      ...(this.local ? [`--config ${shellWord(localConfigFile(flags.config))}`] : []),
       ...(flags['break-lock'] && !this.isPastLock ? ['--break-lock'] : []),
       ...(flags.wait ? ['--wait'] : []),
       ...(flags['wait-timeout'] === undefined ? [] : [`--wait-timeout ${flags['wait-timeout']}`]),
@@ -221,7 +233,7 @@ export default class OperationRecover extends CoreCommand {
     return liveWrites === undefined ? [target] : [target, `--allow-live ${shellWord(liveWrites.join(','))}`];
   }
 
-  /** `--input` names the site itself, and overrides `--allow-live`. */
+  /** `--input` names the site itself, and the changes in its `liveWrites`. */
   private inputWords(input: RecoverInput, liveWrites: string[] | undefined): string[] {
     const json = JSON.stringify(liveWrites === undefined ? input : { ...input, liveWrites });
     const words = [`--input ${shellWord(json)}`];

@@ -14,4 +14,5 @@ Scripts, timers and deploy jobs that run it for cache refreshes alone go on with
 live. Add `--yes` where an interrupted change should go live without anybody looking at it.
 
 A yes is for the list that was shown: when another change stops while the command runs, it is asked about again. With a
-server that is older than this question the command works as before, and says that it cannot tell what may go live.
+server that is older than this question the command works as before, and says that it cannot tell what may go live; with
+`--allow-live` it refuses, because such a server cannot keep to the named changes.
