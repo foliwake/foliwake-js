@@ -16,7 +16,15 @@ import { DEFAULT_IMAGE } from './compose-file.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import { type HelperImage, copyStep, runHelper, withHelper } from './helper.js';
 import { imageFacts } from './images.js';
-import { type Instance, chooseInstance, containerOf, dataVolume, foreignUse, instanceNameProblem } from './instance.js';
+import {
+  type Instance,
+  chooseInstance,
+  containerOf,
+  dataVolume,
+  findInstance,
+  foreignUse,
+  instanceNameProblem,
+} from './instance.js';
 import { type ImageToRun, chooseRestoreImage, exactImage, imageToRun, isOwnImage, isOwnTag } from './restore-image.js';
 import { withNewVolume } from './restore-volume.js';
 import { includedDir, placeSettings, prepareSettings, withStagingFolder } from './restored-settings.js';
@@ -39,8 +47,10 @@ export interface RestoreRequest {
 
 /** The archive of a restore: the private copy, and what its beginning says. */
 export interface Archive {
-  /** As the person knows it. */
+  /** As the person knows it: its file here, or its name in the bucket. */
   file: string;
+  /** The flags that name it to `docker restore` once more. */
+  again: string;
   copy: string;
   /** The private folder of the copy, for what else this restore has to put down. */
   folder: string;
@@ -73,7 +83,7 @@ export async function withArchive<T>(
   return withStagingFolder(ctx.env, async (folder) => {
     const copy = path.join(folder, 'archive.tar.gz');
     await copyPrivately(ctx, file, copy);
-    return work({ file, copy, folder, head: await readArchiveHead(copy) });
+    return work({ file, again: `--from ${shellWord(file)}`, copy, folder, head: await readArchiveHead(copy) });
   });
 }
 
@@ -174,12 +184,37 @@ async function planRestore(
   return { name, archive, whole, withSettings, replacesData: request.replace && !isNewVolume, isNewVolume };
 }
 
+function checkYes({ interactive }: DockerContext, yes: boolean): void {
+  if (!interactive && !yes) throw new DockerUsageError('Without a terminal, `restore --replace` needs --yes.');
+}
+
+/**
+ * Refuses what would be refused after the archive is there, before a long download. Only an instance that a person
+ * `named` is looked at: which one the archive is of says the archive alone.
+ */
+export async function checkBeforeFetch(
+  ctx: DockerContext,
+  named: string | undefined,
+  { replace, yes = false }: RestoreRequest,
+): Promise<void> {
+  if (replace) checkYes(ctx, yes);
+  if (named === undefined) return;
+  const problem = instanceNameProblem(named);
+  if (problem) throw new DockerUsageError(problem);
+  const instance = await findInstance(ctx, named);
+  checkStopped(instance);
+  if (replace || !hasVolume(instance)) return;
+  throw new DockerUsageError(
+    `The data of ${named} is here already, and nothing was fetched. --replace puts the copy in its place. To take ` +
+      `the settings of the copy too, remove the instance with its data first (\`foliwake docker remove ${named} ` +
+      '--delete-data`).',
+  );
+}
+
 /** --replace deletes the volume's data: the name typed in a terminal, --yes without one; false: cancelled. */
 export async function confirmReplace(ctx: DockerContext, name: string, yes: boolean): Promise<boolean> {
-  if (!ctx.interactive) {
-    if (!yes) throw new DockerUsageError('Without a terminal, `restore --replace` needs --yes.');
-    return true;
-  }
+  checkYes(ctx, yes);
+  if (!ctx.interactive) return true;
   const typed = await askerOf(ctx).text(`Type ${name} to delete its current data and restore the backup`);
   if (typed === name) return true;
   ctx.err('The name did not match; nothing was changed.');
@@ -192,7 +227,7 @@ type Progress = 'before' | 'during' | 'after';
 function outcomeOf({ name, archive, isNewVolume }: Plan, progress: Progress, image: string | undefined): string {
   if (isNewVolume) return `Nothing of ${name} was restored.`;
   const named = image ? ` --image ${shellWord(image)}` : '';
-  const again = `foliwake docker restore ${name} --from ${shellWord(archive.file)} --replace${named}`;
+  const again = `foliwake docker restore ${name} ${archive.again} --replace${named}`;
   const data = {
     before: 'its data is unchanged',
     during: `its data may be restored only in part. Before you start it, restore it again: \`${again}\``,

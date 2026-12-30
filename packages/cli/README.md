@@ -59,7 +59,9 @@ Each command calls one operation of the server and prints the same text and `--j
 - `credential set | list | rm`
 - `account keys create | list | revoke`
 - `docker install | list | status | start | stop | restart | logs | link | update | backup | restore | compare |
-  configure | remove | exec`: Foliwake servers in Docker on this computer (see [Docker](#docker))
+  configure | remove | exec`, and `docker backup-setup | backup-status | backup-timer` for
+  [encrypted copies](#keep-encrypted-copies-in-a-bucket): Foliwake servers in Docker on this computer (see
+  [Docker](#docker))
 - `dev [--watch]`: the working files with live diagnostics, served by the engine in Docker (see [dev](#dev))
 - `dev --remote [preview|live]`, `dev --remote-url <url>`: your blocks over a deployed site's pages
 - `update [--check]`: this CLI to the latest @foliwake/cli on npm (see [Updates](#updates))
@@ -190,9 +192,9 @@ only once the new server runs: when anything before fails, or you stop it with C
 back. When Docker had switched the container by then, the next `docker update` first finishes that update, to the image
 it was going to, with the refresh of the caches and the command that rolls back; asked for the image before, it goes
 back instead. Until then two server containers can be there: `docker start` and `docker restart` refuse them. A download
-of `docker install` that fails or is stopped leaves no settings of a new instance. Ctrl-C during a backup or a restore
-ends the work and removes its helper container; a restore says whether the data of the stopped server may have been
-changed.
+of `docker install` that fails or is stopped leaves no settings of a new instance. Ctrl-C, SIGTERM or a lost SSH
+connection during a backup or a restore ends the work and removes its helper container; a restore says whether the data
+of the stopped server may have been changed.
 
 ### Back up an instance and bring it back
 
@@ -208,7 +210,8 @@ foliwake docker start
 names, and which image ran, with its digest. That is all a lost instance needs, but for a bucket on S3 or R2: back that
 up with your provider. The archive holds the server's secrets, among them the storage keys. It is private (0600) and
 **not encrypted**. By default it goes to `~/.config/foliwake/docker/<name>/backups/`, on the same computer: keep a copy
-elsewhere. `docker remove` leaves that folder where it is.
+elsewhere, or [send it encrypted to a bucket](#keep-encrypted-copies-in-a-bucket). `docker remove` leaves that folder
+where it is.
 
 - The instance's own engine makes the archive. An image from before this archives the data alone, and so does any image
   when the settings are not on this computer. That backup is written, and the command says that the settings are not in
@@ -244,17 +247,82 @@ settings folder: a large archive needs room there, unless the file system can sh
 `docker update` makes a backup of the whole instance before it writes the new settings, so the archive has the settings
 and the image that ran. When the image that ran is too old for it, the new image makes the archive.
 
-**One command at a time.** `update`, `backup`, `restore`, `configure`, `remove`, `compare`, `start`, `restart`, and the
-part of `install` that writes, exclude each other for one instance: a second one is refused at once and names the first.
-The lock ends with the process that holds it, also when that is killed. It covers one settings folder on one computer.
-It does **not** cover another computer, another user or another `FOLIWAKE_CONFIG_DIR` that manages the same Docker
-engine, nor `docker stop`, nor Docker used by hand. There only the engine's own locks are left: one backup or restore of
-the data at a time, and no start of a server while a restore writes. A server that started just before is not seen.
-Manage an instance from one place.
+### Keep encrypted copies in a bucket
+
+An archive on the server is lost with the server. Set up a bucket once, and a timer sends an encrypted copy every night:
+
+```sh
+foliwake docker backup-setup                          # asks for the bucket, its key and the public keys; tries them
+foliwake docker backup --to-remote --keep-local 7     # archive, encrypt, upload, read back
+foliwake docker backup-status                         # exit code 1: no good copy, or older than 30 hours
+foliwake docker backup-timer                          # prints a systemd timer and a cron line; installs nothing
+```
+
+On a new computer with Docker, `backup.env` and the file of one private key are enough:
+
+```sh
+foliwake docker restore --from-remote ./backup.env --identity ./backup-key-1.txt
+```
+
+This needs a Foliwake image whose engine knows encrypted copies; an older one is refused, before anything is made. The
+[guide of the engine](https://docs.foliwake.org/guide/docker-installation#backup-bucket) tells how to make the bucket,
+its lock and the rules that remove old copies: no command here ever deletes a copy.
+
+**The keys.** The copies are encrypted with [age](https://age-encryption.org) for public keys. Make two pairs on another
+computer, one of your own whose Docker runs on it; `backup-setup` prints how, with `--log-driver none`, so that Docker
+does not log the private key. A private key must never be on the server that is backed up, and no command here makes,
+asks for or takes one there. Whoever has a private key can read every copy. When all are lost, nobody can.
+
+**`backup-setup`** keeps its answers in `~/.config/foliwake/docker/<name>/backup.env` (0600), apart from the `.env` of
+the server, and no archive takes that file along. Keep a copy of it with your private keys. It leaves small objects in
+the bucket and tells what it could not find out, such as whether old copies are locked. Without a terminal it reads the
+variables that the file has: `FOLIWAKE_BACKUP_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`,
+`_RECIPIENTS` (public keys, with commas) and `_INSTANCE` (the name of this server in the bucket; another one for each
+server that uses it). Run it again to change something: only settings that work are saved. Of others nothing is kept,
+and a `backup.env` that was there stays as it was. A private key in any of the values is refused before it is shown,
+written or sent anywhere.
+
+**`backup --to-remote`** makes the same archive as `backup`, always of the whole instance, then sends it. Exit code 0
+means that a new copy was uploaded, read back and recorded. 1: something failed, and the message tells whether there is
+a good copy all the same, as when only the one of the month is missing. 2: it was refused and nothing was made: not set
+up, an older image, settings that are not here, or another command that works on the instance. The archives stay on this
+computer. With `--keep-local <n>` only the newest `n` whose copy was verified stay; older ones are deleted once the new
+copy is good. The archive of a run that failed is never deleted by itself, also when its copy may be good and only a
+record or the copy of the month is missing: each run says how many such archives there are, with their size. An archive
+of a plain `backup` or of `docker update` is never deleted, nor one with an `--out`. The archive is copied into Docker
+to be sent, which needs room for it there. Other commands cannot change the instance until the copy was read back.
+
+**`backup-status`** tells what this computer knows. `--bucket` asks the bucket whether the copy is still there, and
+`--max-age <hours>` sets another limit. `docker status` has a line about it too.
+
+**`backup-timer`** pins the Docker engine that is in use now, by its address, so a later `docker context use` does not
+change what is backed up. An engine that is reached with TLS settings is refused, because the address alone does not
+lead there. After a night when the computer was off or asleep, systemd catches up; cron leaves that night out.
+
+**`restore --from-remote`** fetches the last good copy that the bucket records, or the one that `--copy <name>` names,
+and goes on as a restore of a file, with the same rules for `--replace` and `--image`. When the bucket has no such
+record, it takes the newest copy by its name and says so; with `--replace --yes` it then refuses until `--copy` names it
+by its full name (`latest` is no name). An instance that you name is looked at before the download; otherwise the
+archive says which one it is of. It fetches with `ghcr.io/foliwake/foliwake:main`, or the image of `--image`. Only the
+program `age` in a helper container reads the private key, by a read-only mount, so the Docker engine has to be the one
+of this computer. The decrypted archive is private and is deleted at the end. Restored settings do not have
+`backup.env`: run `backup-setup` when the server is to be backed up from there.
+
+`docker remove` leaves `backup.env` and names it. On Windows itself these commands refuse, because `backup.env` could
+not be kept private there: use them in WSL.
+
+**One command at a time.** `update`, `backup`, `backup-setup`, `restore`, `configure`, `remove`, `compare`, `start`,
+`restart`, and the part of `install` that writes, exclude each other for one instance: a second one is refused at once
+and names the first. The lock ends with the process that holds it, also when that is killed. It covers one settings
+folder on one computer. It does **not** cover another computer, another user or another `FOLIWAKE_CONFIG_DIR` that
+manages the same Docker engine, nor `docker stop`, nor Docker used by hand. There only the engine's own locks are left:
+one backup or restore of the data at a time, and no start of a server while a restore writes. A server that started just
+before is not seen. Manage an instance from one place.
 
 A command that was killed with `kill -9`, or whose output was cut off (`… | head -1`), cannot clean up. Its helper
-container, `<name>-data-<8 characters>`, and its private folder `.restore-<6 characters>` beside the settings folders
-may hold an archive with the secrets. Remove the container with `docker rm -f -v <container>`, and the folder by hand.
+container, `<name>-data-<8 characters>` (`foliwake-fetch-data-…` of a fetched copy), and its private folder `.restore-<6
+characters>` beside the settings folders may hold an archive with the secrets or the key of a bucket. Remove the
+container with `docker rm -f -v <container>`, and the folder by hand.
 
 ## dev
 
@@ -1538,8 +1606,31 @@ Back up an instance to one .tar.gz on this computer: its data, its settings and 
 - `--include <value>`: a file of this computer to take along, such as a proxy configuration or a finished dump
   (repeatable)
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--keep-local <value>`: once the copy is good, keep only so many of the archives that --to-remote made in the default
+  place on this computer; one whose copy was not verified is never deleted (default: all)
 - `--out <value>`: the archive to write (default:
   ~/.config/foliwake/docker/&lt;name&gt;/backups/&lt;name&gt;-&lt;time&gt;.tar.gz)
+- `--to-remote`: also send an encrypted copy to the bucket (`docker backup-setup`)
+
+### `foliwake docker backup-setup [name]`
+
+Set up encrypted copies of an instance in a bucket of its own.
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+
+### `foliwake docker backup-status [name]`
+
+The age of the last good encrypted copy of an instance, one that was uploaded and read back.
+
+- `--bucket`: ask the bucket
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
+- `--max-age <value>`: the hours after which a copy is too old (default: 30)
+
+### `foliwake docker backup-timer [name]`
+
+Print a systemd timer and a cron line that run `docker backup --to-remote` every night; nothing is installed.
+
+- `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 
 ### `foliwake docker compare [name]`
 
@@ -1654,8 +1745,13 @@ Restart the containers of an instance
 
 Bring an instance back from a `docker backup` archive, and leave its server stopped.
 
+- `--copy <value>`: with --from-remote: another copy, by its name in the bucket (`<instance>/daily/…`)
 - `--from <value>`: the archive `docker backup` wrote
-- `--image <value>`: the image that restores (default: the one the backup is of); a newer one can too
+- `--from-remote <value>`: `backup.env`: fetch the last good copy from its bucket, or, when the bucket has no record of
+  one, the newest by its name, which is said (never with --replace --yes); its key only has to read
+- `--identity <value>`: with --from-remote: the file of the private key
+- `--image <value>`: the image that restores (default: the one the backup is of); a newer one can too. With
+  --from-remote it also fetches
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--replace`: put the backup in the place of the data that is there (cannot be undone)
 - `--yes`: do not ask before --replace; required without a terminal

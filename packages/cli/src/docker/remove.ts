@@ -77,7 +77,7 @@ export async function runRemove(ctx: DockerContext, instance: Instance, request:
         throw new DockerFailure(`Could not delete volume ${volume.name}: ${failureText(removed)}`);
     }
   }
-  const backups = await removeInstanceFiles(ctx.env, instance.name);
+  const { backups, backupEnv } = await removeInstanceFiles(ctx.env, instance.name);
   const kept = instance.volumes.find((volume) => volume.name === dataVolume(instance.name));
   if (deleteData) ctx.out(`Removed ${instance.name} and its data.`);
   else if (kept)
@@ -87,5 +87,11 @@ export async function runRemove(ctx: DockerContext, instance: Instance, request:
     );
   else ctx.out(`Removed ${instance.name}.`);
   if (backups) ctx.out(`Its backups stay in ${backups}; delete them yourself when you need none any more.`);
+  if (backupEnv) {
+    ctx.out(
+      `The settings of its encrypted copies stay in ${backupEnv}, with the key of the bucket; delete them yourself ` +
+        'when you need no copy any more, and stop its timer if it has one.',
+    );
+  }
   return 0;
 }

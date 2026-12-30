@@ -25,6 +25,13 @@ export abstract class DockerCommand extends Command {
     return ctx;
   }
 
+  /** The same for what works with encrypted copies: where these are not possible, Docker is not even asked. */
+  protected async remoteContext(interactive: boolean | undefined): Promise<DockerContext> {
+    const { checkPlatform } = await import('./docker/remote/backup-env.js');
+    checkPlatform();
+    return this.dockerContext(interactive);
+  }
+
   /** The named instance, the only one, or the one chosen in a terminal. */
   protected async instance(
     ctx: DockerContext,
