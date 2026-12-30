@@ -13,6 +13,7 @@ import path from 'node:path';
 
 import YAML from 'yaml';
 
+import { clientEnv } from '../../packages/cli/dist/docker/runner.js';
 import { copyOutSettings, runEngine } from './fake-engine.js';
 import { isRemoteCommand, runRemoteEngine } from './fake-remote-engine.js';
 
@@ -20,6 +21,9 @@ export const LINK = 'http://localhost:8080/auth/api/magic-link/verify?token=fake
 
 /** The mode of a file of this computer; null: it is one of a helper. */
 const modeOf = (file) => (existsSync(file) ? statSync(file).mode & 0o777 : null);
+
+/** The environment that the docker process of a call gets (execDocker); null: that of this process. */
+const seenEnv = ({ env }) => (env ? clientEnv(env) : null);
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
 const fail = (stderr, code = 1) => ({ code, stdout: '', stderr });
@@ -208,7 +212,7 @@ export class FakeDocker {
   get runner() {
     return {
       run: async (args, call = {}) => {
-        this.calls.push({ args: [...args], env: call.env ?? null });
+        this.calls.push({ args: [...args], env: seenEnv(call) });
         if (args[0] === 'cp') this.copyingTo = args.at(-1);
         if (this.helperHangs === args[0]) return this.hang(call.signal);
         return this.handle([...args], call.env);
@@ -218,11 +222,11 @@ export class FakeDocker {
         return this.handle([...args]);
       },
       attached: async (args, call = {}) => {
-        this.calls.push({ args: [...args], env: call.env ?? null, attached: true });
+        this.calls.push({ args: [...args], env: seenEnv(call), attached: true });
         return this.handle([...args], call.env).code;
       },
       shown: async (args, call = {}) => {
-        this.calls.push({ args: [...args], env: call.env ?? null, shown: true });
+        this.calls.push({ args: [...args], env: seenEnv(call), shown: true });
         return this.handle([...args], call.env);
       },
     };
@@ -255,6 +259,7 @@ export class FakeDocker {
     if (first === 'run' && args.includes('--help')) {
       const isNew = this.isNewEngine(args[args.indexOf('data') - 1]);
       if (args.includes('backup-send')) {
+        if (this.probeFails) return fail('killed', this.probeFails);
         return isNew && this.knowsCopies ? ok('--settings=<value>\n') : fail('Command data:backup-send not found.', 2);
       }
       return ok(`USAGE\n  $ foliwake data backup --out=<value>${isNew ? ' [--instance=<value>]' : ''}\n`);

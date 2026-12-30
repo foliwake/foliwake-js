@@ -189,23 +189,25 @@ function checkYes({ interactive }: DockerContext, yes: boolean): void {
 }
 
 /**
- * Refuses what would be refused after the archive is there, before a long download. `name`: the instance as far as it
- * is known now; the archive may be of another one.
+ * Refuses what would be refused after the archive is there, before a long download. Only an instance that a person
+ * `named` is looked at: which one the archive is of says the archive alone.
  */
 export async function checkBeforeFetch(
   ctx: DockerContext,
-  name: string | undefined,
+  named: string | undefined,
   { replace, yes = false }: RestoreRequest,
 ): Promise<void> {
   if (replace) checkYes(ctx, yes);
-  if (name === undefined || instanceNameProblem(name)) return;
-  const instance = await findInstance(ctx, name);
+  if (named === undefined) return;
+  const problem = instanceNameProblem(named);
+  if (problem) throw new DockerUsageError(problem);
+  const instance = await findInstance(ctx, named);
   checkStopped(instance);
   if (replace || !hasVolume(instance)) return;
   throw new DockerUsageError(
-    `The data of ${name} is here already, and nothing was fetched. --replace puts the copy in its place. To take the ` +
-      `settings of the copy too, remove the instance with its data first (\`foliwake docker remove ${name} ` +
-      '--delete-data`). A copy of another instance: name that one.',
+    `The data of ${named} is here already, and nothing was fetched. --replace puts the copy in its place. To take ` +
+      `the settings of the copy too, remove the instance with its data first (\`foliwake docker remove ${named} ` +
+      '--delete-data`).',
   );
 }
 

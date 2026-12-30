@@ -1,6 +1,7 @@
-// `docker backup-setup`: asks for the bucket and the public keys, or takes them from the environment without a terminal,
-// tries them with the engine's `backup-check`, and keeps them in `backup.env`. A secret is never a flag and never
-// printed, and a private key is never asked for: whoever breaks into this server must not be able to read the copies.
+// `docker backup-setup`: asks for the bucket and the public keys, or takes them from the environment without a
+// terminal, tries them with the engine's `backup-check`, and keeps them in `backup.env` when they work. A secret is
+// never a flag and never printed, and a private key is never asked for: whoever breaks into this server must not be
+// able to read the copies.
 import { existsSync, renameSync } from 'node:fs';
 import path from 'node:path';
 
@@ -18,16 +19,19 @@ import {
   type BackupValues,
   publicKeysIn,
   readBackupEnv,
+  refusePrivateKeys,
   valueProblem,
   variableOf,
   writeBackupEnv,
 } from './backup-env.js';
-import { SETTINGS_IN_HELPER, askEngine, requireRemoteCopies } from './engine.js';
+import { type Said, SETTINGS_IN_HELPER, askEngine, isObject, requireRemoteCopies } from './engine.js';
 import { HOW_TO_UPDATE } from './send.js';
 
 const HOW_TO_MAKE_KEYS = [
-  'The copies are encrypted for public keys. Make two pairs of keys on ANOTHER computer, never on this server:',
-  `  (umask 077; set -C; docker run --rm --entrypoint age-keygen ${DEFAULT_IMAGE} > backup-key-1.txt)`,
+  'The copies are encrypted for public keys. Make two pairs of keys on ANOTHER computer, one of your own whose Docker',
+  'runs on it, never on this server (without `--log-driver none` Docker could log the private key):',
+  '  (umask 077; set -C; docker run --rm --log-driver none --entrypoint age-keygen \\',
+  `    ${DEFAULT_IMAGE} > backup-key-1.txt)`,
   '  (the same for backup-key-2.txt; or with age 1.3 or newer: age-keygen -pq=false -o backup-key-1.txt)',
   'Each prints its public key, age1…: only these belong here. Keep the two files in two places. Whoever has one of',
   'them can read every copy; when both are lost, nobody can.',
@@ -51,6 +55,7 @@ function knownValues(ctx: DockerContext, name: string, file: string): Partial<Ba
     const given = ctx.env[variableOf(key)]?.trim();
     if (given) known[key] = given;
   }
+  refusePrivateKeys(known, 'in the environment of this command');
   return known;
 }
 
@@ -102,7 +107,17 @@ interface Finding {
 
 const WORDS: Record<Finding['kind'], string> = { ok: 'ok     ', warning: 'WARNING', unknown: 'unknown' };
 
-/** Tries the settings; why they do not work, or null. The findings are printed. `from`: as a person knows the file. */
+interface CheckAnswer {
+  findings: Finding[];
+}
+
+const isFinding = (value: unknown): boolean =>
+  isObject(value) && Object.hasOwn(WORDS, String(value.kind)) && typeof value.text === 'string';
+
+const isCheckAnswer = ({ findings }: Said, code: number): boolean =>
+  code === 0 && Array.isArray(findings) && findings.length > 0 && findings.every(isFinding);
+
+/** Tries the settings; why they do not work, or null. The findings are printed. */
 async function tryValues(
   ctx: DockerContext,
   instance: Instance,
@@ -122,9 +137,9 @@ async function tryValues(
     stopped: () => 'The settings were not saved.',
   };
   const doing = 'Trying the bucket with a small encrypted object';
-  const { answer, problem } = await askEngine<{ findings: Finding[] }>(ctx, request, { doing });
+  const { answer, problem } = await askEngine<CheckAnswer>(ctx, request, { doing, accepts: isCheckAnswer });
   for (const { kind, text } of answer?.findings ?? []) ctx.out(`${WORDS[kind]}  ${text}`);
-  return answer === null ? String(problem).replaceAll(staged, backupEnvFile(ctx.env, name)) : null;
+  return answer === null ? String(problem).replaceAll(staged, 'the settings') : null;
 }
 
 function tellSaved(ctx: DockerContext, name: string, file: string): void {
@@ -150,14 +165,13 @@ export async function runBackupSetup(ctx: DockerContext, instance: Instance): Pr
     const staged = path.join(folder, 'backup.env');
     writeBackupEnv(staged, values);
     const problem = await tryValues(ctx, instance, image, staged);
-    if (problem !== null) ctx.err(`A backup would fail: ${problem}`);
-    if (problem !== null && existsSync(file)) {
-      ctx.err(`The new settings were not saved; ${file} is as it was.`);
+    if (problem !== null) {
+      ctx.err(`A backup would fail: ${problem}`);
+      ctx.err(`These settings were not saved${existsSync(file) ? `; ${file} is as it was` : ''}. Run this again.`);
       return 1;
     }
     renameSync(staged, file);
-    if (problem === null) tellSaved(ctx, name, file);
-    else ctx.err(`The settings are saved in ${file}: run this again to correct them.`);
-    return problem === null ? 0 : 1;
+    tellSaved(ctx, name, file);
+    return 0;
   });
 }

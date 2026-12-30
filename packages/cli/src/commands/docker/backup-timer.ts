@@ -21,6 +21,6 @@ export default class DockerBackupTimer extends DockerCommand {
     const ctx = await this.dockerContext(flags.interactive);
     const instance = await this.instance(ctx, args.name, { allowDataOnly: true });
     const { runBackupTimer } = await import('../../docker/remote/timer.js');
-    process.exitCode = runBackupTimer(ctx, instance.name);
+    process.exitCode = await runBackupTimer(ctx, instance.name);
   }
 }

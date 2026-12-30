@@ -4,12 +4,20 @@ import { existsSync } from 'node:fs';
 
 import { ownImage } from '../backup.js';
 import { type DockerContext, DockerFailure } from '../context.js';
-import type { HelperImage } from '../helper.js';
+import { type HelperImage, knowsRemoteCopies } from '../helper.js';
 import { imageFacts } from '../images.js';
 import type { Instance } from '../instance.js';
 import { backupEnvFile } from '../settings-files.js';
 import { type BackupEnv, readBackupEnv } from './backup-env.js';
-import { type EngineAnswer, SETTINGS_IN_HELPER, askEngine, requireRemoteCopies, tellWarnings } from './engine.js';
+import {
+  type EngineAnswer,
+  type Said,
+  SETTINGS_IN_HELPER,
+  askEngine,
+  isObject,
+  requireRemoteCopies,
+  tellWarnings,
+} from './engine.js';
 import { HOW_TO_UPDATE, requireBackupEnv } from './send.js';
 import { STATE_IN_HELPER, stateIn } from './state.js';
 
@@ -30,6 +38,19 @@ export interface StatusRequest {
   maxAgeHours?: number;
 }
 
+const VERDICTS: readonly unknown[] = ['good', 'none', 'old', 'future', 'gone'];
+
+function isGoodCopy(value: unknown): boolean {
+  if (!isObject(value)) return false;
+  return typeof value.object === 'string' && typeof value.bytes === 'number' && typeof value.madeAt === 'string';
+}
+
+/** The engine exits 1 with an answer too: exactly when the verdict is not `good`. */
+const isStatusAnswer = ({ verdict, readBack }: Said, code: number): boolean =>
+  VERDICTS.includes(verdict) &&
+  code === (verdict === 'good' ? 0 : 1) &&
+  (verdict === 'none' ? readBack === null : isGoodCopy(readBack));
+
 function askStatus(
   ctx: DockerContext,
   { name }: Instance,
@@ -48,7 +69,7 @@ function askStatus(
     stopped: () => 'Nothing was changed.',
   };
   const doing = bucket ? 'Asking the bucket for the last good copy' : 'Looking for the last good copy';
-  return askEngine<CopyStatus>(ctx, request, { doing });
+  return askEngine<CopyStatus>(ctx, request, { doing, accepts: isStatusAnswer });
 }
 
 /** The status in one line. */
@@ -85,7 +106,9 @@ async function lineOf(ctx: DockerContext, instance: Instance): Promise<string> {
   // A look at an instance downloads nothing.
   if (!(await imageFacts(ctx, image.image, image.platform))) return `not known (${image.image} is not here)`;
   const { answer, problem } = await askStatus(ctx, instance, settings, image, {});
-  return answer === null ? `not known (${problem})` : statusText(answer);
+  if (answer !== null) return statusText(answer);
+  if (await knowsRemoteCopies(ctx, image)) return `not known (${problem})`;
+  return `not known (the engine of ${image.image} is older; ${HOW_TO_UPDATE(instance.name)})`;
 }
 
 /** The line about the copies in `docker status`; null: none are set up. It never fails the command. */

@@ -36,9 +36,12 @@ export interface EngineAnswer<T> {
   warnings: string[];
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+/** The JSON object that the engine printed. */
+export type Said = Record<string, unknown>;
 
-function jsonIn(text: string): Record<string, unknown> | null {
+export const isObject = (value: unknown): value is Said => typeof value === 'object' && value !== null;
+
+function jsonIn(text: string): Said | null {
   try {
     const value: unknown = JSON.parse(text);
     return isObject(value) ? value : null;
@@ -53,13 +56,22 @@ function shownHere(text: string, files: readonly CopiedIn[]): string {
   return here.split('\n').map(printable).join('\n');
 }
 
-function answerOf<T>(ran: DockerResult, files: readonly CopiedIn[]): EngineAnswer<T> {
+/** Whether this is the answer of the command that was asked, with the exit code that goes with it. */
+export type Accepts = (said: Said, code: number) => boolean;
+
+/** The one place that says what counts as an answer: anything else is a problem, whatever it looks like. */
+function answerOf<T>(ran: DockerResult, files: readonly CopiedIn[], accepts: Accepts): EngineAnswer<T> {
   const said = jsonIn(ran.stdout);
   const shown = (text: string): string => shownHere(text, files);
   if (said === null) return { answer: null, problem: shown(failureText(ran)), warnings: [] };
   const warnings = Array.isArray(said.warnings) ? said.warnings.map((line) => shown(String(line))) : [];
-  if (!isObject(said.error)) return { answer: said as T, problem: null, warnings };
-  return { answer: null, problem: shown(String(said.error.message ?? failureText(ran))), warnings };
+  if (isObject(said.error)) {
+    return { answer: null, problem: shown(String(said.error.message ?? failureText(ran))), warnings };
+  }
+  if (accepts(said, ran.code)) return { answer: said as T, problem: null, warnings };
+  const why = ran.stderr.trim() === '' ? '' : `: ${shown(failureText(ran))}`;
+  const problem = `the engine gave no answer that can be used (exit code ${ran.code})${why}`;
+  return { answer: null, problem, warnings };
 }
 
 async function copyIn(ctx: DockerContext, helper: string, files: readonly CopiedIn[]): Promise<void> {
@@ -73,6 +85,7 @@ async function copyIn(ctx: DockerContext, helper: string, files: readonly Copied
 export interface RemoteWork {
   /** The name of the step. */
   doing: string;
+  accepts: Accepts;
   before?(helper: string): Promise<void>;
   after?(helper: string, hasAnswer: boolean): Promise<void>;
 }
@@ -81,7 +94,7 @@ export interface RemoteWork {
 export async function askEngine<T>(
   ctx: DockerContext,
   { files, args, volume = null, ...request }: RemoteRequest,
-  { doing, before, after }: RemoteWork,
+  { doing, accepts, before, after }: RemoteWork,
 ): Promise<EngineAnswer<T>> {
   let answer!: EngineAnswer<T>;
   // As root: the settings are a private file of somebody else.
@@ -89,7 +102,7 @@ export async function askEngine<T>(
   await withHelper(ctx, helperRequest, async (helper) => {
     await copyIn(ctx, helper, files);
     await before?.(helper);
-    answer = answerOf<T>(await startHelper(ctx, helper, doing), files);
+    answer = answerOf<T>(await startHelper(ctx, helper, doing), files, accepts);
     await after?.(helper, answer.answer !== null);
   });
   return answer;

@@ -120,8 +120,11 @@ export async function runHelper(ctx: DockerContext, name: string, what: string, 
   return ran;
 }
 
-/** The exit code of `docker run` when Docker itself failed, not the command in the container. */
-const DOCKER_FAILED = 125;
+/**
+ * From here on the exit code of `docker run` says that the command in the container did not run to its end: Docker
+ * failed (125), it could not be started (126, 127), or a signal ended it (128 and more, such as 137 without memory).
+ */
+const DID_NOT_RUN = 125;
 
 /**
  * Whether the engine in this image has the command `data <command>` with the flag `flag`. It is asked itself, by its
@@ -135,7 +138,7 @@ async function hasCommand(
 ): Promise<boolean> {
   const options = ['--rm', '--network', 'none', ...(platform ? ['--platform', platform] : [])];
   const asked = await ctx.docker.run(['run', ...options, image, 'data', command, '--help']);
-  if (asked.code === DOCKER_FAILED) {
+  if (asked.code >= DID_NOT_RUN) {
     throw new DockerFailure(`The engine of ${image} could not be asked what it can do: ${failureText(asked)}`);
   }
   return asked.code === 0 && asked.stdout.includes(flag);

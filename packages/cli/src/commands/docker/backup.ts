@@ -40,7 +40,7 @@ export default class DockerBackup extends DockerCommand {
     'keep-local': Flags.integer({
       description:
         'once the copy is good, keep only so many of the archives that --to-remote made in the default place on ' +
-        'this computer (default: all)',
+        'this computer; one without a good copy of its own is never deleted (default: all)',
       min: 1,
       dependsOn: ['to-remote'],
       exclusive: ['out'],

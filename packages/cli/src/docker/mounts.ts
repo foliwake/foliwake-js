@@ -9,13 +9,18 @@ export interface Mounted {
 
 const LOCAL_ENGINE = /^(unix|npipe|fd):|^tcp:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/;
 
+/** Where the engine is that `docker` talks to, by DOCKER_HOST or the present context; '': Docker does not say. */
+export async function engineHost(ctx: DockerContext): Promise<string> {
+  const asked = await ctx.docker.run(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
+  return asked.code === 0 ? asked.stdout.trim() : '';
+}
+
 /**
  * A mount is of the computer where the engine runs: from another one it would bring a wrong file, or none. `flag`: who
  * asks for the mount.
  */
 export async function checkEngineIsHere(ctx: DockerContext, flag: string, otherwise = ''): Promise<void> {
-  const asked = await ctx.docker.run(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
-  const host = asked.code === 0 ? asked.stdout.trim() : '';
+  const host = await engineHost(ctx);
   if (LOCAL_ENGINE.test(host)) return;
   const where = host === '' ? 'Docker does not say where the present one runs' : 'the present one runs elsewhere';
   throw new DockerUsageError(`${flag} needs the Docker engine of this computer; ${where}.${otherwise}`);

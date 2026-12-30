@@ -80,14 +80,17 @@ function mountedAt({ args }, target) {
 function fetch(docker, helper) {
   const { args, files } = helper;
   const asked = args[args.indexOf('backup-fetch') + 1];
-  const object = asked === 'latest' ? docker.bucket.record?.readBack.object : asked;
+  const { record, objects } = docker.bucket;
+  // As the engine: without a record of a good copy the newest one by its name.
+  const object = asked === 'latest' ? (record?.readBack.object ?? [...objects.keys()].at(-1)) : asked;
   if (!docker.bucket.objects.has(object)) return refusal(`${object} is not in the bucket.`);
   const copy = JSON.parse(docker.bucket.objects.get(object));
   const identity = valueOf(args, '--identity');
   const publicKey = docker.keys.get(readFileSync(mountedAt(helper, identity), 'utf8'));
   if (!copy.for.split(',').includes(publicKey)) return refusal(`The private key ${identity} does not open the copy.`);
   files[valueOf(args, '--out')] = Buffer.from(copy.body, 'hex');
-  return answer({ object, isDecrypted: true, warnings: [] });
+  const isAsRecorded = docker.bucket.record?.readBack.object === object ? true : null;
+  return answer({ object, isDecrypted: true, isAsRecorded, warnings: [] });
 }
 
 const COMMANDS = { 'backup-check': check, 'backup-send': send, 'backup-status': status, 'backup-fetch': fetch };
@@ -95,6 +98,8 @@ const COMMANDS = { 'backup-check': check, 'backup-send': send, 'backup-status': 
 export function runRemoteEngine(docker, helper) {
   docker.bucket ??= { objects: new Map(), record: null };
   docker.now ??= Date.now;
+  // Whatever the command did, `answers` says what comes out of the helper.
+  if (docker.answers) return docker.answers;
   try {
     return COMMANDS[helper.args[helper.args.indexOf('data') + 1]](docker, helper);
   } catch (error) {

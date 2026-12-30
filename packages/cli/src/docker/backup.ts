@@ -136,14 +136,18 @@ function includedFile(given: string): Included {
   return { source: realpathSync(file), target: `${INCLUDED_IN_HELPER}/${steps.filter(Boolean).join('/')}` };
 }
 
-const samePlace = (one: string, two: string): boolean => existsSync(two) && realpathSync(two) === one;
+/** Whether both names are of one file, also by a link of either kind. */
+function isSameFile(one: string, two: string): boolean {
+  const [a, b] = [one, two].map((file) => statSync(file, { bigint: true, throwIfNoEntry: false }));
+  return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
+}
 
 async function includedFiles(ctx: DockerContext, name: string, given: readonly string[]): Promise<Included[]> {
   if (given.length === 0) return [];
   await checkEngineIsHere(ctx, '--include', ' Without --include the backup works there too.');
   const files = given.map(includedFile);
   // Whoever has the archive must not have the key of the bucket with the copies.
-  if (files.some(({ source }) => samePlace(source, backupEnvFile(ctx.env, name)))) {
+  if (files.some(({ source }) => isSameFile(source, backupEnvFile(ctx.env, name)))) {
     throw new DockerUsageError('--include: backup.env holds the key of the backups and does not belong into one.');
   }
   return files;

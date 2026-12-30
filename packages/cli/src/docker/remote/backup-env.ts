@@ -37,6 +37,28 @@ export interface BackupEnv {
   values: Partial<BackupValues>;
 }
 
+/** Refuses Windows itself: its files have no such mode, so the key of the bucket would not be private there. */
+export function checkPlatform(): void {
+  if (process.platform !== 'win32') return;
+  throw new DockerUsageError(
+    'Encrypted copies do not work on Windows itself: the key of the bucket could not be kept private. Install and ' +
+      'run `foliwake` inside WSL, where they do.',
+  );
+}
+
+/** What a private key of `age` looks like, and one of another program. The engine refuses the same words. */
+const PRIVATE_KEY = /AGE-SECRET-KEY-|AGE-PLUGIN-|PRIVATE KEY/i;
+
+const PRIVATE_KEY_PROBLEM =
+  'this is a PRIVATE key; only public keys (age1…) belong here. Do not use this pair any more, and make a new one on ' +
+  'another computer: whoever can read this server may know it now';
+
+/** Refuses a private key among values, wherever it is, before any of them is shown, written or copied. */
+export function refusePrivateKeys(values: Partial<BackupValues>, where: string): void {
+  const key = BACKUP_KEYS.find((each) => PRIVATE_KEY.test(values[each] ?? ''));
+  if (key) throw new DockerUsageError(`${variableOf(key)} ${where}: ${PRIVATE_KEY_PROBLEM}. Nothing was changed.`);
+}
+
 /** Refuses a file that others can read, before it goes anywhere: it holds a key. */
 function checkPrivate(file: string): void {
   const stats = statSync(file, { throwIfNoEntry: false });
@@ -47,9 +69,12 @@ function checkPrivate(file: string): void {
 
 /** Reads what the lines set; whether the file is right says the engine. */
 export function readBackupEnv(file: string): BackupEnv {
+  checkPlatform();
   checkPrivate(file);
+  const text = readFileSync(file, 'utf8');
+  if (PRIVATE_KEY.test(text)) throw new DockerUsageError(`${file}: ${PRIVATE_KEY_PROBLEM}. Take it out of the file.`);
   const values: Partial<BackupValues> = {};
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     const at = line.indexOf('=');
     const key = BACKUP_KEYS.find((each) => variableOf(each) === line.slice(0, at).trim());
     if (key) values[key] = line.slice(at + 1).trim();
@@ -72,7 +97,6 @@ export function placeId({ ENDPOINT = '', BUCKET = '', INSTANCE = '' }: Partial<B
 const WORD = /^[\x21\x23-\x26\x28-\x7e]+$/;
 const INSTANCE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const PUBLIC_KEY = /^age1[02-9ac-hj-np-z]{58}$/;
-const PRIVATE_KEY = /AGE-SECRET-KEY-|AGE-PLUGIN-|PRIVATE KEY/i;
 
 function endpointProblem(value: string): string | null {
   const form = 'write the address of the S3 service alone, such as https://s3.example.com, without the bucket';
@@ -86,12 +110,6 @@ function endpointProblem(value: string): string | null {
 export const publicKeysIn = (value: string): string[] => [...new Set(value.split(/[\s,]+/).filter(Boolean))];
 
 function recipientsProblem(value: string): string | null {
-  if (PRIVATE_KEY.test(value)) {
-    return (
-      'this is a PRIVATE key; only public keys (age1…) belong here. Do not use this pair any more, and make a new ' +
-      'one on another computer: whoever can read this server may know it now'
-    );
-  }
   const keys = publicKeysIn(value);
   const wrong = keys.findIndex((key) => !PUBLIC_KEY.test(key));
   if (keys.length > 0 && wrong === -1) return null;
@@ -100,6 +118,7 @@ function recipientsProblem(value: string): string | null {
 
 /** What is wrong with a value, without the value; null: nothing that can be seen here. */
 export function valueProblem(key: BackupKey, value: string): string | null {
+  if (PRIVATE_KEY.test(value)) return PRIVATE_KEY_PROBLEM;
   if (key === 'RECIPIENTS') return recipientsProblem(value);
   if (value === '') return 'it is missing';
   if (!WORD.test(value)) return 'write it as one word, without quotes and spaces';

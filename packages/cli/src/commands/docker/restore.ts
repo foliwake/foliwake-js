@@ -20,8 +20,8 @@ export default class DockerRestore extends DockerCommand {
     'name, or by --yes without a terminal). To take the settings of the archive too, remove the instance with its data',
     'first.',
     'With --from-remote the archive is an encrypted copy from the bucket. That needs `backup.env` and the file of one',
-    'private key, also on a new computer. Only the program `age` in a helper container reads the key, and the decrypted',
-    'archive is deleted at the end.',
+    'private key, also on a new computer. Only the program `age` in a helper container reads the key, and the',
+    'decrypted archive is deleted at the end.',
   ].join('\n');
 
   static examples = [
@@ -40,7 +40,9 @@ export default class DockerRestore extends DockerCommand {
   static flags = {
     from: Flags.string({ description: 'the archive `docker backup` wrote', exactlyOne: ['from', 'from-remote'] }),
     'from-remote': Flags.string({
-      description: '`backup.env`: fetch the last good copy from its bucket (its key only has to read)',
+      description:
+        '`backup.env`: fetch the last good copy from its bucket, or, when the bucket has no record of one, the ' +
+        'newest by its name, which is said (never with --replace --yes); its key only has to read',
       dependsOn: ['identity'],
     }),
     identity: Flags.string({
@@ -54,7 +56,8 @@ export default class DockerRestore extends DockerCommand {
     replace: Flags.boolean({ description: 'put the backup in the place of the data that is there (cannot be undone)' }),
     image: Flags.string({
       description:
-        'the image that restores (default: the one the backup is of); a newer one can too. With --from-remote it also fetches',
+        'the image that restores (default: the one the backup is of); a newer one can too. With --from-remote it ' +
+        'also fetches',
     }),
     ...yesFlag('do not ask before --replace; required without a terminal'),
   };

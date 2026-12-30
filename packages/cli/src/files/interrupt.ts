@@ -1,6 +1,7 @@
-// Who answers Ctrl-C (SIGINT) and SIGTERM. Work that must put something right when a signal ends the command (the
-// progress line, a temporary file) registers it here; work that Ctrl-C only cancels takes Ctrl-C here. When nobody is
-// registered the process ends by the signal, as it does without this, so a shell or a script sees the same end.
+// Who answers Ctrl-C (SIGINT), SIGTERM and SIGHUP (the terminal or the SSH connection is gone). Work that must put
+// something right when a signal ends the command (the progress line, a temporary file) registers it here; work that
+// Ctrl-C only cancels takes Ctrl-C here. When nobody is registered the process ends by the signal, as it does without
+// this, so a shell or a script sees the same end.
 //
 // The listeners stay once they are installed. A signal that has arrived waits for the event loop, and Node drops it
 // when its last listener is removed first: removed with each owner, a Ctrl-C just as one owner left was lost.
@@ -8,7 +9,7 @@
 // A process that listens to the signal itself, a host of these commands or a server command, ends itself: here only the
 // cleanups run then. Our listener is the first in line, so a `once` listener of the host is still counted.
 
-const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
+const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const cleanups = new Set<() => void>();
 const takers = new Set<() => void>();
 let isListening = false;

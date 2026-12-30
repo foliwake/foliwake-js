@@ -8,15 +8,17 @@ import { fileURLToPath } from 'node:url';
 import { configDir } from '../../settings.js';
 import { isExecutableFile } from '../../update/package-manager.js';
 import { type DockerContext, DockerUsageError } from '../context.js';
+import { engineHost } from '../mounts.js';
 import { shellWord } from '../shell-word.js';
 import { requireBackupEnv } from './send.js';
 
 const HOUR = 3;
 const MINUTE = 17;
+const TIME = `${String(HOUR).padStart(2, '0')}:${MINUTE}`;
 const KEEP_LOCAL = 7;
 const SYSTEM_PATH = ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'];
-/** What tells the `docker` command which engine it talks to. */
-const DOCKER_SETTINGS = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY'];
+/** What else the `docker` command goes by. The engine itself is pinned: a context can be switched later. */
+const DOCKER_SETTINGS = ['DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY'];
 
 export interface Programs {
   node: string;
@@ -41,10 +43,10 @@ function dockerFolder(env: NodeJS.ProcessEnv): string {
   throw new DockerUsageError('The folder of the `docker` command is not in PATH as an absolute path.');
 }
 
-function environmentOf(env: NodeJS.ProcessEnv): [string, string][] {
+function environmentOf(env: NodeJS.ProcessEnv, host: string): [string, string][] {
   const folders = [...new Set([dockerFolder(env), ...SYSTEM_PATH])];
   const docker = DOCKER_SETTINGS.flatMap((key): [string, string][] => (env[key] ? [[key, env[key]]] : []));
-  return [['PATH', folders.join(':')], ['FOLIWAKE_CONFIG_DIR', configDir(env)], ...docker];
+  return [['PATH', folders.join(':')], ['FOLIWAKE_CONFIG_DIR', configDir(env)], ['DOCKER_HOST', host], ...docker];
 }
 
 /** In double quotes, with what systemd would read as something else escaped. */
@@ -77,7 +79,7 @@ const timerUnit = (name: string): string[] => [
   `Description=Every night: encrypted backup of the Foliwake instance ${name}`,
   '',
   '[Timer]',
-  `OnCalendar=*-*-* ${String(HOUR).padStart(2, '0')}:${MINUTE}:00`,
+  `OnCalendar=*-*-* ${TIME}:00`,
   'RandomizedDelaySec=15min',
   'Persistent=true',
   '',
@@ -85,8 +87,13 @@ const timerUnit = (name: string): string[] => [
   'WantedBy=timers.target',
 ];
 
-/** What `docker backup-timer` prints. */
-export function timerLines(env: NodeJS.ProcessEnv, name: string, programs: Programs = ownPrograms()): string[] {
+/** What `docker backup-timer` prints. `host`: the engine that the instance is on. */
+export function timerLines(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  host: string,
+  programs: Programs = ownPrograms(),
+): string[] {
   const { node, cli, user } = programs;
   if (ONE_OFF.test(cli)) {
     throw new DockerUsageError(
@@ -95,7 +102,7 @@ export function timerLines(env: NodeJS.ProcessEnv, name: string, programs: Progr
     );
   }
   const command = [node, cli, 'docker', 'backup', name, '--to-remote', '--keep-local', String(KEEP_LOCAL)];
-  const environment = environmentOf(env);
+  const environment = environmentOf(env, host);
   const unit = `foliwake-backup-${name}`;
   const cron = [...environment.map(([key, value]) => `${key}=${cronWord(value)}`), ...command.map(cronWord)];
   return [
@@ -112,13 +119,20 @@ export function timerLines(env: NodeJS.ProcessEnv, name: string, programs: Progr
     `# Or with cron (crontab -e, as ${user}):`,
     `${MINUTE} ${HOUR} * * * ${cron.join(' ')}`,
     '',
-    `# The ${KEEP_LOCAL} newest of its archives stay on this computer. A run that fails has an exit code other than 0.`,
+    `# ${TIME} is the local time of this computer, and systemd adds up to 15 minutes. When the computer was off or`,
+    '# asleep then, systemd runs the backup once it is back; cron leaves that night out.',
+    `# The ${KEEP_LOCAL} newest archives with a copy stay on this computer.`,
+    '# A run that fails has an exit code other than 0.',
     `# For a monitor: foliwake docker backup-status ${name}    # 1: no good copy, or older than 30 hours`,
   ];
 }
 
-export function runBackupTimer(ctx: DockerContext, name: string): number {
+export async function runBackupTimer(ctx: DockerContext, name: string): Promise<number> {
   requireBackupEnv(ctx, name);
-  for (const line of timerLines(ctx.env, name)) ctx.out(line);
+  const host = await engineHost(ctx);
+  if (host === '') {
+    throw new DockerUsageError('Docker does not say where its engine runs, so a timer could back up another one.');
+  }
+  for (const line of timerLines(ctx.env, name, host)) ctx.out(line);
   return 0;
 }

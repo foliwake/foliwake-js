@@ -6,10 +6,10 @@ import { backupInstance, ownImage } from '../backup.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from '../context.js';
 import { copyStep } from '../helper.js';
 import type { Instance } from '../instance.js';
-import { backupEnvFile } from '../settings-files.js';
+import { backupEnvFile, backupsDir } from '../settings-files.js';
 import { type BackupEnv, readBackupEnv } from './backup-env.js';
-import { SETTINGS_IN_HELPER, askEngine, requireRemoteCopies, tellWarnings } from './engine.js';
-import { deleteOlder, noteArchive } from './local-archives.js';
+import { type Said, SETTINGS_IN_HELPER, askEngine, isObject, requireRemoteCopies, tellWarnings } from './engine.js';
+import { deleteOlder, noteArchive, withoutCopy } from './local-archives.js';
 import { STATE_IN_HELPER, stateIn, takeState } from './state.js';
 
 export const HOW_TO_UPDATE = (name: string): string => `\`foliwake docker update ${name}\` brings a newer one`;
@@ -34,6 +34,12 @@ interface SendAnswer {
   monthly: CopyInBucket | null;
 }
 
+const isCopy = (value: unknown): boolean =>
+  isObject(value) && typeof value.object === 'string' && typeof value.bytes === 'number';
+
+const isSendAnswer = ({ copy, monthly }: Said, code: number): boolean =>
+  code === 0 && isCopy(copy) && (monthly === null || isCopy(monthly));
+
 const ARCHIVE_IN_HELPER = '/tmp/foliwake-instance.tar.gz';
 
 /** Sends the archive. Every problem that the engine tells is a failure, also when a copy is good. */
@@ -56,6 +62,7 @@ async function sendArchive(
   let stateProblem: string | null = null;
   const { answer, problem, warnings } = await askEngine<SendAnswer>(ctx, request, {
     doing: `Encrypting the backup of ${name}, sending it and reading it back`,
+    accepts: isSendAnswer,
     before: (helper) => {
       const words = { doing: `Copying ${archive} into Docker`, failed: 'The archive could not be copied in' };
       return copyStep(ctx, words, archive, `${helper}:${ARCHIVE_IN_HELPER}`);
@@ -72,9 +79,9 @@ async function sendArchive(
 }
 
 /** The copy matters more than the list of what may be deleted later: the archive then only stays. */
-function noteLocal(ctx: DockerContext, name: string, file: string): void {
+function noteLocal(ctx: DockerContext, name: string, file: string, isSent: boolean): void {
   try {
-    noteArchive(ctx.env, name, file);
+    noteArchive(ctx.env, name, file, isSent);
   } catch (error) {
     ctx.err(`Warning: --keep-local will not count ${file}: ${(error as Error).message}`);
   }
@@ -89,10 +96,22 @@ function dropOlder(ctx: DockerContext, name: string, keep: number): void {
   }
 }
 
+/** Says what stays here for good after nights without a copy: nothing deletes these by itself. */
+function tellWithoutCopy(ctx: DockerContext, name: string): void {
+  const { count, bytes } = withoutCopy(ctx.env, name);
+  if (count === 0) return;
+  const what = count === 1 ? '1 archive on this computer has' : `${count} archives on this computer have`;
+  const size = bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+  ctx.err(
+    `Warning: ${what} no recorded copy in the bucket (${size} in ${backupsDir(ctx.env, name)}). ` +
+      '--keep-local never deletes such an archive; do it yourself when you need it no more.',
+  );
+}
+
 export interface RemoteBackupRequest {
   out?: string;
   include?: readonly string[];
-  /** How many archives of this command stay on this computer; absent: all. */
+  /** How many archives of this command that have a copy stay on this computer; absent: all. */
   keepLocal?: number;
 }
 
@@ -107,10 +126,15 @@ export async function runRemoteBackup(
   await requireRemoteCopies(ctx, await ownImage(ctx, instance), HOW_TO_UPDATE(name));
   const { file } = await backupInstance(ctx, instance, { out, include, mustBeWhole: true });
   ctx.out(`Backed up ${name} to ${file} (private: it holds the server's secrets).`);
-  if (out === undefined) noteLocal(ctx, name, file);
-  const { copy, monthly } = await sendArchive(ctx, instance, settings, file);
+  if (out === undefined) noteLocal(ctx, name, file, false);
+  const { copy, monthly } = await sendArchive(ctx, instance, settings, file).catch((error: unknown) => {
+    tellWithoutCopy(ctx, name);
+    throw error;
+  });
+  if (out === undefined) noteLocal(ctx, name, file, true);
   ctx.out(`Its encrypted copy is in the bucket and was read back: ${copy.object} (${copy.bytes} bytes).`);
   if (monthly) ctx.out(`So is the copy of this month: ${monthly.object}.`);
   if (keepLocal !== undefined) dropOlder(ctx, name, keepLocal);
+  tellWithoutCopy(ctx, name);
   return 0;
 }

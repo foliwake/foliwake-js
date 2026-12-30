@@ -10,7 +10,7 @@ export default class DockerBackupSetup extends DockerCommand {
     'Without a terminal they come from FOLIWAKE_BACKUP_ENDPOINT, _REGION, _BUCKET, _ACCESS_KEY_ID, _SECRET_ACCESS_KEY,',
     '_RECIPIENTS (public keys of age, with commas) and _INSTANCE in the environment; what is not given stays as it is.',
     'Secrets are never flags. Make the keys on another computer: a private key must never be on this server.',
-    'Settings that work are not replaced by some that do not. Exit code 1: a backup would fail with these settings.',
+    'Only settings that work are saved. Exit code 1: a backup would fail with these, and what was there is as it was.',
   ].join('\n');
 
   static examples = ['<%= config.bin %> docker backup-setup', '<%= config.bin %> docker backup-setup staging'];
@@ -23,6 +23,8 @@ export default class DockerBackupSetup extends DockerCommand {
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerBackupSetup);
+    const { checkPlatform } = await import('../../docker/remote/backup-env.js');
+    checkPlatform();
     const ctx = await this.dockerContext(flags.interactive);
     const { runBackupSetup } = await import('../../docker/remote/setup.js');
     process.exitCode = await this.withInstance(ctx, args.name, 'backup-setup', { allowDataOnly: true }, (instance) =>

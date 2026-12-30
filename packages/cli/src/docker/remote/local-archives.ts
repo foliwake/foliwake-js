@@ -1,6 +1,7 @@
 // The archives that `docker backup --to-remote` made in the default place, in the order they were made: with
-// `--keep-local` only the newest of them stay. Each is known by its name, size, time and inode. Any other file is never
-// touched: one of a plain `docker backup` or of `docker update`, and one that took the place of ours.
+// `--keep-local` only the newest of those stay that have a copy in the bucket. Each is known by its name, size, time
+// and inode. Any other file is never touched: one of a plain `docker backup` or of `docker update`, and one that took
+// the place of ours.
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -10,6 +11,8 @@ interface MadeArchive {
   name: string;
   /** Which file it is, and in which state. */
   facts: string;
+  /** Its own copy in the bucket was read back and recorded. Only such an archive may ever be deleted. */
+  isSent: boolean;
 }
 
 const listFile = (env: NodeJS.ProcessEnv, instance: string): string =>
@@ -21,8 +24,10 @@ function factsOf(file: string): string | null {
 }
 
 const isMade = (value: unknown): value is MadeArchive => {
-  const { name, facts } = (value ?? {}) as Partial<MadeArchive>;
-  return typeof name === 'string' && path.basename(name) === name && typeof facts === 'string';
+  const { name, facts, isSent } = (value ?? {}) as Partial<MadeArchive>;
+  return (
+    typeof name === 'string' && path.basename(name) === name && typeof facts === 'string' && typeof isSent === 'boolean'
+  );
 };
 
 /** The list; empty when there is none or it cannot be read: then nothing is deleted. */
@@ -48,17 +53,27 @@ function presentOf(env: NodeJS.ProcessEnv, instance: string): MadeArchive[] {
   return readList(env, instance).filter(({ name, facts }) => factsOf(path.join(folder, name)) === facts);
 }
 
-/** Notes an archive that was just made in the default place. */
-export function noteArchive(env: NodeJS.ProcessEnv, instance: string, file: string): void {
-  const made = { name: path.basename(file), facts: factsOf(file) ?? '' };
-  writeList(env, instance, [...presentOf(env, instance), made]);
+/** Notes an archive in the default place: when it was made, and again once its copy was verified (`isSent`). */
+export function noteArchive(env: NodeJS.ProcessEnv, instance: string, file: string, isSent: boolean): void {
+  const noted = { name: path.basename(file), facts: factsOf(file) ?? '', isSent };
+  const others = presentOf(env, instance).filter(({ name }) => name !== noted.name);
+  writeList(env, instance, [...others, noted]);
 }
 
-/** Deletes all but the newest `keep` of them; the names of the deleted ones. */
+/** Deletes all but the newest `keep` of those that have a copy; the names of the deleted ones. */
 export function deleteOlder(env: NodeJS.ProcessEnv, instance: string, keep: number): string[] {
   const present = presentOf(env, instance);
-  const older = present.slice(0, Math.max(0, present.length - keep));
+  const sent = present.filter(({ isSent }) => isSent);
+  const older = sent.slice(0, Math.max(0, sent.length - keep));
   for (const { name } of older) rmSync(path.join(backupsDir(env, instance), name));
-  writeList(env, instance, present.slice(older.length));
+  const rest = present.filter((each) => !older.includes(each));
+  writeList(env, instance, rest);
   return older.map(({ name }) => name);
+}
+
+/** Those without a verified copy: how many there are, and their bytes together. */
+export function withoutCopy(env: NodeJS.ProcessEnv, instance: string): { count: number; bytes: number } {
+  const left = presentOf(env, instance).filter(({ isSent }) => !isSent);
+  const sizes = left.map(({ name }) => lstatSync(path.join(backupsDir(env, instance), name)).size);
+  return { count: left.length, bytes: sizes.reduce((sum, size) => sum + size, 0) };
 }
