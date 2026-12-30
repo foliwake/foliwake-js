@@ -299,7 +299,7 @@ export class FakeDocker {
       if (!isThere) this.addVolume(args.at(-1), Object.fromEntries(labels));
       return ok(args.at(-1));
     }
-    if (first === 'context') return this.engineHost === null ? fail('no context') : ok(this.engineHost);
+    if (first === 'context') return this.engineHost === null ? fail('no context') : ok(this.contextJson());
     if (first === 'volume' && second === 'rm') {
       this.volumes = this.volumes.filter((v) => v.Name !== args[2]);
       this.data.delete(args[2]);
@@ -324,6 +324,11 @@ export class FakeDocker {
     if (first === 'compose') return this.compose(args.slice(1), env);
     if (['create', 'start', 'cp', 'rm'].includes(first)) return this.helper(args);
     return fail(`fake docker: unexpected ${args.join(' ')}`);
+  }
+
+  contextJson() {
+    const docker = { Host: this.engineHost, SkipTLSVerify: this.skipsTls ?? false };
+    return JSON.stringify([{ Name: 'default', Endpoints: { docker }, TLSMaterial: this.tlsMaterial ?? {} }], null, 4);
   }
 
   /** `image inspect --platform`: the image of that platform, whose id is no name to find an image by. */

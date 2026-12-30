@@ -6,7 +6,7 @@
 Encrypted copies of a Docker instance in a bucket of their own. `foliwake docker backup-setup` asks for the bucket, its
 key and public keys of `age`, tries them, and keeps them in a private `backup.env`. `foliwake docker backup --to-remote`
 makes the archive of the whole instance, encrypts it, uploads it and reads it back; its exit code is 0 only when the new
-copy is good and recorded, and `--keep-local <n>` then deletes older archives of this command that have a copy too.
+copy is good and recorded, and `--keep-local <n>` then deletes older archives of this command whose copy was verified.
 `foliwake docker backup-status` tells the age of the last good copy and exits 1 when there is none or it is older than
 30 hours; `docker status` has a line about it. `foliwake docker backup-timer` prints a systemd timer and a cron line for
 every night. `foliwake docker restore --from-remote backup.env --identity <key>` brings the instance back on a new

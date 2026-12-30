@@ -23,9 +23,7 @@ export default class DockerBackupSetup extends DockerCommand {
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerBackupSetup);
-    const { checkPlatform } = await import('../../docker/remote/backup-env.js');
-    checkPlatform();
-    const ctx = await this.dockerContext(flags.interactive);
+    const ctx = await this.remoteContext(flags.interactive);
     const { runBackupSetup } = await import('../../docker/remote/setup.js');
     process.exitCode = await this.withInstance(ctx, args.name, 'backup-setup', { allowDataOnly: true }, (instance) =>
       runBackupSetup(ctx, instance),

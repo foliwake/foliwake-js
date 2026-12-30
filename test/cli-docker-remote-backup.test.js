@@ -366,7 +366,7 @@ describe('docker backup --to-remote --keep-local', () => {
     const [plain] = localArchives(made);
     for (let i = 0; i < 3; i++) await send(made);
     assert.equal(localArchives(made).length, 4, 'all stay by default');
-    assert.ok(!made.text().includes('no recorded copy'));
+    assert.ok(!made.text().includes('may have no good copy'));
 
     made.docker.sendFails = 'no network';
     await assert.rejects(send(made, { keepLocal: 1 }));
@@ -388,11 +388,14 @@ describe('docker backup --to-remote --keep-local', () => {
       made.docker[how] = null;
     }
     const failed = localArchives(made);
-    assert.match(made.err.at(-1), /^Warning: 2 archives on this computer have no recorded copy.*\(\d+ KB in .*backups/);
+    assert.match(
+      made.err.at(-1),
+      /^Warning: 2 archives on this computer \([1-9]\d* KB in .*backups\) may have no good/,
+    );
     for (let night = 0; night < 3; night++) {
       forget(made);
       await send(made, { keepLocal: 1 });
-      assert.match(made.err.at(-1), /^Warning: 2 archives on this computer have no recorded copy/);
+      assert.match(made.err.at(-1), /^Warning: 2 archives on this computer .* may have no good copy/);
     }
     const left = localArchives(made);
     assert.equal(left.length, 3);
@@ -412,6 +415,54 @@ describe('docker backup --to-remote --keep-local', () => {
     rmSync(path.join(settingsDir(made), 'backup-state', 'local-archives.json'));
     await send(made, { keepLocal: 1 });
     assert.equal(localArchives(made).length, 3);
+  });
+
+  test('a file that took the place of an archive while it was sent was not sent, and stays', async () => {
+    const made = await setUp();
+    const { run } = made.ctx.docker;
+    let file = null;
+    made.ctx.docker.run = async (args, call) => {
+      const result = await run(args, call);
+      if (file === null && args[0] === 'cp' && args[2].endsWith('foliwake-instance.tar.gz')) {
+        file = args[1];
+        rmSync(file);
+        writeFileSync(file, 'never sent');
+      }
+      return result;
+    };
+    await send(made, { keepLocal: 1 });
+    for (let night = 0; night < 2; night++) await send(made, { keepLocal: 1 });
+    assert.equal(readFileSync(file, 'utf8'), 'never sent');
+    assert.equal(localArchives(made).length, 2);
+  });
+
+  test('an entry of the list that is not understood: its file stays', async () => {
+    const made = await setUp();
+    await send(made);
+    const list = path.join(settingsDir(made), 'backup-state', 'local-archives.json');
+    const entries = JSON.parse(readFileSync(list, 'utf8')).map(({ name, facts }) => ({ name, facts }));
+    writeFileSync(list, JSON.stringify(entries));
+    const [first] = localArchives(made);
+    for (let night = 0; night < 2; night++) await send(made, { keepLocal: 1 });
+    assert.equal(localArchives(made).length, 2);
+    assert.ok(localArchives(made).includes(first));
+  });
+
+  test('a good copy whose state was not saved: its archive stays, and nobody says that there is no copy', async () => {
+    const made = await setUp();
+    const { run } = made.ctx.docker;
+    made.ctx.docker.run = async (args, call) =>
+      args[0] === 'cp' && args[1].endsWith('backup-state.json')
+        ? { code: 1, stdout: '', stderr: 'no space left' }
+        : run(args, call);
+    await assert.rejects(send(made, { keepLocal: 1 }), /is a good copy, it was read back/);
+    made.ctx.docker.run = run;
+    assert.match(made.err.at(-1), /^Warning: 1 archive on this computer \(.*\) may have no good copy/);
+    assert.doesNotMatch(made.text(), /no recorded copy|has no copy/);
+    const [kept] = localArchives(made);
+    await send(made, { keepLocal: 1 });
+    await send(made, { keepLocal: 1 });
+    assert.ok(localArchives(made).includes(kept));
   });
 
   test('an archive with a place of its own is not counted', async () => {
@@ -628,6 +679,9 @@ describe('docker restore --from-remote', () => {
       return true;
     });
     assert.equal(made.docker.data.get('foliwake_data'), 'the present data');
+    const latest = { replace: true, yes: true, copy: 'latest' };
+    await assert.rejects(restore(computer, latest), /no record of a good copy.* Nothing was replaced/);
+    assert.equal(made.docker.data.get('foliwake_data'), 'the present data');
 
     made.ctx.interactive = true;
     made.ctx.asker.text = async () => {
@@ -707,8 +761,12 @@ describe('docker backup-timer', () => {
     assert.ok(lines.includes('Environment="DOCKER_HOST=unix:///run/d.sock"'));
     assert.ok(lines.includes('User=me'));
     const cron = lines.find((line) => line.startsWith('17 3 * * * PATH='));
-    assert.ok(cron.includes(` DOCKER_HOST=${HOST} `), cron);
-    assert.ok(!lines.join('\n').includes('DOCKER_CONTEXT'), 'a context can be switched later');
+    assert.ok(cron.includes(` DOCKER_HOST=${HOST} DOCKER_CONTEXT='' `), cron);
+    assert.deepEqual(
+      lines.filter((line) => /^Environment="DOCKER_/.test(line)),
+      [`Environment="DOCKER_HOST=${HOST}"`, 'Environment="DOCKER_CONTEXT="'],
+      'the address decides, and no context from elsewhere',
+    );
     assert.match(
       lines.join('\n'),
       /local time[^]*off or\n# asleep[^]*systemd runs the backup once it is back; cron leaves/,
@@ -738,6 +796,25 @@ describe('docker backup-timer', () => {
   });
 });
 
+describe('docker backup-timer for an engine that its address alone does not reach', () => {
+  const cases = {
+    'a context with certificates': (made) => (made.docker.tlsMaterial = { docker: ['ca.pem', 'cert.pem', 'key.pem'] }),
+    'a context that does not check them': (made) => (made.docker.skipsTls = true),
+    'DOCKER_TLS_VERIFY in the environment': (made) => (made.ctx.env.DOCKER_TLS_VERIFY = '1'),
+    'DOCKER_CERT_PATH in the environment': (made) => (made.ctx.env.DOCKER_CERT_PATH = '/certs'),
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    test(`refused: ${name}`, async () => {
+      const made = await setUp();
+      made.ctx.env.PATH = FAKE_BIN;
+      made.docker.engineHost = 'tcp://10.0.0.5:2376';
+      change(made);
+      await assert.rejects(runBackupTimer(made.ctx, 'foliwake'), /10\.0\.0\.5:2376 is reached with TLS settings/);
+      assert.deepEqual(made.out, []);
+    });
+  }
+});
+
 describe('an answer counts only with its exit code and its form', () => {
   const COPY = { object: 'foliwake/daily/1.tar.gz.age', bytes: 5 };
   const checks = { findings: [{ kind: 'ok', text: 'fine' }], warnings: [] };
@@ -760,6 +837,15 @@ describe('an answer counts only with its exit code and its form', () => {
       { object: COPY.object, isDecrypted: false, isAsRecorded: true },
     ],
   };
+  for (const wrong of [{ ageHours: undefined }, { maxAgeHours: '30' }, { from: 'elsewhere' }]) {
+    test(`backup-status: ${Object.keys(wrong)[0]} is not what it should be`, async () => {
+      const made = await setUp();
+      const said = { ...commands['backup-status'][1], ...wrong };
+      made.docker.answers = { code: 0, stdout: JSON.stringify(said), stderr: '' };
+      await assert.rejects(commands['backup-status'][0](made), /no answer that can be used/);
+    });
+  }
+
   for (const [name, [run, good, other]] of Object.entries(commands)) {
     for (const [how, answers] of Object.entries({
       'a good answer with exit code 1': { code: 1, stdout: JSON.stringify(good), stderr: '' },
@@ -790,7 +876,7 @@ test('no docker process has the settings of the bucket in its environment', asyn
   const before = { ...process.env };
   t.after(() => {
     for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
-    process.env.PATH = before.PATH;
+    Object.assign(process.env, before);
   });
   Object.assign(process.env, BUCKET, { PATH: `${home.root}:${before.PATH}`, KEPT_FOR_DOCKER: 'yes' });
   for (const call of [undefined, { env: { ...process.env } }]) {
@@ -809,15 +895,24 @@ describe('Windows itself', () => {
   const CHANGE = 'Object.defineProperty(process, "platform", { value: "win32" })';
   const PRELOAD = `data:text/javascript,${encodeURIComponent(CHANGE)}`;
 
-  test('backup-setup is refused before Docker or a person is asked', async (t) => {
-    const home = await cliHome();
-    t.after(home.cleanup);
-    const env = { ...home.env, NODE_OPTIONS: `--import=${PRELOAD}`, PATH: '/nowhere' };
-    const { code, stderr } = await runCli(['docker', 'backup-setup'], { env });
-    assert.equal(code, 2, stderr);
-    assert.match(stderr, /do not work on Windows itself.*inside WSL/);
-    assert.doesNotMatch(stderr, /chmod/);
-  });
+  const COMMANDS = [
+    ['backup-setup'],
+    ['backup', '--to-remote'],
+    ['backup-status'],
+    ['backup-timer'],
+    ['restore', '--from-remote', 'backup.env', '--identity', 'key.txt'],
+  ];
+  for (const words of COMMANDS) {
+    test(`${words.slice(0, 2).join(' ')} is refused before Docker or a person is asked`, async (t) => {
+      const home = await cliHome();
+      t.after(home.cleanup);
+      const env = { ...home.env, NODE_OPTIONS: `--import=${PRELOAD}`, PATH: '/nowhere' };
+      const { code, stderr } = await runCli(['docker', ...words], { env });
+      assert.equal(code, 2, stderr);
+      assert.match(stderr, /do not work on Windows itself.*inside WSL/);
+      assert.doesNotMatch(stderr, /chmod|Install Docker/);
+    });
+  }
 
   test('a backup.env is not read there', async (t) => {
     const made = await setUp();

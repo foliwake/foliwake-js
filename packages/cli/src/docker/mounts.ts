@@ -1,5 +1,6 @@
 // Files of this computer that a helper container sees by a read-only mount: nothing copies them into Docker.
 import { type DockerContext, DockerUsageError } from './context.js';
+import { jsonLines } from './runner.js';
 
 export interface Mounted {
   source: string;
@@ -9,10 +10,24 @@ export interface Mounted {
 
 const LOCAL_ENGINE = /^(unix|npipe|fd):|^tcp:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/;
 
-/** Where the engine is that `docker` talks to, by DOCKER_HOST or the present context; '': Docker does not say. */
-export async function engineHost(ctx: DockerContext): Promise<string> {
-  const asked = await ctx.docker.run(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
-  return asked.code === 0 ? asked.stdout.trim() : '';
+interface InspectedContext {
+  Endpoints?: { docker?: { Host?: string; SkipTLSVerify?: boolean } };
+  TLSMaterial?: Record<string, unknown> | null;
+}
+
+export interface EngineEndpoint {
+  /** `unix:///var/run/docker.sock`; '': Docker does not say it. */
+  host: string;
+  /** The context has more than the address, such as certificates: with the address alone the engine is not reached. */
+  needsMore: boolean;
+}
+
+/** The engine that `docker` talks to, by DOCKER_HOST or the present context. */
+export async function engineEndpoint(ctx: DockerContext): Promise<EngineEndpoint> {
+  const asked = await ctx.docker.run(['context', 'inspect']);
+  const context = asked.code === 0 ? jsonLines<InspectedContext>(asked.stdout)[0] : undefined;
+  const { Host = '', SkipTLSVerify = false } = context?.Endpoints?.docker ?? {};
+  return { host: Host, needsMore: SkipTLSVerify || Object.keys(context?.TLSMaterial ?? {}).length > 0 };
 }
 
 /**
@@ -20,7 +35,7 @@ export async function engineHost(ctx: DockerContext): Promise<string> {
  * asks for the mount.
  */
 export async function checkEngineIsHere(ctx: DockerContext, flag: string, otherwise = ''): Promise<void> {
-  const host = await engineHost(ctx);
+  const { host } = await engineEndpoint(ctx);
   if (LOCAL_ENGINE.test(host)) return;
   const where = host === '' ? 'Docker does not say where the present one runs' : 'the present one runs elsewhere';
   throw new DockerUsageError(`${flag} needs the Docker engine of this computer; ${where}.${otherwise}`);

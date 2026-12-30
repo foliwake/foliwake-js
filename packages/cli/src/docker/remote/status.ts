@@ -46,10 +46,11 @@ function isGoodCopy(value: unknown): boolean {
 }
 
 /** The engine exits 1 with an answer too: exactly when the verdict is not `good`. */
-const isStatusAnswer = ({ verdict, readBack }: Said, code: number): boolean =>
-  VERDICTS.includes(verdict) &&
-  code === (verdict === 'good' ? 0 : 1) &&
-  (verdict === 'none' ? readBack === null : isGoodCopy(readBack));
+function isStatusAnswer({ verdict, from, maxAgeHours, ageHours, readBack }: Said, code: number): boolean {
+  if (!VERDICTS.includes(verdict) || code !== (verdict === 'good' ? 0 : 1)) return false;
+  if (!(from === 'bucket' || from === 'state') || typeof maxAgeHours !== 'number') return false;
+  return verdict === 'none' ? readBack === null : isGoodCopy(readBack) && typeof ageHours === 'number';
+}
 
 function askStatus(
   ctx: DockerContext,

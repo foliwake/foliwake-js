@@ -286,26 +286,27 @@ written or sent anywhere.
 means that a new copy was uploaded, read back and recorded. 1: something failed, and the message tells whether there is
 a good copy all the same, as when only the one of the month is missing. 2: it was refused and nothing was made: not set
 up, an older image, settings that are not here, or another command that works on the instance. The archives stay on this
-computer. With `--keep-local <n>` only the newest `n` with a good copy stay; older ones are deleted once the new copy is
-good. The archive of a night that failed has no copy: it is never deleted by itself, and each run says how many of them
-there are, with their size. An archive of a plain `backup` or of `docker update` is never deleted, nor one with an
-`--out`. The archive is copied into Docker to be sent, which needs room for it there. Other commands cannot change the
-instance until the copy was read back.
+computer. With `--keep-local <n>` only the newest `n` whose copy was verified stay; older ones are deleted once the new
+copy is good. The archive of a run that failed is never deleted by itself, also when its copy may be good and only a
+record or the copy of the month is missing: each run says how many such archives there are, with their size. An archive
+of a plain `backup` or of `docker update` is never deleted, nor one with an `--out`. The archive is copied into Docker
+to be sent, which needs room for it there. Other commands cannot change the instance until the copy was read back.
 
 **`backup-status`** tells what this computer knows. `--bucket` asks the bucket whether the copy is still there, and
 `--max-age <hours>` sets another limit. `docker status` has a line about it too.
 
-**`backup-timer`** pins the Docker engine that is in use now, so a later `docker context use` does not change what is
-backed up. After a night when the computer was off or asleep, systemd catches up; cron leaves that night out.
+**`backup-timer`** pins the Docker engine that is in use now, by its address, so a later `docker context use` does not
+change what is backed up. An engine that is reached with TLS settings is refused, because the address alone does not
+lead there. After a night when the computer was off or asleep, systemd catches up; cron leaves that night out.
 
 **`restore --from-remote`** fetches the last good copy that the bucket records, or the one that `--copy <name>` names,
 and goes on as a restore of a file, with the same rules for `--replace` and `--image`. When the bucket has no such
-record, it takes the newest copy by its name and says so; with `--replace --yes` it then refuses until `--copy` names
-it. An instance that you name is looked at before the download; otherwise the archive says which one it is of. It
-fetches with `ghcr.io/foliwake/foliwake:main`, or the image of `--image`. Only the program `age` in a helper container
-reads the private key, by a read-only mount, so the Docker engine has to be the one of this computer. The decrypted
-archive is private and is deleted at the end. Restored settings do not have `backup.env`: run `backup-setup` when the
-server is to be backed up from there.
+record, it takes the newest copy by its name and says so; with `--replace --yes` it then refuses until `--copy` names it
+by its full name (`latest` is no name). An instance that you name is looked at before the download; otherwise the
+archive says which one it is of. It fetches with `ghcr.io/foliwake/foliwake:main`, or the image of `--image`. Only the
+program `age` in a helper container reads the private key, by a read-only mount, so the Docker engine has to be the one
+of this computer. The decrypted archive is private and is deleted at the end. Restored settings do not have
+`backup.env`: run `backup-setup` when the server is to be backed up from there.
 
 `docker remove` leaves `backup.env` and names it. On Windows itself these commands refuse, because `backup.env` could
 not be kept private there: use them in WSL.
@@ -1606,7 +1607,7 @@ Back up an instance to one .tar.gz on this computer: its data, its settings and 
   (repeatable)
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--keep-local <value>`: once the copy is good, keep only so many of the archives that --to-remote made in the default
-  place on this computer; one without a good copy of its own is never deleted (default: all)
+  place on this computer; one whose copy was not verified is never deleted (default: all)
 - `--out <value>`: the archive to write (default:
   ~/.config/foliwake/docker/&lt;name&gt;/backups/&lt;name&gt;-&lt;time&gt;.tar.gz)
 - `--to-remote`: also send an encrypted copy to the bucket (`docker backup-setup`)

@@ -29,7 +29,7 @@ export default class DockerBackupStatus extends DockerCommand {
 
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(DockerBackupStatus);
-    const ctx = await this.dockerContext(flags.interactive);
+    const ctx = await this.remoteContext(flags.interactive);
     const instance = await this.instance(ctx, args.name, { allowDataOnly: true });
     const { backupStatus, statusText } = await import('../../docker/remote/status.js');
     const { bucket, 'max-age': maxAgeHours } = flags;

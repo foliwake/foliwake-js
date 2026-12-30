@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { configDir } from '../../settings.js';
 import { isExecutableFile } from '../../update/package-manager.js';
 import { type DockerContext, DockerUsageError } from '../context.js';
-import { engineHost } from '../mounts.js';
+import { engineEndpoint } from '../mounts.js';
+import { printable } from '../runner.js';
 import { shellWord } from '../shell-word.js';
 import { requireBackupEnv } from './send.js';
 
@@ -17,8 +18,8 @@ const MINUTE = 17;
 const TIME = `${String(HOUR).padStart(2, '0')}:${MINUTE}`;
 const KEEP_LOCAL = 7;
 const SYSTEM_PATH = ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'];
-/** What else the `docker` command goes by. The engine itself is pinned: a context can be switched later. */
-const DOCKER_SETTINGS = ['DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY'];
+/** What says how `docker` reaches an engine with TLS, beside a context. */
+const TLS_SETTINGS = ['DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH'];
 
 export interface Programs {
   node: string;
@@ -43,10 +44,16 @@ function dockerFolder(env: NodeJS.ProcessEnv): string {
   throw new DockerUsageError('The folder of the `docker` command is not in PATH as an absolute path.');
 }
 
+/** The engine is pinned by its address. A context can be switched later, and one from elsewhere must not win. */
 function environmentOf(env: NodeJS.ProcessEnv, host: string): [string, string][] {
   const folders = [...new Set([dockerFolder(env), ...SYSTEM_PATH])];
-  const docker = DOCKER_SETTINGS.flatMap((key): [string, string][] => (env[key] ? [[key, env[key]]] : []));
-  return [['PATH', folders.join(':')], ['FOLIWAKE_CONFIG_DIR', configDir(env)], ['DOCKER_HOST', host], ...docker];
+  return [
+    ['PATH', folders.join(':')],
+    ['FOLIWAKE_CONFIG_DIR', configDir(env)],
+    ['DOCKER_HOST', host],
+    ['DOCKER_CONTEXT', ''],
+    ...(env.DOCKER_CONFIG ? [['DOCKER_CONFIG', env.DOCKER_CONFIG] as [string, string]] : []),
+  ];
 }
 
 /** In double quotes, with what systemd would read as something else escaped. */
@@ -121,18 +128,29 @@ export function timerLines(
     '',
     `# ${TIME} is the local time of this computer, and systemd adds up to 15 minutes. When the computer was off or`,
     '# asleep then, systemd runs the backup once it is back; cron leaves that night out.',
-    `# The ${KEEP_LOCAL} newest archives with a copy stay on this computer.`,
+    `# The ${KEEP_LOCAL} newest archives with a verified copy stay on this computer.`,
     '# A run that fails has an exit code other than 0.',
     `# For a monitor: foliwake docker backup-status ${name}    # 1: no good copy, or older than 30 hours`,
   ];
 }
 
-export async function runBackupTimer(ctx: DockerContext, name: string): Promise<number> {
-  requireBackupEnv(ctx, name);
-  const host = await engineHost(ctx);
+/** The address of the present engine, when it alone leads there again: a timer has nothing else to go by. */
+async function pinnedHost(ctx: DockerContext, name: string): Promise<string> {
+  const { host, needsMore } = await engineEndpoint(ctx);
   if (host === '') {
     throw new DockerUsageError('Docker does not say where its engine runs, so a timer could back up another one.');
   }
+  if (!needsMore && !TLS_SETTINGS.some((key) => ctx.env[key])) return host;
+  throw new DockerUsageError(
+    `The Docker engine at ${printable(host)} is reached with TLS settings, which a printed timer cannot carry along. ` +
+      'Run this on the computer of the engine itself, or write a timer of your own for `foliwake docker backup ' +
+      `${name} --to-remote\`.`,
+  );
+}
+
+export async function runBackupTimer(ctx: DockerContext, name: string): Promise<number> {
+  requireBackupEnv(ctx, name);
+  const host = await pinnedHost(ctx, name);
   for (const line of timerLines(ctx.env, name, host)) ctx.out(line);
   return 0;
 }

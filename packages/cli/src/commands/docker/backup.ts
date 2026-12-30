@@ -40,7 +40,7 @@ export default class DockerBackup extends DockerCommand {
     'keep-local': Flags.integer({
       description:
         'once the copy is good, keep only so many of the archives that --to-remote made in the default place on ' +
-        'this computer; one without a good copy of its own is never deleted (default: all)',
+        'this computer; one whose copy was not verified is never deleted (default: all)',
       min: 1,
       dependsOn: ['to-remote'],
       exclusive: ['out'],
@@ -49,12 +49,13 @@ export default class DockerBackup extends DockerCommand {
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerBackup);
-    const ctx = await this.dockerContext(flags.interactive);
-    const { out, include } = flags;
+    const { out, include, interactive } = flags;
+    const isRemote = flags['to-remote'];
+    const ctx = await (isRemote ? this.remoteContext(interactive) : this.dockerContext(interactive));
     const { runBackup } = await import('../../docker/backup.js');
     const { runRemoteBackup } = await import('../../docker/remote/send.js');
     process.exitCode = await this.withInstance(ctx, args.name, 'backup', { allowDataOnly: true }, (instance) =>
-      flags['to-remote']
+      isRemote
         ? runRemoteBackup(ctx, instance, { out, include, keepLocal: flags['keep-local'] })
         : runBackup(ctx, instance, out, include),
     );

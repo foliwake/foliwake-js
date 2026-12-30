@@ -26,7 +26,7 @@ export interface FetchRequest {
   settings: string;
   /** The file of the private key. */
   identity: string;
-  /** Its name in the bucket; absent: the last good copy. */
+  /** Its name in the bucket; absent, or `latest`: the last good copy. */
   copy?: string;
   /** The image whose engine fetches. */
   image?: string;
@@ -37,6 +37,9 @@ function identityFile(given: string): string {
   if (statSync(file, { throwIfNoEntry: false })?.isFile()) return realpathSync(file);
   throw new DockerUsageError(`--identity ${given}: there is no such file. It names the file of the private key.`);
 }
+
+/** The engine's word for the choice that it makes itself: whoever says it has named no copy. */
+const LATEST = 'latest';
 
 /** The flags that fetch this very copy again, also when a newer one came meanwhile. */
 function flagsOf({ settings, identity }: FetchRequest, object: string): string {
@@ -58,7 +61,8 @@ const isFetchAnswer = ({ object, isDecrypted, isAsRecorded }: Said, code: number
  * asked or replaced; where nobody is asked, present data is not replaced by it.
  */
 function checkRecorded(ctx: DockerContext, { object, isAsRecorded }: FetchAnswer, request: RemoteRestore): void {
-  if (request.copy !== undefined || isAsRecorded) return;
+  const isNamed = request.copy !== undefined && request.copy !== LATEST;
+  if (isNamed || isAsRecorded) return;
   const what = `The bucket has no record of a good copy. This is the newest one by its name: ${object}`;
   if (request.replace && request.yes) {
     throw new DockerUsageError(
@@ -74,7 +78,7 @@ async function fetchInto(
   ctx: DockerContext,
   file: string,
   settings: BackupEnv,
-  { identity, copy = 'latest', image = DEFAULT_IMAGE }: FetchRequest,
+  { identity, copy = LATEST, image = DEFAULT_IMAGE }: FetchRequest,
 ): Promise<FetchAnswer> {
   const source = identityFile(identity);
   await checkEngineIsHere(ctx, '--identity');

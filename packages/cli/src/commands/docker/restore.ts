@@ -64,7 +64,9 @@ export default class DockerRestore extends DockerCommand {
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerRestore);
-    const ctx = await this.dockerContext(flags.interactive);
+    const { interactive } = flags;
+    const isRemote = flags['from-remote'] !== undefined;
+    const ctx = await (isRemote ? this.remoteContext(interactive) : this.dockerContext(interactive));
     const { restoreName, runRestore } = await import('../../docker/restore.js');
     const { withInstanceLock } = await import('../../docker/instance-lock.js');
     const { findInstance } = await import('../../docker/instance.js');
