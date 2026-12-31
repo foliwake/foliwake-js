@@ -126,6 +126,7 @@ export const ERROR_CODES: Readonly<Record<string, string>> = Object.freeze({
   PREVIEW_UNREADABLE: 'unavailable',
   PROCEDURE_UNKNOWN: 'not_found',
   PUBLISH_ALREADY_INITIALIZED: 'conflict',
+  PUBLISH_BAD_REQUEST: 'refused',
   PUBLISH_CODE_CHANGED: 'conflict',
   PUBLISH_CONFLICT: 'conflict',
   PUBLISH_NOT_IN_PREVIEW: 'not_found',

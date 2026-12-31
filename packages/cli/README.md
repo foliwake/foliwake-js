@@ -1004,6 +1004,52 @@ When you first add `redirects` to `site.yaml`, the first `foliwake preview` can 
 After the new setting is in use, run plain `foliwake preview` again to send the table. Check the result with
 `foliwake redirects check` before publishing.
 
+### Move a folder
+
+Keep exceptions in the same table as the folder rule.
+
+```csv
+Source,Destination,Status
+/old,/new,301
+/old/*,/new/*,301
+/old/*.html,/new/*,301
+/old/map.html,/contact,302
+/retired/*,,410
+```
+
+The star needs one or more path segments. Give the folder itself its own row. For example, `/old/Maps/City.html`
+goes to `/new/maps/city` if that page is available. Only captured ASCII capitals become lower case. A page still at
+the old address wins, followed by an exact row. Even an exact row left out for a missing target blocks the folder
+rule. The longest matching folder wins. Within it, a fixed ending such as `/*/index.html` takes priority over
+`/*.html`, then `/*`. The first matching rule must reach a page directly or give a 410.
+
+Check and list show how many public pages the server verified, up to two example pairs, pages that stay,
+exact rows that win and rows left out. A fixed target or a 410 uses a representative address. “At least”
+means the server stopped after checking a sample. Even a lower bound of zero can leave working addresses.
+Check notes identify the table and row. A comparison shows coverage before and after the change, including
+when only the pages change. Publication reviews use the pages that would remain after the operation.
+
+By default, check and list sample the first page of results. Reviews and rollback read all changes. Text
+shows up to two folder rules within the first 15 displayed rows. Use `--all` for every row and `--json`
+for all the server's examples and exception lists in `coverage`. Older servers can omit this field.
+A release test shows the actual answer and identifies the matching rule in `match.pattern`. For a file,
+text counts the tested addresses matched by each of up to two rules. Use `--json` for every answer.
+
+### Import a large table
+
+A site can have 100,000 nonempty rows across all languages and up to 32 tables, including up to 1,000 folder
+rules. The compiled table must fit in 24 MiB. Before using a folder rule or exceeding 20,000 active rows
+or 4 MiB compiled, upgrade the server, all origins and any delivery Workers and brokers together.
+
+- A folder push carries at most 500,000 bytes of inline files together. Each push replaces the previous snapshot.
+  Splitting a CSV across files in that push does not increase the allowance. For 100,000 rows, use a synced
+  source and run `foliwake preview --redirects` after sync.
+- In a synced folder, one CSV and its stored columns must each fit in 20 MiB. For larger inputs, split the rows
+  across files, repeat the headings and list each file under `redirects.from`.
+- A spreadsheet tab allows 100,000 cells in the columns read, including headings and unused grid rows. For
+  three columns, use four tabs of 25,000 data rows, delete spare rows and list each tab separately with its
+  `source`, `path` and `tab`.
+
 ### Check the site before switching traffic
 
 ```sh
@@ -1025,7 +1071,8 @@ foliwake redirects test /news/bridge.html --url https://www.example.org
   or name its heading with `--column`. A single column of
   paths needs no heading. The CLI removes hosts, queries and fragments locally. It sends paths to the chosen
   Foliwake server by POST, up to 1,000 paths and 1,000,000 bytes per request. If the release changes between
-  batches, the run fails. Run it again for one consistent answer.
+  batches, the run fails. Run it again for one consistent answer. A file of 100,000 addresses can be tested
+  in one command. Redirect JSON output to a file for large lists.
 - The CLI skips invalid addresses in files and reports their line numbers and text on stderr, including with
   `--json`. It shows up to 15 examples and counts the rest. If no usable address remains, the command exits 1.
 - Text groups missing paths by folder. `--missing` writes distinct 404 paths to a new CSV with blank Destination
@@ -1087,6 +1134,8 @@ If live already has the requested changes, the server returns `noop`. Both comma
 `release rollback` compares redirects too. If the table was the only change, rolling back restores it alone.
 A rollback always restores the whole earlier release. A comparison can say the table changed even if it cannot
 list the individual rules. Use `--all` for every available change or `release rollback --json` for the one-step plan.
+When the table changes, JSON keeps the comparison in `redirects` on the plan, on the operation after
+`--yes`, and on the consent error for a named release without `--yes`.
 On older servers without comparisons, name the release ID to roll back. The command still asks for confirmation
 and checks the expected live release. Redirect commands require a server that supports them.
 
@@ -1181,8 +1230,8 @@ problems on stderr, also with `--json`.
   go by pointer: when they alone are too large, the preview stops before anything is uploaded.
 - A redirect CSV named in `redirects.from` in the commit's `site.yaml` for the pushed source travels inline, even
   above 256 KiB. A pointer for it stops the push. If it cannot fit with the other inline files in 500,000 bytes,
-  move the rows to a Google Sheets source. Set `source`, `path` and `tab` under `redirects.from`, release the setting,
-  sync the source and run `foliwake preview --redirects`.
+  [use a synced folder or Google Sheets](#import-a-large-table). Set `redirects.from` to the new inputs,
+  release the setting, sync the source and run `foliwake preview --redirects`.
 - The tables of collections never go by pointer either, whatever their size: the engine reads a table whole and never
   serves it. They are the `.csv`, `.json` and `.jsonl` files that `collections/<name>.json` of the commit that is
   sent names in its `from` for the site's source of `content/` (`from.source` is that source's id, `content` when it

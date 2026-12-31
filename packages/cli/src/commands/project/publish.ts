@@ -1,6 +1,7 @@
 // `foliwake project publish` (project-publish.ts), and `foliwake publish` in a linked folder.
 import { Args, Command, Flags } from '@oclif/core';
 
+import { writeRedirectJson } from '../../redirects/display.js';
 import { reviewFlags } from '../../redirects/review.js';
 import { projectErrorJson } from '../../remote/core-failure.js';
 import { terminalConfirm, yesFlag } from '../../terminal.js';
@@ -64,6 +65,7 @@ export default class ProjectPublish extends Command {
 
   async run(): Promise<unknown> {
     const { argv, flags } = await this.parse(ProjectPublish);
+    if (flags.redirects) this.logJson = writeRedirectJson;
     const { publishProject } = await import('../../project-publish.js');
     const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();

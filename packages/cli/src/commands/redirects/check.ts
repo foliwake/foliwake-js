@@ -1,6 +1,6 @@
 import { CoreCommand } from '../../core-command.js';
 import { oneLine } from '../../lib/plain-text.js';
-import { allFlag, channelFlag, countsOf, exitFlag, problemText, sample } from '../../redirects/display.js';
+import { allFlag, channelFlag, countsOf, exitFlag, sample, writeRedirectJson } from '../../redirects/display.js';
 import { check } from '../../redirects/read.js';
 import { refreshTable } from '../../redirects/review.js';
 
@@ -14,6 +14,8 @@ export default class RedirectsCheck extends CoreCommand {
     'exit-code': exitFlag('if an accepted table leaves rows out'),
   };
 
+  protected logJson = writeRedirectJson;
+
   async run() {
     const { flags } = await this.parse(RedirectsCheck);
     const { site } = await this.siteInput(flags.site);
@@ -26,7 +28,7 @@ export default class RedirectsCheck extends CoreCommand {
       this.log(countsOf(result));
       if (!accepted) this.log('The table was refused.');
       if (result.message) this.log(oneLine(result.message));
-      for (const line of sample(result.problems, result.total, problemText, flags.all)) this.log(line);
+      for (const line of sample(result.problems, result.total, flags.all)) this.log(line);
       for (const skip of result.skipped) this.log(oneLine(`Skipped ${skip.stage}. ${skip.reason}`));
       if (!accepted) this.log(refreshTable);
     }

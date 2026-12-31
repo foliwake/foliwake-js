@@ -26,6 +26,11 @@ npx @foliwake/site-check             # the same checks the platform runs on ever
 Then read [`@foliwake/block-kit`](packages/block-kit/README.md) (`defineBlock`, `html`, the block context)
 and [`@foliwake/site-check`](packages/site-check/README.md) (the CLI, its exit codes, `--format github`).
 
+**I want old addresses to keep working.**
+
+See [Redirects](packages/cli/README.md#redirects) to move a folder, test a list of old addresses and review
+changes before publishing. A compatible server supports up to 100,000 redirect rows per site.
+
 **I embed Foliwake pages in my React or Next.js app.**
 
 ```sh

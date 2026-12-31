@@ -2,7 +2,7 @@ import { Flags } from '@oclif/core';
 import type { CoreCaller, CoreInput, CoreOutput } from '@foliwake/core-contract';
 import { oneLine } from '../lib/plain-text.js';
 import type { Operation } from '../core-types.js';
-import { rowText, sample } from './display.js';
+import { sample } from './display.js';
 import { collect, refuse } from './read.js';
 import { plainSwitch } from '../terminal.js';
 import { COMMAND } from '../settings.js';
@@ -73,7 +73,7 @@ export function reviewLines(review: Review, all: boolean) {
   const lines = [
     oneLine(`Redirects from preview ${preview} for live ${live}`),
     `${count('added')} added, ${count('replaced')} replaced, ${count('removed')} removed, ${omitted} left out.`,
-    ...sample(rows, total, rowText, all),
+    ...sample(rows, total, all),
   ];
   if (removed) lines.push(`Live redirects removed even if only pages change — ${removed}.`);
   if (rows.some((row) => row.change === 'omitted' && row.code === 'REDIRECT_SOURCE_OCCUPIED')) {
