@@ -1,7 +1,8 @@
 import { Args, Flags } from '@oclif/core';
 import { CoreCommand } from '../../core-command.js';
+import { oneLine } from '../../lib/plain-text.js';
 import { checkMissing, pathOf, readPaths, writeMissing } from '../../redirects/addresses.js';
-import { channelFlag, exitFlag } from '../../redirects/display.js';
+import { channelFlag, exitFlag, writeRedirectJson } from '../../redirects/display.js';
 import { askListener } from '../../redirects/listener.js';
 import { refuse, testPaths } from '../../redirects/read.js';
 import { results } from '../../redirects/results.js';
@@ -32,6 +33,8 @@ export default class RedirectsTest extends CoreCommand {
     return flags.url === undefined;
   }
 
+  protected logJson = writeRedirectJson;
+
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(RedirectsTest);
     if ((args.address === undefined) === (flags.file === undefined)) refuse('Give one address or --file.');
@@ -53,8 +56,8 @@ export default class RedirectsTest extends CoreCommand {
     if (warning) this.say(warning);
     if (flags.missing && !warning) await writeMissing(flags.missing, missing);
     if (!this.jsonEnabled()) {
-      if (!Array.isArray(data)) this.log(`Release ${data.release}`);
-      for (const line of lines) this.log(line);
+      if (!Array.isArray(data)) this.log(oneLine(`Release ${data.release}`));
+      for (const line of lines()) this.log(line);
     }
     process.exitCode = exit;
     return flags.file ? data : answers[0];

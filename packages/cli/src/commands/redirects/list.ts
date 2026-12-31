@@ -1,7 +1,7 @@
 import { Flags } from '@oclif/core';
 import { CoreCommand } from '../../core-command.js';
 import { oneLine } from '../../lib/plain-text.js';
-import { allFlag, channelFlag, countOf, exitFlag, rowText, sample } from '../../redirects/display.js';
+import { allFlag, channelFlag, countOf, exitFlag, sample, writeRedirectJson } from '../../redirects/display.js';
 import { list } from '../../redirects/read.js';
 
 export default class RedirectsList extends CoreCommand {
@@ -16,6 +16,8 @@ export default class RedirectsList extends CoreCommand {
     find: Flags.string({ description: 'match part of the source or destination, case sensitive' }),
   };
 
+  protected logJson = writeRedirectJson;
+
   async run() {
     const { flags } = await this.parse(RedirectsList);
     const { site } = await this.siteInput(flags.site);
@@ -28,7 +30,7 @@ export default class RedirectsList extends CoreCommand {
           `Redirects (${channel}), ${countOf(total, 'row')}. Live ${live ?? 'none'}, preview ${preview ?? 'none'}.`,
         ),
       );
-      for (const line of sample(result.rows, total, rowText, flags.all)) this.log(line);
+      for (const line of sample(result.rows, total, flags.all)) this.log(line);
     }
     process.exitCode = flags['exit-code'] && flags.changes && result.total ? 2 : 0;
     return result;

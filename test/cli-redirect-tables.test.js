@@ -80,3 +80,33 @@ test('large CSV goes inline, oversized folder or explicit pointer stops before a
   await assert.rejects(push(), /cannot be a pointer/);
   assert.deepEqual(calls, []);
 });
+
+test('100,000 moves across two CSVs need a synced source before any upload', async (t) => {
+  const home = await cliHome();
+  t.after(home.cleanup);
+  const folder = path.join(home.cwd, 'content');
+  await mkdir(folder);
+  await writeFile(path.join(folder, 'index.md'), '# Home');
+  await writeFile(path.join(folder, 'other.mp3'), Buffer.alloc(300_000));
+  const tables = ['first.csv', 'second.csv'];
+  for (const file of tables) {
+    const rows = Array.from({ length: 50_000 }, (_, i) => `/old/${file}/${i},/new/${i},301`);
+    await writeFile(path.join(folder, file), 'Source,Destination,Status\n' + rows.join('\n'));
+  }
+  let calls = 0;
+  const target = {
+    site: 'docs',
+    origin: 'http://127.0.0.1:9',
+    token: 'test',
+    fetch() {
+      calls++;
+      throw new Error('unexpected transfer');
+    },
+  };
+  const scan = await contentScan(home.cwd);
+  await assert.rejects(
+    contentPush(scan, target, { out() {}, err() {} }, tables),
+    /500,000 bytes.*synced folder.*100,000 rows.*redirects.from.*preview --redirects.*No files were uploaded/,
+  );
+  assert.equal(calls, 0);
+});

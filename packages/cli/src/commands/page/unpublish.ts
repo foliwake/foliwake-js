@@ -1,6 +1,7 @@
 import { Args } from '@oclif/core';
 
 import type { CoreInput } from '../../core-types.js';
+import { writeRedirectJson } from '../../redirects/display.js';
 import { oneLine } from '../../lib/plain-text.js';
 import {
   type Review,
@@ -49,6 +50,7 @@ export default class PageUnpublish extends CoreCommand {
 
   async run(): Promise<unknown> {
     const { flags, argv } = await this.parse(PageUnpublish);
+    if (flags.redirects) this.logJson = writeRedirectJson;
     const pages = argv.map(String);
     const input = await this.resolveInput<CoreInput<'channels.unpublish'>>(flags.input, async () => {
       const { site } = await this.siteInput(flags.site);

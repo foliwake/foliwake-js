@@ -6,8 +6,7 @@ interface CsvRecord {
 }
 
 /** Count physical lines even inside quoted cells. Only the first record chooses the separator. */
-function csv(text: string) {
-  const records: CsvRecord[] = [];
+function* csv(text: string): Generator<CsvRecord> {
   let fields: string[] = [];
   let line = 1;
   let start = line;
@@ -40,7 +39,7 @@ function csv(text: string) {
       closed = false;
       if (c !== undefined && c === separator) continue;
       if (fields.some(Boolean)) {
-        records.push({ line: start, fields });
+        yield { line: start, fields };
         separator ??= ',';
       }
       fields = [];
@@ -49,13 +48,13 @@ function csv(text: string) {
     else if (closed || c === '"') refuse(`Check the quotation marks on CSV line ${line}.`);
     else cell += c;
   }
-  return records;
 }
 
-export function columnOf(text: string, column?: string) {
+export function* columnOf(text: string, column?: string) {
   const records = csv(text);
-  if (!records.length) return [];
-  const header = records[0].fields;
+  const first = records.next();
+  if (first.done) return;
+  const header = first.value.fields;
   const matches = header
     .map((name, i) => ({ name: name.toLowerCase(), i }))
     .filter(({ name }) =>
@@ -64,6 +63,6 @@ export function columnOf(text: string, column?: string) {
   const single = !column && !matches.length && header.length === 1;
   if (!single && matches.length !== 1) refuse('Name one CSV address column with --column.');
   const index = single ? 0 : matches[0].i;
-  const rows = single ? records : records.slice(1);
-  return rows.map(({ line, fields }) => ({ line, address: fields[index] ?? '' }));
+  if (single) yield { line: first.value.line, address: header[0] };
+  for (const { line, fields } of records) yield { line, address: fields[index] ?? '' };
 }

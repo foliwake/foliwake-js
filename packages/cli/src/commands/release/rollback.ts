@@ -5,10 +5,11 @@
 // without asking, and --json without --yes prints the plan and changes nothing.
 import { Args } from '@oclif/core';
 
+import type { RollbackPlan } from '../../core-types.js';
 import { CoreCommand } from '../../core-command.js';
 import { longWriteReport } from '../../render/operation-result.js';
 import { type RollbackInput, StepBackNeedsYes, decideStepBack } from '../../rollback-decision.js';
-import { allFlag } from '../../redirects/display.js';
+import { allFlag, writeRedirectJson } from '../../redirects/display.js';
 import { rollbackPlanLines } from '../../render/rollback-plan.js';
 import { rollbackComparison, StepBackRefused } from '../../rollback-step.js';
 import { terminalConfirm, yesFlag } from '../../terminal.js';
@@ -42,6 +43,15 @@ export default class ReleaseRollback extends CoreCommand {
     ),
   };
 
+  private redirects?: RollbackPlan['redirects'];
+
+  protected logJson = writeRedirectJson;
+
+  protected toErrorJson(error: unknown) {
+    const answer = super.toErrorJson(error);
+    return this.redirects ? { ...(answer as object), redirects: this.redirects } : answer;
+  }
+
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(ReleaseRollback);
     if (flags.input == null && args.to == null) return this.stepBack(flags);
@@ -53,7 +63,8 @@ export default class ReleaseRollback extends CoreCommand {
     if (!plan) this.say('This server cannot compare releases. Rollback restores the whole release.');
     if (plan && (plan.live !== input.expect.live || plan.to !== input.to))
       this.error('The releases changed. Nothing was changed.');
-    if (plan?.redirects?.changes && !this.jsonEnabled()) {
+    if (plan?.redirects?.changes) this.redirects = plan.redirects;
+    if (plan && this.redirects && !this.jsonEnabled()) {
       for (const line of rollbackPlanLines(plan, flags.all)) this.log(line);
     }
     if (!(await this.agreed(flags.yes, `Make ${input.to} live again, including code, pages and redirects?`)))
@@ -67,7 +78,7 @@ export default class ReleaseRollback extends CoreCommand {
     const report = longWriteReport(operation, `Rolled back to ${input.to}`);
     if (!this.jsonEnabled()) for (const line of report.lines) this.log(line);
     process.exitCode = report.exitCode;
-    return operation;
+    return this.redirects ? { ...operation, redirects: this.redirects } : operation;
   }
 
   /** One step back: the decision (shown, asked) of rollback-decision.ts; rolls back only on `act`. */
@@ -89,7 +100,10 @@ export default class ReleaseRollback extends CoreCommand {
         log: (line) => this.log(line),
       }),
     );
-    if (decision.kind === 'act') return this.rollBack(decision.input, flags['wait-timeout']);
+    if (decision.kind === 'act') {
+      this.redirects = decision.redirects;
+      return this.rollBack(decision.input, flags['wait-timeout']);
+    }
     if (decision.kind === 'declined') this.log('Nothing was changed.');
     return decision.plan;
   }

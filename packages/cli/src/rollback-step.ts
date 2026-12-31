@@ -76,6 +76,7 @@ export async function rollbackComparison(
     (page) => page.rows,
     (page) => [page.changes, page.complete],
     true,
+    'the redirects this rollback changes',
   );
   return { ...first, redirects };
 }

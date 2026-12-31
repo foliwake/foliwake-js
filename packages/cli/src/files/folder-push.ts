@@ -91,7 +91,7 @@ function tooLarge(weight: PushWeight): string {
   return (
     `the files the push carries as they are come to ${weight.raw} bytes, ${weight.body} bytes as a request; one ` +
     `push takes ${raw} and ${body}. Data files already go by pointer where that makes them smaller; pages, ` +
-    'images, records and the tables of collections cannot (fewer files, smaller tables, or shorter paths, fit)'
+    'images, records, redirect tables and the tables of collections cannot go by pointer'
   );
 }
 
@@ -122,8 +122,9 @@ export async function fitInline(plan: FolderPlan, tables: readonly string[] = []
     if (csv) {
       plan.problems.push(
         `${csv.path} must fit with the other inline files in 500,000 bytes. For a large redirect table, ` +
-          'use a Google Sheets source, name its source, path and tab in site.yaml under redirects.from, ' +
-          'then sync that source. No files were uploaded.',
+          'use a synced folder or Google Sheets. Each push replaces the entire folder. For 100,000 rows, ' +
+          'use a synced CSV or four tabs of 25,000 rows. List the inputs under redirects.from in site.yaml, ' +
+          'release the setting, sync the source and run foliwake preview --redirects. No files were uploaded.',
       );
     }
   }
