@@ -1,5 +1,73 @@
 # @foliwake/cli
 
+## 0.32.0
+
+### Minor Changes
+
+- 7992510: The command line shows what the server reports of a site's sitemap. After `publish`, `unpublish`, a code release, a
+  rollback and `migration commit`: `Sitemap /sitemap.xml: 12 addresses.`, or `No sitemap:` and the reason. After
+  `preview` and `migration prepare` also what would come and go against live. `operation recover` has the line under
+  each change that it settled. `site status` has a row `Sitemap` for live, with the reason when there is none, and a row
+  `Note` for each note of the server. Nothing is shown when the server reports nothing: the site code asks for no
+  sitemap, or the server is from before the sitemap of `site.yaml` (1 January 2027).
+  
+  `@foliwake/core-contract` is the contract of that engine: `sitemap` in the results of operations, `live.sitemap` and
+  `notes` in `sites.status`.
+- 7992510: **BREAKING** `connect --create` and `site create` no longer send the setting `sitemap` of the site's entry in
+  `foliwake.config.json` to a new site, whatever it holds, and say so. It is not a setting of a site any more: a site
+  asks for its sitemap with `sitemap: true` in `site.yaml` of its code. A typing error inside it no longer stops the
+  command. A server from before 1 January 2027 still reads the setting: a new site there gets none from this
+  command.
+- 2a68ccf: **BREAKING** `foliwake operation recover` can bring a publication, rollback, unpublish or code release live that stopped
+  on its way, and did so without a word. It now names each one (its pages, release or commit, when it began, and redirects
+  as far as the server names them) and asks in a terminal. Without a terminal, or with `--json`, it needs `--yes` for
+  that; else it settles nothing, prints the list and a full command, and exits 2.
+  
+  The printed command names the listed changes with the new `--allow-live <id>,<id>`: when another one may go live by the
+  time it runs, it is refused with the new list.
+  
+  Scripts, timers and deploy jobs that run it for cache refreshes alone go on without `--yes`, as long as nothing may go
+  live. Add `--yes` where an interrupted change should go live without anybody looking at it.
+  
+  A yes is for the list that was shown: when another change stops while the command runs, it is asked about again. With a
+  server that is older than this question the command works as before, and says that it cannot tell what may go live; with
+  `--allow-live` it refuses, because such a server cannot keep to the named changes.
+- 4df2fe4: Check a redirect table, list release rules and test old addresses with `foliwake redirects`. A file of addresses
+  can become a CSV of missing paths to fill in. Use `--redirects` to preview the server copy, publish it alone or
+  with pages, or review redirects when taking pages off live. Check the review for a replacement at the page's own
+  address. Older servers can leave that row out until you unpublish the page, delete its file and preview again.
+  Publication shows the changes and asks before leaving rows out. On servers that compare redirects, rollback
+  shows changes to the table even when every page and the code stay the same.
+  
+  Project uploads keep redirect CSVs inline. The core contract includes paged comparisons, batch tests and the
+  publication review. The CLI refuses to forward RPC requests through HTTP redirects.
+- a318c59: Review folder moves such as `/old/*` to `/new/*` with page counts, examples and exceptions. Address tests
+  identify the matching rule. Check and list up to 100,000 redirects per site on compatible servers, and test
+  a file of 100,000 addresses. Large JSON reports use less memory. A check, review or rollback comparison
+  that takes longer than two seconds to read says on stderr what it is reading and how far it is.
+  Oversized project pushes explain how to use a synced source.
+
+### Patch Changes
+
+- 7992510: The Compose file that `foliwake docker` writes names `FOLIWAKE_REDIRECT_ORIGINS`, as the Compose file of the engine
+  does. The server got a line of your own in the instance's `.env` before too; the README now says when the variable is
+  needed (a Cloudflare Worker or a reserve origin beside the server) and how to write it. `docker update` or
+  `docker configure` writes the new file.
+- 7992510: `source sync` printed "0 page(s)" when a retry got an old sync whose long lists the server had removed
+  (`operation gc`). It now takes the number from the counts that the server keeps, and says since when the lists are
+  gone.
+- Updated dependencies [7992510]
+- Updated dependencies [40e1b11]
+- Updated dependencies [4df2fe4]
+- Updated dependencies [a318c59]
+- Updated dependencies [6fdd000]
+  - @foliwake/core-contract@0.32.0
+  - @foliwake/site-check@0.32.0
+  - create-foliwake@0.32.0
+  - @foliwake/block-kit@0.32.0
+  - @foliwake/blocks-contract@0.32.0
+  - @foliwake/server@0.32.0
+
 ## 0.31.0
 
 ### Minor Changes
