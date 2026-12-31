@@ -3,6 +3,7 @@ import { COMMAND } from '../settings.js';
 
 import type { SiteStatus } from '../core-types.js';
 import { describeInputs } from '../lib/summaries.js';
+import { statusSitemapLines } from './sitemap.js';
 
 const C = COMMAND;
 const FINISHED_STATES = ['done', 'noop', 'conflict', 'superseded', 'failed'];
@@ -87,6 +88,7 @@ export function siteStatusLines(status: SiteStatus): string[] {
   return [
     `Site       ${status.site}`,
     `Live       ${status.live ? channelLine(status.live) : `none (\`${C} code prepare\` makes release 1)`}`,
+    ...statusSitemapLines(status.live?.sitemap),
     `Preview    ${status.preview ? channelLine(status.preview) : 'none'}`,
     ...(status.previewVersion ? versionLines(status.previewVersion) : []),
     ...codeReleaseLines(status),
@@ -99,5 +101,6 @@ export function siteStatusLines(status: SiteStatus): string[] {
         `attempt(s)${owed.lastError ? `, last error: ${owed.lastError}` : ''}`,
     ),
     ...lastOperationLines(status),
+    ...(status.notes ?? []).map((note) => `Note       ${note}`),
   ];
 }

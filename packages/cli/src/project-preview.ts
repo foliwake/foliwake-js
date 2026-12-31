@@ -25,6 +25,7 @@ import {
   skippedLines,
 } from './project-files.js';
 import { operationProblemLines, operationProblems } from './render/operation-problems.js';
+import { sitemapLine } from './render/sitemap.js';
 import { refresh, tableWarning } from './redirects/preview.js';
 import { type TableReport, resultOf } from './redirects/review.js';
 
@@ -247,6 +248,8 @@ async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Com
   outcome.problems.push(...operationProblems(previewed));
   for (const line of operationProblemLines(previewed)) io.err(line);
   if (result.message) io.out(result.message);
+  const sitemap = sitemapLine(result, result.message);
+  if (sitemap) io.out(sitemap);
   return result.siteRelease;
 }
 

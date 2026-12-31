@@ -34,6 +34,7 @@ import {
 import { followPublication } from './follow-publication.js';
 import { publishOneRelease } from './publish-one-release.js';
 import { redirectsText } from './redirect-changes.js';
+import { sitemapLine } from './render/sitemap.js';
 import { requireKnownPages } from './release-diff/one-page.js';
 import { releaseChanged } from './release-diff/read-diff.js';
 import { notTold, previewContent } from './reviewed-content.js';
@@ -151,6 +152,8 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
     return 0;
   }
   io.out(`${verbs.done}: live is release ${result?.generation ?? '?'} (${result?.siteRelease ?? '?'}).`);
+  const sitemap = sitemapLine(result);
+  if (sitemap) io.out(sitemap);
   if (operation.delivery?.state === 'pending')
     io.out(`The cache refresh is still running; \`${C} operation recover\` on the server finishes it.`);
   return 0;

@@ -251,6 +251,7 @@ function reportRelease(request: OneRelease, live: StepAnswer, io: ConnectIO): vo
   const { pages, newPages } = request;
   const what = pages.length === 0 ? 'Released the new code' : `Published ${pageCount(pages.length)} with the new code`;
   io.out(`${what}: live is release ${live.generation ?? '?'} (${live.siteRelease ?? '?'}).`);
+  if (live.sitemapNote !== null) io.out(live.sitemapNote);
   const left = newPages.filter((page) => !pages.includes(page));
   if (left.length > 0) io.out(`Not published: ${left.join(', ')} (not chosen).`);
   io.out(`\`${C} release rollback\` takes back the code and the pages together.`);

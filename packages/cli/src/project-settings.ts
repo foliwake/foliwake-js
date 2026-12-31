@@ -22,7 +22,9 @@ const PUSHED = 'cli-push';
 const NEW_SOURCE = 'content';
 
 /** Settings of the site that say how its pages are made: taken as they are. */
-const SITE_TAKEN = ['media', 'sitemap', 'codeRelease', 'files', 'data', 'collections'];
+const SITE_TAKEN = ['media', 'codeRelease', 'files', 'data', 'collections'];
+/** Settings that mean nothing any more: never sent, whatever they hold, and said. */
+const SITE_RETIRED = ['sitemap'];
 /** This computer's own settings, or ones the new site gets with its id: nothing to say. */
 const SITE_LOCAL = ['id', 'org', 'code', 'sources', 'stateDir', 'storage', 'previewTokenEnv', 'draftPicturesDir'];
 /** Addresses and caches: the server has its own. */
@@ -35,7 +37,7 @@ const SITE_OF_SERVER = [
   'branchHostDomain',
   'cache',
 ];
-const SITE_KEYS = [SITE_TAKEN, SITE_LOCAL, SITE_OF_SERVER];
+const SITE_KEYS = [SITE_TAKEN, SITE_RETIRED, SITE_LOCAL, SITE_OF_SERVER];
 const CODE_LOCAL = ['root', 'repository'];
 const CODE_OF_SERVER = ['defaultBranch', 'deployBranch', 'buildPrefix'];
 /** The file's own keys besides the sites: this computer's, and what an installation says for all its sites. */
@@ -57,6 +59,8 @@ export interface ProjectSettings {
   site: Json;
   /** Settings the server has its own values for. */
   ofServer: string[];
+  /** Settings of the entry that no server uses any more. */
+  retired: string[];
   /** What a new site cannot take, each as one line. */
   impossible: string[];
   /** Collections of the code that read a source the new site will not have under that id, each as one line. */
@@ -175,7 +179,7 @@ export async function readProjectSettings(
 ): Promise<ProjectSettings> {
   const { file, from, notCommitted, changed } = await readProjectFile(cwd, commit);
   const inputs = collectionInputs(await readCollectionTexts(cwd, commit));
-  const empty = { from, source: {}, site: {}, ofServer: [], changed };
+  const empty = { from, source: {}, site: {}, ofServer: [], retired: [], changed };
   if (notCommitted) {
     const impossible = [`the whole file: it is not in commit ${commit?.slice(0, 7)}; commit it first`];
     return { ...empty, impossible, unreadSources: unreadSources(inputs, undefined, []) };
@@ -191,6 +195,7 @@ export async function readProjectSettings(
     source: content ? takenOfContent(content) : {},
     site: takenOfSite(entry),
     ofServer: settingsOfServer(file, entry),
+    retired: SITE_RETIRED.filter((key) => entry[key] !== undefined),
     impossible: [
       ...(content ? impossibleOfContent(content) : []),
       ...impossibleSources(sources, content, reads),
@@ -244,6 +249,10 @@ function refusalLines(from: string, impossible: readonly string[], unread: reado
   ];
 }
 
+const RETIRED_SITEMAP = (from: string): string =>
+  `Not taken from ${from}: "sitemap" is not a setting of a site any more. For a sitemap, write \`sitemap: true\` in ` +
+  `site.yaml of the site code; the site's live address is set on the server.`;
+
 const WITHOUT_SETTINGS = 'Without them the site can show other pages or addresses than this project.';
 const WITHOUT_SOURCES = 'Their tables would not be found (COLLECTION_SOURCE_UNKNOWN) until the ids are aligned.';
 
@@ -257,6 +266,7 @@ export function checkProjectSettings(
 ): void {
   const { from, impossible, unreadSources: unread, ofServer, changed } = settings;
   if (changed) say(`The settings come from ${from}, not from the changed file in this folder.`);
+  if (settings.retired.includes('sitemap')) say(RETIRED_SITEMAP(from));
   if (ofServer.length > 0)
     say(`Not taken from ${from}, because the server's owner sets them: ${ofServer.join(', ')}.`);
   if (impossible.length + unread.length === 0) return;
