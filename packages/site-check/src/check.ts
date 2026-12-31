@@ -24,6 +24,7 @@ import {
   isUnderCodeRoot,
 } from './formats/layout.js';
 import { type QueryConfig, QUERY_FILE, parseQueryConfig } from './formats/query.js';
+import { ROBOTS_FILE, robotsFileProblem } from './engine-formats/robots-file.js';
 import type { FileProblem } from './formats/yaml.js';
 import { type IgnoredFile, readFolder } from './read-folder.js';
 
@@ -85,6 +86,7 @@ async function checkInputs(
   diagnostics.push(...REQUIRED_FILES.filter((file) => !inputs.captured.has(file)).map(requiredDiagnostic));
   const query = readRootConfig(inputs.captured, QUERY_FILE, 'QUERY_CONFIG_INVALID', parseQueryConfig, diagnostics);
   const access = readRootConfig(inputs.captured, ACCESS_FILE, 'ACCESS_CONFIG_INVALID', parseAccessConfig, diagnostics);
+  diagnostics.push(...robotsDiagnostics(inputs.captured));
   const collections = checkCollections(inputs.captured);
   diagnostics.push(...collections.diagnostics);
 
@@ -164,6 +166,13 @@ function readRootConfig<T>(
   const result = parse(bytes);
   for (const problem of result.problems ?? []) diagnostics.push(fileProblemDiagnostic(code, file, problem));
   return result.config ?? null;
+}
+
+// robots.txt: the engine's own rule (engine-formats/robots-file.ts), so the same file is refused in the same words.
+function robotsDiagnostics(files: ReadonlyMap<string, Uint8Array>): Diagnostic[] {
+  const bytes = files.get(ROBOTS_FILE);
+  const message = bytes === undefined ? null : robotsFileProblem(bytes);
+  return message === null ? [] : [makeDiagnostic({ code: 'ROBOTS_FILE_INVALID', file: ROBOTS_FILE, message })];
 }
 
 function fileProblemDiagnostic(code: string, file: string, { line, column, field, message }: FileProblem): Diagnostic {

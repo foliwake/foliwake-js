@@ -21,7 +21,7 @@ const CLOSING =
   '`foliwake page check` locally, or the branch preview on the platform.';
 const ROOTS =
   'components/, scripts/, styles/, templates/, references/, editor/, models/, collections/, ' +
-  'query.yaml, access.yaml, site.yaml';
+  'query.yaml, access.yaml, site.yaml, robots.txt';
 
 const folders = [];
 after(() => Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true }))));

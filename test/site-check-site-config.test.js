@@ -315,7 +315,7 @@ test('sitemap.target: every part beside it is an address too, so the longest par
   );
   assert.match(
     problemsOf('version: 1\nsitemap: true\nsitmap: true\n'),
-    /unknown key "sitmap"; allowed: .*redirects, sitemap$/,
+    /unknown key "sitmap"; allowed: .*redirects, sitemap, languages$/,
   );
 });
 

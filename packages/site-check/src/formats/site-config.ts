@@ -22,9 +22,12 @@
 //   redirects:                    # the tables of old and new addresses (redirect-settings.ts)
 //     from: [{ path: moves.csv }]
 //   sitemap: true                 # the pages anybody may read, at /sitemap.xml (sitemap-setting.ts)
+//   languages:                    # the folders that hold the same pages in other languages
+//     folders: { /: en, /de: de } # (the engine's own reader, engine-formats/language-settings.ts)
 //
 // `authoring` is the default dialect of the site's pages; front matter overrides it per page.
 // No file, or no key, means the default of that key. Pure: no store, no clock, no environment.
+import { type LanguageSettings, readLanguages } from '../engine-formats/language-settings.js';
 import { BLOCKS_ENTRY_RULE, type BlocksEntry, parseBlocksEntry } from './blocks-entry.js';
 import { AUTHORING_DIALECTS, PAGE_FIELD_NAME_MAX_LENGTH, PAGE_FIELD_NAME_PATTERN } from './constants.js';
 import { assetPrefixProblem } from './delivery-paths.js';
@@ -52,6 +55,7 @@ export type { RedirectSource } from './redirect-settings.js';
 export type { SiteChrome } from './site-chrome.js';
 export type { SiteHead, ThemeColors } from './site-head.js';
 export type { SitemapSetting } from './sitemap-setting.js';
+export type { LanguageFolder, LanguageSettings } from '../engine-formats/language-settings.js';
 
 /** The release-root file name. */
 export const SITE_FILE = 'site.yaml';
@@ -94,6 +98,8 @@ export interface SiteConfig {
   redirects?: RedirectSource[];
   /** The site asks for a sitemap (`sitemap`), served at `target`; no key: it does not. */
   sitemap?: SitemapSetting;
+  /** The folders or endings of the site's languages (`languages`); no key: its pages have no counterparts. */
+  languages?: LanguageSettings;
 }
 
 /** The settings of a site without `site.yaml`, or of a file with only `version: 1`. */
@@ -125,6 +131,7 @@ const ROOT_KEYS = [
   'chrome',
   'redirects',
   'sitemap',
+  'languages',
 ];
 const SITEMAP_KEYS = ['target'];
 const DELIVERY_KEYS = ['assetPrefix', 'csp'];
@@ -353,6 +360,19 @@ function readSitemap(pair: Pair | undefined, at: Recorder): Pick<SiteConfig, 'si
   return pair ? { sitemap: sitemapOf(pair, at) } : {};
 }
 
+// A message of the engine's reader names its field first (`languages.folders: …`, `languages.default "x" …`).
+const LANGUAGES_FIELD = /^(languages(?:\.[a-z]+)?):? /;
+
+/** The engine's reader of `languages`, its problems recorded with the field apart, as this package records them. */
+function readLanguageSettings(pair: Pair | undefined, at: Recorder): Pick<SiteConfig, 'languages'> {
+  if (!pair) return {};
+  const report = (node: unknown, message: string): void => {
+    const field = LANGUAGES_FIELD.exec(message);
+    at(node, field?.[1] ?? 'languages', field ? message.slice(field[0].length) : message);
+  };
+  return { languages: readLanguages(pair.value, report) };
+}
+
 // The settings of a root mapping; every problem goes to `at`.
 function readSettings(root: { items: unknown[] }, at: Recorder): SiteConfig {
   const fields = pairsOf(root, ROOT_KEYS, null, at);
@@ -367,6 +387,7 @@ function readSettings(root: { items: unknown[] }, at: Recorder): SiteConfig {
     chrome: readChrome(fields.get('chrome'), at),
     ...readRedirectTables(fields.get('redirects'), at),
     ...readSitemap(fields.get('sitemap'), at),
+    ...readLanguageSettings(fields.get('languages'), at),
   };
 }
 
