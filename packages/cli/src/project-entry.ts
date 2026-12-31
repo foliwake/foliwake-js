@@ -7,7 +7,6 @@ import { type Json, isObject } from './project-file.js';
 /** The keys of the settings that are objects. */
 const NESTED: Readonly<Record<string, readonly string[]>> = {
   media: ['resize', 'cdnBase', 'loading'],
-  sitemap: ['origin'],
   files: ['maxReleaseBytes', 'allow', 'limits'],
   data: ['maxReleaseBytes', 'allow'],
 };
@@ -60,8 +59,8 @@ function validMedia(left: Json): Pick<Known, 'value' | 'lost'> {
 }
 
 /**
- * What a setting still says once its unknown keys are gone; nothing when the server would not take the rest: a sitemap
- * needs its origin. (`files` without keys is valid: it turns data files on.)
+ * What a setting still says once its unknown keys are gone; nothing when the server would not take the rest: `media`
+ * without a key. (`files` without keys is valid: it turns data files on.)
  */
 function valid(name: string, left: Json): Pick<Known, 'value' | 'lost'> {
   const media = name === 'media' ? validMedia(left) : { value: left };

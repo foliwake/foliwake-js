@@ -12,6 +12,12 @@ const C = COMMAND;
 
 type SyncOutcome = SyncResultCore['results'][number];
 
+/**
+ * How many pages a sync read. The server may have removed the long lists of an old operation (`operation gc`): the
+ * list is empty then, and `removedCounts` has the number.
+ */
+const pagesOf = (result: SyncOutcome): number => result.removedCounts?.items ?? result.items.length;
+
 // Results stored before `problems` existed: made from their diagnostics (no page facts: the rules are not at hand).
 export const resultProblems = (result: SyncOutcome): Problem[] =>
   result.problems ?? syncProblems(result.diagnostics as SourceDiagnostic[]);
@@ -21,13 +27,12 @@ function header(result: SyncOutcome, problems: readonly Problem[]): string {
   if (result.status === 'selected')
     return headerLine(
       [
-        `${name}: new changes accepted (${result.items.length} page(s))`,
+        `${name}: new changes accepted (${pagesOf(result)} page(s))`,
         'preview and live unchanged until you update them',
       ],
       problems,
     );
-  if (result.status === 'unchanged')
-    return headerLine([`${name}: no changes (${result.items.length} page(s))`], problems);
+  if (result.status === 'unchanged') return headerLine([`${name}: no changes (${pagesOf(result)} page(s))`], problems);
   if (result.status === 'skipped') return `${name}: skipped (${result.message}).`;
   if (result.status === 'cancelled') return headerLine([`${name}: sync cancelled`, 'nothing changed'], problems);
   const kept = result.selected ? 'the previously accepted content stays' : 'nothing was accepted before';
@@ -69,6 +74,10 @@ export function syncLines(
     lines.push(...problemLines(problems, { verbose, indent: '  ', dim }));
     if (verbose) lines.push(...resultDetails(result));
   }
+  if (operation.detailsRemovedAt)
+    lines.push(
+      `The lists of this sync were removed from the server on ${operation.detailsRemovedAt}; its counts stay.`,
+    );
   lines.push('Sync changes neither preview nor live.');
   if (validationCode)
     lines.push(

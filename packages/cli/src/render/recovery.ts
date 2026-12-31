@@ -3,6 +3,7 @@ import { COMMAND } from '../settings.js';
 
 import type { Recovery } from '../core-types.js';
 import { operationRow } from './operation.js';
+import { sitemapLine } from './sitemap.js';
 
 const C = COMMAND;
 
@@ -35,7 +36,11 @@ export function recoveryLines(answer: Recovery): string[] {
     `Recovered. ${engine.interrupted} interrupted operation(s) handled. Live release ` +
       `${engine.live?.generation ?? 'none'}; pending cache refreshes: ${engine.pendingInvalidations}.`,
   ];
-  for (const operation of answer.operations) lines.push(`  ${operationRow(operation)}`);
+  for (const operation of answer.operations) {
+    lines.push(`  ${operationRow(operation)}`);
+    const sitemap = sitemapLine(operation.result);
+    if (sitemap) lines.push(`    ${sitemap}`);
+  }
   for (const warning of engine.blockWarnings)
     lines.push(
       `Warning: ${warning.message}`,

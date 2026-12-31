@@ -4,6 +4,7 @@
 import type { Operation, OperationResult } from './core-types.js';
 import { ConnectRefused } from './connect-choices.js';
 import { succeeded } from './render/operation-result.js';
+import { sitemapLine } from './render/sitemap.js';
 
 const REFUSED: ReadonlySet<string> = new Set(['failed', 'conflict', 'superseded']);
 /** No answer, or one that does not say how the step ended. */
@@ -33,6 +34,8 @@ export interface StepAnswer {
   refreshPending: boolean;
   /** What the server says when it did not take the redirects of the preview as they are; null: it says nothing. */
   redirectsNote: string | null;
+  /** What the server says of the sitemap, as one line; null: nothing. */
+  sitemapNote: string | null;
 }
 
 const without = (outcome: StepAnswer['outcome'], code: string, message: string): StepAnswer => ({
@@ -43,6 +46,7 @@ const without = (outcome: StepAnswer['outcome'], code: string, message: string):
   generation: null,
   refreshPending: false,
   redirectsNote: null,
+  sitemapNote: null,
 });
 
 function outcomeOf(result: OperationResult): StepAnswer['outcome'] {
@@ -69,6 +73,7 @@ const answered = (result: OperationResult): StepAnswer => ({
   generation: result.generation,
   refreshPending: result.delivery?.state === 'pending',
   redirectsNote: redirectsNoteIn(result),
+  sitemapNote: succeeded(result) ? sitemapLine(result) : null,
 });
 
 /** Sends the step once and returns its answer; a refusal is an answer too. */

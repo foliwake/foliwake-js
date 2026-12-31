@@ -46,6 +46,8 @@ test('generated: labels on the containers, volumes and network; Jaeger only with
   assert.deepEqual(jaeger.services.foliwake.depends_on, { jaeger: { condition: 'service_started' } });
   assert.equal(jaeger.volumes['jaeger-data'].labels['dev.foliwake.instance'], 'blog');
   assert.match(jaeger.services.jaeger.environment.JAEGER_YAML_badger, /spans: \$\$\{env:JAEGER_TTL:-168h\}/);
+  const { FOLIWAKE_REDIRECT_ORIGINS: redirectOrigins } = none.services.foliwake.environment;
+  assert.equal(redirectOrigins, '${FOLIWAKE_REDIRECT_ORIGINS:-}', 'as the compose file of the engine passes it');
   for (const value of Object.values(jaeger.services.foliwake.environment)) {
     assert.match(String(value), /^\$\{[A-Z0-9_]+:-[^}]*\}$/, 'each value is a variable of .env');
   }

@@ -75,15 +75,18 @@ link one you may develop (as `site link`); without a terminal, `--create <id>` o
 is linked already is refused: `--force` replaces the link, `foliwake site unlink` removes it.
 
 A new site (`connect --create`, `site create`) takes the settings of `foliwake.config.json` that say how `content/` is
-read: `mappings`, `owns` and `displayName` of the enabled source that reads `content/`, and `media`, `sitemap`,
+read: `mappings`, `owns` and `displayName` of the enabled source that reads `content/`, and `media`,
 `codeRelease`, `files` (or `data`) and `collections` of the site. When the last commit is sent, they come from the file
 in that commit, and the output says so; with `--no-code` they come from the file in the folder.
 
-- Other enabled sources and unknown settings, also inside `media`, `sitemap`, `files`, `collections` and the address
+- Other enabled sources and unknown settings, also inside `media`, `files`, `collections` and the address
   rules, stop the command before anything is created, and it names them. `--skip-settings` creates the site without
   them; the settings it can take are still taken. Address rules with an unknown key are left out together, and so is
-  what is not valid without the unknown key, such as a sitemap without its `origin`; a known setting that is lost
-  this way is named too.
+  what is not valid without the unknown key, such as `media.resize: cdn` without its `cdnBase`; a known setting that
+  is lost this way is named too.
+- `sitemap` of the site's entry is never sent, whatever it holds, and the command says so: it is not a setting of a
+  site any more. A site asks for its sitemap with `sitemap: true` in `site.yaml` of its code, and the server sets the
+  live address. A server from before that change gets no sitemap setting from this command either.
 - Values are the server's to judge, and so are the names of the file kinds in `files.limits`: which kinds there are
   depends on the version of the server. A wrong one is refused after the site was created (see below). One value is
   known here: `collections` is `{}` or absent, so any other value is named before anything is created, like an
@@ -917,6 +920,40 @@ names no command, and has no JSON.
   every file.
 - `asset status` calls a pointer unused when no page of the folder has a link to its file. Links inside code examples
   count as links. When a page cannot be read, no pointer is called unused.
+
+Two things of an instance are in its files and need no flag:
+
+- `FOLIWAKE_REDIRECT_ORIGINS`, for sites with redirects. The server checks its own addresses by itself, also behind
+  the Varnish of `--cache varnish`, so most instances leave it out. Set it when a Cloudflare Worker or a reserve
+  origin also delivers a site: add a line of your own to the instance's `.env`, outside the block that
+  `foliwake docker` manages, in single quotes, and run `foliwake docker update`:
+
+  ```
+  FOLIWAKE_REDIRECT_ORIGINS='{"paper":{"live":["https://www.example.com"]}}'
+  ```
+
+- The configuration of the Varnish. The server writes it at every start and when its sites change, and the Varnish
+  container loads a changed file within seconds. An update of the server so brings the rules of its version, such as
+  the one that keeps sitemaps out of the cache, without a restart of Varnish.
+
+## The sitemap in the answers
+
+A site whose code has `sitemap: true` in `site.yaml` gets a sitemap from the server. What the server reports of it is
+shown, and nothing is shown when it reports nothing: the code asks for none, or the server is from before the sitemap
+of `site.yaml`.
+
+- After a change of live (`publish`, `project unpublish`, `page unpublish`, `code release`, `code rollback`,
+  `release rollback`, `migration commit`, the first release of `code prepare`): `Sitemap /sitemap.xml: 12 addresses.`,
+  or `No sitemap:` and the reason of the server.
+- After a preview (`preview`, `migration prepare`), also what would change if exactly it went live:
+  `Against live: 1 would come, 2 would go.`
+- `operation recover` has the same line under each change that it settled.
+- `site status` has a row `Sitemap` for live, with the reason when there is none (no live address, closed by the site
+  code, no page to list, the last rollback went on without it, the live address changed since the last release), and
+  a row `Note` for each note of the server, such as a site setting that is not used any more.
+- `code prepare` prints the warnings of the server with their code, among them `SITEMAP_NOT_SHOWN`: the code asks for
+  a sitemap that nobody will see, because the site has no live address or its `access.yaml` closes it.
+- `--json` has the fields as the server sends them: `sitemap` in a result, `live.sitemap` and `notes` in the status.
 
 ## Before you publish
 
