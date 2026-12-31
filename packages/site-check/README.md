@@ -124,10 +124,12 @@ sitemap: { target: /news/sitemap.xml }   # for a section of a larger site
   "the sitemap is a setting of site.yaml now and needs no index. Remove `sitemap` here and write `sitemap: true` in
   site.yaml, or `sitemap: { target: /<path>.xml }`". As in the engine, it is named once the rest of the file is right.
   `parseQueryConfig` returns no `sitemap` any more.
-- **Which engine.** These are the rules of the engine from 31 December 2026 on. An older engine knows only the line in
-  `query.yaml`, and refuses `sitemap` in `site.yaml` as an unknown key. Update every server that publishes the site
-  first, and release the changed code right after it. For a site that stays on an older server, pin the version of this
-  package before the change (`npx -y @foliwake/site-check@0.31.0`): the check has no option for an older engine.
+- **Which engine.** These are the rules of the engine from 1 January 2027 on, the first whose sitemap is the line of
+  `site.yaml`. An older engine uses only the line in `query.yaml` and refuses `sitemap` in `site.yaml`: before 31
+  December 2026 as an unknown key, the engine of 31 December 2026 as not available yet. Update every server that
+  publishes the site first, and release the changed code right after it. For a site that stays on an older server, pin
+  the version of this package before the change (`npx -y @foliwake/site-check@0.31.0`): the check has no option for an
+  older engine.
 - The check cannot tell whether there will be a sitemap: that also needs the site's live address and no `deny` of
   `access.yaml` over the sitemap. The engine says it when the code is prepared (`SITEMAP_NOT_SHOWN`, a warning) and in
   the result of each release.
