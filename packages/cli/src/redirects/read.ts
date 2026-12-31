@@ -25,19 +25,39 @@ interface Page {
   cursor: string | null;
 }
 
+const FIRST_WORD_AFTER_MS = 2_000;
+const NEXT_WORD_AFTER_MS = 30_000;
+
+/**
+ * Says on stderr what a long read is doing and how far it is: once after two seconds, then every thirty.
+ * Never for each page, and never on stdout, which may hold the JSON answer.
+ */
+function progress(what: string, total: number, started: number) {
+  let due = started + FIRST_WORD_AFTER_MS;
+  const count = (rows: number) => rows.toLocaleString('en-US');
+  return (rows: number) => {
+    if (Date.now() < due) return;
+    due = Date.now() + NEXT_WORD_AFTER_MS;
+    process.stderr.write(`Reading ${what}, ${count(rows)} of ${count(total)} rows\n`);
+  };
+}
+
 /** Bind every continuation to the first answer. Never present partial output as a complete review. */
 export async function collect<P extends Page, T>(
   read: (cursor?: string) => Promise<P>,
   items: (page: P) => T[],
   pin: (page: P) => unknown[],
   complete: boolean,
+  what: string,
 ): Promise<P> {
+  const started = Date.now();
   const first = await supported(() => read());
   const rows = items(first);
   if (!Array.isArray(rows)) refuse('The server did not return the redirect rows.');
   const key = JSON.stringify(pin(first));
   let page = first;
   const seen = new Set<string>();
+  const say = progress(what, first.total, started);
   while (true) {
     const { cursor, total } = page;
     if (!Number.isSafeInteger(total) || total !== first.total || total < rows.length) {
@@ -51,6 +71,7 @@ export async function collect<P extends Page, T>(
       refuse('Invalid redirects cursor.');
     if (!complete) return first;
     seen.add(cursor);
+    say(rows.length);
     page = await supported(() => read(cursor));
     if (JSON.stringify(pin(page)) !== key) refuse('The redirects changed. Run the command again.');
     const next = items(page);
@@ -69,6 +90,7 @@ export function check(core: CoreCaller, input: CoreInput<'redirects.check'>, com
     (page) => page.problems,
     (page) => [page.release, page.fingerprint],
     complete,
+    'the check of the redirects',
   );
 }
 
@@ -78,6 +100,7 @@ export function list(core: CoreCaller, input: CoreInput<'redirects.list'>, compl
     (page) => page.rows,
     (page) => [page.live, page.preview],
     complete,
+    'the list of redirects',
   );
 }
 

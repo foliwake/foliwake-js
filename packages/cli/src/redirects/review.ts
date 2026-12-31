@@ -52,6 +52,7 @@ export async function reviewOf(core: CoreCaller, input: Input) {
     (page) => page.rows,
     (page) => [page.live, page.preview, page.redirectReview, page.omitted],
     true,
+    'the review of the redirects',
   );
   const { live, preview, redirectReview, rows, omitted } = review;
   if (
