@@ -12,6 +12,9 @@ const MARKER_SEGMENT = `_${PAGE_SEGMENT}`;
 // An asset prefix: page-like segments, then one marker segment. No page can live under it.
 const ASSET_PREFIX = new RegExp(`^(?:/${PAGE_SEGMENT})*/${MARKER_SEGMENT}$`);
 
+// A prefixed asset URL: the prefix, then `/code/…` or `/media/…`.
+const PREFIXED_ASSET = new RegExp(`^((?:/${PAGE_SEGMENT})*/${MARKER_SEGMENT})(/(?:code|media)/[^?#].*)$`);
+
 function firstSegmentIsReserved(path: string): boolean {
   return RESERVED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
@@ -29,4 +32,16 @@ export function assetPrefixProblem(value: unknown): string | null {
   }
   if (firstSegmentIsReserved(value)) return 'must not start with a reserved prefix (/code, /media, …)';
   return null;
+}
+
+/**
+ * The default form (`/code/…`, `/media/…`) of an asset URL under any asset prefix; any other path is
+ * returned as it is. Delivery answers both forms, whatever prefix the site sets.
+ */
+export function unprefixedAssetPath(pathname: string): string {
+  const match = PREFIXED_ASSET.exec(pathname);
+  if (!match) return pathname;
+  const [, prefix, rest] = match;
+  const isAllowedPrefix = prefix!.length <= ASSET_PREFIX_MAX_LENGTH && !firstSegmentIsReserved(prefix!);
+  return isAllowedPrefix ? rest! : pathname;
 }

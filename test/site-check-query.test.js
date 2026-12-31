@@ -23,9 +23,8 @@ indices:
     include: ["/lessons/**"]
     target: /lessons/query-index.json
     properties: [title, description]
-sitemap:
-  source: default
 `;
+const RETIRED_SITEMAP = 'sitemap:\n  source: default\n';
 
 const parse = (text) => parseQueryConfig(Buffer.from(text, 'utf8'));
 const problemsOf = (text) => {
@@ -35,7 +34,7 @@ const problemsOf = (text) => {
 };
 const oneIndex = (body) => `version: 1\nindices:\n  a:\n${body}`;
 
-test('the specification example parses into indices in declared order and a sitemap source', () => {
+test('the specification example parses into indices in declared order', () => {
   const { config, problems } = parse(SPEC_EXAMPLE);
   assert.equal(problems, undefined);
   assert.equal(config.schema, 'foliwake-query/1');
@@ -47,8 +46,7 @@ test('the specification example parses into indices in declared order and a site
     ],
   );
   assert.deepEqual(config.indices[1].exclude, []);
-  assert.deepEqual(config.sitemap, { source: 'default', target: '/sitemap.xml' });
-  assert.equal(parse(SPEC_EXAMPLE.replace(/sitemap:\n {2}source: default\n/, '')).config.sitemap, null);
+  assert.deepEqual(Object.keys(config), ['schema', 'indices'], 'a sitemap is not a part of this file');
 });
 
 test('schema: version, required keys and unknown keys at every level are refused', () => {
@@ -69,10 +67,6 @@ test('schema: version, required keys and unknown keys at every level are refused
       ),
     ),
     /indices\.lessons: unknown key "selectors"/,
-  );
-  assert.match(
-    problemsOf(SPEC_EXAMPLE.replace('  source: default', '  source: default\n  origin: https://x.org')),
-    /sitemap: unknown key "origin"/,
   );
   assert.match(problemsOf(oneIndex('    target: /a.json\n    properties: []\n')), /`include` is required/);
   assert.match(problemsOf(oneIndex('    include: ["/**"]\n    properties: []\n')), /`target` is required/);
@@ -183,14 +177,24 @@ test('encoding: strict UTF-8 (a U+FFFD character in a comment is valid; malforme
   assert.match(parseQueryConfig(malformed).problems.map(problemText).join('\n'), /not valid UTF-8/);
 });
 
-test('sitemap.source must name a declared index', () => {
-  assert.match(
-    problemsOf(SPEC_EXAMPLE.replace('source: default', 'source: nope')),
-    /names index "nope", which is not declared/,
-  );
-  assert.match(problemsOf(SPEC_EXAMPLE.replace('  source: default\n', '')), /`sitemap` must be a mapping/);
-  assert.match(problemsOf(SPEC_EXAMPLE.replace('  source: default\n', '  {}\n')), /`sitemap.source` is required/);
-  assert.match(problemsOf(SPEC_EXAMPLE.replace('source: default', 'source: [default]')), /must be an index name/);
+test('the retired `sitemap` is refused at its key, in the words of the engine, whatever it holds', () => {
+  const moved =
+    'sitemap: the sitemap is a setting of site.yaml now and needs no index. Remove `sitemap` here and write ' +
+    '`sitemap: true` in site.yaml, or `sitemap: { target: /<path>.xml }`';
+  const values = [' true', '\n  source: default', '\n  source: nope\n  target: news/map.json', ' {}', ' [default]', ''];
+  for (const value of values) {
+    const { config, problems } = parse(`${SPEC_EXAMPLE}sitemap:${value}\n`);
+    assert.equal(config, undefined, value);
+    assert.deepEqual(problems.map(problemText), [`12:1 ${moved}`], value);
+    assert.equal(problems[0].field, 'sitemap');
+  }
+  assert.equal(parse(SPEC_EXAMPLE).problems, undefined, 'without the key the same file passes');
+});
+
+test('the retired `sitemap` is named once the rest of the file is right, as by the engine', () => {
+  const found = problemsOf(`${SPEC_EXAMPLE.replace('version: 1', 'version: 2')}${RETIRED_SITEMAP}`);
+  assert.match(found, /`version` must be 1/);
+  assert.doesNotMatch(found, /sitemap/);
 });
 
 test('limits: file size, index count, globs per list and glob length', () => {
@@ -303,42 +307,4 @@ test('pathological globs stay within the matching bound', () => {
   assert.equal(globMatches(star, `/${'a'.repeat(100)}`), false);
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
   assert.ok(ms < 200, `bounded matching took ${ms} ms`);
-});
-
-test('sitemap.target: an .xml path outside the reserved prefixes; default /sitemap.xml', () => {
-  const withTarget = (target) =>
-    SPEC_EXAMPLE.replace('  source: default\n', `  source: default\n  target: ${target}\n`);
-  assert.deepEqual(parse(withTarget('/news/sitemap.xml')).config.sitemap, {
-    source: 'default',
-    target: '/news/sitemap.xml',
-  });
-  assert.match(problemsOf(withTarget('/news/sitemap.json')), /sitemap\.target.*must end in \.xml/);
-  assert.match(problemsOf(withTarget('news/sitemap.xml')), /sitemap\.target.*absolute path/);
-  assert.match(problemsOf(withTarget('/media/sitemap.xml')), /sitemap\.target.*reserved prefix \/media\//);
-  assert.match(problemsOf(withTarget('/News/Sitemap.xml')), /sitemap\.target.*normalised path/);
-  assert.match(problemsOf(withTarget('[1]')), /sitemap\.target.*must be a path/);
-});
-
-test('sitemap.target beside image.src, every refused form, and a target without a source', () => {
-  const withSitemap = (fields) => `${withProperties(['title', 'image.src'])}sitemap:\n${fields}`;
-  const { config } = parse(withSitemap('  source: a\n  target: /news/sitemap.xml\n'));
-  assert.deepEqual(config.sitemap, { source: 'a', target: '/news/sitemap.xml' });
-  assert.equal(parse(withSitemap('  source: a\n')).config.sitemap.target, '/sitemap.xml');
-  const normalised =
-    'must be a normalised path: lower-case segments of a-z, 0-9, -, _ and . that do not start with a dot ' +
-    '(no empty, . or .. segments)';
-  const refused = {
-    '/news/sitemap.json': 'must end in .xml',
-    'news/sitemap.xml': 'must be an absolute path (start with /)',
-    '/news//sitemap.xml': normalised,
-    '/news/../sitemap.xml': normalised,
-    '/news/.xml': normalised,
-    '/code/sitemap.xml': 'is under the reserved prefix /code/',
-    [`/${'a'.repeat(200)}.xml`]: 'is longer than 200 characters',
-  };
-  for (const [target, problem] of Object.entries(refused)) {
-    const found = problemsOf(withSitemap(`  source: a\n  target: ${target}\n`));
-    assert.ok(found.endsWith(`sitemap.target: target ${JSON.stringify(target)} ${problem}`), found);
-  }
-  assert.match(problemsOf(withSitemap('  target: /news/sitemap.xml\n')), /`sitemap\.source` is required/);
 });

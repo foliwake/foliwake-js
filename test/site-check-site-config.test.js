@@ -257,10 +257,72 @@ test('redirects: the engine rules, each problem at its table', () => {
   assert.deepEqual([problem.field, problem.line, problem.column], ['redirects.from', 5, 7]);
 });
 
+test('sitemap: `true` is /sitemap.xml, a mapping names another target; no key: none', () => {
+  assert.deepEqual(parse('version: 1\nsitemap: true\n').config.sitemap, { target: '/sitemap.xml' });
+  const section = parse('version: 1\nsitemap:\n  target: /news/sitemap.xml\n').config.sitemap;
+  assert.deepEqual(section, { target: '/news/sitemap.xml' });
+  assert.deepEqual(parse('version: 1\nsitemap: { target: /a/b_c/site.map-1.xml }\n').config.sitemap, {
+    target: '/a/b_c/site.map-1.xml',
+  });
+  assert.equal(Object.hasOwn(parse('version: 1\n').config, 'sitemap'), false, 'no key: none');
+  const longest = `/${'a'.repeat(189)}.xml`;
+  assert.equal(longest.length, 194);
+  assert.equal(parse(`version: 1\nsitemap: { target: ${longest} }\n`).config.sitemap.target, longest);
+});
+
+test('sitemap: the engine rules of the value and of the target', () => {
+  const form = /sitemap: must be `true` or a mapping with `target`, found /;
+  const target = (value) => `version: 1\nsitemap:\n  target: ${value}\n`;
+  const normalised =
+    'must be a normalised path: lower-case segments of a-z, 0-9, -, _ and . that do not start with a dot ' +
+    '(no empty, . or .. segments)';
+  assertRefused([
+    ['version: 1\nsitemap: false\n', form],
+    ['version: 1\nsitemap:\n', form],
+    ['version: 1\nsitemap: /sitemap.xml\n', form],
+    ['version: 1\nsitemap: "true"\n', form],
+    ['version: 1\nsitemap: [/sitemap.xml]\n', form],
+    ['version: 1\nsitemap: {}\n', /sitemap: names no `target`; write `sitemap: true`/],
+    ['version: 1\nsitemap: { source: default }\n', /sitemap: unknown key "source"; allowed: target/],
+    ['version: 1\nsitemap: { origin: "https://x.org" }\n', /sitemap: unknown key "origin"; allowed: target/],
+    [target('[1]'), /sitemap\.target: null must be a path ending in \.xml/],
+    [target('7'), /sitemap\.target: 7 must be a path ending in \.xml/],
+    [target('/news/sitemap.json'), /sitemap\.target: "\/news\/sitemap\.json" must end in \.xml/],
+    [target('news/sitemap.xml'), /sitemap\.target: "news\/sitemap\.xml" must be an absolute path \(start with \/\)/],
+    [target('/code/sitemap.xml'), /sitemap\.target: .* is under the reserved prefix \/code\//],
+    [target('/media/sitemap.xml'), /sitemap\.target: .* is under the reserved prefix \/media\//],
+    [target('/News/Sitemap.xml'), /sitemap\.target: .* must be a normalised path/],
+    [target('/news/_fw/code/sitemap.xml'), /is where code and media files are served under an asset prefix/],
+    [target('/_fw/media/sitemap.xml'), /is where code and media files are served under an asset prefix/],
+  ]);
+  for (const path of ['/news//sitemap.xml', '/news/../sitemap.xml', '/news/.xml']) {
+    assert.ok(problemsOf(target(path)).endsWith(`sitemap.target: ${JSON.stringify(path)} ${normalised}`), path);
+  }
+  const [problem] = parse(target('/news/sitemap.json')).problems;
+  assert.deepEqual([problem.field, problem.line, problem.column], ['sitemap.target', 3, 11]);
+});
+
+test('sitemap.target: every part beside it is an address too, so the longest part bounds the target', () => {
+  const tooLong = `/${'a'.repeat(190)}.xml`;
+  const lastPart = `/${'a'.repeat(190)}-50000.xml`;
+  const part = `its part "${lastPart}" is longer than 200 characters`;
+  const expected = `3:11 sitemap.target: "${tooLong}" is too long: ${part}`;
+  assert.equal(problemsOf(`version: 1\nsitemap:\n  target: ${tooLong}\n`), expected);
+  const over = `/${'a'.repeat(197)}.xml`;
+  assert.match(
+    problemsOf(`version: 1\nsitemap:\n  target: ${over}\n`),
+    /sitemap\.target: .* is longer than 200 characters$/,
+  );
+  assert.match(
+    problemsOf('version: 1\nsitemap: true\nsitmap: true\n'),
+    /unknown key "sitmap"; allowed: .*redirects, sitemap$/,
+  );
+});
+
 test('every key at once, and problems at the line and column of the value', () => {
   const pages = 'authoring: blocks-v3\nhead:\n  fields: [number]\nchrome:\n  header: /nav\n';
   const tables = 'redirects:\n  from: [{ path: moves.csv }]\n';
-  const all = `${SETTINGS}${pages}${tables}`;
+  const all = `${SETTINGS}${pages}${tables}sitemap: true\n`;
   assert.equal(problemsOf(all), '');
   const [problem] = parse('version: 1\nchrome:\n  header: nav\n').problems;
   assert.deepEqual({ line: problem.line, column: problem.column, field: problem.field }, {

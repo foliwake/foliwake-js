@@ -102,6 +102,36 @@ collections/events.json:3:3 error COLLECTION_CONFIG_INVALID /model: $.model: the
 - The table of a collection is a source of the site, not site code: whether it exists and its rows fit the model is
   checked by the engine (`foliwake collection check`).
 
+## Sitemap
+
+A site asks for its sitemap with one line of `site.yaml`, checked by the engine's rules:
+
+```yaml
+sitemap: true                            # at /sitemap.xml
+```
+
+```yaml
+sitemap: { target: /news/sitemap.xml }   # for a section of a larger site
+```
+
+- `target` ends in `.xml` and is a normalised lower-case path outside the reserved prefixes (`/code`, `/media`, …),
+  and not one where code and media files are served under an asset prefix (`/news/_fw/code/…`). It has at most 194
+  characters: the sitemap is an index of numbered parts beside it (`/news/sitemap-1.xml` to `/news/sitemap-50000.xml`),
+  and each of them is an address of at most 200 characters too.
+- Any other value (`false`, a path, `{}`) and any other key (`source`, `origin`) is refused (`SITE_CONFIG_INVALID`).
+  `parseSiteConfig` returns `sitemap: { target }`; the field is absent when the file does not have the key.
+- `sitemap` in `query.yaml` is refused (`QUERY_CONFIG_INVALID`), whatever it holds, with the text of the engine:
+  "the sitemap is a setting of site.yaml now and needs no index. Remove `sitemap` here and write `sitemap: true` in
+  site.yaml, or `sitemap: { target: /<path>.xml }`". As in the engine, it is named once the rest of the file is right.
+  `parseQueryConfig` returns no `sitemap` any more.
+- **Which engine.** These are the rules of the engine from 31 December 2026 on. An older engine knows only the line in
+  `query.yaml`, and refuses `sitemap` in `site.yaml` as an unknown key. Update every server that publishes the site
+  first, and release the changed code right after it. For a site that stays on an older server, pin the version of this
+  package before the change (`npx -y @foliwake/site-check@0.31.0`): the check has no option for an older engine.
+- The check cannot tell whether there will be a sitemap: that also needs the site's live address and no `deny` of
+  `access.yaml` over the sitemap. The engine says it when the code is prepared (`SITEMAP_NOT_SHOWN`, a warning) and in
+  the result of each release.
+
 ## Formats
 
 `@foliwake/site-check/formats/*` are pure modules: no Node imports, no file system, no network. They describe
@@ -113,8 +143,8 @@ the files an author writes and are shared with the platform's delivery.
 | `formats/code-files` | the file types of site code: `CODE_FILE_EXTENSIONS`, `CODE_ASSET_TYPES`, `isCodeExtension` |
 | `formats/layout` | what a code release captures (`CODE_ROOTS`, `CODE_ROOT_FILES`, `isCapturedInput`), the required and the generated files, `CODE_LIMITS` |
 | `formats/yaml` | the strict YAML reader: no tags, anchors, aliases, merge keys, duplicate keys or extra documents |
-| `formats/site-config` | `site.yaml` (`authoring`, `pageImage`, `delivery`, `links`, `blocks`, `head`, `chrome`, `redirects`): `parseSiteConfig`, `DEFAULT_SITE_CONFIG` |
-| `formats/query` | `query.yaml` (`foliwake-query/1`): `parseQueryConfig`, the bounded glob grammar and matching |
+| `formats/site-config` | `site.yaml` (`authoring`, `pageImage`, `delivery`, `links`, `blocks`, `head`, `chrome`, `redirects`, `sitemap`): `parseSiteConfig`, `DEFAULT_SITE_CONFIG` |
+| `formats/query` | `query.yaml` (`foliwake-query/1`, indexes only): `parseQueryConfig`, the bounded glob grammar and matching |
 | `formats/access` | `access.yaml`: `parseAccessConfig`, `isOpenPath` |
 | `formats/templates` | page templates (`foliwake-templates/1`): definitions, the registry and the page rules |
 | `formats/descriptor` | `components/components.json`: `validateDescriptor` |

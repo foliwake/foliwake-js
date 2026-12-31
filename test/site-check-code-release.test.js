@@ -288,8 +288,6 @@ indices:
     exclude: ["/fragments/**", "/drafts/**"]
     target: /query-index.json
     properties: [title, description, lang]
-sitemap:
-  source: default
 `;
 
   test('a valid query.yaml is captured and read; other root files and nested ones are not', async () => {
@@ -318,6 +316,24 @@ sitemap:
     assert.equal(result.query, null);
     const version = await checkCodeRelease(release({ 'query.yaml': QUERY.replace('version: 1', 'version: 2') }));
     assert.deepEqual(errorsOf(version).map((d) => [d.code, d.line, d.field]), [['QUERY_CONFIG_INVALID', 1, 'version']]);
+  });
+
+  test('the retired sitemap of query.yaml refuses the release; `sitemap` of site.yaml does not', async () => {
+    const result = await checkCodeRelease(release({ 'query.yaml': `${QUERY}sitemap:\n  source: default\n` }));
+    const refused = errorsOf(result).map((d) => [d.code, d.file, d.line, d.column, d.field, d.message]);
+    const message =
+      'the sitemap is a setting of site.yaml now and needs no index. Remove `sitemap` here and write ' +
+      '`sitemap: true` in site.yaml, or `sitemap: { target: /<path>.xml }`';
+    assert.deepEqual(refused, [['QUERY_CONFIG_INVALID', 'query.yaml', 8, 1, 'sitemap', message]]);
+    assert.equal(result.query, null);
+    const moved = await checkCodeRelease(release({ 'query.yaml': QUERY, 'site.yaml': 'version: 1\nsitemap: true\n' }));
+    assert.deepEqual(errorsOf(moved), []);
+    const section = { 'site.yaml': 'version: 1\nsitemap:\n  target: /code/sitemap.xml\n' };
+    const [problem] = errorsOf(await checkCodeRelease(release(section)));
+    assert.deepEqual(
+      [problem.code, problem.file, problem.line, problem.field],
+      ['SITE_CONFIG_INVALID', 'site.yaml', 3, 'sitemap.target'],
+    );
   });
 
   test('an invalid access.yaml refuses the release', async () => {
