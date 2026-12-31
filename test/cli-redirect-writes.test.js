@@ -5,6 +5,7 @@ import { test, before, beforeEach, after } from 'node:test';
 import { typeInto } from './helpers/batch-project.js';
 import { BIN, cliHome, runCli } from './helpers/cli.js';
 import { FAKE_TOKEN, failure, startFakeCoreServer } from './helpers/fake-core-server.js';
+import { listOf, listedPage } from './helpers/release-diff-answers.js';
 import { SR, SR_OLD, siteStatus, sitesList, operation, releaseResult } from './fixtures/cli-answers.js';
 import { createRemoteCaller } from '../packages/cli/dist/remote/remote-caller.js';
 import { publishProject } from '../packages/cli/dist/project-publish.js';
@@ -53,6 +54,7 @@ beforeEach(() => {
   Object.assign(fake.handlers, {
     'sites.status': () => status,
     'channels.changes': () => changes,
+    'pages.list': () => listOf([listedPage('later')], expect),
     'redirects.list': () => ({ ...expect, total: 0, rows: [], cursor: null }),
     'redirects.review': ({ cursor }) =>
       cursor ? { ...review, rows: [removed] } : { ...review, rows: [omitted], cursor: 'more' },
@@ -139,7 +141,9 @@ test('a refused table names the next step and remembers the preview the server a
   assert.equal(attempt.code, 1);
   assert.equal(attempt.json.error.code, 'PUBLISH_BAD_REQUEST');
   assert.equal(fake.rpcCalls('redirects.review')[0].input.expect.preview, SR);
+  assert.match(attempt.stderr, /foliwake redirects check/);
   assert.match(attempt.stderr, /foliwake preview --redirects/);
+  assert.match(attempt.json.error.message, /foliwake redirects check.*foliwake preview --redirects/);
   assert.equal(writes().length, 0);
 });
 
@@ -157,6 +161,37 @@ test('preview and publish keep server error codes and explain how to refresh a s
   assert.equal(result.code, 1);
   assert.equal(result.json.error.code, 'REDIRECT_REVIEW_STALE');
   assert.match(result.json.messages.join(' '), /foliwake preview --redirects/);
+  assert.equal(writes().length, 0);
+});
+
+test('publish --redirects refuses all unknown page names together before review, even with --yes', async () => {
+  const moved = { ...listedPage('moved'), livePath: '/before', status: 'moved' };
+  fake.handlers['pages.list'] = ({ cursor }) =>
+    cursor ? listOf([moved], expect) : listOf([listedPage('later')], { ...expect, cursor: 'more' });
+  const names = ['/news', '/typo', 'later', '/before', 'missing-id'];
+  const args = names.flatMap((name) => ['--page', name]);
+  const result = await run(...publish, ...args, ...yes, '--json');
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(result.json.outcome, 'refused');
+  assert.equal(result.json.error.code, 'PAGE_UNKNOWN');
+  assert.match(result.stderr, /\/typo.*missing-id/);
+  assert.match(result.json.error.message, /\/typo.*missing-id/);
+  assert.doesNotMatch(result.json.error.message, /\/news|later|\/before/);
+  const cursors = fake.rpcCalls('pages.list').map(({ input }) => input.cursor);
+  assert.deepEqual(cursors, [undefined, 'more']);
+  const single = await run(...publish, '--page', '/typo', '--yes');
+  assert.equal(single.code, 1);
+  assert.match(single.stderr, /PAGE_UNKNOWN.*\/typo/);
+  assert.equal(fake.rpcCalls('redirects.review').length, 0);
+  assert.equal(writes().length, 0);
+});
+
+test('publish --redirects stops if live changes after checking a page name', async () => {
+  fake.handlers['sites.status'] = () => ({ ...status, live: { site_release: SR_OLD } });
+  const result = await run(...publish, '--page', 'later', ...yes, '--json');
+  assert.equal(result.code, 1);
+  assert.equal(result.json.error.code, 'RELEASE_CHANGED');
+  assert.equal(fake.rpcCalls('redirects.review').length, 0);
   assert.equal(writes().length, 0);
 });
 

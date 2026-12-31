@@ -24,7 +24,10 @@ function reviewFailure(error: unknown): never {
   const { code, message } = error.coreError;
   if (!['REDIRECT_REVIEW_STALE', 'REDIRECT_PREVIEW_UNKNOWN', 'PUBLISH_BAD_REQUEST', 'PUBLISH_CONFLICT'].includes(code))
     throw error;
-  const next = `Run \`${COMMAND} preview --redirects\` and review the changes again.`;
+  const next =
+    code === 'PUBLISH_BAD_REQUEST' || code === 'REDIRECT_PREVIEW_UNKNOWN'
+      ? `${checkTable} ${refreshTable}`
+      : `Run \`${COMMAND} preview --redirects\` and review the changes again.`;
   throw new CoreFailure({ ...error.coreError, message: `${message} ${next}` }, error);
 }
 

@@ -34,6 +34,8 @@ import {
 import { followPublication } from './follow-publication.js';
 import { publishOneRelease } from './publish-one-release.js';
 import { redirectsText } from './redirect-changes.js';
+import { requireKnownPages } from './release-diff/one-page.js';
+import { releaseChanged } from './release-diff/read-diff.js';
 import { notTold, previewContent } from './reviewed-content.js';
 import {
   type Review,
@@ -250,7 +252,7 @@ async function changedPagesOf(
   preview: string,
   chosen: Selection,
   redirects: boolean,
-): Promise<ChangedPages> {
+): Promise<{ changed: ChangedPages; live: string | null }> {
   const changes = await core.channels.changes({ site, preview }).catch((error: unknown) => {
     if ((error as { coreError?: { code: string } }).coreError?.code === 'PREVIEW_CHANGED') {
       const next = redirects
@@ -262,7 +264,12 @@ async function changedPagesOf(
     }
     throw error;
   });
-  return new Map(changes.pages.map((page) => [page.id, page]));
+  const changed = new Map(changes.pages.map((page) => [page.id, page]));
+  if (redirects) {
+    const unresolved = chosen.pages.filter((name) => changedPage(changed, name) === undefined);
+    await requireKnownPages(core, site, changes, unresolved);
+  }
+  return { changed, live: changes.live };
 }
 
 /** The changed page of `--page`: an address begins with `/`, an ID never does. */
@@ -430,9 +437,10 @@ export function publishProject(request: PublishRequest, stdio: ConnectIO): Promi
     const preview = reviewedPreview(request, last);
     const { core } = await signedInTo({ server: connection.server, env: request.env }, io);
     const tableOnly = request.redirects && !isNarrowed(request);
-    const changed: ChangedPages = tableOnly
-      ? new Map()
+    const comparison = tableOnly
+      ? null
       : await changedPagesOf(core, connection.site, preview, chosenIn(request), !!request.redirects);
+    const changed: ChangedPages = comparison?.changed ?? new Map();
     const pages = await chosenPages(request, changed, io);
     if (!request.redirects && pages.length === 0 && isNarrowed(request)) {
       io.out('Nothing was published: the preview changes none of the pages you named.');
@@ -443,6 +451,7 @@ export function publishProject(request: PublishRequest, stdio: ConnectIO): Promi
     const status = await core.sites.status({ site: connection.site });
     const newCode = newCodeOf(status, preview, commit);
     if (request.redirects) {
+      if (comparison && comparison.live !== (status.live?.site_release ?? null)) throw releaseChanged();
       if (request.withCode || (newCode && !newCode.waiting)) {
         throw new ConnectRefused(
           'This review needs the live code. Release new code separately and preview redirects again.',

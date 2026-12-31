@@ -1062,6 +1062,8 @@ built one. Run `foliwake redirects check`, fix the source and preview again befo
 
 `publish --redirects` alone publishes just the table. Name the pages to publish with it by path or `--page`.
 If those pages are already live, the command still shows the redirect changes and asks to publish them.
+If any `--page` ID or address is missing from both the preview and live, the command lists the missing
+names and publishes nothing, even with `--yes`.
 Use `page unpublish --redirects` with page IDs and `--expect` or `--latest-live` to take pages off live.
 These commands use the live code. Release new code separately before reviewing the table again.
 
