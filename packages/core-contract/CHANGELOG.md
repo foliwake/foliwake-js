@@ -1,5 +1,33 @@
 # @foliwake/core-contract
 
+## 0.32.0
+
+### Minor Changes
+
+- 7992510: The command line shows what the server reports of a site's sitemap. After `publish`, `unpublish`, a code release, a
+  rollback and `migration commit`: `Sitemap /sitemap.xml: 12 addresses.`, or `No sitemap:` and the reason. After
+  `preview` and `migration prepare` also what would come and go against live. `operation recover` has the line under
+  each change that it settled. `site status` has a row `Sitemap` for live, with the reason when there is none, and a row
+  `Note` for each note of the server. Nothing is shown when the server reports nothing: the site code asks for no
+  sitemap, or the server is from before the sitemap of `site.yaml` (1 January 2027).
+  
+  `@foliwake/core-contract` is the contract of that engine: `sitemap` in the results of operations, `live.sitemap` and
+  `notes` in `sites.status`.
+- 4df2fe4: Check a redirect table, list release rules and test old addresses with `foliwake redirects`. A file of addresses
+  can become a CSV of missing paths to fill in. Use `--redirects` to preview the server copy, publish it alone or
+  with pages, or review redirects when taking pages off live. Check the review for a replacement at the page's own
+  address. Older servers can leave that row out until you unpublish the page, delete its file and preview again.
+  Publication shows the changes and asks before leaving rows out. On servers that compare redirects, rollback
+  shows changes to the table even when every page and the code stay the same.
+  
+  Project uploads keep redirect CSVs inline. The core contract includes paged comparisons, batch tests and the
+  publication review. The CLI refuses to forward RPC requests through HTTP redirects.
+- a318c59: Review folder moves such as `/old/*` to `/new/*` with page counts, examples and exceptions. Address tests
+  identify the matching rule. Check and list up to 100,000 redirects per site on compatible servers, and test
+  a file of 100,000 addresses. Large JSON reports use less memory. A check, review or rollback comparison
+  that takes longer than two seconds to read says on stderr what it is reading and how far it is.
+  Oversized project pushes explain how to use a synced source.
+
 ## 0.31.0
 
 ### Minor Changes
