@@ -21,6 +21,13 @@ const HANDLERS = {
   'account.keys.list': () => answers.keysList,
   'account.keys.ci': () => [],
   'branches.list': () => answers.branchesList,
+  'channels.rollbackChanges': ({ to }) => ({
+    live: SR,
+    to,
+    pages: [],
+    pagesAfter: 1,
+    code: { changes: true, live: 'cd_live', to: 'cd_old' },
+  }),
   'channels.rollback': () => answers.operation('rollback', null, 'queued'),
   'operations.wait': () => answers.operation('rollback', answers.releaseResult),
   'operations.get': () => answers.operation('rollback', answers.releaseResult),
@@ -238,12 +245,14 @@ describe('page check of another site than the one the folder is linked to', () =
         assert.ok(run.stdout.includes(command), run.stdout);
       }
       const target = `logo --site other --server ${fake.origin}\``;
-      const { diagnostics } = (await runCli(['page', 'check', '--site', 'other', '--json'], { env, cwd: home.cwd })).json;
+      const { diagnostics } = (await runCli(['page', 'check', '--site', 'other', '--json'], { env, cwd: home.cwd }))
+        .json;
       assert.ok(diagnostics[0].fix.includes(target), diagnostics[0].fix);
       const { fix: _fix, ...others } = diagnostics[0];
       const { fix: _sent, ...sent } = found;
       assert.deepEqual(others, sent, 'nothing else is changed');
-      const got = (await runCli(['operation', 'get', 'op_1', '--site', 'other', '--json'], { env, cwd: home.cwd })).json;
+      const got = (await runCli(['operation', 'get', 'op_1', '--site', 'other', '--json'], { env, cwd: home.cwd }))
+        .json;
       const [result] = got.result.results;
       assert.ok(result.diagnostics[0].fix.includes(target), JSON.stringify(got));
       assert.ok(result.problems[0].hint.includes(target), JSON.stringify(got));

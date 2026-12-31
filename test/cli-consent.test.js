@@ -52,6 +52,13 @@ const COMMANDS = [
 const HANDLERS = {
   'sites.list': () => answers.sitesList,
   'sites.status': () => answers.siteStatus,
+  'channels.rollbackChanges': ({ to }) => ({
+    live: SR,
+    to,
+    pages: [],
+    pagesAfter: 1,
+    code: { changes: true, live: 'cd_live', to: 'cd_old' },
+  }),
   'channels.rollback': () => answers.operation('rollback', null, 'queued'),
   'channels.unpublish': () => answers.operation('unpublish', null, 'queued'),
   'code.rollback': () => answers.operation('code.rollback', null, 'queued'),

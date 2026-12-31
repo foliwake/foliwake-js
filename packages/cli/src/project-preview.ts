@@ -66,6 +66,30 @@ async function waitFor(core: CoreCaller, operation: Operation): Promise<Operatio
   );
 }
 
+/** A selected preview reads only server inputs. A local path supplies just its page ID. */
+export async function previewRedirects(cwd: string, paths: string[], ids: string[], io: ConnectIO) {
+  const { pagesOf } = await import('./project-publish.js');
+  const { refresh } = await import('./redirects/preview.js');
+  const connection = await readConnection(cwd);
+  if (!connection) throw new ConnectRefused('Link this folder to a site before refreshing redirects.');
+  const files = paths.length ? await pagesOf(cwd, paths) : [];
+  if (paths.length && !files.length) throw new ConnectRefused('The named paths have no pages.');
+  const pages = [...new Set([...ids, ...files.map((file) => file.id)])];
+  const { server, site } = connection;
+  const { core } = await signedInTo({ server, env: process.env }, io);
+  const outcome = await refresh(core, site, pages, io, waitFor);
+  if (outcome.exit === 0 && outcome.siteRelease) {
+    await saveLastPreview(cwd, {
+      server,
+      site,
+      siteRelease: outcome.siteRelease,
+      commit: null,
+      at: new Date().toISOString(),
+    });
+  }
+  return outcome;
+}
+
 /** Remembers the preview `publish` takes when it is given none. */
 export async function saveLastPreview(cwd: string, last: LastPreview): Promise<void> {
   await mkdir(path.dirname(lastPreviewFile(cwd)), { recursive: true });
@@ -191,10 +215,7 @@ interface ContentToSend {
 }
 
 /** Sends content/ to the source of the site and waits until the server has read it. */
-async function sendContent(
-  run: PreviewRun,
-  { scan, target, source, commit }: ContentToSend,
-): Promise<void> {
+async function sendContent(run: PreviewRun, { scan, target, source, commit }: ContentToSend): Promise<void> {
   const { core, site, io } = run;
   // Before anything is stored or pushed, so that a refusal of either does not hide it.
   await reportUnknownKinds(run, scan);
@@ -264,8 +285,7 @@ function reportFailure(error: unknown, outcome: PreviewOutcome, io: ConnectIO, v
   const message = coreError ? `${coreError.code}: ${coreError.message}` : (error as Error).message;
   io.err(message);
   const stored = error instanceof StepFailed ? operationProblems(error.operation) : [];
-  if (error instanceof StepFailed)
-    for (const line of operationProblemLines(error.operation, { verbose })) io.err(line);
+  if (error instanceof StepFailed) for (const line of operationProblemLines(error.operation, { verbose })) io.err(line);
   const refusal = { code: coreError?.code ?? 'PREVIEW_REFUSED', message: coreError?.message ?? message };
   const errors = stored.length > 0 ? stored : [problemOf({ ...refusal, severity: 'error' })];
   outcome.problems.unshift(...errors);

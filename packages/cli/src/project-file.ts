@@ -40,11 +40,11 @@ async function folderText(cwd: string): Promise<string | null> {
 }
 
 /** The text of the file in `commit` (the repository's top is `cwd`), or null when the commit has none. */
-async function committedText(cwd: string, commit: string): Promise<string | null> {
+export async function committedText(cwd: string, commit: string, file = PROJECT_FILE): Promise<string | null> {
   const git = (args: string[]) => run('git', args, { cwd, maxBuffer: 16 << 20 });
-  const { stdout: listed } = await git(['ls-tree', '--name-only', commit, '--', PROJECT_FILE]);
+  const { stdout: listed } = await git(['ls-tree', '--name-only', commit, '--', file]);
   if (listed.trim() === '') return null;
-  return (await git(['show', `${commit}:${PROJECT_FILE}`])).stdout;
+  return (await git(['show', `${commit}:${file}`])).stdout;
 }
 
 /**

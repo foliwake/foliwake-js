@@ -64,6 +64,45 @@ describe('release rollback without a release: one step back', () => {
   const cli = (args) => runCli(args, { env, cwd: home.cwd });
   const rollbacks = () => fake.rpcCalls('channels.rollback').length;
 
+  test('the redirect table alone is a rollback, including all pages of the comparison', async () => {
+    const at = { source: 'content', path: 'moves.csv', row: 4, tab: null };
+    const before = { source: '/old', destination: '/new', status: 301, exactOnly: false, at };
+    const rows = [
+      { change: 'removed', before, withheld: false },
+      { change: 'added', withheld: true },
+    ];
+    const plan = { ...PLAN, pages: [], code: { changes: false, live: CD, to: CD } };
+    const redirects = { changes: true, complete: true, rows, total: 2, cursor: null };
+    fake.handlers['channels.rollbackChanges'] = ({ cursor }) => ({
+      ...plan,
+      redirects: { ...redirects, rows: [rows[cursor ? 1 : 0]], cursor: cursor ? null : 'next' },
+    });
+    const sent = rollbacks();
+    const answer = await cli(['release', 'rollback', '--json']);
+    assert.deepEqual(answer.json, { ...plan, redirects });
+    assert.equal(rollbacks(), sent);
+    for (const options of [[], [SR_OLD, '--expect', SR]]) {
+      const result = await cli(['release', 'rollback', ...options, '--yes']);
+      assert.equal(result.code, 0, result.stderr);
+      assert.match(result.stdout, /removed 301 \/old → \/new/);
+      assert.match(result.stdout, /added restricted address/);
+      assert.deepEqual(fake.rpcCalls('channels.rollback').at(-1).input, {
+        site: 'my-site',
+        to: SR_OLD,
+        expect: { live: SR },
+      });
+    }
+    assert.equal(rollbacks(), sent + 2);
+    fake.handlers['channels.rollbackChanges'] = () => ({
+      ...plan,
+      redirects: { ...redirects, rows: [], total: 0, complete: false },
+    });
+    const unknown = await cli(['release', 'rollback']);
+    assert.equal(unknown.code, 2);
+    assert.match(unknown.stdout, /could not compare/);
+    assert.equal(rollbacks(), sent + 2);
+  });
+
   test('--yes: the plan, then the rollback to the release before live, expecting that live', async () => {
     const sent = rollbacks();
     const run = await cli(['release', 'rollback', '--yes']);

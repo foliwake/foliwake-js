@@ -15,12 +15,7 @@ import { type Selection, previewAgain, publishCommand } from './publish-command.
 import { COMMAND } from './settings.js';
 import { frontMatterId } from './lib/front-matter.js';
 import { ConnectRefused, type ConnectIO, signedInTo } from './connect.js';
-import {
-  type Connection,
-  type LastPreview,
-  lastPreviewFile,
-  readConnection,
-} from './project-preview.js';
+import { type Connection, type LastPreview, lastPreviewFile, readConnection } from './project-preview.js';
 import {
   type CodeChoice,
   type NewCode,
@@ -40,6 +35,16 @@ import { followPublication } from './follow-publication.js';
 import { publishOneRelease } from './publish-one-release.js';
 import { redirectsText } from './redirect-changes.js';
 import { notTold, previewContent } from './reviewed-content.js';
+import {
+  type Review,
+  approval,
+  incomplete,
+  resultOf,
+  needsOmissions,
+  reviewLines,
+  reviewOf,
+  reviewQuestion,
+} from './redirects/review.js';
 import { OutcomeUnknown } from './step-answer.js';
 
 const C = COMMAND;
@@ -52,6 +57,9 @@ export interface PublishRequest {
   pages?: string[];
   expect?: string | undefined;
   yes: boolean;
+  redirects?: boolean;
+  acceptOmissions?: boolean;
+  all?: boolean;
   /** With `yes`: also release the new site code the preview was built with (never without it). */
   withCode?: boolean;
   /** Asks the question in a terminal; null: no terminal. */
@@ -63,7 +71,7 @@ export interface PublishRequest {
  * front-matter `id`, lib/front-matter.ts). The same rules as `preview`'s push: real
  * files and folders inside content/ only, no symbolic link anywhere (so no cycle either), no hidden name.
  */
-async function pagesOf(cwd: string, paths: readonly string[]): Promise<Array<{ file: string; id: string }>> {
+export async function pagesOf(cwd: string, paths: readonly string[]): Promise<Array<{ file: string; id: string }>> {
   const content = await realpath(path.join(cwd, 'content')).catch(() => {
     throw new ConnectRefused('This folder has no content/ folder of pages.');
   });
@@ -144,9 +152,10 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
 
 /** What `publish` and `project unpublish` answer; `--json` prints it without `exit` (README, "publish --json"). */
 export interface PublishOutcome {
+  review?: Review;
   exit: number;
   /** `unknown`: the server did not say whether live changed. */
-  outcome: 'published' | 'unpublished' | 'nothing' | 'refused' | 'unknown';
+  outcome: 'published' | 'partial' | 'unpublished' | 'nothing' | 'refused' | 'unknown';
   /** The pages that went live (or off live); empty when none did. */
   pages: string[];
   /** The operation that changed the pages; null when they went live with new code (a release of its own kind). */
@@ -358,13 +367,56 @@ async function publishPages(request: PublishRequest, publication: Publication, i
   return operationOutcome(operation, { done: 'published', pages, exit: await finish(operation, io, verbs) });
 }
 
+async function publishRedirects(
+  request: PublishRequest,
+  publication: Publication,
+  live: string | undefined,
+  io: ConnectIO,
+): Promise<PublishOutcome> {
+  const { core, site, preview, pages, changed } = publication;
+  if (!live) throw new ConnectRefused('There is no live release to compare.');
+  const review = await reviewOf(core, { site, pages, expect: { live, preview } });
+  if (pages.length) listPages(io, preview, pages, changed);
+  for (const line of reviewLines(review, !!request.all)) io.out(line);
+  if ((!request.yes && !request.confirm) || (review.omitted && request.yes && !request.acceptOmissions)) {
+    io.err(review.omitted ? needsOmissions : 'Nobody can be asked here. Add --yes. Nothing was published.');
+    return { ...nothingDone(2), review };
+  }
+  const action = pages.length ? `Publish ${pageCount(pages.length)} and these redirects` : 'Publish these redirects';
+  if (!(await confirmed(request, reviewQuestion(action, review, !!pages.length)))) {
+    io.out('Nothing was published.');
+    return { ...nothingDone(0), review };
+  }
+  const operation = await followPublication(core, () => core.channels.publish({ site, pages, ...approval(review) }));
+  const problem = operation.state === 'succeeded' && incomplete(operation, !!pages.length);
+  if (problem) {
+    io.err(problem);
+    const accepted = resultOf(operation)?.accepted;
+    const outcome = !accepted ? 'unknown' : accepted.pages || accepted.redirects ? 'partial' : 'refused';
+    return {
+      ...nothingDone(1),
+      review,
+      operation,
+      outcome,
+      pages: accepted?.pages ? pages : [],
+      siteRelease: releaseOf(operation),
+    };
+  }
+  const done = pages.length ? 'Published the pages and redirects' : 'Published the redirects';
+  const exit = await finish(operation, io, { done, failed: 'Publication failed' });
+  return { ...operationOutcome(operation, { done: 'published', pages, exit }), review };
+}
+
 export function publishProject(request: PublishRequest, stdio: ConnectIO): Promise<PublishOutcome> {
   return answered(stdio, async (io) => {
     const connection = await linkedConnection(request.cwd);
     const last = await lastPreviewOf(request.cwd, connection);
     const preview = reviewedPreview(request, last);
     const { core } = await signedInTo({ server: connection.server, env: request.env }, io);
-    const changed = await changedPagesOf(core, connection.site, preview, chosenIn(request));
+    const tableOnly = request.redirects && !isNarrowed(request);
+    const changed: ChangedPages = tableOnly
+      ? new Map()
+      : await changedPagesOf(core, connection.site, preview, chosenIn(request));
     const pages = await chosenPages(request, changed, io);
     if (pages.length === 0 && isNarrowed(request)) {
       io.out('Nothing was published: the preview changes none of the pages you named.');
@@ -372,7 +424,16 @@ export function publishProject(request: PublishRequest, stdio: ConnectIO): Promi
     }
     const publication = { core, site: connection.site, preview, pages, changed };
     const commit = last?.siteRelease === preview ? last.commit : null;
-    const newCode = newCodeOf(await core.sites.status({ site: connection.site }), preview, commit);
+    const status = await core.sites.status({ site: connection.site });
+    const newCode = newCodeOf(status, preview, commit);
+    if (request.redirects) {
+      if (request.withCode || (newCode && !newCode.waiting)) {
+        throw new ConnectRefused(
+          'This review needs the live code. Release new code separately and preview redirects again.',
+        );
+      }
+      return publishRedirects(request, publication, status.live?.site_release, io);
+    }
     if (newCode) return await publishWithCode(request, publication, newCode, io);
     return await publishPages(request, publication, io);
   });
