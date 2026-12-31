@@ -1,12 +1,15 @@
 // `foliwake project publish` (project-publish.ts), and `foliwake publish` in a linked folder.
 import { Args, Command, Flags } from '@oclif/core';
 
+import { reviewFlags } from '../../redirects/review.js';
+import { projectErrorJson } from '../../remote/core-failure.js';
 import { terminalConfirm, yesFlag } from '../../terminal.js';
 
 export default class ProjectPublish extends Command {
   static summary = 'Publish the pages your last preview changed (or the pages of the given files and folders) to live';
 
   static description =
+    `With --redirects, review and publish only the table and any pages you name, using live code. ` +
     `In a folder linked to a site: with no paths, the pages the last \`foliwake preview\` of ` +
     `this folder changed, refused when the preview changed since; with paths (files or folders under content/), ` +
     `their pages; --page names a page by its id or address, also one that has no file here. Lists them and asks in ` +
@@ -21,6 +24,8 @@ export default class ProjectPublish extends Command {
 
   static examples = [
     '<%= config.bin %> publish',
+    '<%= config.bin %> publish --redirects',
+    '<%= config.bin %> publish --page /news --redirects --all',
     '<%= config.bin %> publish content/index.md',
     '<%= config.bin %> publish content/lessons/ --yes',
     '<%= config.bin %> publish --page /lessons/signs',
@@ -36,6 +41,7 @@ export default class ProjectPublish extends Command {
   };
 
   static flags = {
+    ...reviewFlags,
     expect: Flags.string({
       description: 'the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made',
     }),
@@ -47,9 +53,14 @@ export default class ProjectPublish extends Command {
     }),
     ...yesFlag('do not ask (scripts)'),
     'with-code': Flags.boolean({
+      exclusive: ['redirects'],
       description: "also release the preview's new site code (styles, scripts, blocks), in one release with the pages",
     }),
   };
+
+  protected toErrorJson(error: unknown) {
+    return projectErrorJson(error);
+  }
 
   async run(): Promise<unknown> {
     const { argv, flags } = await this.parse(ProjectPublish);
@@ -66,6 +77,9 @@ export default class ProjectPublish extends Command {
         pages: flags.page,
         expect: flags.expect,
         yes: flags.yes,
+        redirects: flags.redirects,
+        acceptOmissions: flags['accept-omissions'],
+        all: flags.all,
         withCode: flags['with-code'],
         confirm: terminalConfirm({ json }),
       },

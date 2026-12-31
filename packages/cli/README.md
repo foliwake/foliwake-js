@@ -980,6 +980,116 @@ When nothing was compared, `error.code` says why: `NO_PREVIEW`, `PAGE_UNKNOWN`, 
 changed each of the three times they were read), `ANSWER_INCOMPLETE` (the list of pages that the server sent is not
 whole), `DETAIL_UNSUPPORTED` (the server is older than this command), or the server's own code.
 
+## Redirects
+
+Put the rules in a table in a content source. For example, add this setting to `site.yaml` and release the site code.
+
+```yaml
+version: 1
+redirects:
+  from:
+    - path: moves.csv
+```
+
+For the default source, put the table in `content/moves.csv`. A blank status means 301. Use 410 without a destination
+to retire an address. A destination must lead to a page of this site.
+
+```csv
+Source,Destination,Status
+/news/bridge.html,/news/new-bridge,301
+/summer-sale,,410
+```
+
+When you first add `redirects` to `site.yaml`, the first `foliwake preview` can report a missing table.
+After the new setting is in use, run plain `foliwake preview` again to send the table. Check the result with
+`foliwake redirects check` before publishing.
+
+### Check the site before switching traffic
+
+```sh
+foliwake redirects check
+foliwake redirects list --channel live --find bridge
+foliwake redirects list --changes
+foliwake redirects test /news/bridge.html
+foliwake redirects test --file crawl.csv --column URL --missing missing.csv
+foliwake redirects test --file old.txt --channel live --exit-code --json
+foliwake redirects test /news/bridge.html --url https://www.example.org
+```
+
+- The default channel is preview. `check` reads the server's selected sources against the pages and code of the
+  release and names any checks it had to skip. `list` reads the saved rules. `--changes` compares live with preview.
+  Use `--find` for a case-sensitive search of both addresses. Text shows up to 15 rows. `--all` shows every row.
+  `--json` includes the complete list of problems or rules, with a final `cursor` of `null`.
+- Give `test` a path, a full HTTP or HTTPS URL, a text file with one address per line, or a CSV file. For CSV,
+  separate columns with commas or semicolons. Use one column headed `URL`, `Address`, `Path` or `Source`,
+  or name its heading with `--column`. A single column of
+  paths needs no heading. The CLI removes hosts, queries and fragments locally. It sends paths to the chosen
+  Foliwake server by POST, up to 1,000 paths and 1,000,000 bytes per request. If the release changes between
+  batches, the run fails. Run it again for one consistent answer.
+- The CLI skips invalid addresses in files and reports their line numbers and text on stderr, including with
+  `--json`. It shows up to 15 examples and counts the rest. If no usable address remains, the command exits 1.
+- Text groups missing paths by folder. `--missing` writes distinct 404 paths to a new CSV with blank Destination
+  and Status cells. Fill those in before using the file. JSON for one address is the individual answer. For a
+  file, `release` and `answers` cover the usable addresses in order, including repeats. If the output file
+  already exists, the command stops before testing any addresses.
+- Release tests cannot see rules outside the release. `--url` asks the named origin directly with anonymous HEAD
+  requests, one at a time, at least 200 ms apart, without following redirects. The limits are 100 addresses,
+  five seconds per request and one minute overall. The CLI stops on 429 or a server error. An incomplete run
+  exits 1 and writes no missing file. JSON gives the observed path, status and Location for each response.
+- Exit 1 means a refusal, failed check or incomplete test. With `--exit-code`, a successful check with omitted
+  rows, a nonempty `list --changes` or a test with 404 answers exits 2. Otherwise a completed read exits 0.
+
+### Preview, publish and undo
+
+```sh
+foliwake preview
+foliwake preview --redirects
+foliwake preview --redirects --page news
+foliwake publish --redirects --all
+foliwake publish content/news.md --redirects
+foliwake page unpublish old-news --latest-live --redirects
+foliwake release rollback --json
+```
+
+Use plain `preview` to send local edits. `preview --redirects` refreshes only the table from the server's selected
+sources. Add files, folders or `--page` IDs to refresh those pages from the same sources. Paths supply page IDs
+only. The command names the source snapshots the server recorded for that preview when available. Its JSON includes
+the operation and the recorded `inputs` when known.
+
+Plain `preview` warns when the server refuses the table or leaves rows out. A successful page preview still
+exits 0. With `preview --redirects`, a refused table exits 1. Both commands remember the preview if the server
+built one. Run `foliwake redirects check`, fix the source and preview again before publishing.
+
+`publish --redirects` alone publishes just the table. Name the pages to publish with it by path or `--page`.
+If those pages are already live, the command still shows the redirect changes and asks to publish them.
+If any `--page` ID or address is missing from both the preview and live, the command lists the missing
+names and publishes nothing, even with `--yes`.
+Use `page unpublish --redirects` with page IDs and `--expect` or `--latest-live` to take pages off live.
+These commands use the live code. Release new code separately before reviewing the table again.
+
+To redirect a page's own address as you take it off live, check the row in the unpublish review with `--all`.
+If the review includes the replacement, it can go live in the same release. Older servers can still leave it out
+because the page occupies the address. In that case, unpublish the page first, delete its source file, then run
+`foliwake preview` and `foliwake publish --redirects`. The address can return 404 between the two releases.
+
+The review shows additions, replacements, removals and rows left out, including any live rules lost if only the
+pages change. Use `--all` to read every row. Restricted changes can have their addresses withheld. Confirmation
+covers that review, both releases and the chosen pages. In a terminal, the question names how many rows will be
+left out. Scripts and `--json` need `--yes` and, for omissions, `--accept-omissions` too. Missing consent exits 2
+before the write. For example, `foliwake publish --redirects --json` lets a script read the review without writing.
+
+With `--redirects`, the JSON review is in `review`. After a write, check `operation.result.accepted.pages` and
+`operation.result.accepted.redirects` separately. For a table alone, `pages` is false. If only part was accepted,
+the command warns and exits 1. `publish` reports `outcome` as `partial`. Check live before retrying.
+If live already has the requested changes, the server returns `noop`. Both commands report `outcome` as
+`nothing` and exit 0. No release was created.
+
+`release rollback` compares redirects too. If the table was the only change, rolling back restores it alone.
+A rollback always restores the whole earlier release. A comparison can say the table changed even if it cannot
+list the individual rules. Use `--all` for every available change or `release rollback --json` for the one-step plan.
+On older servers without comparisons, name the release ID to roll back. The command still asks for confirmation
+and checks the expected live release. Redirect commands require a server that supports them.
+
 ## publish --json
 
 `foliwake publish --json` (and `project publish --json`) answers one object, also when nothing was published, and
@@ -995,12 +1105,14 @@ whole), `DETAIL_UNSUPPORTED` (the server is older than this command), or the ser
 - `operation`: the operation that published the pages on the live code or took them off live. When the outcome is
   unknown, it is as the server accepted it, or `null` when that answer was lost too. It is `null` when they went live
   with new code;
+- For `publish`, `error.code` identifies a server refusal when the request failed before an operation was returned.
 - `messages`: what people get on stderr: the reason of a refusal and what to do, or a warning of a publication that
   succeeded, for example that the preview could not be built again after it.
 
-With pages named, by file or with `--page`, nothing else is chosen: when none of them is there to publish, nothing goes
-live, new code neither (`nothing`, exit 0). When nobody agreed to a publication (no `--yes`, or no `--with-code` where
-there is new code) the outcome is `refused` with exit 2.
+With pages named by file or with `--page`, only those pages are chosen. If none needs publishing, `--redirects`
+still offers the table. Without that flag, the command leaves live and its code alone in this case (`nothing`, exit 0).
+When nobody agreed to a publication (no `--yes`, or no `--with-code` where there is new code) the outcome is
+`refused` with exit 2.
 
 **With new code, what goes live is not the reviewed preview itself.** The server builds the pages again on that code,
 from the same source snapshots and with the versions of Media that are current then.
@@ -1042,11 +1154,12 @@ A page that links a data file of a kind the site does not take gets the warning 
 server, or an error in a field of a block. With the warning alone the preview is built, the page can be published, and
 its link leads nowhere: check `files.allow` of the site (`foliwake site show`). An older engine does not warn.
 
-`preview --json` answers one object, also when it is refused (exit 1):
+Plain `preview --json` answers one object, also when it is refused (exit 1):
 
 - `siteRelease`, `previewUrl`: the preview, or `null`;
 - `notSent`: every path of `content/` that was left out, `{ "path", "reason" }` with the reason `type` or `symlink`;
 - `unknownKinds`: the kinds of data files that only the server knows (see above);
+- `redirects` holds the server's table report when available, including `accepted`, `errors` and `omitted`.
 - `problems`: what the server found in the pages (`code`, `severity`, `file`, `line`, `message`, `hint` and so on), or
   one problem that says why the preview stopped. With exit 0 there are warnings only, for example that the address of
   the new preview could not be read. Such a warning can also stand after the error of a refused preview.
@@ -1066,6 +1179,10 @@ problems on stderr, also with `--json`.
   push larger than 500 KB, or its request (paths and base64 data) larger than the server's 1 MB, smaller data files
   go by pointer too, largest first. Pages, images, companion records, sidecars and prepared companion files never
   go by pointer: when they alone are too large, the preview stops before anything is uploaded.
+- A redirect CSV named in `redirects.from` in the commit's `site.yaml` for the pushed source travels inline, even
+  above 256 KiB. A pointer for it stops the push. If it cannot fit with the other inline files in 500,000 bytes,
+  move the rows to a Google Sheets source. Set `source`, `path` and `tab` under `redirects.from`, release the setting,
+  sync the source and run `foliwake preview --redirects`.
 - The tables of collections never go by pointer either, whatever their size: the engine reads a table whole and never
   serves it. They are the `.csv`, `.json` and `.jsonl` files that `collections/<name>.json` of the commit that is
   sent names in its `from` for the site's source of `content/` (`from.source` is that source's id, `content` when it
@@ -1954,26 +2071,34 @@ version there again. Refused when the preview is not the one you expected (core 
 
 Remove pages from the live site. Asks first. Refused when live is not the release you expected (core channels.unpublish)
 
+- `--accept-omissions`: agree to leave out the rows named in the review (required with --yes if any are omitted)
+- `--all`: show all changes and omitted rows
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
 - `--latest-live`: expect the live release as it is now (read once, before the request)
+- `--redirects`: include the redirect table, alone when no pages are named
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--wait-timeout <value>`: limit of the wait for this write's cache refresh, in seconds (default: settle delay + 30 s);
   still pending then: exit 3, `operation recover` finishes it
 - `--yes`: do not ask; required without a terminal and with --json
 
-### `foliwake project preview`
+### `foliwake project preview [paths]`
 
 Preview this project's pages on its site's server (a folder linked with site create / site link)
 
+- `--page <value>`: also refresh this page ID from the server copy
+- `--redirects`: include the redirect table, alone when no pages are named
 - `--verbose`: when the server does not take the pages: also the attempt and the engine's own text
 
 ### `foliwake project publish [paths]`
 
 Publish the pages your last preview changed (or the pages of the given files and folders) to live
 
+- `--accept-omissions`: agree to leave out the rows named in the review (required with --yes if any are omitted)
+- `--all`: show all changes and omitted rows
 - `--expect <value>`: the preview release you reviewed (sr_…); default: the one the last `foliwake preview` here made
 - `--page <id|address>`: publish this page: its id, or its address in the preview (may be given several times)
+- `--redirects`: include the redirect table, alone when no pages are named
 - `--with-code`: also release the preview's new site code (styles, scripts, blocks), in one release with the pages
 - `--yes`: do not ask (scripts)
 
@@ -1983,6 +2108,38 @@ Take the pages of the given files and folders off live
 
 - `--expect <value>`: the live release you saw (sr_…); default: live as it is now
 - `--yes`: do not ask (scripts)
+
+### `foliwake redirects check`
+
+Check the server's selected source tables against a release. Exit 1 for a refused table.
+
+- `--all`: show every row in text as well as in JSON
+- `--channel <value>`: which release to use (default preview)
+- `--exit-code`: exit 2 if an accepted table leaves rows out
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
+
+### `foliwake redirects list`
+
+List released rules or compare live with preview.
+
+- `--all`: show every row in text as well as in JSON
+- `--changes`: show additions, replacements and removals
+- `--channel <value>`: which release to use (default preview)
+- `--exit-code`: exit 2 if --changes finds any matching changes
+- `--find <value>`: match part of the source or destination, case sensitive
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
+
+### `foliwake redirects test [address]`
+
+Test paths against a release or ask the site directly. Hosts, queries and fragments are dropped.
+
+- `--channel <value>`: which release to use (default preview)
+- `--column <value>`: the CSV column heading
+- `--exit-code`: exit 2 if any tested address returns 404
+- `--file <value>`: one address per line or a CSV file with commas or semicolons
+- `--missing <value>`: write distinct missing paths to a new CSV file
+- `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
+- `--url <value>`: ask this origin directly with HEAD (first 100 only), without following redirects
 
 ### `foliwake release diff`
 
@@ -1996,10 +2153,11 @@ could not be compared, or only in part (core channels.changes)
 
 ### `foliwake release rollback [to]`
 
-Make an earlier site release live again, code and pages as they were, as a new release. Without a release: one step back
-(undo the latest change to live: the release live before it), after showing what changes and asking. With a release it
-asks too. Refused when live is not the release you expected (core channels.rollback)
+Restore earlier code, pages and redirects in a new live release. Without a release ID, go one step back (undo the latest
+change to live: the release live before it), after showing what changes and asking. With a release it asks too. Refused
+when live is not the release you expected (core channels.rollback)
 
+- `--all`: show every row in text as well as in JSON
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
 - `--latest-live`: expect the live release as it is now (read once, before the request)

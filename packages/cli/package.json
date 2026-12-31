@@ -40,6 +40,7 @@
       "org": { "description": "Organisations of the server" },
       "page": { "description": "Working pages" },
       "project": { "description": "This project folder and the site it is linked to" },
+      "redirects": { "description": "Check, list and test redirects" },
       "release": { "description": "Live site releases" },
       "site": { "description": "Sites on the server" },
       "source": { "description": "Content sources and their plugins" },

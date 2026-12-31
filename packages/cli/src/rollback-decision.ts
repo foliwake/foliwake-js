@@ -19,6 +19,7 @@ export interface StepBackOptions {
   yes: boolean;
   /** `--json`: print nothing; without `yes`, only return the plan. */
   json: boolean;
+  all?: boolean;
   /** The question in a terminal (null: not a terminal). */
   confirm: ((question: string) => Promise<boolean>) | null;
   log: (line: string) => void;
@@ -44,7 +45,7 @@ export async function decideStepBack(
   const step = await readStepBack(core, site, options.expected);
   if (!options.json) {
     options.log(stepBackLead(site, step));
-    for (const line of rollbackPlanLines(step.plan)) options.log(line);
+    for (const line of rollbackPlanLines(step.plan, options.all)) options.log(line);
   }
   if (changesNothing(step.plan) || (options.json && !options.yes)) return shown(step.plan);
   const role = await roleRefusal(core, site);

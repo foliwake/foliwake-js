@@ -4,7 +4,7 @@
 export const CORE_API = 1;
 
 /** The digest of the contract; `GET /api/version` of a server with the same contract answers it too. */
-export const CONTRACT_DIGEST = "b23eb6dae3445a86";
+export const CONTRACT_DIGEST = "f4630422c0752c25";
 
 /** Every procedure of core over HTTP and its kind. */
 export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object.freeze({
@@ -75,7 +75,10 @@ export const PROCEDURES: Readonly<Record<string, 'query' | 'mutation'>> = Object
   "pages.search": 'query',
   "pages.tree": 'query',
   "redirects.check": 'query',
+  "redirects.list": 'query',
+  "redirects.review": 'mutation',
   "redirects.test": 'query',
+  "redirects.testBatch": 'mutation',
   "sites.access": 'query',
   "sites.adopt": 'mutation',
   "sites.cancelStorageMove": 'mutation',

@@ -15,7 +15,8 @@ import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FolderPushError, pushFolder } from './files/folder-push.js';
 import { type FolderScan, FolderRootError, type SkippedPath, scanFolder, settleLater } from './files/folder-scan.js';
 import { filesNotTaken, leftOutLine } from './files/site-kinds.js';
-import { readCollectionTexts } from './project-file.js';
+import { redirectTables } from './redirects/tables.js';
+import { committedText, readCollectionTexts } from './project-file.js';
 import { COMMAND } from './settings.js';
 import { cliVersion } from './version.js';
 
@@ -110,11 +111,13 @@ export async function settleKinds(scan: FolderScan, target: FilesTarget, io: Con
 }
 
 /**
- * The tables the collections of `commit` (`collections/` of the code that is sent) read from the source `sourceId` of
+ * The tables that collections and redirects in the sent commit read from the source `sourceId` of
  * content/: a push carries them inline, whatever their size. The folder's own changes to collections/ do not count.
  */
 export async function contentTables(cwd: string, sourceId: string, commit: string): Promise<string[]> {
-  return tablePathsOf(collectionInputs(await readCollectionTexts(cwd, commit)), sourceId);
+  const collections = tablePathsOf(collectionInputs(await readCollectionTexts(cwd, commit)), sourceId);
+  const redirects = redirectTables(await committedText(cwd, commit, 'site.yaml'), sourceId);
+  return [...new Set([...collections, ...redirects])].sort();
 }
 
 /**

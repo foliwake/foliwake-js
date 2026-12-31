@@ -16,6 +16,15 @@ export class CoreFailure extends Error {
   }
 }
 
+/** Project commands can receive a core failure directly or with a shorter explanation for this command. */
+export function projectErrorJson(error: unknown) {
+  if (error instanceof CoreFailure) return { error: error.coreError };
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof Error && error.cause instanceof CoreFailure)
+    return { error: { ...error.cause.coreError, message } };
+  return { error: { message } };
+}
+
 const isText = (value: unknown): boolean => typeof value === 'string';
 
 const isField = (value: unknown): boolean => {

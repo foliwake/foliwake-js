@@ -146,10 +146,16 @@ export abstract class CoreCommand extends Command {
     return engine.traced(commandSpanName(this.id), () => super._run<T>());
   }
 
+  /** Commands with a direct HTTP mode need no site, settings or sign-in there. */
+  protected needsCore(_flags: Record<string, unknown>): boolean {
+    return true;
+  }
+
   async init(): Promise<void> {
     await super.init();
     // `parse()` without its command cannot type the flags of the subclass.
     const { flags } = await this.parse();
+    if (!this.needsCore(flags)) return;
     const text = (name: string) => (typeof flags[name] === 'string' ? (flags[name] as string) : undefined);
     const engine = localRuntime();
     if (!engine) {

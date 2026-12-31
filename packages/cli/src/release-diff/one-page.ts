@@ -1,6 +1,7 @@
 // `foliwake release diff --page <address or id>`: the one page of the comparison that a person asked about. An address
 // can stand for two pages: the preview may have another page there than live.
 import type { CoreCaller } from '../core-types.js';
+import { oneLine } from '../lib/plain-text.js';
 import { CoreFailure } from '../remote/core-failure.js';
 import { type ChangedPage, type ReadDiff, type Warning, type WholeDiff, releaseChanged } from './read-diff.js';
 
@@ -19,34 +20,48 @@ interface Placed {
 const isAsked = ({ id, path, livePath }: Placed, asked: string): boolean =>
   asked.startsWith('/') ? path === asked || livePath === asked : id === asked;
 
-const unknownPage = (asked: string) =>
+const unknownPages = (missing: string[]) =>
   new CoreFailure({
     code: 'PAGE_UNKNOWN',
     category: 'not_found',
     retryable: false,
-    message: `Neither the preview nor live has a page ${asked}. Name its address (/lessons/signs) or its id.`,
+    message:
+      missing.length === 1
+        ? `Neither the preview nor live has a page ${missing[0]}. Name its address (/lessons/signs) or its id.`
+        : `These pages are missing from both the preview and live: ${missing.join(', ')}.`,
   });
 
 const PAGES_AT_ONCE = 200;
 
-/** Whether one of the two compared releases has the page at all; nothing is concluded from any other release. */
-async function exists(core: CoreCaller, site: string, compared: WholeDiff, asked: string): Promise<boolean> {
-  const { preview, live } = compared;
+/** Check all names absent from the changes in one pass over the same two releases. */
+export async function requireKnownPages(
+  core: CoreCaller,
+  site: string,
+  { preview, live }: Pick<WholeDiff, 'preview' | 'live'>,
+  names: string[],
+): Promise<void> {
+  const missing = new Set(names);
+  if (!missing.size) return;
   let cursor: string | null = null;
   do {
     const after: { cursor?: string } = cursor === null ? {} : { cursor };
     const answer = await core.pages.list({ site, preview, ...after, limit: PAGES_AT_ONCE });
     if (answer.preview !== preview || answer.live !== live) throw releaseChanged();
-    if (answer.pages.some((page) => isAsked(page, asked))) return true;
+    for (const { id, path, livePath } of answer.pages) {
+      missing.delete(id);
+      missing.delete(path);
+      if (livePath !== null) missing.delete(livePath);
+    }
+    if (!missing.size) return;
     cursor = answer.pages.length === 0 ? null : answer.cursor;
   } while (cursor !== null);
-  return false;
+  throw unknownPages([...missing].map(oneLine));
 }
 
 /** The page `asked` in the comparison; refused when the site has no such page. */
 export async function findPage(core: CoreCaller, site: string, compared: WholeDiff, asked: string): Promise<AskedPage> {
   const ids = compared.detail.pages.filter((page) => isAsked(page, asked)).map(({ id }) => id);
-  if (ids.length === 0 && !(await exists(core, site, compared, asked))) throw unknownPage(asked);
+  if (ids.length === 0) await requireKnownPages(core, site, compared, [asked]);
   return { asked, ids };
 }
 

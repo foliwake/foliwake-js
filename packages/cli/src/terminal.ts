@@ -34,14 +34,16 @@ export function terminalConfirm({ json = false, initialValue = false } = {}): Co
 }
 
 /** Runs before the flag is taken: oclif reads `--yes=false` as a yes, and drops the value or takes it for a name. */
-async function plainYes(isGiven: boolean, { argv }: { argv: string[] }): Promise<boolean> {
-  const valued = argv.find((word) => word.startsWith('--yes='));
-  if (valued === undefined) return isGiven;
-  process.exitCode = 2; // with --json oclif exits 1 otherwise, whatever the error says
-  throw new Errors.CLIError(`${valued}: --yes takes no value; leave it out to say no. Nothing was changed.`, {
-    exit: 2,
-  });
+export function plainSwitch(name: string) {
+  return async (isGiven: boolean, { argv }: { argv: string[] }): Promise<boolean> => {
+    const valued = argv.find((word) => word.startsWith(`--${name}=`));
+    if (valued === undefined) return isGiven;
+    process.exitCode = 2; // with --json oclif exits 1 otherwise, whatever the error says
+    throw new Errors.CLIError(`${valued}: --${name} takes no value; leave it out to say no. Nothing was changed.`, {
+      exit: 2,
+    });
+  };
 }
 
 /** The `--yes` of every command that has one. */
-export const yesFlag = (description: string) => ({ yes: Flags.boolean({ description, parse: plainYes }) });
+export const yesFlag = (description: string) => ({ yes: Flags.boolean({ description, parse: plainSwitch('yes') }) });

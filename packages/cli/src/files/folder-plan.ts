@@ -89,7 +89,8 @@ export interface PlanRules {
 
 /** A pointer that stands for a table: the engine refuses it. */
 const tablePointerLine = (file: string): string =>
-  `${file}: a table a collection reads cannot be a pointer; keep the file itself (remove the pointer)`;
+  `${file}: a table a collection reads cannot be a pointer. The same applies to redirects. ` +
+  'Keep the file itself and remove the pointer.';
 
 /** Splits the folder: blobs for pointers and large data files, everything else inline. */
 export async function planFolder(

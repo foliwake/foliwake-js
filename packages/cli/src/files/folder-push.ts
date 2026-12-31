@@ -115,7 +115,18 @@ export async function fitInline(plan: FolderPlan, tables: readonly string[] = []
     if (fits(weight)) break;
     await promote(plan, weight, file, format);
   }
-  if (!fits(weight)) plan.problems.push(tooLarge(weight));
+  if (!fits(weight)) {
+    plan.problems.push(tooLarge(weight));
+    const paths = new Set(tables);
+    const csv = plan.inline.find((file) => paths.has(file.path) && /\.csv$/i.test(file.path));
+    if (csv) {
+      plan.problems.push(
+        `${csv.path} must fit with the other inline files in 500,000 bytes. For a large redirect table, ` +
+          'use a Google Sheets source, name its source, path and tab in site.yaml under redirects.from, ' +
+          'then sync that source. No files were uploaded.',
+      );
+    }
+  }
   const count = plan.inline.length + plan.blobs.length;
   if (count > MAX_PUSH_FILES) plan.problems.push(`${count} files, more than one push takes (${MAX_PUSH_FILES})`);
 }
