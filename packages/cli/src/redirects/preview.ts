@@ -2,8 +2,17 @@ import type { CoreCaller, Operation } from '../core-types.js';
 import type { ConnectIO } from '../connect.js';
 import { oneLine } from '../lib/plain-text.js';
 import { list } from './read.js';
-import { resultOf } from './review.js';
-import { countsOf, location } from './display.js';
+import { type TableReport, checkTable, refreshTable, resultOf } from './review.js';
+import { countOf, countsOf, location } from './display.js';
+
+export function tableWarning(report: TableReport, io: ConnectIO) {
+  if (!report.accepted) {
+    const reason = report.message ? ' ' + oneLine(report.message) : '';
+    io.err(`The redirect table was refused.${reason} ${checkTable} ${refreshTable}`);
+  } else if (report.omitted) {
+    io.err(`The preview left out ${countOf(report.omitted, 'redirect row')}. ${checkTable}`);
+  }
+}
 
 export async function refresh(
   core: CoreCaller,
@@ -20,6 +29,7 @@ export async function refresh(
   const report = result?.redirects;
   if (operation.state !== 'succeeded' || !result?.siteRelease) {
     io.err(oneLine(operation.error?.message ?? result?.message ?? 'The server did not confirm the preview.'));
+    if (report && !report.accepted) tableWarning(report, io);
     return { exit: 1, operation };
   }
   const siteRelease = result.siteRelease;
@@ -32,7 +42,7 @@ export async function refresh(
   if (report) {
     io.out(`Redirects, ${countsOf(report)}`);
     for (const example of report.examples) io.out(oneLine(`  ${location(example.at)}. ${example.fix}`));
-  }
-  if (!report?.accepted) io.err(oneLine(report?.message ?? 'The server did not confirm a redirect table.'));
+    tableWarning(report, io);
+  } else io.err(`The server did not confirm a redirect table. ${checkTable}`);
   return { exit: report?.accepted ? 0 : 1, operation, siteRelease, inputs };
 }

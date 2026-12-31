@@ -1000,6 +1000,10 @@ Source,Destination,Status
 /summer-sale,,410
 ```
 
+When you first add `redirects` to `site.yaml`, the first `foliwake preview` can report a missing table.
+After the new setting is in use, run plain `foliwake preview` again to send the table. Check the result with
+`foliwake redirects check` before publishing.
+
 ### Check the site before switching traffic
 
 ```sh
@@ -1016,14 +1020,18 @@ foliwake redirects test /news/bridge.html --url https://www.example.org
   release and names any checks it had to skip. `list` reads the saved rules. `--changes` compares live with preview.
   Use `--find` for a case-sensitive search of both addresses. Text shows up to 15 rows. `--all` shows every row.
   `--json` includes the complete list of problems or rules, with a final `cursor` of `null`.
-- Give `test` a path, a full HTTP or HTTPS URL, a text file with one address per line, or a CSV file. For CSV, use
-  one column headed `URL`, `Address`, `Path` or `Source`, or name its heading with `--column`. A single column of
+- Give `test` a path, a full HTTP or HTTPS URL, a text file with one address per line, or a CSV file. For CSV,
+  separate columns with commas or semicolons. Use one column headed `URL`, `Address`, `Path` or `Source`,
+  or name its heading with `--column`. A single column of
   paths needs no heading. The CLI removes hosts, queries and fragments locally. It sends paths to the chosen
   Foliwake server by POST, up to 1,000 paths and 1,000,000 bytes per request. If the release changes between
   batches, the run fails. Run it again for one consistent answer.
+- The CLI skips invalid addresses in files and reports their line numbers and text on stderr, including with
+  `--json`. It shows up to 15 examples and counts the rest. If no usable address remains, the command exits 1.
 - Text groups missing paths by folder. `--missing` writes distinct 404 paths to a new CSV with blank Destination
   and Status cells. Fill those in before using the file. JSON for one address is the individual answer. For a
-  file, `release` and `answers` cover all input addresses in order, including repeats.
+  file, `release` and `answers` cover the usable addresses in order, including repeats. If the output file
+  already exists, the command stops before testing any addresses.
 - Release tests cannot see rules outside the release. `--url` asks the named origin directly with anonymous HEAD
   requests, one at a time, at least 200 ms apart, without following redirects. The limits are 100 addresses,
   five seconds per request and one minute overall. The CLI stops on 429 or a server error. An incomplete run
@@ -1048,9 +1056,19 @@ sources. Add files, folders or `--page` IDs to refresh those pages from the same
 only. The command names the source snapshots the server recorded for that preview when available. Its JSON includes
 the operation and the recorded `inputs` when known.
 
+Plain `preview` warns when the server refuses the table or leaves rows out. A successful page preview still
+exits 0. With `preview --redirects`, a refused table exits 1. Both commands remember the preview if the server
+built one. Run `foliwake redirects check`, fix the source and preview again before publishing.
+
 `publish --redirects` alone publishes just the table. Name the pages to publish with it by path or `--page`.
-Use `page unpublish` with page IDs and `--expect` or `--latest-live` to retire pages in the same release.
+If those pages are already live, the command still shows the redirect changes and asks to publish them.
+Use `page unpublish --redirects` with page IDs and `--expect` or `--latest-live` to take pages off live.
 These commands use the live code. Release new code separately before reviewing the table again.
+
+To redirect a page's own address as you take it off live, check the row in the unpublish review with `--all`.
+If the review includes the replacement, it can go live in the same release. Older servers can still leave it out
+because the page occupies the address. In that case, unpublish the page first, delete its source file, then run
+`foliwake preview` and `foliwake publish --redirects`. The address can return 404 between the two releases.
 
 The review shows additions, replacements, removals and rows left out, including any live rules lost if only the
 pages change. Use `--all` to read every row. Restricted changes can have their addresses withheld. Confirmation
@@ -1061,10 +1079,14 @@ before the write. For example, `foliwake publish --redirects --json` lets a scri
 With `--redirects`, the JSON review is in `review`. After a write, check `operation.result.accepted.pages` and
 `operation.result.accepted.redirects` separately. For a table alone, `pages` is false. If only part was accepted,
 the command warns and exits 1. `publish` reports `outcome` as `partial`. Check live before retrying.
+If live already has the requested changes, the server returns `noop`. Both commands report `outcome` as
+`nothing` and exit 0. No release was created.
 
 `release rollback` compares redirects too. If the table was the only change, rolling back restores it alone.
 A rollback always restores the whole earlier release. A comparison can say the table changed even if it cannot
 list the individual rules. Use `--all` for every available change or `release rollback --json` for the one-step plan.
+On older servers without comparisons, name the release ID to roll back. The command still asks for confirmation
+and checks the expected live release. Redirect commands require a server that supports them.
 
 ## publish --json
 
@@ -1081,12 +1103,14 @@ list the individual rules. Use `--all` for every available change or `release ro
 - `operation`: the operation that published the pages on the live code or took them off live. When the outcome is
   unknown, it is as the server accepted it, or `null` when that answer was lost too. It is `null` when they went live
   with new code;
+- For `publish`, `error.code` identifies a server refusal when the request failed before an operation was returned.
 - `messages`: what people get on stderr: the reason of a refusal and what to do, or a warning of a publication that
   succeeded, for example that the preview could not be built again after it.
 
-With pages named, by file or with `--page`, nothing else is chosen: when none of them is there to publish, nothing goes
-live, new code neither (`nothing`, exit 0). When nobody agreed to a publication (no `--yes`, or no `--with-code` where
-there is new code) the outcome is `refused` with exit 2.
+With pages named by file or with `--page`, only those pages are chosen. If none needs publishing, `--redirects`
+still offers the table. Without that flag, the command leaves live and its code alone in this case (`nothing`, exit 0).
+When nobody agreed to a publication (no `--yes`, or no `--with-code` where there is new code) the outcome is
+`refused` with exit 2.
 
 **With new code, what goes live is not the reviewed preview itself.** The server builds the pages again on that code,
 from the same source snapshots and with the versions of Media that are current then.
@@ -1133,6 +1157,7 @@ Plain `preview --json` answers one object, also when it is refused (exit 1):
 - `siteRelease`, `previewUrl`: the preview, or `null`;
 - `notSent`: every path of `content/` that was left out, `{ "path", "reason" }` with the reason `type` or `symlink`;
 - `unknownKinds`: the kinds of data files that only the server knows (see above);
+- `redirects` holds the server's table report when available, including `accepted`, `errors` and `omitted`.
 - `problems`: what the server found in the pages (`code`, `severity`, `file`, `line`, `message`, `hint` and so on), or
   one problem that says why the preview stopped. With exit 0 there are warnings only, for example that the address of
   the new preview could not be read. Such a warning can also stand after the error of a refused preview.
@@ -2109,7 +2134,7 @@ Test paths against a release or ask the site directly. Hosts, queries and fragme
 - `--channel <value>`: which release to use (default preview)
 - `--column <value>`: the CSV column heading
 - `--exit-code`: exit 2 if any tested address returns 404
-- `--file <value>`: one address per line or a CSV file
+- `--file <value>`: one address per line or a CSV file with commas or semicolons
 - `--missing <value>`: write distinct missing paths to a new CSV file
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--url <value>`: ask this origin directly with HEAD (first 100 only), without following redirects

@@ -1,90 +1,71 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
+import { oneLine } from '../lib/plain-text.js';
+import { columnOf } from './address-csv.js';
 import { refuse } from './read.js';
 
-function csv(text: string) {
-  const records: string[][] = [];
-  let record: string[] = [];
-  let cell = '';
-  let quoted = false;
-  let closed = false;
-  for (let i = 0; i <= text.length; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (c === undefined) refuse('The CSV file ends inside a quoted field.');
-      if (c !== '"') cell += c;
-      else if (text[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else {
-        quoted = false;
-        closed = true;
-      }
-    } else if (c === ',' || c === '\n' || c === '\r' || c === undefined) {
-      record.push(cell.trim());
-      cell = '';
-      closed = false;
-      if (c === ',') continue;
-      if (record.some(Boolean)) records.push(record);
-      record = [];
-    } else if (c === '"' && !cell && !closed) quoted = true;
-    else if (closed || c === '"') refuse('Check the quotation marks in the CSV file.');
-    else cell += c;
-  }
-  return records;
-}
-
-function columnOf(text: string, column?: string) {
-  const records = csv(text);
-  if (!records.length) return [];
-  const header = records[0];
-  const names = header.map((name) => name.toLowerCase());
-  const matches = names
-    .map((name, i) => ({
-      i,
-      selected: column ? name === column.toLowerCase() : /^(old[ _-]?)?(url|address|path|source)$/.test(name),
-    }))
-    .filter((item) => item.selected);
-  const index = matches.length === 1 ? matches[0].i : -1;
-  if (index < 0 && !column && header.length === 1) return records.map((row) => row[0]);
-  if (index < 0) refuse('Name one CSV address column with --column.');
-  return records.slice(1).map((row) => row[index] ?? '');
-}
-
-export function pathOf(address: string, index = 0) {
-  const invalid = () => refuse(`Address ${index + 1} must be a path or an HTTP or HTTPS URL.`);
-  if (/[\u0000-\u001f\u007f\\]/.test(address)) invalid();
+function parsePath(address: string) {
+  if (/[\u0000-\u001f\u007f\\]/.test(address)) return null;
   let path = address.split(/[?#]/, 1)[0];
   if (/^https?:\/\//i.test(address)) {
     try {
       path = new URL(address).pathname;
     } catch {
-      invalid();
+      return null;
     }
   }
-  if (!path.startsWith('/') || path.startsWith('//') || path.length > 8192) invalid();
+  if (!path.startsWith('/') || path.startsWith('//') || path.length > 8192) return null;
   return path;
 }
 
-export async function readPaths(file: string, column?: string) {
-  const text = (await readFile(file, 'utf8').catch(() => refuse('Cannot read the address file.'))).replace(
-    /^\ufeff/,
-    '',
-  );
-  const cells =
-    column || /\.csv$/i.test(file)
-      ? columnOf(text, column)
-      : text
-          .split(/\r\n?|\n/)
-          .map((line) => line.trim())
-          .filter(Boolean);
-  if (!cells.length) refuse('The file has no addresses.');
-  return cells.map(pathOf);
+export function pathOf(address: string) {
+  return parsePath(address) ?? refuse('Give a path or an HTTP or HTTPS URL.');
+}
+
+function excerpt(address: string) {
+  const text = oneLine(address.split(/[?#]/, 1)[0].replace(/^(https?:\/\/)[^/]*@/i, '$1'));
+  return text.length > 120 ? text.slice(0, 119) + '…' : text;
+}
+
+function textLines(text: string) {
+  return text
+    .split('\n')
+    .map((value, index) => ({ line: index + 1, address: value.trim() }))
+    .filter(({ address }) => address);
+}
+
+export async function readPaths(file: string, column: string | undefined, warn: (line: string) => void) {
+  const raw = await readFile(file, 'utf8').catch(() => refuse('Cannot read the address file.'));
+  const text = raw.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+  const cells = column || /\.csv$/i.test(file) ? columnOf(text, column) : textLines(text);
+  const paths: string[] = [];
+  let skipped = 0;
+  for (const { line, address } of cells) {
+    const path = parsePath(address);
+    if (path !== null) paths.push(path);
+    else {
+      skipped++;
+      if (skipped <= 15) warn(`Skipped line ${line} (invalid address) "${excerpt(address)}".`);
+    }
+  }
+  if (skipped > 15) warn(`Skipped ${skipped} invalid addresses in total.`);
+  if (!paths.length) refuse('The file has no usable addresses.');
+  return paths;
+}
+
+const newFile = 'Cannot write --missing. Choose a new file.';
+
+/** Fail before testing any addresses. The exclusive write still guards against a file appearing later. */
+export async function checkMissing(file: string) {
+  try {
+    await lstat(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+  }
+  refuse(newFile);
 }
 
 export async function writeMissing(file: string, paths: string[]) {
   const rows = Array.from(new Set(paths), (path) => `"${path.replaceAll('"', '""')}",,`);
   const content = ['Source,Destination,Status', ...rows, ''].join('\r\n');
-  await writeFile(file, content, { flag: 'wx', mode: 0o600 }).catch(() =>
-    refuse('Cannot write --missing. Choose a new file.'),
-  );
+  await writeFile(file, content, { flag: 'wx', mode: 0o600 }).catch(() => refuse(newFile));
 }

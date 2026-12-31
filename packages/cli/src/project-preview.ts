@@ -25,6 +25,8 @@ import {
   skippedLines,
 } from './project-files.js';
 import { operationProblemLines, operationProblems } from './render/operation-problems.js';
+import { refresh, tableWarning } from './redirects/preview.js';
+import { type TableReport, resultOf } from './redirects/review.js';
 
 const C = COMMAND;
 const CONTENT = 'content';
@@ -69,7 +71,6 @@ async function waitFor(core: CoreCaller, operation: Operation): Promise<Operatio
 /** A selected preview reads only server inputs. A local path supplies just its page ID. */
 export async function previewRedirects(cwd: string, paths: string[], ids: string[], io: ConnectIO) {
   const { pagesOf } = await import('./project-publish.js');
-  const { refresh } = await import('./redirects/preview.js');
   const connection = await readConnection(cwd);
   if (!connection) throw new ConnectRefused('Link this folder to a site before refreshing redirects.');
   const files = paths.length ? await pagesOf(cwd, paths) : [];
@@ -78,7 +79,8 @@ export async function previewRedirects(cwd: string, paths: string[], ids: string
   const { server, site } = connection;
   const { core } = await signedInTo({ server, env: process.env }, io);
   const outcome = await refresh(core, site, pages, io, waitFor);
-  if (outcome.exit === 0 && outcome.siteRelease) {
+  // A refused table can still advance the preview. Keep publish pinned to the release just shown.
+  if (outcome.siteRelease) {
     await saveLastPreview(cwd, {
       server,
       site,
@@ -105,7 +107,7 @@ export function publishAdvice(status: SiteStatus, siteRelease: string, commit: s
   const newCode = newCodeOf(status, siteRelease, commit);
   if (!newCode)
     return [
-      `Review it, then publish every change with \`${C} publish\`, or some pages with ` +
+      `Review it, then publish all changed pages with \`${C} publish\`, or some pages with ` +
         `\`${C} publish ${CONTENT}/<file>.md\` (files and folders of ${CONTENT}/). The admin can publish it too.`,
     ];
   const code = `${newCode.code}, commit ${commit.slice(0, 7)}`;
@@ -151,6 +153,7 @@ const failure = (what: string, operation: Operation): ConnectRefused =>
 
 /** What `preview` answers; `--json` prints it without `exit` (README, "Data files and pointers in preview"). */
 export interface PreviewOutcome {
+  redirects?: TableReport;
   exit: number;
   siteRelease: string | null;
   previewUrl: string | null;
@@ -228,8 +231,6 @@ async function sendContent(run: PreviewRun, { scan, target, source, commit }: Co
   if (synced.state !== 'succeeded') throw failure('Reading the pages', synced);
 }
 
-type PreviewResult = { siteRelease?: string | null; message?: string | null } | undefined;
-
 /** Builds the preview from what the server read, on the committed code; its release. */
 async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Commit): Promise<string> {
   const status = await core.sites.status({ site });
@@ -237,7 +238,11 @@ async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Com
   const expect = { preview: status.preview?.site_release ?? null };
   const code = { bundle: commit.bundle, commit: commit.commit };
   const previewed = await waitFor(core, await core.channels.preview({ site, pages: null, expect, code }));
-  const result = previewed.result as PreviewResult;
+  const result = resultOf(previewed);
+  if (result?.redirects) {
+    outcome.redirects = result.redirects;
+    tableWarning(result.redirects, io);
+  }
   if (previewed.state !== 'succeeded' || !result?.siteRelease) throw failure('The preview', previewed);
   outcome.problems.push(...operationProblems(previewed));
   for (const line of operationProblemLines(previewed)) io.err(line);

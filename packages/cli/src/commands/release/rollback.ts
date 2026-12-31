@@ -50,9 +50,10 @@ export default class ReleaseRollback extends CoreCommand {
       return { site, to: args.to as string, expect: { live: await this.expectedLive(site, flags) } };
     });
     const plan = await rollbackComparison(this.core, { site: input.site, to: input.to });
-    if (plan.live !== input.expect.live || plan.to !== input.to)
+    if (!plan) this.say('This server cannot compare releases. Rollback restores the whole release.');
+    if (plan && (plan.live !== input.expect.live || plan.to !== input.to))
       this.error('The releases changed. Nothing was changed.');
-    if (plan.redirects?.changes && !this.jsonEnabled()) {
+    if (plan?.redirects?.changes && !this.jsonEnabled()) {
       for (const line of rollbackPlanLines(plan, flags.all)) this.log(line);
     }
     if (!(await this.agreed(flags.yes, `Make ${input.to} live again, including code, pages and redirects?`)))

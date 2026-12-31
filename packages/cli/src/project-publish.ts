@@ -37,6 +37,7 @@ import { redirectsText } from './redirect-changes.js';
 import { notTold, previewContent } from './reviewed-content.js';
 import {
   type Review,
+  alreadyLive,
   approval,
   incomplete,
   resultOf,
@@ -46,6 +47,7 @@ import {
   reviewQuestion,
 } from './redirects/review.js';
 import { OutcomeUnknown } from './step-answer.js';
+import { CoreFailure, type CoreError } from './remote/core-failure.js';
 
 const C = COMMAND;
 
@@ -131,9 +133,7 @@ interface Verbs {
 const chosenIn = ({ paths, pages = [] }: PublishRequest): Selection => ({ paths, pages });
 
 async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promise<number> {
-  const result = operation.result as
-    | { siteRelease?: string | null; generation?: number | null; code?: string | null; message?: string | null }
-    | undefined;
+  const result = resultOf(operation);
   if (operation.state !== 'succeeded') {
     io.err(
       `${verbs.failed} ` +
@@ -144,6 +144,10 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
     if (advice) io.err(advice);
     return 1;
   }
+  if (result?.state === 'noop') {
+    io.out(result.accepted?.redirects ? alreadyLive + '.' : 'Nothing to change.');
+    return 0;
+  }
   io.out(`${verbs.done}: live is release ${result?.generation ?? '?'} (${result?.siteRelease ?? '?'}).`);
   if (operation.delivery?.state === 'pending')
     io.out(`The cache refresh is still running; \`${C} operation recover\` on the server finishes it.`);
@@ -153,6 +157,7 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
 /** What `publish` and `project unpublish` answer; `--json` prints it without `exit` (README, "publish --json"). */
 export interface PublishOutcome {
   review?: Review;
+  error?: CoreError;
   exit: number;
   /** `unknown`: the server did not say whether live changed. */
   outcome: 'published' | 'partial' | 'unpublished' | 'nothing' | 'refused' | 'unknown';
@@ -183,13 +188,17 @@ function operationOutcome(
   operation: Operation,
   { done, pages, exit }: { done: 'published' | 'unpublished'; pages: string[]; exit: number },
 ): PublishOutcome {
-  if (operation.state === 'succeeded')
+  if (operation.state === 'succeeded' && resultOf(operation)?.state !== 'noop')
     return { ...nothingDone(exit), outcome: done, pages, operation, siteRelease: releaseOf(operation) };
   return { ...nothingDone(exit), operation };
 }
 
 /** Runs a command with its stderr lines kept for the answer; what it throws becomes its outcome. */
-async function answered(io: ConnectIO, run: (io: ConnectIO) => Promise<PublishOutcome>): Promise<PublishOutcome> {
+async function answered(
+  command: 'publish' | 'unpublish',
+  io: ConnectIO,
+  run: (io: ConnectIO) => Promise<PublishOutcome>,
+): Promise<PublishOutcome> {
   const messages: string[] = [];
   const err = (text = '') => {
     messages.push(text);
@@ -200,12 +209,12 @@ async function answered(io: ConnectIO, run: (io: ConnectIO) => Promise<PublishOu
     return { ...(await run(recording)), messages };
   } catch (error) {
     const outcome = { ...nothingDone(failure(error, recording)), messages };
+    if (command === 'publish' && error instanceof CoreFailure) return { ...outcome, error: error.coreError };
     return error instanceof OutcomeUnknown ? { ...outcome, outcome: 'unknown', operation: error.operation } : outcome;
   }
 }
 
-const releaseOf = (operation: Operation): string | null =>
-  (operation.result as { siteRelease?: string | null } | undefined)?.siteRelease ?? null;
+const releaseOf = (operation: Operation): string | null => resultOf(operation)?.siteRelease ?? null;
 
 async function linkedConnection(cwd: string): Promise<Connection> {
   const connection = await readConnection(cwd);
@@ -240,10 +249,17 @@ async function changedPagesOf(
   site: string,
   preview: string,
   chosen: Selection,
+  redirects: boolean,
 ): Promise<ChangedPages> {
   const changes = await core.channels.changes({ site, preview }).catch((error: unknown) => {
-    if ((error as { coreError?: { code: string } }).coreError?.code === 'PREVIEW_CHANGED')
-      throw new ConnectRefused(`The preview changed since it was reviewed. ${previewAgain(chosen)}`);
+    if ((error as { coreError?: { code: string } }).coreError?.code === 'PREVIEW_CHANGED') {
+      const next = redirects
+        ? `Run \`${C} preview --redirects\` and review the pages and redirects again.`
+        : previewAgain(chosen);
+      const message = `The preview changed since it was reviewed. ${next}`;
+      if (error instanceof CoreFailure) throw new CoreFailure({ ...error.coreError, message }, error);
+      throw new ConnectRefused(message);
+    }
     throw error;
   });
   return new Map(changes.pages.map((page) => [page.id, page]));
@@ -408,7 +424,7 @@ async function publishRedirects(
 }
 
 export function publishProject(request: PublishRequest, stdio: ConnectIO): Promise<PublishOutcome> {
-  return answered(stdio, async (io) => {
+  return answered('publish', stdio, async (io) => {
     const connection = await linkedConnection(request.cwd);
     const last = await lastPreviewOf(request.cwd, connection);
     const preview = reviewedPreview(request, last);
@@ -416,9 +432,9 @@ export function publishProject(request: PublishRequest, stdio: ConnectIO): Promi
     const tableOnly = request.redirects && !isNarrowed(request);
     const changed: ChangedPages = tableOnly
       ? new Map()
-      : await changedPagesOf(core, connection.site, preview, chosenIn(request));
+      : await changedPagesOf(core, connection.site, preview, chosenIn(request), !!request.redirects);
     const pages = await chosenPages(request, changed, io);
-    if (pages.length === 0 && isNarrowed(request)) {
+    if (!request.redirects && pages.length === 0 && isNarrowed(request)) {
       io.out('Nothing was published: the preview changes none of the pages you named.');
       return nothingDone(0);
     }
@@ -440,7 +456,7 @@ export function publishProject(request: PublishRequest, stdio: ConnectIO): Promi
 }
 
 export function unpublishProject(request: PublishRequest, stdio: ConnectIO): Promise<PublishOutcome> {
-  return answered(stdio, async (io) => {
+  return answered('unpublish', stdio, async (io) => {
     const connection = await linkedConnection(request.cwd);
     if (request.paths.length === 0)
       throw new ConnectRefused('Name the pages to take off live: files or folders under content/.');

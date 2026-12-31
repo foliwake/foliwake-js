@@ -12,7 +12,8 @@
 import type { CoreCaller } from '@foliwake/core-contract';
 
 import type { RollbackPlan, SiteStatus } from './core-types.js';
-import { collect, supported, refuse } from './redirects/read.js';
+import { collect, refuse } from './redirects/read.js';
+import { CoreFailure } from './remote/core-failure.js';
 import { COMMAND } from './settings.js';
 
 /** A step back that can be shown and confirmed: the plan, and the live release as status read it. */
@@ -54,7 +55,14 @@ export async function rollbackComparison(
   input: Parameters<CoreCaller['channels']['rollbackChanges']>[0],
 ) {
   const read = core.channels.rollbackChanges;
-  const first = await supported(() => read(input));
+  let first: RollbackPlan;
+  try {
+    first = await read(input);
+  } catch (error) {
+    if (!(error instanceof CoreFailure) || error.coreError.code !== 'PROCEDURE_UNKNOWN') throw error;
+    if ('to' in input && input.to) return null;
+    throw new StepBackRefused('This server cannot compare releases. Name a release ID to roll back.');
+  }
   const initial = first.redirects;
   if (!initial) return first;
   const redirects = await collect(
@@ -76,7 +84,7 @@ export async function rollbackComparison(
 async function planBefore(core: CoreCaller, site: string, live: Live): Promise<RollbackPlan> {
   if (live.parent === null) throw new StepBackRefused(FIRST);
   const plan = await rollbackComparison(core, { site, before: live.site_release });
-  if (plan.live !== live.site_release) throw new StepBackRefused(LIVE_MOVED);
+  if (!plan || plan.live !== live.site_release) throw new StepBackRefused(LIVE_MOVED);
   return plan;
 }
 

@@ -1,6 +1,6 @@
 import { Args, Flags } from '@oclif/core';
 import { CoreCommand } from '../../core-command.js';
-import { pathOf, readPaths, writeMissing } from '../../redirects/addresses.js';
+import { checkMissing, pathOf, readPaths, writeMissing } from '../../redirects/addresses.js';
 import { channelFlag, exitFlag } from '../../redirects/display.js';
 import { askListener } from '../../redirects/listener.js';
 import { refuse, testPaths } from '../../redirects/read.js';
@@ -23,7 +23,7 @@ export default class RedirectsTest extends CoreCommand {
       exclusive: ['server', 'site', 'channel', 'config'],
       description: 'ask this origin directly with HEAD (first 100 only), without following redirects',
     }),
-    file: Flags.string({ description: 'one address per line or a CSV file' }),
+    file: Flags.string({ description: 'one address per line or a CSV file with commas or semicolons' }),
     column: Flags.string({ dependsOn: ['file'], description: 'the CSV column heading' }),
     missing: Flags.string({ dependsOn: ['file'], description: 'write distinct missing paths to a new CSV file' }),
   };
@@ -35,7 +35,11 @@ export default class RedirectsTest extends CoreCommand {
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(RedirectsTest);
     if ((args.address === undefined) === (flags.file === undefined)) refuse('Give one address or --file.');
-    const paths = flags.file !== undefined ? await readPaths(flags.file, flags.column) : [pathOf(args.address!)];
+    if (flags.missing !== undefined) await checkMissing(flags.missing);
+    const paths =
+      flags.file !== undefined
+        ? await readPaths(flags.file, flags.column, (line) => this.say(line))
+        : [pathOf(args.address!)];
     const data =
       flags.url !== undefined
         ? await askListener(flags.url, paths)

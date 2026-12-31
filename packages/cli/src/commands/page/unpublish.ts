@@ -4,9 +4,11 @@ import type { CoreInput } from '../../core-types.js';
 import { oneLine } from '../../lib/plain-text.js';
 import {
   type Review,
+  alreadyLive,
   approval,
   incomplete,
   needsOmissions,
+  resultOf,
   reviewFlags,
   reviewLines,
   reviewOf,
@@ -61,7 +63,8 @@ export default class PageUnpublish extends CoreCommand {
       wait: true,
       waitTimeout: flags['wait-timeout'],
     });
-    const report = longWriteReport(operation, `Unpublished ${pages.join(', ')}`);
+    const noop = resultOf(operation)?.state === 'noop';
+    const report = longWriteReport(operation, noop ? 'Nothing to change' : `Unpublished ${pages.join(', ')}`);
     if (!this.jsonEnabled()) for (const line of report.lines) this.log(line);
     process.exitCode = report.exitCode;
     return operation;
@@ -88,15 +91,14 @@ export default class PageUnpublish extends CoreCommand {
     const accepted = await this.core.channels.unpublish({ site, pages, ...approval(review) });
     const operation = await this.follow(accepted, { wait: true, waitTimeout: flags['wait-timeout'] });
     const problem = operation.state === 'succeeded' && incomplete(operation, true);
-    const report = longWriteReport(
-      operation,
-      problem ? 'Operation finished' : 'Unpublished pages and published redirects',
-    );
+    const noop = operation.state === 'succeeded' && !problem && resultOf(operation)?.state === 'noop';
+    const done = noop ? alreadyLive : 'Unpublished pages and published redirects';
+    const report = longWriteReport(operation, problem ? 'Operation finished' : done);
     if (!this.jsonEnabled()) {
       for (const line of report.lines) this.log(oneLine(line));
-      if (problem) this.log(problem);
     }
+    if (problem) this.say(problem);
     process.exitCode = problem ? 1 : report.exitCode;
-    return { review, operation };
+    return noop ? { outcome: 'nothing', review, operation } : { review, operation };
   }
 }

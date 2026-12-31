@@ -5,10 +5,28 @@ import type { Operation } from '../core-types.js';
 import { rowText, sample } from './display.js';
 import { collect, refuse } from './read.js';
 import { plainSwitch } from '../terminal.js';
+import { COMMAND } from '../settings.js';
+import { CoreFailure } from '../remote/core-failure.js';
 
 export type Review = CoreOutput<'redirects.review'>;
 type Input = CoreInput<'redirects.review'>;
 type Result = NonNullable<CoreOutput<'channels.publish'>['result']>;
+export type TableReport = NonNullable<Result['redirects']>;
+
+export const alreadyLive = 'Nothing to publish. Live already has these redirects';
+export const checkTable = `Run \`${COMMAND} redirects check\` for details.`;
+export const refreshTable =
+  `After fixing the source, run \`${COMMAND} preview\` for local edits or ` +
+  `\`${COMMAND} preview --redirects\` for the server copy.`;
+
+function reviewFailure(error: unknown): never {
+  if (!(error instanceof CoreFailure)) throw error;
+  const { code, message } = error.coreError;
+  if (!['REDIRECT_REVIEW_STALE', 'REDIRECT_PREVIEW_UNKNOWN', 'PUBLISH_BAD_REQUEST', 'PUBLISH_CONFLICT'].includes(code))
+    throw error;
+  const next = `Run \`${COMMAND} preview --redirects\` and review the changes again.`;
+  throw new CoreFailure({ ...error.coreError, message: `${message} ${next}` }, error);
+}
 
 export const redirectFlag = Flags.boolean({
   description: 'include the redirect table, alone when no pages are named',
@@ -27,7 +45,7 @@ export const reviewFlags = {
 
 export async function reviewOf(core: CoreCaller, input: Input) {
   const review = await collect(
-    (cursor) => core.redirects.review({ ...input, cursor }),
+    (cursor) => core.redirects.review({ ...input, cursor }).catch(reviewFailure),
     (page) => page.rows,
     (page) => [page.live, page.preview, page.redirectReview, page.omitted],
     true,
@@ -55,6 +73,13 @@ export function reviewLines(review: Review, all: boolean) {
     ...sample(rows, total, rowText, all),
   ];
   if (removed) lines.push(`Live redirects removed even if only pages change — ${removed}.`);
+  if (rows.some((row) => row.change === 'omitted' && row.code === 'REDIRECT_SOURCE_OCCUPIED')) {
+    lines.push(
+      'If an omitted redirect replaces a page you are taking off live, it needs a separate release. ' +
+        'Unpublish the page first, delete its file, then run ' +
+        `\`${COMMAND} preview\` and \`${COMMAND} publish --redirects\`.`,
+    );
+  }
   return lines;
 }
 
@@ -88,7 +113,8 @@ export function incomplete(operation: Operation, pages: boolean) {
   if (!accepted.redirects) {
     const prefix = accepted.pages ? 'The page changes were accepted. ' : '';
     const reason = result?.redirects?.message;
-    return prefix + 'The requested redirects were not accepted.' + (reason ? ' ' + oneLine(reason) : '');
+    const detail = reason ? ' ' + oneLine(reason) : '';
+    return `${prefix}The requested redirects were not accepted.${detail} ${checkTable} ${refreshTable}`;
   }
   if (pages && !accepted.pages) return 'The redirects were accepted, but the page changes were refused.';
   return null;

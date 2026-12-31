@@ -64,6 +64,30 @@ describe('release rollback without a release: one step back', () => {
   const cli = (args) => runCli(args, { env, cwd: home.cwd });
   const rollbacks = () => fake.rpcCalls('channels.rollback').length;
 
+  test('only a named rollback can proceed on a server without comparisons, still with consent', async () => {
+    const sent = rollbacks();
+    fake.handlers['channels.rollbackChanges'] = () => {
+      throw failure('PROCEDURE_UNKNOWN', 'not_found', 'Unknown.', 404);
+    };
+    const args = ['release', 'rollback', SR_OLD, '--expect', SR];
+    assert.equal((await cli(args)).code, 2);
+    assert.equal((await cli(['release', 'rollback', '--yes'])).code, 1);
+    assert.equal(rollbacks(), sent);
+    const done = await cli([...args, '--yes']);
+    assert.equal(done.code, 0, done.stderr);
+    assert.match(done.stderr, /cannot compare releases/);
+    assert.deepEqual(fake.rpcCalls('channels.rollback').at(-1).input, {
+      site: 'my-site',
+      to: SR_OLD,
+      expect: { live: SR },
+    });
+    fake.handlers['channels.rollbackChanges'] = () => {
+      throw failure('FORBIDDEN', 'forbidden');
+    };
+    assert.equal((await cli([...args, '--yes'])).code, 1);
+    assert.equal(rollbacks(), sent + 1);
+  });
+
   test('the redirect table alone is a rollback, including all pages of the comparison', async () => {
     const at = { source: 'content', path: 'moves.csv', row: 4, tab: null };
     const before = { source: '/old', destination: '/new', status: 301, exactOnly: false, at };

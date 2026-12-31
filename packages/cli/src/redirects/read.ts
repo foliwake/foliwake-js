@@ -11,7 +11,11 @@ export async function supported<T>(read: () => Promise<T>): Promise<T> {
   try {
     return await read();
   } catch (error) {
-    if (error instanceof CoreFailure && error.coreError.code === 'PROCEDURE_UNKNOWN') refuse(older);
+    if (error instanceof CoreFailure && error.coreError.code === 'PROCEDURE_UNKNOWN') {
+      const unsupported = new Errors.CLIError(older, { exit: 1 });
+      unsupported.cause = error;
+      throw unsupported;
+    }
     throw error;
   }
 }

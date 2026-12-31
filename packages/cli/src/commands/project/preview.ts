@@ -3,6 +3,7 @@
 import { Args, Command, Flags } from '@oclif/core';
 
 import { redirectFlag } from '../../redirects/review.js';
+import { projectErrorJson } from '../../remote/core-failure.js';
 import { adviceWithTarget } from '../../media/restore-command.js';
 import { readConnection } from '../../remote/connection.js';
 import { nameOrigin } from '../../remote/servers.js';
@@ -69,7 +70,7 @@ export default class ProjectPreview extends Command {
   }
 
   protected toErrorJson(error: unknown) {
-    return { error: { message: error instanceof Error ? error.message : String(error) } };
+    return projectErrorJson(error);
   }
 
   protected toSuccessJson(result: unknown): unknown {

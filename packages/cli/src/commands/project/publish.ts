@@ -2,6 +2,7 @@
 import { Args, Command, Flags } from '@oclif/core';
 
 import { reviewFlags } from '../../redirects/review.js';
+import { projectErrorJson } from '../../remote/core-failure.js';
 import { terminalConfirm, yesFlag } from '../../terminal.js';
 
 export default class ProjectPublish extends Command {
@@ -58,7 +59,7 @@ export default class ProjectPublish extends Command {
   };
 
   protected toErrorJson(error: unknown) {
-    return { error: { message: error instanceof Error ? error.message : String(error) } };
+    return projectErrorJson(error);
   }
 
   async run(): Promise<unknown> {
