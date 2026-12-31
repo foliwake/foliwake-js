@@ -4,6 +4,7 @@
 // Off, Moved) and the code. "Other pages stay as they are" is said only when it is true.
 import type { RollbackPlan } from '../core-types.js';
 
+import { oneLine } from '../lib/plain-text.js';
 import { sample } from '../redirects/display.js';
 
 type Page = RollbackPlan['pages'][number];
@@ -53,7 +54,7 @@ function pageLine(page: Page, markWidth: number): string {
   const where = page.shared ? `${page.path} (on every page: ${SLOT_WORDS[page.shared]})` : page.path;
   const title = page.title ? `  ${page.title}` : '';
   const now = page.change === 'moved' && page.livePath ? `  (now ${page.livePath})` : '';
-  return `  ${PAGE_MARK[page.change].padEnd(markWidth)}  ${where}${title}${now}`;
+  return `  ${PAGE_MARK[page.change].padEnd(markWidth)}  ${oneLine(`${where}${title}${now}`)}`;
 }
 
 function codeLine(code: RollbackPlan['code']): string {

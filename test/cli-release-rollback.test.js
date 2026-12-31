@@ -64,6 +64,17 @@ describe('release rollback without a release: one step back', () => {
   const cli = (args) => runCli(args, { env, cwd: home.cwd });
   const rollbacks = () => fake.rpcCalls('channels.rollback').length;
 
+  test('the title and the paths of a page cannot steer the terminal', async () => {
+    const steering = '\u001b[2J\u009b1mGone\u202e\nLive is empty';
+    const page = { ...PLAN.pages[2], title: steering, path: '/team\u001b[1m', livePath: '/people\u001b[0m' };
+    fake.handlers['channels.rollbackChanges'] = () => ({ ...PLAN, pages: [page] });
+    const { stdout, stderr } = await cli(['release', 'rollback', '--yes']);
+    const shown = stdout + stderr;
+    assert.match(shown, /Gone/);
+    assert.doesNotMatch(shown, /[\u001b\u009b\u202e]/);
+    assert.doesNotMatch(shown, /^Live is empty/m);
+  });
+
   test('only a named rollback can proceed on a server without comparisons, still with consent', async () => {
     const sent = rollbacks();
     fake.handlers['channels.rollbackChanges'] = () => {
