@@ -14,14 +14,11 @@
   reading it when the server reports that your role forbids the action. If the role lookup fails, the reads
   proceed and the server checks the write. One-step rollback reads the plan first, even with `--yes`.
 - If somebody builds a preview while your pages are being sent, `preview` now stops instead of replacing theirs.
-  It also stops if the server reports that the first build used a different snapshot of your source.
-- `publish --with-code` could miss a redirect table the first time new code named it. For redirect and collection
-  tables in `content/`, `preview` now asks the server to read the source again with the new code. This must be
-  the next sync attempt on that source after your push. The command rebuilds once if the snapshot changes.
-  A gap between attempts, a competing preview or a snapshot mismatch stops it before it saves the release locally.
-  If the sync or selection lookup fails, the command warns you to retry. The preview does not show redirects
-  declared only by new code. When the server refuses a table without a message, the command uses the first
-  available example to show the file, row and suggested fix.
+- The server reads a table only once live code names it, so the first release of code that names a redirect or
+  collection table of `content/` can go live without it. `preview` now warns of this (`PREVIEW_TABLES_UNREAD`) and
+  says what to run after the release.
+- When the server refuses a redirect table without a message, the command uses the first available example to show
+  the file, row and suggested fix.
 - `preview --json` and `publish --json` with new code include `sitemap` when the server reports it.
 - `publish --redirects` with nothing to change is `nothing` and exit 0, also without a terminal and `--yes`. It said
   "Nobody can be asked here" and exited 2.

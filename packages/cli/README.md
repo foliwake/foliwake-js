@@ -1075,9 +1075,9 @@ Source,Destination,Status
 /summer-sale,,410
 ```
 
-When you first add `redirects` to `site.yaml`, the first `foliwake preview` can report a missing table.
-After the new setting is in use, run plain `foliwake preview` again to send the table. Check the result with
-`foliwake redirects check` before publishing.
+When you first add `redirects` to `site.yaml`, the release of that code can go live without the table, because the
+server reads it only once live code names it. `foliwake preview` warns of this. After the release, run plain
+`foliwake preview` again, check the result with `foliwake redirects check`, and run `foliwake publish --redirects`.
 
 ### Move a folder
 
@@ -1314,16 +1314,14 @@ problems on stderr, also with `--json`.
   push larger than 500 KB, or its request (paths and base64 data) larger than the server's 1 MB, smaller data files
   go by pointer too, largest first. Pages, images, companion records, sidecars and prepared companion files never
   go by pointer: when they alone are too large, the preview stops before anything is uploaded.
-- If somebody builds a preview while your pages are being sent, `preview` stops before replacing theirs.
-  It also stops if the server reports that the build used a different snapshot of your source than the one
-  you pushed. In either case it leaves your last local preview record alone. Run `foliwake preview` again.
-- The server normally reads tables declared by live code. When the preview prepares new code that names tables
-  in the pushed source, the command syncs that source against the prepared code. That sync must be the next
-  attempt for this source after your push. A gap, a competing preview or a snapshot mismatch stops the command
-  before it saves the release locally. If the sync selects a new snapshot, the command rebuilds once.
-  If the sync or the lookup of its selection fails, the command warns with `PREVIEW_TABLES_UNREAD`. Run
-  `foliwake preview` again before publishing. The preview does not show redirects declared only by new code.
-  `publish --with-code` can release them with the code. For a connected Sheet, sync its source separately.
+- If somebody builds a preview while your pages are being sent, the server refuses to replace it. The command stops
+  and leaves your last local preview record alone. Run `foliwake preview` again.
+- The server reads tables as the live code names them. A table that only your new code names is not read yet, so the
+  release of that code can go live without it. The preview then warns with `PREVIEW_TABLES_UNREAD` and names the
+  tables. After you publish the code, run `foliwake preview` once more, then `foliwake publish --redirects` for a
+  redirect table or `foliwake publish` for the table of a collection. The command compares with the commit of the
+  live code. When it does not know that commit, it warns only of redirect tables, and only when the preview has no
+  redirects. It does not warn of tables in other sources, such as a connected Sheet.
 - A redirect CSV named in `redirects.from` in the commit's `site.yaml` for the pushed source travels inline, even
   above 256 KiB. A pointer for it stops the push. If it cannot fit with the other inline files in 500,000 bytes,
   [use a synced folder or Google Sheets](#import-a-large-table). Set `redirects.from` to the new inputs,

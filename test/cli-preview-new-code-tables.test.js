@@ -1,7 +1,7 @@
-// `foliwake preview` of a commit whose code names a table for the first time (packages/cli/src/new-code-tables.ts).
-// The server reads the tables of a source as its live code names them, so the snapshot of the push has none of the
-// tables of the new code, and its release went live without the redirects. The command has the server read the source
-// for the new code and builds the preview again on what it read. And `--json` has the sitemap that the text prints.
+// `foliwake preview` of a commit whose code names a table for the first time (packages/cli/src/unread-tables.ts). The
+// server reads the tables of a source as its live code names them, so the release of that code can go live without
+// the table: the command says so before anybody publishes, and what to do after. It asks the server nothing more for
+// it, and never replaces a preview that somebody built after it started. `--json` has the sitemap that the text prints.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,110 +10,90 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 
 import * as answers from './fixtures/cli-answers.js';
 import { cliHome, runCli } from './helpers/cli.js';
-import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
+import { FAKE_TOKEN, failure, startFakeCoreServer } from './helpers/fake-core-server.js';
 
 const NEW_CODE = `cd_${'7'.repeat(64)}`;
-const A = { pages: 'ss_pushed', tables: 'ss_with_tables' };
-const B = { pages: 'ss_other', tables: 'ss_other_with_tables' };
-const REDIRECTS = 'version: 1\nredirects:\n  from:\n    - path: moves.csv\n';
-const UNAVAILABLE = { code: 'UNAVAILABLE', message: 'Try again.', category: 'unavailable', retryable: true };
+const BUILT = `sr_${'1'.repeat(32)}`;
+const PLAIN = 'version: 1\n';
+const redirectsFrom = (...files) =>
+  `${PLAIN}redirects:\n  from:\n${files.map((file) => `    - path: ${file}\n`).join('')}`;
+const REDIRECTS = { accepted: true, rows: 1, omitted: 0, errors: 0, notes: 0, examples: [] };
 const SITEMAP = { target: '/sitemap.xml', urls: 3, none: null, changes: { added: 1, removed: 0 } };
+const WARNING =
+  'The server reads moves.csv only once the new site code is live: after you publish that code, run ' +
+  '`foliwake preview` and `foliwake publish --redirects` once more.';
+const REQUESTS = [
+  'sources.list',
+  'sites.status',
+  'sources.push',
+  'operations.wait',
+  'channels.preview',
+  'operations.wait',
+  'sites.list',
+  'sites.status',
+];
 
 describe('preview: the tables that new site code names', () => {
   let fake;
   let home;
   let env;
-  /** What the server does in a test: whether the commit is new code, and what its reading for that code does. */
-  let server;
-  /** The state of the fake site, and what was asked of it. */
+  /** The state of the fake site, and how the server answers in a test. */
   let site;
+  let asked;
 
-  const previewVersion = () => ({
-    site_release: site.preview,
-    generation: site.previews.length,
-    pages: ['d'],
-    inputs: {
-      content: { snapshot: site.builtFrom, sequence: site.builtAt },
-      news: { snapshot: 'ss_news', sequence: 7 },
-    },
-    code_release: answers.CD,
-    live_code_release: answers.CD,
-    ...(server.newCode ? { prepared_for_code: NEW_CODE } : {}),
+  function previewVersion() {
+    const newCode = site.waiting ? { preview_update: 'migration' } : { prepared_for_code: NEW_CODE };
+    return {
+      site_release: site.preview,
+      generation: 1,
+      pages: ['d'],
+      inputs: { content: { snapshot: 'ss_pushed', sequence: 1 } },
+      code_release: site.waiting ? NEW_CODE : answers.CD,
+      live_code_release: answers.CD,
+      ...(site.newCode ? newCode : {}),
+    };
+  }
+
+  const status = () => ({
+    ...answers.siteStatus,
+    live: { ...answers.siteStatus.live, source_revision: site.liveRevision },
+    preview: site.preview ? { site_release: site.preview } : null,
+    previewVersion: site.preview ? previewVersion() : null,
+    operations: site.operations,
   });
-  const done = (kind, id, result) => ({ ...answers.operation(kind, { diagnostics: [], ...result }), id });
 
-  // A sync reads the latest push, even when another folder sent it after the first build.
-  function synced(id, tables = false) {
-    const snapshot = tables ? site.latest.tables : site.latest.pages;
-    site.selected = snapshot;
-    const attempt = ++site.attempt;
-    const selected = { snapshot, sequence: attempt };
-    const result = { source: 'content', accepted: true, snapshot, selected, attempt };
-    if (server.omitAttempt === id) delete result.attempt;
-    return done('sync', id, { results: [result] });
+  function push() {
+    if (site.replacedWhileSending) site.preview = answers.SR_OLD;
+    return { ...answers.operation('sync', { results: [] }), id: 'push' };
   }
 
-  function push(files) {
-    site.latest = files;
-    if (server.race === 'sending') site.preview = answers.SR_OLD;
-    return synced('push');
+  function preview({ expect }) {
+    if (expect.preview !== site.preview)
+      throw failure('PREVIEW_CHANGED', 'conflict', 'Another preview came first.', 409);
+    site.preview = BUILT;
+    return { ...answers.operation('preview', null, 'queued'), id: 'preview' };
   }
 
-  function preview(input) {
-    site.previews.push(input);
-    if (input.expect.preview !== site.preview) {
-      throw { coreError: { ...UNAVAILABLE, code: 'PREVIEW_CHANGED', message: 'Another preview came first.' } };
-    }
-    if (site.previews.length === 1) {
-      if (server.race === 'before-build') push(B);
-      if (server.race === 'resync') synced('automatic');
-    } else if (site.previews.length === 2) {
-      if (server.failBuild) return { ...done('preview', 'failed', {}), state: 'failed', error: UNAVAILABLE };
-      if (server.race === 'building') push(B);
-    }
-    site.preview = `sr_${String(site.previews.length).repeat(32)}`;
-    site.builtFrom = site.selected;
-    site.builtAt = site.attempt;
-    const result = { siteRelease: site.preview, generation: site.previews.length, ...server.result };
-    if (server.replaceAfter === site.previews.length) site.preview = answers.SR_OLD;
-    return done('preview', `preview-${site.previews.length}`, result);
-  }
-
-  function syncForCode(input) {
-    site.syncs.push(input);
-    if (server.reading === 'fails') throw { coreError: UNAVAILABLE };
-    if (server.race === 'before-sync') push(B);
-    const operation = synced('code-sync', server.reading === 'selects');
-    if (server.race === 'preview') site.preview = answers.SR_OLD;
-    if (server.race === 'source') push(B);
-    if (server.race === 'result') operation.result.results[0].selected.snapshot = 'ss_other';
-    if (server.race === 'missing') operation.result.results = [];
-    return operation;
-  }
+  const finished = ({ id }) =>
+    id === 'push'
+      ? answers.operation('sync', { results: [] })
+      : answers.operation('preview', { siteRelease: BUILT, diagnostics: [], ...site.result });
 
   function handlers() {
-    const finished = new Map();
-    const kept = (operation) => {
-      finished.set(operation.id, operation);
-      return operation;
-    };
-    return {
-      'sources.list': () => {
-        if (server.failList && site.syncs.length) throw { coreError: UNAVAILABLE };
-        const selected = { snapshot: site.selected };
-        return { site: 'my-site', sources: [{ id: 'content', plugin: 'cli-push', selected }] };
-      },
-      'sources.push': () => kept(push(A)),
-      'sources.sync': (input) => kept(syncForCode(input)),
-      'sites.status': () => ({
-        ...answers.siteStatus,
-        preview: site.preview ? { site_release: site.preview } : null,
-        previewVersion: site.preview ? previewVersion() : null,
-      }),
+    const selected = { snapshot: 'ss_initial' };
+    const all = {
+      'sources.list': () => ({ site: 'my-site', sources: [{ id: 'content', plugin: 'cli-push', selected }] }),
+      'sources.push': push,
+      'sites.status': status,
       'sites.list': () => answers.sitesList,
-      'channels.preview': (input) => kept(preview(input)),
-      'operations.wait': ({ id }) => finished.get(id),
+      'channels.preview': preview,
+      'operations.wait': finished,
     };
+    const recorded = (name) => (input) => {
+      asked.push(name);
+      return all[name](input);
+    };
+    return Object.fromEntries(Object.keys(all).map((name) => [name, recorded(name)]));
   }
 
   before(async () => {
@@ -122,9 +102,8 @@ describe('preview: the tables that new site code names', () => {
     env = { ...home.env, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
   });
   beforeEach(() => {
-    fake.requests.length = 0;
-    server = { newCode: true, reading: 'selects', result: {} };
-    site = { attempt: 40, selected: 'ss_initial', preview: null, builtFrom: null, previews: [], syncs: [] };
+    asked = [];
+    site = { newCode: true, preview: null, liveRevision: null, operations: [], result: {} };
     Object.assign(fake.handlers, handlers());
   });
   after(async () => {
@@ -132,230 +111,121 @@ describe('preview: the tables that new site code names', () => {
     await home?.cleanup();
   });
 
-  /** A linked project whose last commit has `siteYaml`; content/ has a page and the table moves.csv. */
-  async function project(name, siteYaml = REDIRECTS) {
-    const cwd = path.join(home.root, name);
-    await mkdir(path.join(cwd, 'content'), { recursive: true });
-    await mkdir(path.join(cwd, '.foliwake'));
-    await writeFile(path.join(cwd, 'content', 'index.md'), '---\nid: d\n---\n\n# Home\n');
-    await writeFile(path.join(cwd, 'content', 'moves.csv'), 'Source,Destination,Status\n/old,/,301\n');
+  function commitOf(cwd) {
+    const identity = ['-c', 'user.name=T', '-c', 'user.email=t@example.com'];
+    const git = (...args) => execFileSync('git', [...identity, ...args], { cwd, encoding: 'utf8' });
+    git('add', '--', 'site.yaml', 'collections');
+    git('commit', '--quiet', '--allow-empty', '-m', 'code');
+    return git('rev-parse', 'HEAD').trim();
+  }
+
+  /** The files of the code in the folder: `site.yaml`, and a collection that reads `table` when one is named. */
+  async function writeCode(cwd, siteYaml, table) {
     await writeFile(path.join(cwd, 'site.yaml'), siteYaml);
+    const collection = table ? JSON.stringify({ from: { path: table } }) : '{}';
+    await writeFile(path.join(cwd, 'collections', table ? 'events.json' : '.draft.json'), collection);
+  }
+
+  /** A linked project whose last commit has this code; content/ has a page and three tables. */
+  async function project(name, siteYaml, table = null) {
+    const cwd = path.join(home.root, name);
+    for (const folder of ['content', 'collections', '.foliwake'])
+      await mkdir(path.join(cwd, folder), { recursive: true });
+    await writeFile(path.join(cwd, 'content', 'index.md'), '---\nid: d\n---\n\n# Home\n');
+    for (const file of ['moves.csv', 'more.csv', 'events.csv'])
+      await writeFile(path.join(cwd, 'content', file), 'Source,Destination,Status\n/old,/,301\n');
     const link = { server: fake.origin, site: 'my-site', org: 'acme-org' };
     await writeFile(path.join(cwd, '.foliwake', 'connection.json'), JSON.stringify(link));
-    const identity = ['-c', 'user.name=T', '-c', 'user.email=t@example.com'];
-    const git = (args) => execFileSync('git', [...identity, ...args], { cwd });
-    git(['init', '--quiet']);
-    git(['add', 'site.yaml']);
-    git(['commit', '--quiet', '-m', 'code']);
-    return cwd;
+    execFileSync('git', ['init', '--quiet'], { cwd });
+    await writeCode(cwd, siteYaml, table);
+    return { cwd, commit: commitOf(cwd) };
   }
-  const lastPreview = async (cwd) =>
-    JSON.parse(await readFile(path.join(cwd, '.foliwake', 'last-preview.json'), 'utf8')).siteRelease;
 
-  test('the server reads the source for the new code, and the preview is built again on what it read', async () => {
-    const cwd = await project('first-day');
-    const run = await runCli(['preview'], { env, cwd });
+  async function previewed(cwd, ...flags) {
+    const run = await runCli(['preview', ...flags], { env, cwd });
     assert.equal(run.code, 0, run.stderr);
-    assert.deepEqual(site.syncs, [{ site: 'my-site', target: { source: 'content' }, validationCode: NEW_CODE }]);
-    assert.equal(site.previews.length, 2);
-    assert.deepEqual(site.previews[1].expect, { preview: `sr_${'1'.repeat(32)}` });
-    assert.equal(site.builtFrom, 'ss_with_tables');
-    assert.equal(await lastPreview(cwd), `sr_${'2'.repeat(32)}`);
-    assert.match(run.stdout, /Reading moves\.csv for the new site code, which names it…/);
-    assert.match(run.stdout, /Building the preview again on what the server read…/);
-    assert.match(run.stdout, new RegExp(`Preview sr_${'2'.repeat(32)} is ready`));
-    assert.match(run.stdout, /Redirects: the new site code reads moves\.csv, and the live code names no table\./);
+    return run;
+  }
+  const spoken = (run) => run.stderr.replace(/\s+/g, ' ');
+
+  test('a redirect table that only the new code names: told before publishing, with one build', async () => {
+    const { cwd } = await project('first-day', redirectsFrom('moves.csv'));
+    const text = await previewed(cwd);
+    assert.ok(spoken(text).includes(WARNING), text.stderr);
+    assert.deepEqual(asked, REQUESTS);
+    const json = await previewed(cwd, '--json');
+    assert.deepEqual(
+      json.json.problems.map(({ code, severity, message }) => [code, severity, message]),
+      [['PREVIEW_TABLES_UNREAD', 'warning', WARNING]],
+    );
   });
 
-  test('--json answers the preview that was built last', async () => {
-    const run = await runCli(['preview', '--json'], { env, cwd: await project('json') });
-    assert.equal(run.code, 0, run.stderr);
-    assert.equal(run.json.siteRelease, `sr_${'2'.repeat(32)}`);
-    assert.deepEqual(run.json.problems, []);
+  test('live code, or a commit that names no table: the same requests and no warning', async () => {
+    const plain = await project('no-table', PLAIN);
+    assert.doesNotMatch((await previewed(plain.cwd)).stderr, /only once/);
+    assert.deepEqual(asked, REQUESTS);
+    site.newCode = false;
+    const live = await project('live-code', redirectsFrom('moves.csv'));
+    assert.doesNotMatch((await previewed(live.cwd)).stderr, /only once/);
   });
 
-  test('a snapshot that has the tables already is kept: one preview', async () => {
-    server.reading = 'keeps';
-    const run = await runCli(['preview'], { env, cwd: await project('kept') });
-    assert.equal(run.code, 0, run.stderr);
-    assert.equal(site.syncs.length, 1);
-    assert.equal(site.previews.length, 1);
-    assert.doesNotMatch(run.stdout, /Building the preview again/);
+  test('code that a migration left waiting in the preview: a sync reads its tables, so no warning', async () => {
+    site.waiting = true;
+    const { cwd } = await project('waiting', redirectsFrom('moves.csv'));
+    assert.doesNotMatch((await previewed(cwd)).stderr, /only once/);
   });
 
-  test('code that is live already, or a commit that names no table: nothing is read again', async () => {
-    server.newCode = false;
-    const live = await runCli(['preview'], { env, cwd: await project('live-code') });
-    assert.equal(live.code, 0, live.stderr);
-    server.newCode = true;
-    const plain = await runCli(['preview'], { env, cwd: await project('no-table', 'version: 1\n') });
-    assert.equal(plain.code, 0, plain.stderr);
-    assert.deepEqual(site.syncs, []);
-    assert.equal(site.previews.length, 2, 'one preview for each of the two runs');
-    assert.doesNotMatch(live.stdout + plain.stdout, /Redirects: the new site code/);
+  test('when the live commit is not known, a preview with redirects is not warned about', async () => {
+    site.result = { redirects: REDIRECTS };
+    const { cwd } = await project('shown', redirectsFrom('moves.csv'), 'events.csv');
+    assert.doesNotMatch((await previewed(cwd)).stderr, /only once/);
+    site.liveRevision = `git:${'0'.repeat(40)}`;
+    assert.doesNotMatch((await previewed(cwd)).stderr, /only once/, 'a commit that this clone lacks');
   });
 
-  test('a preview that shows redirects is not told that it shows none', async () => {
-    server.reading = 'keeps';
-    server.result = { redirects: { accepted: true, rows: 1, omitted: 0, errors: 0, notes: 0, examples: [] } };
-    const run = await runCli(['preview'], { env, cwd: await project('shown') });
-    assert.equal(run.code, 0, run.stderr);
-    assert.doesNotMatch(run.stdout, /Redirects: the new site code/);
+  test('when the live commit is known, only the tables that it does not name are told', async () => {
+    const { cwd, commit } = await project('second-table', redirectsFrom('moves.csv'));
+    site.operations = [{ ...answers.openWrite, code_release: answers.CD, source_revision: `git:${commit}` }];
+    site.result = { redirects: REDIRECTS };
+    await writeCode(cwd, redirectsFrom('moves.csv', 'more.csv'), 'events.csv');
+    commitOf(cwd);
+    const both = spoken(await previewed(cwd));
+    assert.match(both, /The server reads events\.csv, more\.csv only once/);
+    assert.match(both, /run `foliwake preview`, `foliwake publish` and `foliwake publish --redirects` once more\./);
+
+    site.liveRevision = `git:${commitOf(cwd)}`;
+    assert.doesNotMatch((await previewed(cwd)).stderr, /only once/);
   });
 
-  async function refused(name, message, siteYaml) {
-    const cwd = await project(name, siteYaml);
+  test('a new table of a collection alone needs a plain publish', async () => {
+    const { cwd, commit } = await project('collection', PLAIN);
+    site.liveRevision = `git:${commit}`;
+    await writeCode(cwd, PLAIN, 'events.csv');
+    commitOf(cwd);
+    assert.match(spoken(await previewed(cwd)), /reads events\.csv only once.* and `foliwake publish` once more\./);
+  });
+
+  test('a preview that somebody built while the pages were being sent is not replaced', async () => {
+    site.replacedWhileSending = true;
+    const { cwd } = await project('sending', PLAIN);
     const run = await runCli(['preview', '--json'], { env, cwd });
     assert.equal(run.code, 1, run.stderr);
     assert.equal(run.json.siteRelease, null);
-    assert.match(run.json.problems[0].message, message);
-    assert.doesNotMatch(run.stdout + run.stderr, /is ready/);
-    await assert.rejects(lastPreview(cwd), { code: 'ENOENT' });
-  }
-
-  for (const build of [1, 2]) {
-    test(`a replacement after build ${build} is refused before saving`, async () => {
-      server.replaceAfter = build;
-      await refused(`replaced-${build}`, /The preview changed/);
-      assert.equal(site.preview, answers.SR_OLD);
-      assert.equal(site.previews.length, build);
-      assert.equal(site.syncs.length, build - 1);
-    });
-  }
-
-  test('a competing preview survives the second build', async () => {
-    server.race = 'preview';
-    await refused('competing-preview', /Another preview came first/);
-    assert.equal(site.previews[1].expect.preview, `sr_${'1'.repeat(32)}`);
+    assert.match(run.json.problems[0].message, /Another preview came first/);
     assert.equal(site.preview, answers.SR_OLD);
-  });
-
-  test('a preview built while the pages are being sent survives a plain preview', async () => {
-    server.race = 'sending';
-    await refused('sending', /Another preview came first/, 'version: 1\n');
-    assert.equal(site.previews[0].expect.preview, null);
-    assert.equal(site.preview, answers.SR_OLD);
-  });
-
-  for (const [name, yaml] of [
-    ['tables', REDIRECTS],
-    ['plain', 'version: 1\n'],
-  ]) {
-    test(`B pushes before the first build (${name}): refuse B's pages before saving`, async () => {
-      server.race = 'before-build';
-      await refused(`before-build-${name}`, /does not use the snapshot of content/, yaml);
-      assert.equal(site.builtFrom, B.pages);
-      assert.equal(site.previews.length, 1);
-      assert.equal(site.syncs.length, 0);
-    });
-  }
-
-  test('B pushes between the first build and the sync for the code: stop before rebuilding', async () => {
-    server.race = 'before-sync';
-    await refused('before-sync', /content.*changed/);
-    assert.equal(site.previews.length, 1);
-    assert.equal(site.builtFrom, A.pages);
-    assert.equal(site.syncs.length, 1);
-    assert.equal(site.selected, B.tables);
-    assert.equal(site.attempt, 43);
-  });
-
-  for (const scenario of ['resync', 'older-server']) {
-    test(`a plain preview accepts the pushed snapshot without another request (${scenario})`, async () => {
-      if (scenario === 'resync') server.race = 'resync';
-      else server.omitAttempt = 'push';
-      const cwd = await project(scenario, 'version: 1\n');
-      const run = await runCli(['preview'], { env, cwd });
-      assert.equal(run.code, 0, run.stderr);
-      assert.equal(site.builtAt, scenario === 'resync' ? 42 : 41);
-      assert.equal(site.builtFrom, A.pages);
-      assert.equal(await lastPreview(cwd), site.preview);
-      assert.equal(fake.rpcCalls('sites.status').length, 2);
-      assert.equal(fake.rpcCalls('sources.list').length, 1);
-      assert.equal(site.syncs.length, 0);
-    });
-  }
-
-  for (const id of ['push', 'code-sync']) {
-    test(`a missing attempt on the ${id} cannot establish consecutive reads`, async () => {
-      server.omitAttempt = id;
-      await refused(`missing-${id}`, /attempt/);
-      assert.equal(site.previews.length, 1);
-    });
-  }
-
-  test('B pushes after the sync for the code: refuse the new selection before rebuilding', async () => {
-    server.race = 'source';
-    await refused('source', /snapshot of content changed/);
-    assert.equal(site.previews.length, 1);
-    assert.equal(site.syncs.length, 1);
-    assert.equal(site.builtFrom, A.pages);
-    assert.equal(site.selected, B.pages);
-  });
-
-  for (const race of ['result', 'missing']) {
-    test(`a sync with no matching selection stops before rebuilding (${race})`, async () => {
-      server.race = race;
-      await refused(race, /snapshot of content changed|did not identify a snapshot for content/);
-      assert.equal(site.previews.length, 1);
-    });
-  }
-
-  test('a push after the selection check cannot become the saved preview', async () => {
-    server.race = 'building';
-    await refused('during-build', /does not use the snapshot of content/);
-    assert.equal(site.previews.length, 2);
-    assert.equal(site.builtFrom, 'ss_other');
-  });
-
-  test('a failed second build leaves the first on the server and saves neither locally', async () => {
-    server.failBuild = true;
-    await refused('failed-rebuild', /The preview did not succeed/);
-    assert.equal(site.previews.length, 2);
-    assert.equal(site.preview, `sr_${'1'.repeat(32)}`);
-    assert.equal(site.builtFrom, 'ss_pushed');
-    assert.equal(site.selected, 'ss_with_tables');
-  });
-
-  test('a failed selection lookup after a successful sync reports uncertainty', async () => {
-    server.failList = true;
-    const cwd = await project('list-unavailable');
-    const run = await runCli(['preview', '--json'], { env, cwd });
-    assert.equal(run.code, 0, run.stderr);
-    assert.equal(site.selected, 'ss_with_tables');
-    assert.equal(site.previews.length, 1);
-    assert.equal(await lastPreview(cwd), site.preview);
-    assert.match(run.json.problems[0].message, /Could not verify moves\.csv/);
-    assert.doesNotMatch(run.stderr, /did not read|would go live without/);
-  });
-
-  test('a failed sync leaves the first preview and a warning to retry', async () => {
-    server.reading = 'fails';
-    const cwd = await project('unread');
-    const run = await runCli(['preview', '--json'], { env, cwd });
-    assert.equal(run.code, 0, run.stderr);
-    assert.equal(site.previews.length, 1);
-    assert.equal(run.json.siteRelease, `sr_${'1'.repeat(32)}`);
-    assert.deepEqual(
-      run.json.problems.map(({ code, severity }) => [code, severity]),
-      [['PREVIEW_TABLES_UNREAD', 'warning']],
-    );
-    assert.match(run.stderr, /Could not verify moves\.csv for the new site code \(UNAVAILABLE: Try again\.\)/);
-    assert.match(run.stderr, /Run `foliwake preview` again before publishing/);
-    assert.doesNotMatch(run.stderr, /did not read|would go live without/);
+    await assert.rejects(readFile(path.join(cwd, '.foliwake', 'last-preview.json')), { code: 'ENOENT' });
   });
 
   test('--json has the sitemap of the result, which the text prints as a line', async () => {
-    server.newCode = false;
-    server.result = { sitemap: SITEMAP };
-    const cwd = await project('sitemap');
-    const text = await runCli(['preview'], { env, cwd });
-    assert.match(text.stdout, /Sitemap \/sitemap\.xml: 3 addresses\. Against live: 1 would come, 0 would go\./);
-    const json = await runCli(['preview', '--json'], { env, cwd });
-    assert.equal(json.code, 0, json.stderr);
-    assert.deepEqual(json.json.sitemap, SITEMAP);
-    server.result = {};
-    const none = await runCli(['preview', '--json'], { env, cwd });
-    assert.equal('sitemap' in none.json, false);
+    site.newCode = false;
+    site.result = { sitemap: SITEMAP };
+    const { cwd } = await project('sitemap', PLAIN);
+    assert.match(
+      (await previewed(cwd)).stdout,
+      /Sitemap \/sitemap\.xml: 3 addresses\. Against live: 1 would come, 0 would go\./,
+    );
+    assert.deepEqual((await previewed(cwd, '--json')).json.sitemap, SITEMAP);
+    site.result = {};
+    assert.equal('sitemap' in (await previewed(cwd, '--json')).json, false);
   });
 });

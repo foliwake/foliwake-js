@@ -317,28 +317,18 @@ const FIRST_RELEASE = { site_release: `sr_${'0'.repeat(32)}`, code_release: `cd_
  */
 function fakeCore({ pushError = null, live = FIRST_RELEASE } = {}) {
   const pushes = [];
-  const siteRelease = `sr_${'1'.repeat(32)}`;
-  const snapshot = 'ss_1';
-  const results = [{ source: 'content', accepted: true, snapshot, selected: { snapshot } }];
-  let preview = null;
   const core = {
     sources: {
       list: async () => ({ sources: [{ id: 'content', plugin: 'cli-push', selected: { snapshot: 'ss_1' } }] }),
       push: async (input) => {
         if (pushError) throw { coreError: pushError };
         pushes.push(input);
-        return { ...operation('sync', { results }), id: 'push' };
+        return operation('sync', {});
       },
     },
-    operations: {
-      wait: async ({ id }) => {
-        if (id === 'push') return operation('sync', { results });
-        preview = { site_release: siteRelease, inputs: { content: { snapshot } } };
-        return operation('preview', { siteRelease, diagnostics: [] });
-      },
-    },
+    operations: { wait: async () => operation('preview', { siteRelease: `sr_${'1'.repeat(32)}`, diagnostics: [] }) },
     sites: {
-      status: async () => ({ live, preview, previewVersion: preview }),
+      status: async () => ({ live, preview: null, previewVersion: null }),
       list: async () => ({ sites: [{ id: SITE, previewUrl: '-' }] }),
     },
     channels: { preview: async () => operation('preview', { siteRelease: `sr_${'1'.repeat(32)}` }) },
