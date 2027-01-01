@@ -1,6 +1,6 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/753d487762ee8174858bbf1f3903e159fa608bd7/packages/release-formats/src",
-  "commit": "753d487762ee8174858bbf1f3903e159fa608bd7",
+  "source": "https://github.com/foliwake/foliwake/tree/a28c7ec3bf1f9e16fde4b4b49f61b748be9da824/packages/release-formats/src",
+  "commit": "a28c7ec3bf1f9e16fde4b4b49f61b748be9da824",
   "license": "Apache-2.0",
   "changes": [
     {
@@ -16,7 +16,7 @@
   ],
   "modules": {
     "language-codes.ts": "e192617e23595dea143889aa3962a0e676162f0ded199297c89864638aef1d56",
-    "language-settings.ts": "84afc7f1236b44175060c3639883029562adb6ab890ee3840063749cd46e57bc",
+    "language-settings.ts": "2865c5c4345a40e404484e32df1f1f6d12f68a8b1eeee92b407d9cb124d8e106",
     "language-tags.ts": "88bdc47a8d4f7b0e881bc0f1a548ba89e4768477ccd3ca587a1f881b4c9e93fa",
     "robots-file.ts": "0d87d662abda3f30bfafa5589a4aed97d2de48cea4c9fc001acb9fff91e9776b"
   }
