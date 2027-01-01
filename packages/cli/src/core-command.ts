@@ -3,7 +3,8 @@
 // raw answer, which `--json` prints. Flags, texts and JSON are the engine CLI's own for the same command.
 // With the engine's runtime registered (local-runtime.ts) the same command also runs on this computer.
 import { Command, Errors, Flags } from '@oclif/core';
-import type { CoreCaller } from '@foliwake/core-contract';
+import type { PrettyPrintableError } from '@oclif/core/interfaces';
+import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
 import { type LocalCore, localRuntime } from './local-runtime.js';
 import { debugStack, errorText, failureOf } from './command-error.js';
@@ -26,6 +27,15 @@ const NO_SERVER =
   `set FOLIWAKE_SERVER, or sign in with \`${COMMAND} login\`.`;
 
 const UNCHANGED = 'Nothing was changed.';
+
+/** An action of the role table, as `sites.access` names them. */
+export type SiteAction = Extract<keyof CoreOutput<'sites.access'>['actions'], string>;
+
+/** The flags and arguments of a command line, as oclif parsed them. */
+export interface CommandLine {
+  flags: Record<string, unknown>;
+  args: Record<string, unknown>;
+}
 
 /** The entry name of a command's trace: its words joined by dots (`code:deploy` → `code.deploy`). */
 const commandSpanName = (id: string | undefined): string => (id ?? 'command').replaceAll(':', '.');
@@ -122,6 +132,14 @@ export abstract class CoreCommand extends Command {
     }),
   };
 
+  /**
+   * The action of the role that the write of this command needs, as `sites.access` names it. The role is looked at
+   * first, before anything else is asked about the site: so a caller who may not do it gets the same answer whatever
+   * the command line names, and learns nothing from the reads that come before the write. Null: the command only
+   * reads, or its first request is the write itself.
+   */
+  protected static readonly needs: SiteAction | null = null;
+
   /** True for a command whose work a local project folder allows (`page check`): see project-folder.ts. */
   protected static readonly worksOnProject: boolean = false;
 
@@ -129,6 +147,8 @@ export abstract class CoreCommand extends Command {
   protected onProject = false;
   /** The site line is printed once, whatever asks for the site. */
   private saidSite = false;
+  /** The command line as oclif parsed it in `init`. */
+  private given: CommandLine = { flags: {}, args: {} };
   /** The site of a server that the command is about. */
   private asked: CommandTarget | null = null;
 
@@ -154,7 +174,8 @@ export abstract class CoreCommand extends Command {
   async init(): Promise<void> {
     await super.init();
     // `parse()` without its command cannot type the flags of the subclass.
-    const { flags } = await this.parse();
+    const { flags, args } = await this.parse();
+    this.given = { flags, args };
     if (!this.needsCore(flags)) return;
     const text = (name: string) => (typeof flags[name] === 'string' ? (flags[name] as string) : undefined);
     const engine = localRuntime();
@@ -238,6 +259,25 @@ export abstract class CoreCommand extends Command {
     this.saidSite = true;
     const { siteLine } = await import('./project-folder.js');
     this.say(siteLine(site, from, this.target));
+    await this.requireRole(site);
+  }
+
+  /** The action this run needs of the role; a command whose run may only read answers null for that run. */
+  protected roleNeeded(_line: CommandLine): SiteAction | null {
+    return this.own.needs;
+  }
+
+  /**
+   * The one place where the role is looked at before the first read of a site. Refused as the server refuses the
+   * write (ROLE_FORBIDS, exit 1). A server that does not tell the role decides at the write, as before.
+   */
+  private async requireRole(site: string): Promise<void> {
+    const action = this.roleNeeded(this.given);
+    if (action === null) return;
+    const access = await this.core.sites.access({ site }).catch(() => null);
+    if (access?.actions[action] !== false) return;
+    const { roleForbids } = await import('./remote/core-failure.js');
+    throw roleForbids(action);
   }
 
   /** Runs `choose`; a server address or flag combination it refuses exits 2 with its message. */
@@ -272,7 +312,7 @@ export abstract class CoreCommand extends Command {
       // The untyped boundary: the operation's own schema checks what the JSON holds.
       return JSON.parse(rawInput);
     } catch {
-      this.error('--input is not valid JSON.');
+      this.error('--input is not valid JSON.', { exit: 2 });
     }
   }
 
@@ -289,13 +329,15 @@ export abstract class CoreCommand extends Command {
     await this.sayServer();
     const { sites } = await this.core.sites.list();
     const { origin } = this.target;
-    if (sites.length !== 1) this.error(`${sites.length} sites are available on ${origin}; choose one with --site.`);
+    if (sites.length !== 1) {
+      this.error(`${sites.length} sites are available on ${origin}; choose one with --site.`, { exit: 2 });
+    }
     return sites[0].id;
   }
 
   private async onlyLocalSite(local: LocalCore): Promise<{ site: string }> {
     const sites = await local.sites();
-    if (sites.length !== 1) this.error(`${sites.length} sites are configured; choose one with --site.`);
+    if (sites.length !== 1) this.error(`${sites.length} sites are configured; choose one with --site.`, { exit: 2 });
     return { site: sites[0].id };
   }
 
@@ -429,8 +471,19 @@ export abstract class CoreCommand extends Command {
   }
 
   protected refuseUnasked(message: string): never {
-    process.exitCode = 2; // with --json oclif exits 1 otherwise, whatever the error says
     this.error(message, { exit: 2 });
+  }
+
+  /**
+   * The one rule of exit codes, for every command on core. A refusal exits 1: the command line was complete, and the
+   * answer is no. Exit 2 is for a command line that lacks something (a flag, a value, a yes), and the call says so
+   * (`exit: 2`). `catch` gives the same code with --json.
+   */
+  error(input: Error | string, options: { code?: string; exit: false } & PrettyPrintableError): void;
+  error(input: Error | string, options?: { code?: string; exit?: number } & PrettyPrintableError): never;
+  error(input: Error | string, options: { code?: string; exit?: number | false } & PrettyPrintableError = {}): void {
+    if (options.exit === false) return super.error(input, { ...options, exit: false });
+    return super.error(input, { ...options, exit: options.exit ?? 1 });
   }
 
   protected noteProvisional(provisional: boolean): void {
@@ -451,7 +504,11 @@ export abstract class CoreCommand extends Command {
 
   // Anything that is not oclif's own goes through core's error shape and exits 1. Parse errors keep exit 2.
   protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {
-    if (error instanceof Errors.CLIError) return super.catch(error);
+    if (error instanceof Errors.CLIError) {
+      // With --json oclif prints the error and leaves the exit code at 1, whatever the error says.
+      if (typeof error.oclif.exit === 'number') process.exitCode ??= error.oclif.exit;
+      return super.catch(error);
+    }
     const failure = await failureOf(error);
     this.coreError = failure.coreError;
     const origin = this.local ? undefined : this.target?.origin;

@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { CoreCaller, Operation, SiteStatus } from './core-types.js';
 import { COMMAND } from './settings.js';
 import { ConnectRefused, type ConnectIO, projectCommit, signedInTo } from './connect.js';
+import { readTablesForCode, readingLine, redirectsWaitLine, unreadLine } from './new-code-tables.js';
 import { newCodeOf } from './publish-code.js';
 import { unknownKinds } from './files/data-paths.js';
 import type { FolderScan, SkippedPath } from './files/folder-scan.js';
@@ -16,6 +17,7 @@ import {
   type FilesTarget,
   type PushFile,
   contentPush,
+  contentRedirectTables,
   contentTables,
   contentScan,
   kindsNotKnownLine,
@@ -26,7 +28,7 @@ import {
 } from './project-files.js';
 import { operationProblemLines, operationProblems } from './render/operation-problems.js';
 import { type LeftOutLanguages, leftOutIn, leftOutLines } from './render/left-out-languages.js';
-import { sitemapLine } from './render/sitemap.js';
+import { type SitemapReport, sitemapIn, sitemapLine } from './render/sitemap.js';
 import { refresh, tableWarning } from './redirects/preview.js';
 import { type TableReport, resultOf } from './redirects/review.js';
 
@@ -158,6 +160,8 @@ export interface PreviewOutcome {
   redirects?: TableReport;
   /** The pages that the server reports as left out of the links between languages; absent: none, or it says nothing. */
   leftOutLanguages?: LeftOutLanguages;
+  /** What the server says of the sitemap with this preview live, as the text prints it; absent: it says nothing. */
+  sitemap?: SitemapReport;
   exit: number;
   siteRelease: string | null;
   previewUrl: string | null;
@@ -213,21 +217,31 @@ async function reportUnknownKinds(run: PreviewRun, { skipped }: FolderScan): Pro
   if (run.outcome.unknownKinds.length > 0) run.io.err(kindsNotKnownLine(run.outcome.unknownKinds));
 }
 
-/** What a preview sends: content/, to the site's source; `commit` is the code sent with it, whose collections count. */
+/** The tables of content/ that the sent commit names: all of them, and the redirect tables among them. */
+interface CommittedTables {
+  all: string[];
+  redirects: string[];
+}
+
+async function committedTables(cwd: string, sourceId: string, commit: string): Promise<CommittedTables> {
+  const all = await contentTables(cwd, sourceId, commit);
+  return { all, redirects: await contentRedirectTables(cwd, sourceId, commit) };
+}
+
+/** What a preview sends: content/, to the site's source, with the tables that the code sent with it names. */
 interface ContentToSend {
   scan: FolderScan;
   target: FilesTarget;
   source: { id: string; snapshot: string | null };
-  commit: string;
+  tables: readonly string[];
 }
 
 /** Sends content/ to the source of the site and waits until the server has read it. */
-async function sendContent(run: PreviewRun, { scan, target, source, commit }: ContentToSend): Promise<void> {
+async function sendContent(run: PreviewRun, { scan, target, source, tables }: ContentToSend): Promise<void> {
   const { core, site, io } = run;
   // Before anything is stored or pushed, so that a refusal of either does not hide it.
   await reportUnknownKinds(run, scan);
   run.outcome.notSent.push(...(await settleKinds(scan, target, io)));
-  const tables = await contentTables(run.cwd, source.id, commit);
   const { files } = await contentPush(scan, target, io, tables);
   io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${site} on ${target.origin}…`);
   const push = () => core.sources.push({ site, source: source.id, files, expect: { selected: source.snapshot } });
@@ -235,27 +249,69 @@ async function sendContent(run: PreviewRun, { scan, target, source, commit }: Co
   if (synced.state !== 'succeeded') throw failure('Reading the pages', synced);
 }
 
-/** Builds the preview from what the server read, on the committed code; its release. */
-async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Commit): Promise<string> {
+type Built = NonNullable<ReturnType<typeof resultOf>> & { siteRelease: string };
+
+/** A preview that the server built: its operation and its result, which names the release. */
+interface BuiltPreview {
+  operation: Operation;
+  result: Built;
+}
+
+/** Builds the preview from what the server read, on the committed code. `lead`: what is said before. */
+async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Commit, lead: string) {
   const status = await core.sites.status({ site });
-  io.out(`Building the preview with code ${commit.commit.slice(0, 7)}…`);
+  io.out(lead);
   const expect = { preview: status.preview?.site_release ?? null };
   const code = { bundle: commit.bundle, commit: commit.commit };
-  const previewed = await waitFor(core, await core.channels.preview({ site, pages: null, expect, code }));
-  const result = resultOf(previewed);
+  const operation = await waitFor(core, await core.channels.preview({ site, pages: null, expect, code }));
+  const result = resultOf(operation);
   if (result?.redirects) {
     outcome.redirects = result.redirects;
     tableWarning(result.redirects, io);
   }
-  if (previewed.state !== 'succeeded' || !result?.siteRelease) throw failure('The preview', previewed);
+  if (operation.state !== 'succeeded' || !result?.siteRelease) throw failure('The preview', operation);
+  return { operation, result: result as Built };
+}
+
+const TABLES = 'Whether this preview has new site code';
+
+/**
+ * The preview on the tables that new site code names (new-code-tables.ts): the server reads the source for that code,
+ * and the preview is built again on what it read. The first preview stays when there is nothing to read again.
+ */
+async function withCodeTables(
+  run: PreviewRun,
+  commit: Commit,
+  wanted: { source: string; tables: readonly string[] },
+  first: BuiltPreview,
+): Promise<BuiltPreview> {
+  if (wanted.tables.length === 0) return first;
+  const { core, site, io, outcome } = run;
+  const status = await optional(() => core.sites.status({ site }), TABLES, run);
+  const newCode = status ? newCodeOf(status, first.result.siteRelease, commit.commit) : null;
+  if (!newCode) return first;
+  io.out(readingLine(wanted.tables));
+  const read = await readTablesForCode(core, { site, ...wanted, newCode }, waitFor);
+  if (read.state === 'read') return buildPreview(run, commit, 'Building the preview again on what the server read…');
+  if (read.state === 'kept') return first;
+  const message = unreadLine(wanted.tables, read.reason);
+  io.err(message);
+  outcome.problems.push(problemOf({ code: 'PREVIEW_TABLES_UNREAD', severity: 'warning', message }));
+  return first;
+}
+
+/** Says what the server found in the preview it built; its release. */
+function reportBuilt({ io, outcome }: PreviewRun, { operation: previewed, result }: BuiltPreview): string {
   outcome.problems.push(...operationProblems(previewed));
   for (const line of operationProblemLines(previewed)) io.err(line);
   if (result.message) io.out(result.message);
   const sitemap = sitemapLine(result, result.message);
   if (sitemap) io.out(sitemap);
+  const sitemapReport = sitemapIn(result);
+  if (sitemapReport) outcome.sitemap = sitemapReport;
   const leftOut = leftOutIn(result);
   if (leftOut) outcome.leftOutLanguages = leftOut;
-  for (const line of leftOutLines(result)) io.out(line);
+  for (const line of leftOutLines(result, 'all')) io.out(line);
   return result.siteRelease;
 }
 
@@ -277,8 +333,15 @@ async function optional<T>(request: () => Promise<T>, what: string, { io, outcom
   }
 }
 
+/** The preview that is ready: its release, the commit of its code, and the redirect tables that commit names. */
+interface ReadyPreview {
+  siteRelease: string;
+  commit: string;
+  redirectTables: readonly string[];
+}
+
 /** Prints the address of the preview and how to publish it. */
-async function reportPreview(run: PreviewRun, siteRelease: string, commit: Commit): Promise<void> {
+async function reportPreview(run: PreviewRun, { siteRelease, commit, redirectTables }: ReadyPreview): Promise<void> {
   const { core, site, io, outcome } = run;
   Object.assign(outcome, { exit: 0, siteRelease });
   const listed = await optional(() => core.sites.list(), ADDRESS, run);
@@ -286,7 +349,11 @@ async function reportPreview(run: PreviewRun, siteRelease: string, commit: Commi
   outcome.previewUrl = url && url !== '-' ? url : null;
   io.out(`Preview ${siteRelease} is ready${outcome.previewUrl ? `: ${outcome.previewUrl}` : ''}.`);
   const built = await optional(() => core.sites.status({ site }), ADVICE, run);
-  if (built) for (const line of publishAdvice(built, siteRelease, commit.commit)) io.out(line);
+  if (!built) return;
+  for (const line of publishAdvice(built, siteRelease, commit)) io.out(line);
+  // A preview says nothing of redirects that only code which is not live names, so the command does.
+  const unseen = outcome.redirects === undefined && redirectTables.length > 0;
+  if (unseen && newCodeOf(built, siteRelease, commit) !== null) io.out(redirectsWaitLine(redirectTables));
 }
 
 const coreErrorOf = (error: unknown): { code: string; message: string } | undefined =>
@@ -334,8 +401,11 @@ export async function previewProject(
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
     const run = { core, cwd, site: connection.site, io, outcome };
     const selected = { id: source.id, snapshot: source.selected?.snapshot ?? null };
-    await sendContent(run, { scan, target, source: selected, commit: commit.commit });
-    const siteRelease = await buildPreview(run, commit);
+    const tables = await committedTables(cwd, source.id, commit.commit);
+    await sendContent(run, { scan, target, source: selected, tables: tables.all });
+    const first = await buildPreview(run, commit, `Building the preview with code ${commit.commit.slice(0, 7)}…`);
+    const wanted = { source: source.id, tables: tables.all };
+    const siteRelease = reportBuilt(run, await withCodeTables(run, commit, wanted, first));
     await saveLastPreview(cwd, {
       server: connection.server,
       site: connection.site,
@@ -343,7 +413,7 @@ export async function previewProject(
       commit: commit.commit,
       at: new Date().toISOString(),
     });
-    await reportPreview(run, siteRelease, commit);
+    await reportPreview(run, { siteRelease, commit: commit.commit, redirectTables: tables.redirects });
   } catch (error) {
     reportFailure(error, outcome, io, verbose);
   }

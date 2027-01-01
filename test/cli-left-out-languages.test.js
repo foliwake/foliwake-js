@@ -10,6 +10,9 @@ import { answerOf } from '../packages/cli/dist/step-answer.js';
 const ADVICE =
   'No page in another language links these pages. ' +
   'Write `lang` in the front matter, or in a path mapping rule of the source.';
+const COUNTED =
+  'Counted among the pages that this operation changed, or among all pages when it brought other site code; ' +
+  '`foliwake preview` counts all pages.';
 const group = (more) => ({
   where: 'folder',
   place: '/de',
@@ -53,16 +56,24 @@ test('one line for each group, by its place and its reason, then once what to wr
     '1 page that ends in /ru (/lessons/signs/ru): no `lang`; write `lang: ru`.',
     '2 pages that end in /en (/a/en, /b/en): its `lang` does not fit `lang: en-GB`.',
     ADVICE,
+    COUNTED,
   ]);
+});
+
+test('a result that looked at every page does not say which pages were counted; any other does', () => {
+  const lines = ['1 page in /de (/de/odd): no `lang`; write `lang: de`.', ADVICE];
+  assert.deepEqual(leftOutLines(report([group()]), 'all'), lines);
+  assert.deepEqual(leftOutLines(report([group()]), 'operation'), [...lines, COUNTED]);
+  assert.deepEqual(leftOutLines(report([group()])), [...lines, COUNTED]);
 });
 
 test('pages in groups that the server does not list are counted, before the advice', () => {
   const lines = leftOutLines(
     report([group(), group({ place: '/fr', tag: 'fr', pages: 2 })], { pages: 10, omitted: 3 }),
   );
-  assert.deepEqual(lines.slice(2), ['And 7 more pages elsewhere, not listed.', ADVICE]);
+  assert.deepEqual(lines.slice(2), ['And 7 more pages elsewhere, not listed.', ADVICE, COUNTED]);
   const one = leftOutLines(report([group()], { pages: 2, omitted: 1 }));
-  assert.deepEqual(one.slice(1), ['And 1 more page elsewhere, not listed.', ADVICE]);
+  assert.deepEqual(one.slice(1), ['And 1 more page elsewhere, not listed.', ADVICE, COUNTED]);
 });
 
 test('a result without the field, with no pages or in another form says nothing', () => {
@@ -82,6 +93,7 @@ test('a code release and a rollback print the lines after their own, and a faile
     'Released cd_1 (sr_1, generation 8).',
     '1 page in /de (/de/odd): no `lang`; write `lang: de`.',
     ADVICE,
+    COUNTED,
   ]);
   const failed = result({ state: 'failed', code: 'PUBLISH_CONFLICT', message: 'Live moved.', ...report([group()]) });
   assert.deepEqual(operationResultLines(failed, 'Rolled back to sr_0'), ['failed (PUBLISH_CONFLICT): Live moved.']);

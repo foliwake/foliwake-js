@@ -3,7 +3,9 @@
 // site.yaml sends none of it, and then nothing is said.
 import type { OperationResult, SiteStatus } from '../core-types.js';
 
-type Report = NonNullable<OperationResult['sitemap']>;
+/** What a result says of the sitemap: its address and how many addresses it lists, or why there is none. */
+export type SitemapReport = NonNullable<OperationResult['sitemap']>;
+type Report = SitemapReport;
 type LiveSitemap = NonNullable<NonNullable<SiteStatus['live']>['sitemap']>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;

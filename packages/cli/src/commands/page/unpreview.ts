@@ -4,6 +4,8 @@ import { CoreCommand } from '../../core-command.js';
 import { longWriteReport } from '../../render/operation-result.js';
 
 export default class PageUnpreview extends CoreCommand {
+  protected static readonly needs = 'preview' as const;
+
   static description =
     'Remove a page from the preview, live untouched: a page that is not live leaves the preview, a live page shows ' +
     'its live version there again. Refused when the preview is not the one you expected (core channels.unpreview)';

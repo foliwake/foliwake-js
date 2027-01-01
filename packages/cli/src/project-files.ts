@@ -116,8 +116,13 @@ export async function settleKinds(scan: FolderScan, target: FilesTarget, io: Con
  */
 export async function contentTables(cwd: string, sourceId: string, commit: string): Promise<string[]> {
   const collections = tablePathsOf(collectionInputs(await readCollectionTexts(cwd, commit)), sourceId);
-  const redirects = redirectTables(await committedText(cwd, commit, 'site.yaml'), sourceId);
+  const redirects = await contentRedirectTables(cwd, sourceId, commit);
   return [...new Set([...collections, ...redirects])].sort();
+}
+
+/** Those of `contentTables` that site.yaml of the sent commit names as redirect tables. */
+export async function contentRedirectTables(cwd: string, sourceId: string, commit: string): Promise<string[]> {
+  return redirectTables(await committedText(cwd, commit, 'site.yaml'), sourceId);
 }
 
 /**

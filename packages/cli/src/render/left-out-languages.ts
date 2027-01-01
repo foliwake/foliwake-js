@@ -2,6 +2,7 @@
 // a publication, a code release or a rollback reports them (`leftOutLanguages`). The words are the ones the engine's
 // dashboard uses. A server that sends no such field is told of nothing.
 import type { OperationResult } from '../core-types.js';
+import { COMMAND } from '../settings.js';
 
 export type LeftOutLanguages = NonNullable<OperationResult['leftOutLanguages']>;
 type Group = LeftOutLanguages['groups'][number];
@@ -35,13 +36,26 @@ const ADVICE =
   'Write `lang` in the front matter, or in a path mapping rule of the source.';
 
 /**
- * The lines about the pages a result leaves out: one for each group the server lists, how many pages are in groups it
- * does not list, and once what to write. None without such pages.
+ * Which pages the server looked at for its report. `all`: every page, as a preview does and a release that brings
+ * other site code. `operation`: what any other result may be: the pages that the operation changed, unless it
+ * brought other code. So the same release can name more pages at its publication than a rollback to it does.
  */
-export function leftOutLines(result: unknown): string[] {
+export type LeftOutScope = 'all' | 'operation';
+
+const COUNTED =
+  'Counted among the pages that this operation changed, or among all pages when it brought other site code; ' +
+  `\`${COMMAND} preview\` counts all pages.`;
+
+/**
+ * The lines about the pages a result leaves out: one for each group the server lists, how many pages are in groups it
+ * does not list, once what to write, and which pages were counted when that may be fewer than all. None without such
+ * pages.
+ */
+export function leftOutLines(result: unknown, scope: LeftOutScope = 'operation'): string[] {
   const report = leftOutIn(result);
   if (report === null || report.pages === 0) return [];
   const rest = report.pages - report.groups.reduce((sum, group) => sum + group.pages, 0);
   const more = rest > 0 ? [`And ${rest} more ${rest === 1 ? 'page' : 'pages'} elsewhere, not listed.`] : [];
-  return [...report.groups.map(groupLine), ...more, ADVICE];
+  const counted = scope === 'all' ? [] : [COUNTED];
+  return [...report.groups.map(groupLine), ...more, ADVICE, ...counted];
 }

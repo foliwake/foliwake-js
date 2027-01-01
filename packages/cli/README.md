@@ -117,6 +117,12 @@ nobody who has no terminal. `--json` is only a format of the answer, and `--expe
 release you saw: none of them is a yes. Without a release, `release rollback --json` prints the plan and changes
 nothing.
 
+One meaning has one exit code, with `--json` as without it. Exit 2 is for a command line that lacks something: a flag,
+a value, or the yes. A refusal of a complete command line exits 1: live is not the release that `--expect` names, a
+role may not do it, there is nothing to take away. `release rollback`, `code rollback`, `page unpublish` and
+`page unpreview` ask the server for your role first, before they read anything else about the site. A sign-in or key
+that may not do it gets `ROLE_FORBIDS` whatever release or page the command line names.
+
 `operation recover` asks only when something may go live. A publication, rollback, unpublish or code release can stop
 on its way, so that nobody knows whether it arrived; recovery may bring it live now. The command names each one: its
 pages, release or commit, when it began, and redirects that go with it. The server does not always know about
@@ -970,7 +976,12 @@ No page in another language links these pages. Write `lang` in the front matter,
 ```
 
 One line stands for one folder, or one ending of the addresses, and one reason, with the paths of its first pages.
-Nothing is printed when the server reports no such page, or is older and reports nothing. `--json` has the report as
+Nothing is printed when the server reports no such page, or is older and reports nothing.
+
+The server counts among the pages that an operation changed, and among all pages when the operation brought other
+site code. A preview counts all pages. So a rollback can name fewer pages than the publication of the same release
+did: the publication came with new code, the rollback changed two pages. As many pages are left out on live after
+both. Where the count may be of the changed pages only, a last line says so. `--json` has the report as
 the server sends it, in `leftOutLanguages`: in the object of `preview --json`; in `operation.result` of `publish --json`
 and, when the pages went live with new code (`operation` is `null` then), beside `siteRelease`; in the result of the
 other commands.
@@ -1217,9 +1228,13 @@ and checks the expected live release. Redirect commands require a server that su
 - `leftOutLanguages`: only when the pages went live with new code and the server reports
   [pages without their other languages](#pages-without-their-other-languages); else the report is in
   `operation.result`.
+- `sitemap`: only when the pages went live with new code and the server says something of the sitemap: its `target`
+  and how many `urls` it lists, or why there is `none`; else it is in `operation.result`.
 
 With pages named by file or with `--page`, only those pages are chosen. If none needs publishing, `--redirects`
 still offers the table. Without that flag, the command leaves live and its code alone in this case (`nothing`, exit 0).
+`publish --redirects` that names no page and finds no row to add, replace, remove or leave out is `nothing` and
+exit 0 too, with or without a terminal and `--yes`: there is nothing to agree to.
 When nobody agreed to a publication (no `--yes`, or no `--with-code` where there is new code) the outcome is
 `refused` with exit 2.
 
@@ -1271,6 +1286,8 @@ Plain `preview --json` answers one object, also when it is refused (exit 1):
 - `redirects` holds the server's table report when available, including `accepted`, `errors` and `omitted`.
 - `leftOutLanguages`: the server's report of [pages without their other
   languages](#pages-without-their-other-languages), when it has one.
+- `sitemap`: what the server says of the sitemap with this preview live, as the text prints it: `target`, `urls`,
+  `none` with the reason when there is no sitemap, and `changes` against live. Absent when the server says nothing.
 - `problems`: what the server found in the pages (`code`, `severity`, `file`, `line`, `message`, `hint` and so on), or
   one problem that says why the preview stopped. With exit 0 there are warnings only, for example that the address of
   the new preview could not be read. Such a warning can also stand after the error of a refused preview.
@@ -1290,6 +1307,14 @@ problems on stderr, also with `--json`.
   push larger than 500 KB, or its request (paths and base64 data) larger than the server's 1 MB, smaller data files
   go by pointer too, largest first. Pages, images, companion records, sidecars and prepared companion files never
   go by pointer: when they alone are too large, the preview stops before anything is uploaded.
+- A server reads the tables of a source as its live code names them. When the commit that is sent names a table for
+  the first time (`redirects.from`, or a collection), the snapshot of the push has no such table yet. So when the
+  preview has new site code and the commit names tables of `content/`, the command has the server read the source
+  again for that code (as `foliwake source sync --code` does) and, when that selected another snapshot, builds the
+  preview again on it. `publish --with-code` then releases the code with its tables: the redirects of a new site
+  go live with its first release. A preview still shows no redirects that only code which is not live names, and the
+  command says so; `publish` names them before it releases the code. When the reading fails, the first preview
+  stays, with the warning `PREVIEW_TABLES_UNREAD`.
 - A redirect CSV named in `redirects.from` in the commit's `site.yaml` for the pushed source travels inline, even
   above 256 KiB. A pointer for it stops the push. If it cannot fit with the other inline files in 500,000 bytes,
   [use a synced folder or Google Sheets](#import-a-large-table). Set `redirects.from` to the new inputs,
@@ -2187,7 +2212,7 @@ Remove pages from the live site. Asks first. Refused when live is not the releas
 - `--expect <value>`: the live site release you saw (sr_…, as `site status` shows it); refused when live is another one
 - `--input <value>`: raw JSON for the full operation input; overrides the other input flags
 - `--latest-live`: expect the live release as it is now (read once, before the request)
-- `--redirects`: include the redirect table, alone when no pages are named
+- `--redirects`: include the redirect table, in one release with the named pages
 - `--site <value>`: site id (default: the site this folder is linked to, else the only site on the server)
 - `--wait-timeout <value>`: limit of the wait for this write's cache refresh, in seconds (default: settle delay + 30 s);
   still pending then: exit 3, `operation recover` finishes it

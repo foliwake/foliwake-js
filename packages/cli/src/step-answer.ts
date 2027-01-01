@@ -3,9 +3,10 @@
 // records tells this request from the same one of another person. So the step is neither sent again nor looked up.
 import type { Operation, OperationResult } from './core-types.js';
 import { ConnectRefused } from './connect-choices.js';
+import { refusalReason } from './redirects/display.js';
 import { succeeded } from './render/operation-result.js';
 import { type LeftOutLanguages, leftOutIn } from './render/left-out-languages.js';
-import { sitemapLine } from './render/sitemap.js';
+import { type SitemapReport, sitemapIn, sitemapLine } from './render/sitemap.js';
 
 const REFUSED: ReadonlySet<string> = new Set(['failed', 'conflict', 'superseded']);
 /** No answer, or one that does not say how the step ended. */
@@ -37,6 +38,8 @@ export interface StepAnswer {
   redirectsNote: string | null;
   /** What the server says of the sitemap, as one line; null: nothing. */
   sitemapNote: string | null;
+  /** The same as the server's fields, for --json; null: it says nothing. */
+  sitemap: SitemapReport | null;
   /** The pages that the server reports as left out of the links between languages; null: none, or it says nothing. */
   leftOutLanguages: LeftOutLanguages | null;
 }
@@ -50,6 +53,7 @@ const without = (outcome: StepAnswer['outcome'], code: string, message: string):
   refreshPending: false,
   redirectsNote: null,
   sitemapNote: null,
+  sitemap: null,
   leftOutLanguages: null,
 });
 
@@ -66,7 +70,8 @@ function reasonOf(result: OperationResult): string {
 
 /** A server with redirect tables reports what became of them. */
 function redirectsNoteIn({ redirects }: OperationResult): string | null {
-  return redirects?.accepted === false ? (redirects.message ?? 'the server does not say why.') : null;
+  if (redirects?.accepted !== false) return null;
+  return refusalReason(redirects) ?? 'the server does not say why.';
 }
 
 const answered = (result: OperationResult): StepAnswer => ({
@@ -78,6 +83,7 @@ const answered = (result: OperationResult): StepAnswer => ({
   refreshPending: result.delivery?.state === 'pending',
   redirectsNote: redirectsNoteIn(result),
   sitemapNote: succeeded(result) ? sitemapLine(result) : null,
+  sitemap: succeeded(result) ? sitemapIn(result) : null,
   leftOutLanguages: succeeded(result) ? leftOutIn(result) : null,
 });
 

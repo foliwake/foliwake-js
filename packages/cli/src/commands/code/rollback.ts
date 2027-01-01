@@ -4,6 +4,8 @@ import { CoreCommand } from '../../core-command.js';
 import { longWriteReport } from '../../render/operation-result.js';
 
 export default class CodeRollback extends CoreCommand {
+  protected static readonly needs = 'code.release' as const;
+
   static description =
     'Make earlier live code live again; pages stay as they are. Asks first. Refused when live is not the release you ' +
     'expected (core code.rollback)';

@@ -10,7 +10,7 @@ import {
   incomplete,
   needsOmissions,
   resultOf,
-  reviewFlags,
+  pagesReviewFlags,
   reviewLines,
   reviewOf,
   reviewQuestion,
@@ -19,6 +19,8 @@ import { CoreCommand } from '../../core-command.js';
 import { longWriteReport } from '../../render/operation-result.js';
 
 export default class PageUnpublish extends CoreCommand {
+  protected static readonly needs = 'publish.live' as const;
+
   static description =
     'Remove pages from the live site. Asks first. Refused when live is not the release you expected ' +
     '(core channels.unpublish)';
@@ -34,7 +36,7 @@ export default class PageUnpublish extends CoreCommand {
 
   static flags = {
     ...CoreCommand.siteFlags,
-    ...reviewFlags,
+    ...pagesReviewFlags,
     ...CoreCommand.expectLiveFlags,
     ...CoreCommand.yesFlag,
     ...CoreCommand.refreshWaitFlag,

@@ -3,12 +3,12 @@ import type { ConnectIO } from '../connect.js';
 import { oneLine } from '../lib/plain-text.js';
 import { list } from './read.js';
 import { type TableReport, checkTable, refreshTable, resultOf } from './review.js';
-import { countOf, countsOf, location } from './display.js';
+import { countOf, countsOf, location, refusalReason } from './display.js';
 
 export function tableWarning(report: TableReport, io: ConnectIO) {
   if (!report.accepted) {
-    const reason = report.message ? ' ' + oneLine(report.message) : '';
-    io.err(`The redirect table was refused.${reason} ${checkTable} ${refreshTable}`);
+    const why = refusalReason(report);
+    io.err(`The redirect table was refused.${why ? ` ${why}` : ''} ${checkTable} ${refreshTable}`);
   } else if (report.omitted) {
     io.err(`The preview left out ${countOf(report.omitted, 'redirect row')}. ${checkTable}`);
   }
