@@ -58,7 +58,8 @@ class Reader<Value> implements IndexedFile<Value> {
   }
 
   get stats(): IndexedFileStats {
-    return { ...this.reads.counters };
+    const { counters, parts } = this.reads;
+    return { ...counters, transport: parts.transport, fallback: parts.fallback };
   }
 
   async get(lookup: LookupKey, options: { signal?: AbortSignal } = {}): Promise<Value | null> {
@@ -159,12 +160,14 @@ function absolute(url: string | URL): string {
 
 /**
  * Opens an indexed file (`.fwix`) by its URL with one request, the first 64 KiB, and checks its header, meta and
- * index. Later calls read only the index pages and blocks they need, each with one bounded range request.
+ * index. Later calls read only the index pages and blocks they need, each with one bounded range request, or as one or
+ * two slices that every cache may keep where the server offers them.
  *
  * @param url - Where the file is; resolved once, against the page. A redirect is followed here, and later calls read
  *   the address it led to. That address must keep answering the same file: a change is `FILE_CHANGED` when the server
  *   sends a strong `ETag` or the size differs, and can go unnoticed otherwise.
- * @param options - The signal of the opening, the tags the caller accepts, the cache's bounds, whole-file mode.
+ * @param options - The signal of the opening, the tags the caller accepts, the cache's bounds, slices,
+ *   whole-file mode.
  * @returns The open file. It holds no connection and needs no closing.
  */
 export async function openIndexedFile<Value = IndexedValue>(
@@ -174,7 +177,8 @@ export async function openIndexedFile<Value = IndexedValue>(
   const limits = fileLimits(options);
   const { signal, accept } = options;
   if (accept !== undefined && !Array.isArray(accept)) throw invalidArgument('accept must be a list of tags');
-  const opening = { wholeBytes: limits.wholeBytes, ...(signal && { signal }), ...(accept && { accept }) };
+  const reading = { wholeBytes: limits.wholeBytes, useSlices: options.slices !== false };
+  const opening = { ...reading, ...(signal && { signal }), ...(accept && { accept }) };
   try {
     return new Reader<Value>(await FileReads.open(absolute(url), opening, limits), limits);
   } catch (error) {

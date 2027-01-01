@@ -26,6 +26,12 @@ export interface OpenIndexedFileOptions {
   parallel?: number;
   /** The most bytes one `prefetch` call may request; the first read that does not fit ends it. Default 256 KiB. */
   prefetchBudgetBytes?: number;
+  /**
+   * Reads the file's public slices where the server offers them: fixed parts that the browser and every cache on the
+   * way may keep. A page (`scan`, `prefix`) reads up to its first record by ranges all the same. `false` always reads
+   * byte ranges, which no cache keeps. Default true.
+   */
+  slices?: boolean;
   /** Reads the whole file with one plain GET and answers every call from memory. Default false. */
   whole?: boolean;
   /**
@@ -53,16 +59,29 @@ export interface IndexedFileMeta {
   readonly bytes: number;
 }
 
-/** What the file cost so far. */
+/** How an open file reads its parts: from public slices, with byte ranges, or from memory when all of it is there. */
+export type IndexedFileTransport = 'slices' | 'ranges' | 'memory';
+
+/**
+ * Why an open file went from slices to ranges: a slice answered with another status, with a `Content-Encoding` or with
+ * another length, or the bytes of the slices were damaged.
+ */
+export type IndexedFileFallback = 'status' | 'encoding' | 'length' | 'damaged';
+
+/** What the file cost so far, and how it is read. */
 export interface IndexedFileStats {
-  /** HTTP requests sent. */
+  /** HTTP requests made. A slice that the browser's own cache answers counts too. */
   readonly requests: number;
-  /** Body bytes received. */
+  /** Body bytes received, from the network or from the browser's own cache. */
   readonly bytes: number;
   /** Blocks and index pages answered from memory. */
   readonly cacheHits: number;
-  /** Requests aborted because nobody waited for them any more. */
+  /** Requests aborted because nobody needed them any more. */
   readonly aborted: number;
+  /** How parts that are not in memory are read now. */
+  readonly transport: IndexedFileTransport;
+  /** Why the file went from slices to ranges, which it keeps until it is opened again; null while it did not. */
+  readonly fallback: IndexedFileFallback | null;
 }
 
 /** The values of a key's parts, in order: all of them for one record, the leading ones for a range. */
@@ -75,7 +94,7 @@ export type LookupKey = KeyParts | Uint8Array;
 export interface ReadBudget {
   /** Requests. Default 8. */
   requests?: number;
-  /** Bytes requested. Default 1 MiB. */
+  /** Bytes requested: of a slice, all of it. Default 1 MiB. */
   bytes?: number;
 }
 
