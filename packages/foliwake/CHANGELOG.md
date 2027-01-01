@@ -1,5 +1,14 @@
 # foliwake
 
+## 0.34.0
+
+### Patch Changes
+
+- Updated dependencies [c3c9c5b]
+- Updated dependencies [02c0711]
+- Updated dependencies [3cbc874]
+  - @foliwake/cli@0.34.0
+
 ## 0.33.0
 
 ### Patch Changes
