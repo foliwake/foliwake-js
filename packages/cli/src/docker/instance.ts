@@ -44,6 +44,10 @@ export interface ShownEnv {
   otlpEndpoint: string | null;
   storageKeySet: boolean;
   otlpHeadersSet: boolean;
+  /** The size of Varnish's storage for slices of large indexed files; null: it has none. */
+  slicesSize: string | null;
+  /** Readers are told that slices exist. */
+  offersSlices: boolean;
 }
 
 export interface PublishedPort {
@@ -108,6 +112,8 @@ export function shownEnv(entries: readonly string[]): ShownEnv {
     otlpEndpoint: value('OTEL_EXPORTER_OTLP_ENDPOINT'),
     storageKeySet: value('FOLIWAKE_STORAGE_SECRET_ACCESS_KEY') !== null,
     otlpHeadersSet: value('OTEL_EXPORTER_OTLP_HEADERS') !== null,
+    slicesSize: value('VARNISH_SLICES_SIZE'),
+    offersSlices: value('FOLIWAKE_SLICES') !== null,
   };
 }
 

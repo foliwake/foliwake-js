@@ -28,9 +28,24 @@ export const ENV_KEYS = [
   'FOLIWAKE_CACHE_URL',
   'FOLIWAKE_CACHE_BACKEND',
   'VARNISH_PORT',
+  // `--cache-slices` and `--offer-slices` (slices.ts): Varnish's storage for slices, and the offer to readers.
+  'VARNISH_SLICES_SIZE',
+  'FOLIWAKE_CACHE_SLICE_STORAGE',
+  'FOLIWAKE_SLICES',
   // Not read by Compose: the image before the last `update`, for the rollback hint of `status`.
   'FOLIWAKE_PREVIOUS_IMAGE',
 ] as const;
 
 export type EnvKey = (typeof ENV_KEYS)[number];
 export type EnvValues = Partial<Record<EnvKey, string>>;
+
+const SLICE_KEYS: readonly string[] = ['VARNISH_SLICES_SIZE', 'FOLIWAKE_CACHE_SLICE_STORAGE', 'FOLIWAKE_SLICES'];
+
+/** Keys that an operator may have set by hand before the CLI knew them. */
+export const isSliceKey = (key: string): boolean => SLICE_KEYS.includes(key);
+
+/** Whether the CLI decides about `key` in these settings: about those of slices once `--cache-slices` was used. */
+export function isManaged(key: string, values: EnvValues): key is EnvKey {
+  if (!(ENV_KEYS as readonly string[]).includes(key)) return false;
+  return !isSliceKey(key) || SLICE_KEYS.some((each) => each in values);
+}

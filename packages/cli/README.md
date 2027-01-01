@@ -249,6 +249,38 @@ of `docker install` that fails or is stopped leaves no settings of a new instanc
 connection during a backup or a restore ends the work and removes its helper container; a restore says whether the data
 of the stopped server may have been changed.
 
+### Slices of large indexed files
+
+An indexed file over 8 MiB is sent by ranges, which no cache keeps. The server can also send it in slices of 16 KiB
+that browsers and the instance's Varnish (`--cache varnish`) keep. This is off by default, and is switched on in two
+steps:
+
+```sh
+foliwake docker configure --cache-slices 256M   # Varnish gets memory for slices alone
+foliwake docker configure --offer-slices        # readers are told that slices exist
+```
+
+- **The first step** starts Varnish again: the live sites do not answer meanwhile (4 to 15 seconds in our trials, and
+  that is no limit), and its cache is empty afterwards. The memory is in addition to that of the pages
+  (`VARNISH_SIZE`, 256M by default), and all sites of the server share it. Slices never push a page out.
+- **The second step** is refused, and changes nothing, until Varnish was seen to have that memory. It starts the server
+  again, and holds for every site of the server.
+- **Later commands** leave both as they are set. While Varnish has no memory for slices, for example after an update to
+  an engine that does not know them, it stores none and passes them on.
+- **Off in one step:** `--cache-slices none`, which starts Varnish again like the first step. Readers go back to ranges.
+  `--no-offer-slices` takes back the offer alone. Neither reaches copies that browsers have.
+- A command that was interrupted can be run again or taken back. `foliwake docker status` shows what is set, and
+  whether Varnish has memory for slices now (`yes`, `no` or `not known`).
+- Requests with a cookie pass by Varnish, so a site whose pages set cookies gets no slices from it.
+- **`FOLIWAKE_SLICES` in your own lines of `.env`** goes on working, for example for a cache of your own. Write the value
+  itself there: `docker` commands do not pass `FOLIWAKE_SLICES` on from your shell. The flags above, those that switch
+  off too, change nothing while the line is there and name its number. Remove the line first.
+- Slices need an engine image from 17 December 2026 or later. An older one does not know them: the instance runs
+  without them, whatever its settings say, and with them again after an update to a newer one. Images built from a
+  commit of 16 December may refuse to start with slices on; switch them off before you go back to one.
+- With slices on, a version of this package from before them refuses the instance's settings. Switch slices off before
+  going back to one.
+
 ### Back up an instance and bring it back
 
 ```sh
@@ -1943,11 +1975,15 @@ its .env are kept.
 - `--bind <value>`: address the port is published on (127.0.0.1 or 0.0.0.0)
 - `--cache <value>`: a Varnish in front of the live sites, on a port of its own (none: remove it)
 - `--cache-port <value>`: with --cache varnish: its port (default: the first free one from 8090)
+- `--cache-slices <value>`: with Varnish: memory of its own for slices of large indexed files, such as 256M, besides
+  that of the pages; Varnish starts again with an empty cache (none: remove it, and the offer)
 - `--domain <value>`: sites at &lt;site&gt;.live.&lt;domain&gt; and &lt;site&gt;.preview.&lt;domain&gt;
 - `--image <value>`: the image (tag or digest)
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--jaeger-port <value>`: with --traces jaeger: the UI port on 127.0.0.1
 - `--jaeger-store <value>`: with --traces jaeger: in memory (default) or on disk for a week
+- `--offer-slices` / --no-offer-slices: tell readers of large indexed files that slices exist, once Varnish has the
+  memory for them
 - `--otlp-endpoint <value>`: with --traces external: the OTLP/HTTP endpoint (headers from $OTEL_EXPORTER_OTLP_HEADERS or
   asked hidden)
 - `--port <value>`: port on this computer (the public address follows when it was the default

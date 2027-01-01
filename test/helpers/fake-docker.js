@@ -148,6 +148,8 @@ export class FakeDocker {
     this.upFailsAfterSwitch = null;
     /** `compose up` is stopped with both servers there; the new one is in this state (`created`: it never ran). */
     this.upLeavesBoth = null;
+    /** What `varnishadm storage.list` answers in the Varnish of an instance; null: as the server's rules ask for. */
+    this.storages = null;
   }
 
   /** Whether the engine in this image knows archives of a whole instance; asked by a name or by an id. */
@@ -317,6 +319,7 @@ export class FakeDocker {
       return ok(JSON.stringify([{ Id: id, Os, Architecture, RepoDigests: digest ? [digest] : [] }]));
     }
     if (first === 'exec' && args.at(-1) === 'compare') return this.compared;
+    if (first === 'exec' && args.at(-1).endsWith('storage.list')) return this.storages ?? this.storagesByRules(args[1]);
     if (first === 'exec') {
       const email = args[args.indexOf('--email') + 1];
       return ok(`One-time sign-in link for ${email} (15 minutes): ${LINK}\n`);
@@ -324,6 +327,16 @@ export class FakeDocker {
     if (first === 'compose') return this.compose(args.slice(1), env);
     if (['create', 'start', 'cp', 'rm'].includes(first)) return this.helper(args);
     return fail(`fake docker: unexpected ${args.join(' ')}`);
+  }
+
+  /** Varnish has a storage for slices when the server of its instance writes rules that name one. */
+  storagesByRules(varnishId) {
+    const projectOf = (container) => container.Config.Labels['com.docker.compose.project'];
+    const project = projectOf(this.containers.find(({ Id }) => Id === varnishId));
+    const ofInstance = this.containers.filter((container) => projectOf(container) === project);
+    const isNamed = ofInstance.some(({ Config }) => Config.Env.includes('FOLIWAKE_CACHE_SLICE_STORAGE=slices'));
+    const names = ['storage.Transient', 'storage.s0', ...(isNamed ? ['storage.slices'] : [])];
+    return ok(`Storage devices:\n${names.map((name) => `\t${name} = malloc\n`).join('')}`);
   }
 
   contextJson() {

@@ -8,6 +8,7 @@ import { type ContainerInfo, type Instance, containerOf, dataVolume } from './in
 import { copiesLine } from './remote/status.js';
 import { printable } from './runner.js';
 import { instanceDir, readEnvFile } from './settings-files.js';
+import { slicesText } from './slices.js';
 import { COMMAND } from '../settings.js';
 
 export interface InstanceSummary {
@@ -93,6 +94,8 @@ export interface InstanceStatus extends InstanceSummary {
   cli: string | null;
   /** The instance's Varnish (`--cache varnish`): where the live sites are cached; null without one. */
   cache: string | null;
+  /** That Varnish's storage for slices of large indexed files, and the offer of them; null without one. */
+  slices: string | null;
   /** The encrypted copies in a bucket, when they are set up: whether there is a good one that is new enough. */
   copies: string | null;
 }
@@ -123,6 +126,7 @@ export async function instanceStatus(ctx: DockerContext, instance: Instance): Pr
     settings: files ? dir : null,
     cli: server?.cli ?? null,
     cache: cacheText(instance),
+    slices: await slicesText(ctx, instance),
     copies: await copiesLine(ctx, instance),
   };
 }
@@ -145,6 +149,7 @@ export function statusLines(status: InstanceStatus): string[] {
     ['S3 key', status.storageKey],
     ['Traces', tracesText(status)],
     ['Cache', status.cache],
+    ['Slices', status.slices],
     ['Data volume', status.dataVolume],
     [
       'Settings',
