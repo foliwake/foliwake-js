@@ -4,19 +4,20 @@
 // so a second try starts clean.
 import { askerOf } from './asker.js';
 import { composeFile } from './compose-file.js';
-import { type DockerContext, DockerFailure } from './context.js';
+import { type DockerContext, DockerUsageError } from './context.js';
 import { type InstallPlan, type InstallRequest, planEnv, planInstall, planSummary } from './install-plan.js';
 import { writeVerified } from './env-verify.js';
-import { composeArgs, composeEnv, undoWrite } from './settings-files.js';
-import { failureText } from './runner.js';
-import { translatePortError } from './lifecycle.js';
+import { type PullPolicy, downloadMissing, extraImages, pullImage } from './images.js';
+import { dataVolume, findInstance } from './instance.js';
+import { withInstanceLock } from './instance-lock.js';
+import { composeArgs, composeEnv, hasSettings, undoUnlessDone } from './settings-files.js';
+import { startInstance } from './start.js';
+import { step } from './step.js';
 
 const READY = 'Foliwake is ready at ';
 const LINK = /one-time sign-in link \([^)]*\): (\S+)/;
 
 export interface InstallOptions {
-  /** Skip the final «Install?» question. */
-  yes?: boolean;
   /** Open the sign-in link in the browser: true/false, or undefined = ask in a terminal. */
   open?: boolean;
   /** When to pull the image (default always). */
@@ -27,50 +28,18 @@ export interface InstallOptions {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** When to pull: `always` (the default; a failed pull fails) or `missing` (only when the engine lacks the image). */
-export type PullPolicy = 'always' | 'missing';
-
-/**
- * The server image on this engine, by `pull` (default: `docker compose pull` with the instance's files). A failed pull
- * always fails the command (an expired registry sign-in must not pass for "up to date"); an image already on the
- * engine is used without pulling only with the `missing` policy, chosen explicitly (`install --pull missing`).
- */
-export async function pullImage(
+/** The ready block of the log once it is printed (or null after the timeout). */
+async function readyLog(
   ctx: DockerContext,
   name: string,
-  image: string,
-  policy: PullPolicy = 'always',
-  pull = () => {
-    const args = composeArgs(ctx.env, name, ['pull', '--quiet', 'foliwake']);
-    return ctx.docker.run(args, { env: composeEnv(ctx.env) });
-  },
-): Promise<void> {
-  if (policy === 'missing') {
-    const local = await ctx.docker.run(['image', 'inspect', '--format', '{{.Id}}', image]);
-    if (local.code === 0) {
-      ctx.err(`Using ${image} as it is on this engine (--pull missing).`);
-      return;
-    }
-  }
-  const pulled = await pull();
-  if (pulled.code === 0) return;
-  const denied = /denied|unauthorized|authentication required/i.test(pulled.stderr);
-  let hint = '';
-  if (denied && image.startsWith('ghcr.io/')) {
-    hint =
-      ' The image is private: sign in to the registry once with `docker login ghcr.io -u <GitHub user>` ' +
-      '(a token with read:packages), then try again.';
-  }
-  const local = policy === 'always' ? ' An image built on this engine is used with `install --pull missing`.' : '';
-  throw new DockerFailure(`Could not pull ${image}: ${failureText(pulled)}${hint}${local}`);
-}
-
-/** The ready block of the log once it is printed (or null after the timeout). */
-async function readyLog(ctx: DockerContext, name: string, timeoutMs: number): Promise<string | null> {
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<string | null> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const logs = await ctx.docker.run(['compose', '-p', name, 'logs', '--no-log-prefix', 'foliwake'], {
       env: composeEnv(ctx.env),
+      signal,
     });
     const at = logs.stdout.lastIndexOf(READY);
     if (at !== -1) return logs.stdout.slice(at);
@@ -79,13 +48,14 @@ async function readyLog(ctx: DockerContext, name: string, timeoutMs: number): Pr
   }
 }
 
-async function confirmPlan(ctx: DockerContext, plan: InstallPlan, options: InstallOptions): Promise<boolean> {
-  const summary = planSummary(plan);
-  if (!ctx.interactive || options.yes) {
-    ctx.err(`Installing ${summary}`);
-    return true;
-  }
-  return askerOf(ctx).confirm(`Ready: ${summary}. Install?`, true);
+/** Whether the name is as free as when the questions were asked: another command may have worked on it meanwhile. */
+async function checkStillFree(ctx: DockerContext, { name, reuseData }: InstallPlan): Promise<void> {
+  const { containers, volumes } = await findInstance(ctx, name);
+  const hasData = volumes.some((volume) => volume.name === dataVolume(name));
+  // Data with settings is an instance that was restored while the questions were asked.
+  const isRestored = hasData && hasSettings(ctx.env, name);
+  if (containers.length === 0 && hasData === reuseData && !isRestored) return;
+  throw new DockerUsageError(`${name} was changed by another command meanwhile. Nothing was installed; run it again.`);
 }
 
 /** Runs `install`; resolves to the exit status. Throws DockerUsageError (2) or DockerFailure (1). */
@@ -96,33 +66,25 @@ export async function runInstall(
 ): Promise<number> {
   if (ctx.interactive) askerOf(ctx).intro('Install Foliwake in Docker');
   const plan = await planInstall(ctx, request);
-  if (!(await confirmPlan(ctx, plan, options))) {
-    ctx.err('Nothing was changed.');
-    return 130;
-  }
+  ctx.err(`Installing ${planSummary(plan)}`);
   const cache = plan.cache?.cache ?? 'none';
   const compose = await composeFile({ name: plan.name, traces: plan.traces, cliVersion: ctx.cliVersion, cache });
-  const { dir, previous } = await writeVerified(ctx, plan.name, { compose, env: { values: planEnv(plan) } });
-  try {
-    await pullImage(ctx, plan.name, plan.image, options.pull ?? 'always');
-  } catch (error) {
+  await withInstanceLock(ctx, plan.name, 'install', async () => {
+    await checkStillFree(ctx, plan);
     // Only a folder this install created is removed; files that were there come back as they were.
-    await undoWrite(ctx.env, plan.name, previous);
-    throw error;
-  }
-  ctx.err(`Starting ${plan.name} (settings in ${dir}) …`);
-  const started = Date.now();
-  const up = await ctx.docker.run(composeArgs(ctx.env, plan.name, ['up', '-d', '--wait', '--wait-timeout', '180']), {
-    env: composeEnv(ctx.env),
+    await undoUnlessDone(ctx, plan.name, async () => {
+      const files = { compose, env: { values: planEnv(plan) } };
+      const { dir, platform } = await writeVerified(ctx, plan.name, files);
+      ctx.err(`Its settings are in ${dir}.`);
+      await pullImage(ctx, plan.image, platform, options.pull);
+      await downloadMissing(ctx, extraImages(compose), platform);
+    });
+    const remove = `\`foliwake docker remove ${plan.name}\` takes it away again.`;
+    await startInstance(ctx, plan.name, { hint: remove });
   });
-  if (up.code !== 0) {
-    throw new DockerFailure(
-      `${plan.name} did not start: ${translatePortError(failureText(up), plan.name)}\nSee \`foliwake docker ` +
-        `logs ${plan.name}\`; \`foliwake docker remove ${plan.name}\` takes it away again.`,
-    );
-  }
-  ctx.err(`Started; healthy after ${Math.round((Date.now() - started) / 1000)} s.`);
-  const log = await readyLog(ctx, plan.name, options.readyTimeoutMs ?? 30_000);
+  const reading = { doing: `Reading the sign-in link from the log of ${plan.name}` };
+  const timeoutMs = options.readyTimeoutMs ?? 30_000;
+  const log = await step(ctx, reading, (signal) => readyLog(ctx, plan.name, timeoutMs, signal));
   const link = log ? LINK.exec(log)?.[1] : undefined;
   ctx.out(`Foliwake is ready at ${plan.publicOrigin}/`);
   if (link) {

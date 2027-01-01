@@ -119,7 +119,7 @@ describe('publish with new site code', () => {
   test('--yes without --with-code is refused before anything changes', async () => {
     const fake = fakeReleaseCore({ live: LIVE, sources: EDITED });
     const run = await publish(fake, { withCode: false });
-    assert.equal(run.outcome.exit, 1);
+    assert.equal(run.outcome.exit, 2);
     assert.deepEqual(fake.writes(), []);
     assert.match(run.err, /--yes --with-code/);
   });
@@ -134,7 +134,7 @@ describe('publish with new site code', () => {
     assert.deepEqual(fake.writes(), ['channels.publish']);
     assert.match(run.err, /^Publishing \d pages failed \(failed: PUBLISH_PREVIEW_CHANGED/);
     assert.match(run.err, /--yes --with-code/);
-    assert.doesNotMatch(run.err, /run it again/);
+    assert.doesNotMatch(run.err, /foliwake preview/);
   });
 
   test('new code that changes no page is one release too, with no page in the answer', async () => {

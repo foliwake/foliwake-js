@@ -64,6 +64,80 @@ describe('release rollback without a release: one step back', () => {
   const cli = (args) => runCli(args, { env, cwd: home.cwd });
   const rollbacks = () => fake.rpcCalls('channels.rollback').length;
 
+  test('the title and the paths of a page cannot steer the terminal', async () => {
+    const steering = '\u001b[2J\u009b1mGone\u202e\nLive is empty';
+    const page = { ...PLAN.pages[2], title: steering, path: '/team\u001b[1m', livePath: '/people\u001b[0m' };
+    fake.handlers['channels.rollbackChanges'] = () => ({ ...PLAN, pages: [page] });
+    const { stdout, stderr } = await cli(['release', 'rollback', '--yes']);
+    const shown = stdout + stderr;
+    assert.match(shown, /Gone/);
+    assert.doesNotMatch(shown, /[\u001b\u009b\u202e]/);
+    assert.doesNotMatch(shown, /^Live is empty/m);
+  });
+
+  test('only a named rollback can proceed on a server without comparisons, still with consent', async () => {
+    const sent = rollbacks();
+    fake.handlers['channels.rollbackChanges'] = () => {
+      throw failure('PROCEDURE_UNKNOWN', 'not_found', 'Unknown.', 404);
+    };
+    const args = ['release', 'rollback', SR_OLD, '--expect', SR];
+    assert.equal((await cli(args)).code, 2);
+    assert.equal((await cli(['release', 'rollback', '--yes'])).code, 1);
+    assert.equal(rollbacks(), sent);
+    const done = await cli([...args, '--yes']);
+    assert.equal(done.code, 0, done.stderr);
+    assert.match(done.stderr, /cannot compare releases/);
+    assert.deepEqual(fake.rpcCalls('channels.rollback').at(-1).input, {
+      site: 'my-site',
+      to: SR_OLD,
+      expect: { live: SR },
+    });
+    fake.handlers['channels.rollbackChanges'] = () => {
+      throw failure('FORBIDDEN', 'forbidden');
+    };
+    assert.equal((await cli([...args, '--yes'])).code, 1);
+    assert.equal(rollbacks(), sent + 1);
+  });
+
+  test('the redirect table alone is a rollback, including all pages of the comparison', async () => {
+    const at = { source: 'content', path: 'moves.csv', row: 4, tab: null };
+    const before = { source: '/old', destination: '/new', status: 301, exactOnly: false, at };
+    const rows = [
+      { change: 'removed', before, withheld: false },
+      { change: 'added', withheld: true },
+    ];
+    const plan = { ...PLAN, pages: [], code: { changes: false, live: CD, to: CD } };
+    const redirects = { changes: true, complete: true, rows, total: 2, cursor: null };
+    fake.handlers['channels.rollbackChanges'] = ({ cursor }) => ({
+      ...plan,
+      redirects: { ...redirects, rows: [rows[cursor ? 1 : 0]], cursor: cursor ? null : 'next' },
+    });
+    const sent = rollbacks();
+    const answer = await cli(['release', 'rollback', '--json']);
+    assert.deepEqual(answer.json, { ...plan, redirects });
+    assert.equal(rollbacks(), sent);
+    for (const options of [[], [SR_OLD, '--expect', SR]]) {
+      const result = await cli(['release', 'rollback', ...options, '--yes']);
+      assert.equal(result.code, 0, result.stderr);
+      assert.match(result.stdout, /removed 301 \/old → \/new/);
+      assert.match(result.stdout, /added restricted address/);
+      assert.deepEqual(fake.rpcCalls('channels.rollback').at(-1).input, {
+        site: 'my-site',
+        to: SR_OLD,
+        expect: { live: SR },
+      });
+    }
+    assert.equal(rollbacks(), sent + 2);
+    fake.handlers['channels.rollbackChanges'] = () => ({
+      ...plan,
+      redirects: { ...redirects, rows: [], total: 0, complete: false },
+    });
+    const unknown = await cli(['release', 'rollback']);
+    assert.equal(unknown.code, 2);
+    assert.match(unknown.stdout, /could not compare/);
+    assert.equal(rollbacks(), sent + 2);
+  });
+
   test('--yes: the plan, then the rollback to the release before live, expecting that live', async () => {
     const sent = rollbacks();
     const run = await cli(['release', 'rollback', '--yes']);

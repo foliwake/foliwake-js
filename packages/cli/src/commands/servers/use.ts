@@ -1,9 +1,10 @@
-import { Args, Command } from '@oclif/core';
+import { Args } from '@oclif/core';
 
+import { CliCommand } from '../../cli-command.js';
 import { ServerAddressError, serverDisplay, serverOrigin, useServer } from '../../remote/servers.js';
 import { COMMAND } from '../../settings.js';
 
-export default class ServersUse extends Command {
+export default class ServersUse extends CliCommand {
   static description = 'Make a signed-in server the default of commands that name no server';
 
   static examples = ['<%= config.bin %> servers use https://foliwake.example'];

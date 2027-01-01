@@ -1,7 +1,10 @@
 // `foliwake site link <id>`: link this project folder to an existing site (connect.ts).
-import { Args, Command, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
 
-export default class SiteLink extends Command {
+import { CliCommand } from '../../cli-command.js';
+import { questionStreams } from '../../terminal.js';
+
+export default class SiteLink extends CliCommand {
   static summary = 'Link this project folder to an existing site on your Foliwake server (developer or admin)';
 
   static description =
@@ -38,7 +41,7 @@ export default class SiteLink extends Command {
     const { commandIO } = await import('../../command-io.js');
     const json = this.jsonEnabled();
     const { terminalQuestions } = await import('../../connect-prompts.js');
-    const questions = terminalQuestions({ input: process.stdin, output: process.stdout }, { ask: !json });
+    const questions = terminalQuestions(questionStreams(), { ask: !json });
     const outcome = await linkSite(
       { cwd: process.cwd(), server: flags.server, site: args.id, env: process.env, relink: flags.relink, ...questions },
       commandIO((text) => this.log(text), json),

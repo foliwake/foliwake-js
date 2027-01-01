@@ -8,11 +8,21 @@ import path from 'node:path';
 import { createdSiteIdProblem } from '@foliwake/core-contract';
 import { localSiteId, suggestSiteId } from 'create-foliwake';
 
-import { connectChoices, createSite, knownServers, linkSite, type ConnectIO } from './connect.js';
+import {
+  ConnectRefused,
+  connectChoices,
+  createSite,
+  knownServers,
+  linkSite,
+  preflightSettings,
+  type ConnectIO,
+} from './connect.js';
 import { terminalQuestions } from './connect-prompts.js';
 import { type PromptStreams, askConnect, askNewSiteId, askServer } from './lib/prompts.js';
+import { shellWord } from './lib/shell-word.js';
 import { cloudConfigured, serverOrigin } from './remote/servers.js';
 import { COMMAND, setting } from './settings.js';
+import type { QuestionStreams } from './terminal.js';
 
 export interface ConnectStep {
   /** The project folder, as created. */
@@ -32,7 +42,8 @@ export interface ConnectStep {
   repository?: string | undefined;
   /** Create the site without the project settings it cannot take (`connect --skip-settings`). */
   skipSettings?: boolean | undefined;
-  prompts: PromptStreams;
+  /** Where it asks; `interactive` was decided by these. */
+  prompts: QuestionStreams;
   signIn: (origin: string) => Promise<boolean>;
   /** In a terminal: told the server once it is known (--server, FOLIWAKE_SERVER or the answer). */
   onServer?: (origin: string) => void;
@@ -43,7 +54,7 @@ export interface ConnectStep {
 type Run = (server: string | null, site?: string) => Promise<number>;
 
 function relinkOf(step: ConnectStep) {
-  const ask = terminalQuestions({ input: process.stdin, output: process.stdout }, { ask: step.interactive });
+  const ask = terminalQuestions(step.prompts, { ask: step.interactive });
   return { relink: step.relink, confirmRelink: ask.confirmRelink, pickOrg: ask.pickOrg };
 }
 
@@ -111,6 +122,8 @@ export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<num
   const run = runner(step, io, site);
   const asked = step.createSite || step.linkSite !== undefined;
   if (!step.interactive) return asked ? run(step.server ?? null) : null;
+  // A new site that was asked for: its settings are checked before a server is asked or signed in to.
+  if (step.createSite && !step.linkSite && !(await settingsAllow(step, site, io))) return 1;
   const known = await knownServers(process.env, { withCloud: cloudConfigured() });
   const server =
     step.server ?? presetServer() ?? (await askServer(step.prompts, known, (typed) => serverOrigin(typed)));
@@ -132,6 +145,18 @@ export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<num
   return 'create' in answer ? run(server, chosen) : linkWith(step, io, chosen, server);
 }
 
+/** Whether the project's settings let a new site be created; a refusal is printed. Nothing is written. */
+async function settingsAllow(step: ConnectStep, site: string, io: ConnectIO): Promise<boolean> {
+  try {
+    await preflightSettings({ cwd: step.target, site, skipSettings: step.skipSettings });
+    return true;
+  } catch (error) {
+    if (!(error instanceof ConnectRefused)) throw error;
+    io.err(error.message);
+    return false;
+  }
+}
+
 /** The id of the new site: the folder's when a server accepts it, else the one asked for (null: cancelled). */
 async function newSiteId(prompts: PromptStreams, site: string): Promise<string | null> {
   if (createdSiteIdProblem(site) === null) return site;
@@ -143,11 +168,6 @@ async function linkWith(step: ConnectStep, io: ConnectIO, site: string, server: 
   const linked = await linkSite(request, io);
   if (linked.exit === 0) step.onLinked?.({ server: linked.server, site, created: false });
   return linked.exit;
-}
-
-/** A word for a POSIX shell: as it is when that is safe, else in single quotes. */
-function shellWord(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
 export interface LaterConnect {

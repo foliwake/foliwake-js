@@ -75,6 +75,14 @@ export default defineBlock('note', (fields, ctx) => {
 A block reads its fields from the HTML that is already there.
 It never renders the page itself.
 
+## Data files are published with the page
+
+A page can link a data file: a small GeoJSON, CSV or JSON file, or an indexed file (`.fwix`) with many records.
+The platform checks the file and publishes it under an address made from its content.
+A block finds the address in the link and loads the file, whole or record by record, without a database or an API.
+Because the page names the exact file, publishing and rollback move both together.
+[Data files on a page](/data/datasets) shows it from a table to a working block.
+
 ## Code releases and the import map
 
 The platform captures the site's code from a clean Git commit into a **code release** `cd_…`.

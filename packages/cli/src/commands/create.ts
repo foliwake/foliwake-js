@@ -1,10 +1,12 @@
 // `foliwake create [<folder>]`: create-foliwake's new site frontend, then «Connect to a Foliwake server?»
 // (`site create` or `site link` in the new folder). Reads no project configuration; only its last step reads
 // this computer's sign-ins and may sign in, as `login` does.
-import { Args, Command, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
 import type { CreateRequest, CreateResult } from 'create-foliwake';
 
+import { CliCommand } from '../cli-command.js';
 import { insecureStorageFlag } from '../sign-in-flags.js';
+import { mayAsk } from '../terminal.js';
 
 interface ConnectFlags {
   'create-site': boolean;
@@ -12,7 +14,8 @@ interface ConnectFlags {
   relink: boolean;
   org?: string;
   connect?: boolean;
-  interactive?: boolean;
+  /** Whether anybody can be asked, and may be. */
+  interactive: boolean;
   'insecure-storage': boolean;
 }
 
@@ -21,7 +24,10 @@ function mayCreateSite(flags: Pick<ConnectFlags, 'link-site' | 'connect'>): bool
   return flags['link-site'] === undefined && flags.connect !== false;
 }
 
-export default class Create extends Command {
+/** Where all questions of `create` are drawn, those of the connect step too. */
+const STREAMS = { input: process.stdin, output: process.stdout };
+
+export default class Create extends CliCommand {
   static summary = 'Create a new site frontend: blocks, styles, local pages, checks and workflows';
 
   static description =
@@ -122,6 +128,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(Create);
+    const interactive = mayAsk(flags.interactive, STREAMS);
     const server = await this.serverOf(flags.server);
     const linking = flags['create-site'] || flags['link-site'] !== undefined || server !== undefined;
     if (flags.connect === false && linking) {
@@ -136,7 +143,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
       install: flags.install,
       react: flags.react,
       existing: flags.overwrite ? 'clear' : flags['keep-existing'] ? 'keep' : undefined,
-      interactive: flags.interactive,
+      interactive,
       newSite: mayCreateSite(flags),
     };
     const result = await this.createProject(request);
@@ -146,7 +153,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
     }
     // A demo's configuration was downloaded, so it is not trusted unseen; one without addresses needs no trust.
     if (!result.demo) await this.trustLocally(result.answers.target);
-    process.exitCode = await this.connect(result, flags, server);
+    process.exitCode = await this.connect(result, { ...flags, interactive }, server);
   }
 
   /** With the engine: it trusts the configuration create wrote, as its own `create` did. */
@@ -182,7 +189,6 @@ At the end it can create or link the site on your Foliwake server (--create-site
 
   private async connect(result: CreateResult, flags: ConnectFlags, server: string | undefined): Promise<number> {
     const answers = result.answers!;
-    const interactive = flags.interactive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true);
     const out =
       (stream: NodeJS.WriteStream) =>
       (text = '') =>
@@ -199,13 +205,13 @@ At the end it can create or link the site on your Foliwake server (--create-site
               target: answers.target,
               siteId: answers.siteId,
               committed: result.committed,
-              interactive,
+              interactive: flags.interactive,
               createSite: flags['create-site'],
               linkSite: flags['link-site'],
               server,
               relink: flags.relink,
               org: flags.org,
-              prompts: { input: process.stdin, output: process.stdout },
+              prompts: STREAMS,
               signIn: (origin) => signInHere(origin, { insecureStorage: flags['insecure-storage'] }),
               onServer: (origin) => (known = origin),
             },

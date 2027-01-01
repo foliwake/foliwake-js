@@ -15,11 +15,22 @@ const referenceItems = [
   { text: 'foliwake', link: '/reference/packages/foliwake' },
 ];
 
+const HOST = 'https://sdk.foliwake.org';
+
+/** The one address of a page for search engines: the server answers `/concepts` and `/concepts.html` alike. */
+function canonicalLink({ pageData }) {
+  if (pageData.relativePath === '404.md') return [];
+  const page = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '');
+  return [['link', { rel: 'canonical', href: `${HOST}/${page}` }]];
+}
+
 export default defineConfig({
   title: 'Foliwake SDK',
   description: 'Write blocks for a Foliwake site, and embed its pages in React, Next.js or any web app.',
   // Served at the root of sdk.foliwake.org (public/CNAME). DOCS_BASE builds for a sub-path instead.
   base: process.env.DOCS_BASE || '/',
+  sitemap: { hostname: HOST },
+  transformHead: canonicalLink,
   cleanUrls: true,
   lastUpdated: false,
   // Internal links are checked during the build; a dead link fails it.
@@ -46,6 +57,13 @@ export default defineConfig({
           { text: 'Tutorial', link: '/blocks/tutorial' },
           { text: 'Write a block', link: '/blocks/write-a-block' },
           { text: 'Check a site\'s code', link: '/blocks/site-check' },
+        ],
+      },
+      {
+        text: 'Data files (datasets)',
+        items: [
+          { text: 'Data files on a page', link: '/data/datasets' },
+          { text: 'Read an indexed file', link: '/data/indexed-files' },
         ],
       },
       {

@@ -23,9 +23,8 @@ indices:
     include: ["/lessons/**"]
     target: /lessons/query-index.json
     properties: [title, description]
-sitemap:
-  source: default
 `;
+const RETIRED_SITEMAP = 'sitemap:\n  source: default\n';
 
 const parse = (text) => parseQueryConfig(Buffer.from(text, 'utf8'));
 const problemsOf = (text) => {
@@ -35,7 +34,7 @@ const problemsOf = (text) => {
 };
 const oneIndex = (body) => `version: 1\nindices:\n  a:\n${body}`;
 
-test('the specification example parses into indices in declared order and a sitemap source', () => {
+test('the specification example parses into indices in declared order', () => {
   const { config, problems } = parse(SPEC_EXAMPLE);
   assert.equal(problems, undefined);
   assert.equal(config.schema, 'foliwake-query/1');
@@ -47,8 +46,7 @@ test('the specification example parses into indices in declared order and a site
     ],
   );
   assert.deepEqual(config.indices[1].exclude, []);
-  assert.deepEqual(config.sitemap, { source: 'default' });
-  assert.equal(parse(SPEC_EXAMPLE.replace(/sitemap:\n {2}source: default\n/, '')).config.sitemap, null);
+  assert.deepEqual(Object.keys(config), ['schema', 'indices'], 'a sitemap is not a part of this file');
 });
 
 test('schema: version, required keys and unknown keys at every level are refused', () => {
@@ -69,10 +67,6 @@ test('schema: version, required keys and unknown keys at every level are refused
       ),
     ),
     /indices\.lessons: unknown key "selectors"/,
-  );
-  assert.match(
-    problemsOf(SPEC_EXAMPLE.replace('  source: default', '  source: default\n  origin: https://x.org')),
-    /sitemap: unknown key "origin"/,
   );
   assert.match(problemsOf(oneIndex('    target: /a.json\n    properties: []\n')), /`include` is required/);
   assert.match(problemsOf(oneIndex('    include: ["/**"]\n    properties: []\n')), /`target` is required/);
@@ -151,7 +145,30 @@ test('index names, targets (normalised, unique, reserved) and properties (built-
   for (const key of ['template', 'authoring'])
     assert.match(problemsOf(props(`[${key}]`)), new RegExp(`"${key}" is a front matter key the index cannot list`));
   assert.match(problemsOf(props('title')), /must be a list/);
-  assert.match(problemsOf(props(`[${Array(11).fill('title').join(', ')}]`)), /at most 10/);
+});
+
+const withProperties = (list) =>
+  oneIndex(`    include: ["/**"]\n    target: /a.json\n    properties: [${list.join(', ')}]\n`);
+
+test('image.src and image.srcset are the computed properties; every other name with a dot is refused', () => {
+  const listed = ['image', 'image.src', 'title', 'image.srcset'];
+  assert.deepEqual(parse(withProperties(listed)).config.indices[0].properties, listed);
+  assert.match(problemsOf(withProperties(['image.src', 'image.src'])), /"image\.src" is listed twice/);
+  assert.match(problemsOf(withProperties(['image.srcset', 'image.srcset'])), /"image\.srcset" is listed twice/);
+  const dotted = ['image.srcSet', 'image.sizes', 'image.alt', 'image.', '.src', 'Image.src', 'image.src.x', 'x.src'];
+  for (const name of dotted) {
+    const allowed =
+      `property "${name}" is not a property name; use a built-in property (id, title, description, lang), ` +
+      'a computed property (image.src, image.srcset) or a page field name (a lower-case letter, then lower-case ' +
+      'letters, digits and _, at most 32 characters)';
+    assert.ok(problemsOf(withProperties([name])).endsWith(allowed), problemsOf(withProperties([name])));
+  }
+});
+
+test('an index lists at most 20 properties', () => {
+  const names = (count) => Array.from({ length: count }, (_, i) => `field_${i}`);
+  assert.equal(parse(withProperties(names(20))).config.indices[0].properties.length, 20);
+  assert.match(problemsOf(withProperties(names(21))), /21 properties are listed; at most 20 are allowed/);
 });
 
 test('encoding: strict UTF-8 (a U+FFFD character in a comment is valid; malformed bytes are not)', () => {
@@ -160,14 +177,24 @@ test('encoding: strict UTF-8 (a U+FFFD character in a comment is valid; malforme
   assert.match(parseQueryConfig(malformed).problems.map(problemText).join('\n'), /not valid UTF-8/);
 });
 
-test('sitemap.source must name a declared index', () => {
-  assert.match(
-    problemsOf(SPEC_EXAMPLE.replace('source: default', 'source: nope')),
-    /names index "nope", which is not declared/,
-  );
-  assert.match(problemsOf(SPEC_EXAMPLE.replace('  source: default\n', '')), /`sitemap` must be a mapping/);
-  assert.match(problemsOf(SPEC_EXAMPLE.replace('  source: default\n', '  {}\n')), /`sitemap.source` is required/);
-  assert.match(problemsOf(SPEC_EXAMPLE.replace('source: default', 'source: [default]')), /must be an index name/);
+test('the retired `sitemap` is refused at its key, in the words of the engine, whatever it holds', () => {
+  const moved =
+    'sitemap: the sitemap is a setting of site.yaml now and needs no index. Remove `sitemap` here and write ' +
+    '`sitemap: true` in site.yaml, or `sitemap: { target: /<path>.xml }`';
+  const values = [' true', '\n  source: default', '\n  source: nope\n  target: news/map.json', ' {}', ' [default]', ''];
+  for (const value of values) {
+    const { config, problems } = parse(`${SPEC_EXAMPLE}sitemap:${value}\n`);
+    assert.equal(config, undefined, value);
+    assert.deepEqual(problems.map(problemText), [`12:1 ${moved}`], value);
+    assert.equal(problems[0].field, 'sitemap');
+  }
+  assert.equal(parse(SPEC_EXAMPLE).problems, undefined, 'without the key the same file passes');
+});
+
+test('the retired `sitemap` is named once the rest of the file is right, as by the engine', () => {
+  const found = problemsOf(`${SPEC_EXAMPLE.replace('version: 1', 'version: 2')}${RETIRED_SITEMAP}`);
+  assert.match(found, /`version` must be 1/);
+  assert.doesNotMatch(found, /sitemap/);
 });
 
 test('limits: file size, index count, globs per list and glob length', () => {

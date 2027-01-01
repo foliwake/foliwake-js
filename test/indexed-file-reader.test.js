@@ -46,7 +46,8 @@ describe('opening and lookups', () => {
     const bytes = timetableFile();
     await withFile(bytes, (file, { server }) => {
       assert.deepEqual(server.requests, ['bytes=0-65535']);
-      assert.deepEqual(file.stats, { requests: 1, bytes: 65_536, cacheHits: 0, aborted: 0 });
+      const reading = { transport: 'ranges', fallback: null };
+      assert.deepEqual(file.stats, { requests: 1, bytes: 65_536, cacheHits: 0, aborted: 0, ...reading });
       const { tag, payload, columns, primaryKey, records, bytes: size } = file.meta;
       assert.deepEqual([tag, payload, columns, primaryKey], ['timetable/1', 'bytes', null, null]);
       assert.deepEqual([records, size], [DEPARTURES.length, bytes.length]);

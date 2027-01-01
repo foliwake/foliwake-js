@@ -16,13 +16,20 @@ import {
   type FilesTarget,
   type PushFile,
   contentPush,
+  contentTables,
   contentScan,
   kindsNotKnownLine,
   olderEngineRefusal,
   requirePage,
+  settleKinds,
   skippedLines,
 } from './project-files.js';
 import { operationProblemLines, operationProblems } from './render/operation-problems.js';
+import { type LeftOutLanguages, leftOutIn, leftOutLines } from './render/left-out-languages.js';
+import { type SitemapReport, sitemapIn, sitemapLine } from './render/sitemap.js';
+import { refresh, tableWarning } from './redirects/preview.js';
+import { type TableReport, resultOf } from './redirects/review.js';
+import { unreadTables, unreadTablesLine } from './unread-tables.js';
 
 const C = COMMAND;
 const CONTENT = 'content';
@@ -64,6 +71,30 @@ async function waitFor(core: CoreCaller, operation: Operation): Promise<Operatio
   );
 }
 
+/** A selected preview reads only server inputs. A local path supplies just its page ID. */
+export async function previewRedirects(cwd: string, paths: string[], ids: string[], io: ConnectIO) {
+  const { pagesOf } = await import('./project-publish.js');
+  const connection = await readConnection(cwd);
+  if (!connection) throw new ConnectRefused('Link this folder to a site before refreshing redirects.');
+  const files = paths.length ? await pagesOf(cwd, paths) : [];
+  if (paths.length && !files.length) throw new ConnectRefused('The named paths have no pages.');
+  const pages = [...new Set([...ids, ...files.map((file) => file.id)])];
+  const { server, site } = connection;
+  const { core } = await signedInTo({ server, env: process.env }, io);
+  const outcome = await refresh(core, site, pages, io, waitFor);
+  // A refused table can still advance the preview. Keep publish pinned to the release just shown.
+  if (outcome.siteRelease) {
+    await saveLastPreview(cwd, {
+      server,
+      site,
+      siteRelease: outcome.siteRelease,
+      commit: null,
+      at: new Date().toISOString(),
+    });
+  }
+  return outcome;
+}
+
 /** Remembers the preview `publish` takes when it is given none. */
 export async function saveLastPreview(cwd: string, last: LastPreview): Promise<void> {
   await mkdir(path.dirname(lastPreviewFile(cwd)), { recursive: true });
@@ -79,7 +110,7 @@ export function publishAdvice(status: SiteStatus, siteRelease: string, commit: s
   const newCode = newCodeOf(status, siteRelease, commit);
   if (!newCode)
     return [
-      `Review it, then publish every change with \`${C} publish\`, or some pages with ` +
+      `Review it, then publish all changed pages with \`${C} publish\`, or some pages with ` +
         `\`${C} publish ${CONTENT}/<file>.md\` (files and folders of ${CONTENT}/). The admin can publish it too.`,
     ];
   const code = `${newCode.code}, commit ${commit.slice(0, 7)}`;
@@ -125,6 +156,11 @@ const failure = (what: string, operation: Operation): ConnectRefused =>
 
 /** What `preview` answers; `--json` prints it without `exit` (README, "Data files and pointers in preview"). */
 export interface PreviewOutcome {
+  redirects?: TableReport;
+  /** The pages that the server reports as left out of the links between languages; absent: none, or it says nothing. */
+  leftOutLanguages?: LeftOutLanguages;
+  /** What the server says of the sitemap with this preview live, as the text prints it; absent: it says nothing. */
+  sitemap?: SitemapReport;
   exit: number;
   siteRelease: string | null;
   previewUrl: string | null;
@@ -139,6 +175,8 @@ export interface PreviewOutcome {
 /** One preview of a linked folder: the site, the caller and what was found so far. */
 interface PreviewRun {
   core: CoreCaller;
+  /** The project folder: the collections/ of its sent commit say which files of content/ are tables. */
+  cwd: string;
   site: string;
   io: ConnectIO;
   outcome: PreviewOutcome;
@@ -178,35 +216,54 @@ async function reportUnknownKinds(run: PreviewRun, { skipped }: FolderScan): Pro
   if (run.outcome.unknownKinds.length > 0) run.io.err(kindsNotKnownLine(run.outcome.unknownKinds));
 }
 
+/** What a preview sends: content/, to the site's source; `commit` is the code sent with it, whose collections count. */
+interface ContentToSend {
+  scan: FolderScan;
+  target: FilesTarget;
+  source: { id: string; snapshot: string | null };
+  commit: string;
+}
+
 /** Sends content/ to the source of the site and waits until the server has read it. */
-async function sendContent(
-  run: PreviewRun,
-  { scan, target, source }: { scan: FolderScan; target: FilesTarget; source: { id: string; snapshot: string | null } },
-): Promise<void> {
+async function sendContent(run: PreviewRun, { scan, target, source, commit }: ContentToSend): Promise<void> {
   const { core, site, io } = run;
   // Before anything is stored or pushed, so that a refusal of either does not hide it.
   await reportUnknownKinds(run, scan);
-  const { files } = await contentPush(scan, target, io);
+  run.outcome.notSent.push(...(await settleKinds(scan, target, io)));
+  const tables = await contentTables(run.cwd, source.id, commit);
+  const { files } = await contentPush(scan, target, io, tables);
   io.out(`Sending ${files.length} file(s) of ${CONTENT}/ to ${site} on ${target.origin}…`);
   const push = () => core.sources.push({ site, source: source.id, files, expect: { selected: source.snapshot } });
   const synced = await waitFor(core, await pushWhileBusy(push, files, target.origin, io));
   if (synced.state !== 'succeeded') throw failure('Reading the pages', synced);
 }
 
-type PreviewResult = { siteRelease?: string | null; message?: string | null } | undefined;
-
-/** Builds the preview from what the server read, on the committed code; its release. */
-async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Commit): Promise<string> {
-  const status = await core.sites.status({ site });
+/**
+ * Builds the preview from what the server read, on the committed code; its release. `previous` is the preview that was
+ * there when this command began: the server refuses to replace one that somebody built since.
+ */
+async function buildPreview(run: PreviewRun, commit: Commit, previous: string | null): Promise<string> {
+  const { core, site, io, outcome } = run;
   io.out(`Building the preview with code ${commit.commit.slice(0, 7)}…`);
-  const expect = { preview: status.preview?.site_release ?? null };
+  const expect = { preview: previous };
   const code = { bundle: commit.bundle, commit: commit.commit };
   const previewed = await waitFor(core, await core.channels.preview({ site, pages: null, expect, code }));
-  const result = previewed.result as PreviewResult;
+  const result = resultOf(previewed);
+  if (result?.redirects) {
+    outcome.redirects = result.redirects;
+    tableWarning(result.redirects, io);
+  }
   if (previewed.state !== 'succeeded' || !result?.siteRelease) throw failure('The preview', previewed);
   outcome.problems.push(...operationProblems(previewed));
   for (const line of operationProblemLines(previewed)) io.err(line);
   if (result.message) io.out(result.message);
+  const sitemap = sitemapLine(result, result.message);
+  if (sitemap) io.out(sitemap);
+  const sitemapReport = sitemapIn(result);
+  if (sitemapReport) outcome.sitemap = sitemapReport;
+  const leftOut = leftOutIn(result);
+  if (leftOut) outcome.leftOutLanguages = leftOut;
+  for (const line of leftOutLines(result, 'all')) io.out(line);
   return result.siteRelease;
 }
 
@@ -228,8 +285,30 @@ async function optional<T>(request: () => Promise<T>, what: string, { io, outcom
   }
 }
 
+/** The preview that is ready: its release, the commit of its code, and the source that content/ was sent to. */
+interface ReadyPreview {
+  siteRelease: string;
+  commit: string;
+  sourceId: string;
+}
+
+/** Warns of tables that the release of new code can go live without, before anybody publishes it. */
+async function warnOfUnreadTables(run: PreviewRun, status: SiteStatus, ready: ReadyPreview): Promise<void> {
+  const { cwd, io, outcome } = run;
+  const { siteRelease, commit, sourceId } = ready;
+  const newCode = newCodeOf(status, siteRelease, commit);
+  // A sync reads the tables of code that a migration left waiting in the preview, so its release has them.
+  if (newCode === null || newCode.waiting) return;
+  const hasRedirects = outcome.redirects !== undefined;
+  const message = unreadTablesLine(await unreadTables(status, { cwd, sourceId, commit, hasRedirects }));
+  if (message === null) return;
+  io.err(message);
+  outcome.problems.push(problemOf({ code: 'PREVIEW_TABLES_UNREAD', severity: 'warning', message }));
+}
+
 /** Prints the address of the preview and how to publish it. */
-async function reportPreview(run: PreviewRun, siteRelease: string, commit: Commit): Promise<void> {
+async function reportPreview(run: PreviewRun, ready: ReadyPreview): Promise<void> {
+  const { siteRelease, commit } = ready;
   const { core, site, io, outcome } = run;
   Object.assign(outcome, { exit: 0, siteRelease });
   const listed = await optional(() => core.sites.list(), ADDRESS, run);
@@ -237,7 +316,9 @@ async function reportPreview(run: PreviewRun, siteRelease: string, commit: Commi
   outcome.previewUrl = url && url !== '-' ? url : null;
   io.out(`Preview ${siteRelease} is ready${outcome.previewUrl ? `: ${outcome.previewUrl}` : ''}.`);
   const built = await optional(() => core.sites.status({ site }), ADVICE, run);
-  if (built) for (const line of publishAdvice(built, siteRelease, commit.commit)) io.out(line);
+  if (!built) return;
+  for (const line of publishAdvice(built, siteRelease, commit)) io.out(line);
+  await warnOfUnreadTables(run, built, ready);
 }
 
 const coreErrorOf = (error: unknown): { code: string; message: string } | undefined =>
@@ -250,8 +331,7 @@ function reportFailure(error: unknown, outcome: PreviewOutcome, io: ConnectIO, v
   const message = coreError ? `${coreError.code}: ${coreError.message}` : (error as Error).message;
   io.err(message);
   const stored = error instanceof StepFailed ? operationProblems(error.operation) : [];
-  if (error instanceof StepFailed)
-    for (const line of operationProblemLines(error.operation, { verbose })) io.err(line);
+  if (error instanceof StepFailed) for (const line of operationProblemLines(error.operation, { verbose })) io.err(line);
   const refusal = { code: coreError?.code ?? 'PREVIEW_REFUSED', message: coreError?.message ?? message };
   const errors = stored.length > 0 ? stored : [problemOf({ ...refusal, severity: 'error' })];
   outcome.problems.unshift(...errors);
@@ -284,9 +364,10 @@ export async function previewProject(
     if (!before.live) throw new ConnectRefused(noFirstRelease(connection.site, server));
     const { tokenFor } = await import('./remote/session.js');
     const target = { origin: server, site: connection.site, token: tokenFor(server, env) };
-    const run = { core, site: connection.site, io, outcome };
-    await sendContent(run, { scan, target, source: { id: source.id, snapshot: source.selected?.snapshot ?? null } });
-    const siteRelease = await buildPreview(run, commit);
+    const run = { core, cwd, site: connection.site, io, outcome };
+    const selected = { id: source.id, snapshot: source.selected?.snapshot ?? null };
+    await sendContent(run, { scan, target, source: selected, commit: commit.commit });
+    const siteRelease = await buildPreview(run, commit, before.preview?.site_release ?? null);
     await saveLastPreview(cwd, {
       server: connection.server,
       site: connection.site,
@@ -294,7 +375,7 @@ export async function previewProject(
       commit: commit.commit,
       at: new Date().toISOString(),
     });
-    await reportPreview(run, siteRelease, commit);
+    await reportPreview(run, { siteRelease, commit: commit.commit, sourceId: source.id });
   } catch (error) {
     reportFailure(error, outcome, io, verbose);
   }

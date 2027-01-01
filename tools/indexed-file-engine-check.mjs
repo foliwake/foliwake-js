@@ -5,20 +5,26 @@
 //
 // The site's code gets the reader, bundled as an author would do it, and a page that links an indexed file. System
 // Chrome opens the page on the preview origin, on the live origin after a publish, and in the development server; the
-// Content Security Policy each sends, if any, is printed. Not part of `pnpm test`: the engine is another repository.
+// Content Security Policy each sends, if any, is printed. A larger file of the same page is read by slices, when the
+// engine has them (tools/indexed-file-slices-check.mjs). Not part of `pnpm test`: the engine is another repository.
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { build } from 'vite';
 
 import { launchBrowser } from '../test/helpers/browser.js';
+import { checkSlices } from './indexed-file-slices-check.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEADLINE_MS = 120_000;
 const RECORDS = 400;
-const PAGE = '---\nid: games\npath: /games\ntitle: Games\n---\n\n# Games\n\n[Games](./data/games.fwix)\n';
+/** Of 1,000 random bytes each: a file over the 8 MiB from which a live site sends it in parts only. */
+const LARGE_RECORDS = 9_000;
+const LINKS = '[Games](./data/games.fwix)\n\n[All](./data/large.fwix)\n';
+const PAGE = `---\nid: games\npath: /games\ntitle: Games\n---\n\n# Games\n\n${LINKS}`;
 
 async function bundledReader() {
   const entry = path.join(ROOT, 'test/fixtures/indexed-file-harness/block.js');
@@ -43,6 +49,7 @@ async function makeSite(engine) {
   const site = await engine.makeWorkspace();
   await mkdir(path.join(site, 'content/data'), { recursive: true });
   await writeFile(path.join(site, 'content/data/games.fwix'), await engine.indexedFile({ records: RECORDS }));
+  await writeFile(path.join(site, 'content/data/large.fwix'), await engine.indexedFile({ records: LARGE_RECORDS }));
   await writeFile(path.join(site, 'content/games.md'), PAGE);
   await writeFile(path.join(site, 'scripts/reader.js'), await bundledReader());
   await appendFile(path.join(site, 'scripts/components.js'), "\nimport './reader.js';\n");
@@ -75,7 +82,25 @@ async function publishedSite(engine, site, cleanups) {
   const assetStreams = { head: (key) => store.head(key), open: (key, range) => store.getStream(key, { range }) };
   const origin = async (channel) =>
     listen(await engine.startOrigin({ port: 0, log() {}, store, site: 'test', channel, assetStreams }), cleanups);
-  return { preview: await origin('preview'), live: await origin('live') };
+  const startSliced = slicedOrigins(engine, { log() {}, store, site: 'test', channel: 'live', assetStreams });
+  return { preview: await origin('preview'), live: await origin('live'), startSliced };
+}
+
+/** Starts live origins with or without slices, one after the other at one address. */
+function slicedOrigins(engine, options) {
+  let port = 0;
+  return async (slices) => {
+    const ending = [];
+    const server = await engine.startOrigin({ ...options, port, ...(slices !== null && { slices }) });
+    const url = await listen(server, ending);
+    port = server.address().port;
+    return { url, stop: () => ending.pop()?.() };
+  };
+}
+
+async function largeFile(site) {
+  const bytes = await readFile(path.join(site, 'content/data/large.fwix'));
+  return { path: `/media/${createHash('sha256').update(bytes).digest('hex')}.fwix`, records: LARGE_RECORDS };
 }
 
 function devServer(engine, site, cleanups) {
@@ -112,13 +137,14 @@ async function check(checkout, cleanups) {
   const engine = await engineOf(checkout);
   cleanups.push(() => engine.cleanupAll());
   const site = await makeSite(engine);
-  const { preview, live } = await publishedSite(engine, site, cleanups);
+  const { preview, live, startSliced } = await publishedSite(engine, site, cleanups);
   const dev = await devServer(engine, site, cleanups);
   const browser = await launchBrowser();
   cleanups.push(() => browser.close());
   await checkPage(browser, 'preview', preview);
   await checkPage(browser, 'live', live);
   await checkPage(browser, 'dev', dev);
+  await checkSlices(browser, startSliced, await largeFile(site));
 }
 
 async function main(checkout) {

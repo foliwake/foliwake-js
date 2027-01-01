@@ -15,7 +15,10 @@ export async function cliHome() {
   return { root, cwd: root, env, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
-const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('FOLIWAKE_')));
+/** The environment of the tests without what a person has set for their own `foliwake`. */
+export const CLEAN_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith('FOLIWAKE_')),
+);
 
 /** `foliwake <args>`: { code, stdout, stderr, json } (json: stdout parsed when it is JSON). */
 export function runCli(args, { env = {}, cwd = process.cwd(), bin = BIN } = {}) {

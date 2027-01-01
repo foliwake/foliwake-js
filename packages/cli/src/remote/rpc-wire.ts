@@ -56,7 +56,7 @@ export async function rpcCall(request: RpcRequest): Promise<unknown> {
   const { url, init } = requestOf(request);
   let response: Response;
   try {
-    response = await request.fetch(url, init);
+    response = await request.fetch(url, { ...init, redirect: 'error' });
   } catch (error) {
     throw new RpcTransportError(error instanceof Error ? error.message : String(error));
   }

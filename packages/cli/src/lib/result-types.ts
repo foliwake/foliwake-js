@@ -25,6 +25,27 @@ export type OperationResult = {
     state: 'done' | 'pending' | 'not_required';
     reason: string | null;
   } | null;
+  /** What became of the redirect table; only a server with such tables says it. */
+  redirects?: { accepted: boolean; message?: string };
+  /** The sitemap of what went live, or of a preview if it did; only when the site code asks for one. */
+  sitemap?: {
+    target: string;
+    urls: number;
+    /** Why there is none, as a code and in words; null: there is one. */
+    none: string | null;
+    why: string | null;
+    /** A preview: how many addresses would come and go if exactly this went live. */
+    changes?: { added: number; removed: number };
+  };
+  /** The pages that `languages` of the site code leaves out of the links between languages; only when there are any. */
+  leftOutLanguages?: {
+    /** All of them. */
+    pages: number;
+    /** The first groups: one folder or ending and one reason each, with the paths of its first pages. */
+    groups: Array<{ where: string; place: string; tag: string; reason: string; pages: number; paths: string[] }>;
+    /** How many more groups there are. */
+    omitted: number;
+  };
 };
 
 export type ResetStorageResult = {
@@ -164,6 +185,8 @@ export type SyncResultCore = {
       }>;
     };
     scope?: unknown;
+    /** The server removed the long lists of this old sync: how many entries `items` had. */
+    removedCounts?: { items: number; scope?: Record<string, number> };
   }>;
 };
 

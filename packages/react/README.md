@@ -1,5 +1,8 @@
 # @foliwake/react
 
+Part of [Foliwake](https://foliwake.org), which publishes websites from Drupal, Google Docs, Google Drive or Git as
+fast, finished pages that keep running without the CMS.
+
 <!-- usage -->
 
 `@foliwake/react` shows a prepared Foliwake page in a React 19 app: `<FoliwakePage>` renders the page body

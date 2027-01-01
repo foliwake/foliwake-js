@@ -1,7 +1,9 @@
 // `foliwake site unlink`: forget this folder's link to a site (connect.ts). No network call.
-import { Command, Flags } from '@oclif/core';
+import { Flags } from '@oclif/core';
 
-export default class SiteUnlink extends Command {
+import { CliCommand } from '../../cli-command.js';
+
+export default class SiteUnlink extends CliCommand {
   static summary =
     "Remove this project folder's link to its site (.foliwake/connection.json); the server is not changed";
 

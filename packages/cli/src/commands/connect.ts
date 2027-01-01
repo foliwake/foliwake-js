@@ -3,11 +3,13 @@
 // --create <id> or --link <id>. It runs the same code as `site create` and `site link` (create-connect.ts).
 import { execFileSync } from 'node:child_process';
 
-import { Command, Flags } from '@oclif/core';
+import { Flags } from '@oclif/core';
 
+import { CliCommand } from '../cli-command.js';
 import { ServerAddressError, serverOrigin } from '../remote/servers.js';
 import { COMMAND } from '../settings.js';
 import { insecureStorageFlag } from '../sign-in-flags.js';
+import { mayAsk, questionStreams } from '../terminal.js';
 
 type Linked = { server: string | null; site: string; created: boolean };
 
@@ -32,7 +34,7 @@ function hasCommit(cwd: string): boolean {
   }
 }
 
-export default class Connect extends Command {
+export default class Connect extends CliCommand {
   static summary = 'Link this project folder to a site on your Foliwake server: a new one or an existing one';
 
   static description =
@@ -40,7 +42,7 @@ export default class Connect extends Command {
     `(as \`${COMMAND} site create\`, the folder name as its id) or link one you may develop (as ` +
     `\`${COMMAND} site link\`). Without a terminal, or with --no-interactive: --create <id> or --link <id>. ` +
     `A new site takes the settings of foliwake.config.json that say how content/ is read (address rules, owned ` +
-    `paths, images, data files); other sources and settings it cannot take stop the command. ` +
+    `paths, images, data files, collections); other sources and settings it cannot take stop the command. ` +
     `A folder linked already is refused; --force replaces its link, \`${COMMAND} site unlink\` removes it.`;
 
   static examples = [
@@ -80,7 +82,7 @@ export default class Connect extends Command {
     'insecure-storage': insecureStorageFlag(),
     interactive: Flags.boolean({
       allowNo: true,
-      description: 'ask for what the flags leave open (default: only when stdin and stdout are a terminal)',
+      description: 'ask for what the flags leave open (default: only when stdin and stderr are a terminal)',
     }),
   };
 
@@ -101,8 +103,7 @@ export default class Connect extends Command {
   }
 
   private interactiveOf(asked: boolean | undefined): boolean {
-    const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
-    return (asked ?? tty) && !this.jsonEnabled() && tty;
+    return !this.jsonEnabled() && mayAsk(asked, questionStreams());
   }
 
   private async refuseLinked(cwd: string, force: boolean): Promise<void> {
@@ -139,7 +140,7 @@ export default class Connect extends Command {
       org: flags.org,
       repository: flags.repository,
       skipSettings: flags['skip-settings'],
-      prompts: { input: process.stdin, output: process.stdout },
+      prompts: questionStreams(),
       signIn: (origin: string) => signInHere(origin, { insecureStorage: flags['insecure-storage'] }),
       onLinked,
     };

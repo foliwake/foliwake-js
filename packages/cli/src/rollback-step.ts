@@ -12,6 +12,8 @@
 import type { CoreCaller } from '@foliwake/core-contract';
 
 import type { RollbackPlan, SiteStatus } from './core-types.js';
+import { collect, refuse } from './redirects/read.js';
+import { CoreFailure } from './remote/core-failure.js';
 import { COMMAND } from './settings.js';
 
 /** A step back that can be shown and confirmed: the plan, and the live release as status read it. */
@@ -47,11 +49,43 @@ async function liveRelease(core: CoreCaller, site: string, expected: string | un
   return live;
 }
 
+/** A rollback comparison pages only its redirect rows. Every page must describe the same releases. */
+export async function rollbackComparison(
+  core: CoreCaller,
+  input: Parameters<CoreCaller['channels']['rollbackChanges']>[0],
+) {
+  const read = core.channels.rollbackChanges;
+  let first: RollbackPlan;
+  try {
+    first = await read(input);
+  } catch (error) {
+    if (!(error instanceof CoreFailure) || error.coreError.code !== 'PROCEDURE_UNKNOWN') throw error;
+    if ('to' in input && input.to) return null;
+    throw new StepBackRefused('This server cannot compare releases. Name a release ID to roll back.');
+  }
+  const initial = first.redirects;
+  if (!initial) return first;
+  const redirects = await collect(
+    async (cursor) => {
+      if (!cursor) return initial;
+      const next = await read({ ...input, cursor });
+      if (next.live !== first.live || next.to !== first.to || !next.redirects)
+        refuse('The rollback comparison changed.');
+      return next.redirects;
+    },
+    (page) => page.rows,
+    (page) => [page.changes, page.complete],
+    true,
+    'the redirects this rollback changes',
+  );
+  return { ...first, redirects };
+}
+
 /** The first release has no parent: the engine would answer ROLLBACK_NO_EARLIER; say it in our words first. */
 async function planBefore(core: CoreCaller, site: string, live: Live): Promise<RollbackPlan> {
   if (live.parent === null) throw new StepBackRefused(FIRST);
-  const plan = await core.channels.rollbackChanges({ site, before: live.site_release });
-  if (plan.live !== live.site_release) throw new StepBackRefused(LIVE_MOVED);
+  const plan = await rollbackComparison(core, { site, before: live.site_release });
+  if (!plan || plan.live !== live.site_release) throw new StepBackRefused(LIVE_MOVED);
   return plan;
 }
 

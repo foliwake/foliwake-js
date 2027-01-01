@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { FIRST_LIVE, OLD_CODE, REVIEWED, fakeReleaseCore } from './helpers/fake-release-core.js';
+import { FIRST_LIVE, NEW_CODE, OLD_CODE, REVIEWED, fakeReleaseCore } from './helpers/fake-release-core.js';
 import { EDITED, LIVE, assertLiveUnchanged, assertNeedsReview, lastPreview, publish } from './helpers/publishing.js';
 
 describe('publish with new site code is refused', () => {
@@ -15,6 +15,7 @@ describe('publish with new site code is refused', () => {
     assert.match(run.err, /notes \(\/notes\)/);
     assert.doesNotMatch(run.err, /home \(/);
     assert.deepEqual(Object.keys(fake.site.preview.content).sort(), ['home', 'notes', 'two']);
+    assert.ok(run.err.includes('then run `foliwake publish content/home.md --page notes --with-code`'), run.err);
 
     await assertNeedsReview(fake, run.cwd);
   });
@@ -51,6 +52,25 @@ describe('publish with new site code is refused', () => {
     assert.match(run.err, /PUBLISH_FAILED: migration.prepare failed/);
     assert.match(run.err, /Run `foliwake preview`, review it, then run `foliwake publish --with-code`/);
     assert.equal(await lastPreview(run.cwd), REVIEWED);
+  });
+
+  test('the commands that are advised name the pages that were chosen', async () => {
+    const chosen = { paths: ['content/home.md'], pages: ['two'] };
+    const words = 'foliwake publish content/home.md --page two';
+    const stopped = fakeReleaseCore({ live: LIVE, sources: EDITED, fail: { 'migration.prepare': 'PUBLISH_FAILED' } });
+    const again = await publish(stopped, chosen);
+    assert.ok(again.err.includes(`review it, then run \`${words} --with-code\``), again.err);
+
+    const failMessage = `was prepared for code ${NEW_CODE} (preview --code)`;
+    const fail = { 'channels.publish': 'PUBLISH_PREVIEW_CHANGED' };
+    const refused = fakeReleaseCore({ live: LIVE, sources: EDITED, newCode: false, fail, failMessage });
+    const { err } = await publish(refused, chosen);
+    assert.ok(err.includes(`run \`${words} --expect ${REVIEWED}\` in a terminal`), err);
+    assert.ok(err.includes(`\`${words} --yes --with-code --expect ${REVIEWED}\``), err);
+
+    const forbids = { 'code.prepare': true, 'code.release': false, 'publish.live': true };
+    const author = await publish(fakeReleaseCore({ live: LIVE, sources: EDITED, actions: forbids }), chosen);
+    assert.ok(author.err.includes(`and run \`${words} --with-code --expect ${REVIEWED}\``), author.err);
   });
 
   test('a live page without its source: the error, and how to take the page off live', async () => {

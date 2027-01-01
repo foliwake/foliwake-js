@@ -155,6 +155,15 @@ describe('foliwake dev without the engine', () => {
     assert.deepEqual(args.slice(-engine.length - 1), ['ghcr.io/foliwake/foliwake:main', ...engine]);
   });
 
+  test('a project that names its drafts folder: said that Docker sees this folder only', async () => {
+    const file = path.join(home.cwd, 'drafts.json');
+    await writeFile(file, JSON.stringify({ version: 1, sites: [{ draftPicturesDir: '../drafts' }] }));
+    const run = await dev(['--port', '3110', '--config', file]);
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stderr, /Docker sees this folder only: drafts outside of it are not shown/);
+    assert.doesNotMatch((await dev(['--port', '3110'])).stderr, /draft/);
+  });
+
   test("--image names the image; the engine's exit code is the command's", async () => {
     const run = await dev(['--image', 'foliwake:local', '--port', '3108'], { FAKE_DOCKER_RUN_EXIT: '2' });
     assert.equal(run.code, 2);

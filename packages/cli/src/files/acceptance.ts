@@ -19,12 +19,14 @@ export interface Elsewhere {
 /** An answer that means "ask again later", and one that ends the wait. */
 export type Pending = Unaccepted | Elsewhere;
 export type Settled = { status: 'present' | 'missing' };
+/** The end of a wait, and the last answer before it. */
+export type Awaited = Settled & { last: Pending };
 
 const isSettled = (answer: { status: string }): answer is Settled =>
   answer.status === 'present' || answer.status === 'missing';
 
 /** A file this client waits for: what is asked of the server, and how the person is told about it. */
-export interface Awaited extends BlobId {
+export interface AwaitedFile extends BlobId {
   label: string;
 }
 
@@ -38,7 +40,8 @@ const CHECK_OVER_TEXT =
 
 const checkOver = (): FilesApiError => new FilesApiError(409, CHECK_OVER, CHECK_OVER_TEXT);
 
-function waitOver({ status }: Pending): FilesApiError {
+/** The failure of a wait that this answer began, once its time is over. */
+export function waitOver({ status }: Pending): FilesApiError {
   if (status !== 'uploading') return checkOver();
   const text = 'Another upload of the file is still running. Run the command again later.';
   return new FilesApiError(409, OTHER_UPLOAD_OVER, text);
@@ -70,8 +73,15 @@ const isPassing = (error: unknown): boolean => {
 /** The server's check of a large file may take 3 minutes and 1 more for each 100 MiB; 5 are for the files before it. */
 const checkLimitMs = (bytes: number): number => (8 + bytes / (100 * 1024 * 1024)) * 60_000;
 
-/** Whether the server stores the file first and checks it apart from the upload. */
+/** The extension under which the media catalog keeps a file that nobody checks and that is only downloaded. */
+export const DOWNLOAD_EXT = 'fwdl';
+
+/**
+ * Whether the server may answer for the stored file only after it checked it, apart from the upload: a large indexed
+ * file or video always, a large download when the server stopped before it noted that the file is whole.
+ */
 export function isCheckedLater({ bytes, ext }: BlobId): boolean {
+  if (ext === DOWNLOAD_EXT) return bytes > LARGE_FILE_BYTES;
   const format = DATA_KINDS.flatMap((kind) => kind.formats).find((each) => each.ext === `.${ext}`);
   return format?.validate === 'stream' && bytes > LARGE_FILE_BYTES;
 }
@@ -85,20 +95,27 @@ export function waitForCheck(client: FilesClient, file: BlobId): Wait {
 /**
  * The reason a file that is checked later was not accepted. The time for its check covers the completion, its recovery
  * and every question. Once it is over, or the server stops answering within it, that is the reason, whatever the last
- * request failed with. What the server said of the file or of its check stays.
+ * request failed with. What the server said of the file or of its check stays. `isAwaited`: the server has the bytes.
  */
-export function reasonOf(file: BlobId, wait: Wait, error: unknown): unknown {
+export function reasonOf(file: BlobId, wait: Wait, isAwaited: boolean, error: unknown): unknown {
   if (!isCheckedLater(file) || isRefusal(error)) return error;
   if (!(error instanceof FilesApiError)) return error instanceof TypeError && wait.left() === 0 ? checkOver() : error;
   if (error.code === UNFINISHED) return error;
-  const isStalled = wait.isRunning && error.code === TIMED_OUT;
+  const isStalled = isAwaited && error.code === TIMED_OUT;
   return isStalled || wait.left() === 0 ? checkOver() : error;
 }
 
-/** The wait of one file: its phase, and the upload batch, which starts the check of a stored file. */
+/** The limit for another caller who uploads the same file, on the one clock of the upload. */
+export const waitForOthers = (client: FilesClient, wait: Wait): Wait => wait.withLimit(maxWaitOf(client));
+
+/**
+ * The wait of one file: its two limits on one clock, which the caller keeps over all waits of an upload, and the upload
+ * batch, which starts the check of a stored file.
+ */
 export interface Waiting {
   client: FilesClient;
   wait: Wait;
+  elsewhere: Wait;
   start: (wait: Wait) => Promise<CheckAnswer | Pending | Settled>;
 }
 
@@ -123,21 +140,21 @@ const stateOf = (answer: Pending): 'elsewhere' | 'queued' | 'checking' => {
  * check runs, then `check` only, which starts none. `unverified` without a code claims nothing: another process of the
  * server may have answered, so the wait goes on.
  */
-export async function awaitAcceptance(waiting: Waiting, file: Awaited, first: Pending): Promise<Settled> {
-  const { client, wait, start } = waiting;
-  const otherUpload = new Wait(maxWaitOf(client));
+export async function awaitAcceptance(waiting: Waiting, file: AwaitedFile, first: Pending): Promise<Awaited> {
+  const { client, wait, elsewhere, start } = waiting;
   let isChecking = false;
   let last = first;
   for (;;) {
     requireNoEnd(last);
+    if (last.status === 'uploading') elsewhere.sawOthersAt(progressOf(last)?.done ?? 0);
     isChecking ||= last.status === 'verifying';
     client.onTransfer?.({ state: stateOf(last), file: file.label, progress: progressOf(last) });
-    const phase = last.status === 'uploading' ? otherUpload : wait;
+    const phase = last.status === 'uploading' ? elsewhere : wait;
     if (!(await phase.pause(askAgainMs(client, last.retryAfter)))) throw waitOver(last);
     const question = () => (isChecking ? checkBlob(client, file, phase) : start(phase));
     const answer = await askAgain(question, last);
     if (answer.status === 'refused') throw new FilesApiError(422, answer.code, answer.message);
-    if (isSettled(answer)) return { status: answer.status };
+    if (isSettled(answer)) return { status: answer.status, last };
     last = answer as Pending;
   }
 }

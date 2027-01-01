@@ -1,5 +1,146 @@
 # foliwake
 
+## 0.33.0
+
+### Patch Changes
+
+- Updated dependencies [4323a51]
+  - @foliwake/cli@0.33.0
+
+## 0.32.0
+
+### Patch Changes
+
+- Updated dependencies [7992510]
+- Updated dependencies [7992510]
+- Updated dependencies [7992510]
+- Updated dependencies [2a68ccf]
+- Updated dependencies [4df2fe4]
+- Updated dependencies [a318c59]
+- Updated dependencies [7992510]
+  - @foliwake/cli@0.32.0
+
+## 0.31.0
+
+### Patch Changes
+
+- Updated dependencies [bcfb273]
+- Updated dependencies [ecc4f60]
+- Updated dependencies [a63fca6]
+- Updated dependencies [bcfb273]
+- Updated dependencies [bcfb273]
+- Updated dependencies [bcfb273]
+  - @foliwake/cli@0.31.0
+
+## 0.30.0
+
+### Patch Changes
+
+- Updated dependencies [a65c933]
+- Updated dependencies [007b1fc]
+- Updated dependencies [676ee0d]
+  - @foliwake/cli@0.30.0
+
+## 0.29.0
+
+### Patch Changes
+
+- Updated dependencies [8324af5]
+- Updated dependencies [2f7570e]
+  - @foliwake/cli@0.29.0
+
+## 0.28.0
+
+### Patch Changes
+
+- Updated dependencies [22a6576]
+- Updated dependencies [392e089]
+  - @foliwake/cli@0.28.0
+
+## 0.27.0
+
+### Patch Changes
+
+- Updated dependencies [17904c7]
+- Updated dependencies [2935608]
+- Updated dependencies [412520d]
+  - @foliwake/cli@0.27.0
+
+## 0.26.0
+
+### Patch Changes
+
+- Updated dependencies [4bc3360]
+- Updated dependencies [e4c09dc]
+- Updated dependencies [49ea928]
+- Updated dependencies [8992ff5]
+  - @foliwake/cli@0.26.0
+
+## 0.25.0
+
+### Patch Changes
+
+- Updated dependencies [f7df3e7]
+  - @foliwake/cli@0.25.0
+
+## 0.24.0
+
+### Patch Changes
+
+- Updated dependencies [bdff69d]
+  - @foliwake/cli@0.24.0
+
+## 0.23.0
+
+### Patch Changes
+
+- Updated dependencies [ccdd78b]
+  - @foliwake/cli@0.23.0
+
+## 0.22.0
+
+### Patch Changes
+
+- Updated dependencies [d2eedcd]
+- Updated dependencies [d2eedcd]
+  - @foliwake/cli@0.22.0
+
+## 0.21.0
+
+### Patch Changes
+
+- Updated dependencies [f5f0b56]
+- Updated dependencies [9d4c902]
+  - @foliwake/cli@0.21.0
+
+## 0.20.0
+
+### Patch Changes
+
+- Updated dependencies [6565c27]
+  - @foliwake/cli@0.20.0
+
+## 0.19.0
+
+### Patch Changes
+
+- @foliwake/cli@0.19.0
+
+## 0.18.0
+
+### Patch Changes
+
+- Updated dependencies [1cf225c]
+  - @foliwake/cli@0.18.0
+
+## 0.17.0
+
+### Patch Changes
+
+- e3a0af0: The package pages on npm link to the Foliwake website, https://foliwake.org: each README names it in its first
+  lines, and it is the homepage of the `foliwake` package.
+- @foliwake/cli@0.17.0
+
 ## 0.16.0
 
 ### Minor Changes

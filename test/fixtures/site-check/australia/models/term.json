@@ -1,0 +1,11 @@
+{
+  "schema": "foliwake-model/1",
+  "label": { "en": "Term" },
+  "key": "id",
+  "fields": [
+    { "name": "id", "type": "string", "public": true, "pattern": "^[a-z][a-z0-9-]*$" },
+    { "name": "label", "type": "string", "required": true, "public": true },
+    { "name": "href", "type": "url", "public": true }
+  ],
+  "display": { "label": "label", "href": "href" }
+}

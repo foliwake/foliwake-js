@@ -43,6 +43,8 @@ Checks the site code in dir (default: the current folder) the way the Foliwake p
   --strict                warnings fail too (exit 1)
   --quiet                 only problems and the summary line: no notes, no header
   --version, -h/--help
+Models and collections (models/, collections/) are checked as files; deriving each collection from its table is
+the engine's: \`foliwake collection check\`.
 Exit status: 0 no errors, 1 errors (or warnings with --strict), 2 usage error.`;
 
 const CLOSING =

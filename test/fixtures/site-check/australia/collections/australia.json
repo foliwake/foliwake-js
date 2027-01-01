@@ -1,0 +1,6 @@
+{
+  "schema": "foliwake-collection/1",
+  "model": "term",
+  "from": { "source": "content", "path": "data/australia.json" },
+  "rows": { "acknowledge": "every row of australia is public" }
+}

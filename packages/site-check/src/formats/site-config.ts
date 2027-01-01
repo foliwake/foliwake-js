@@ -3,6 +3,7 @@
 //
 //   version: 1
 //   authoring: blocks-v3
+//   pageImage: first             # a page that names no image has the first picture of its body
 //   delivery:
 //     assetPrefix: /news/_fw     # code and media URLs of live pages under this path
 //     csp: strict                # live pages send a Content-Security-Policy (default: off)
@@ -18,15 +19,23 @@
 //   chrome:                       # the pages whose bodies are every page's <header> and <footer>
 //     header: /nav
 //     footer: /footer
+//   redirects:                    # the tables of old and new addresses (redirect-settings.ts)
+//     from: [{ path: moves.csv }]
+//   sitemap: true                 # the pages anybody may read, at /sitemap.xml (sitemap-setting.ts)
+//   languages:                    # the folders that hold the same pages in other languages
+//     folders: { /: en, /de: de } # (the engine's own reader, engine-formats/language-settings.ts)
 //
 // `authoring` is the default dialect of the site's pages; front matter overrides it per page.
 // No file, or no key, means the default of that key. Pure: no store, no clock, no environment.
+import { type LanguageSettings, readLanguages } from '../engine-formats/language-settings.js';
 import { BLOCKS_ENTRY_RULE, type BlocksEntry, parseBlocksEntry } from './blocks-entry.js';
 import { AUTHORING_DIALECTS, PAGE_FIELD_NAME_MAX_LENGTH, PAGE_FIELD_NAME_PATTERN } from './constants.js';
 import { assetPrefixProblem } from './delivery-paths.js';
-import { globProblem } from './query.js';
+import { DEFAULT_SITEMAP_TARGET, globProblem } from './query.js';
+import { type RedirectSource, readRedirects } from './redirect-settings.js';
 import { CHROME_SLOTS, type SiteChrome, chromePathProblem } from './site-chrome.js';
 import { HEAD_SETTING_KEYS, type SiteHead, readHeadSettings } from './site-head.js';
+import { type SitemapSetting, sitemapSettingTargetProblem } from './sitemap-setting.js';
 import {
   type FileProblem,
   type ParsedYaml,
@@ -42,8 +51,11 @@ import {
   yamlProblems,
 } from './yaml.js';
 
+export type { RedirectSource } from './redirect-settings.js';
 export type { SiteChrome } from './site-chrome.js';
 export type { SiteHead, ThemeColors } from './site-head.js';
+export type { SitemapSetting } from './sitemap-setting.js';
+export type { LanguageFolder, LanguageSettings } from '../engine-formats/language-settings.js';
 
 /** The release-root file name. */
 export const SITE_FILE = 'site.yaml';
@@ -53,6 +65,10 @@ export const SITE_CONFIG_LIMITS = Object.freeze({ fileBytes: 64 * 1024, external
 /** The policies `delivery.csp` may name. */
 export const CSP_MODES = ['off', 'strict'] as const;
 export type CspMode = (typeof CSP_MODES)[number];
+
+/** The ways `pageImage` may name: `first` takes the first picture of the page. */
+export const PAGE_IMAGE_SETTINGS = ['first'] as const;
+export type PageImageSetting = (typeof PAGE_IMAGE_SETTINGS)[number];
 
 /** How live pages are delivered. */
 export interface DeliverySettings {
@@ -65,6 +81,8 @@ export interface DeliverySettings {
 export interface SiteConfig {
   /** The default dialect; null when the file has no `authoring` key. */
   authoring: string | null;
+  /** How a page that names no image gets its page image; null: it has none. */
+  pageImage: PageImageSetting | null;
   delivery: DeliverySettings;
   /** Path globs of pages another system serves on this host: links to them are not reported. */
   externalLinks: string[];
@@ -76,11 +94,18 @@ export interface SiteConfig {
   head: SiteHead | null;
   /** The fragment pages of the site's header and footer (`chrome`); null: pages have none. */
   chrome: SiteChrome | null;
+  /** The tables of old and new addresses (`redirects.from`), in this order; no key: the file has no `redirects`. */
+  redirects?: RedirectSource[];
+  /** The site asks for a sitemap (`sitemap`), served at `target`; no key: it does not. */
+  sitemap?: SitemapSetting;
+  /** The folders or endings of the site's languages (`languages`); no key: its pages have no counterparts. */
+  languages?: LanguageSettings;
 }
 
 /** The settings of a site without `site.yaml`, or of a file with only `version: 1`. */
 export const DEFAULT_SITE_CONFIG: SiteConfig = Object.freeze({
   authoring: null,
+  pageImage: null,
   delivery: Object.freeze({ assetPrefix: null, csp: 'off' as const }),
   externalLinks: [],
   blocks: null,
@@ -95,7 +120,20 @@ export type SiteConfigResult =
 type Recorder = ReturnType<typeof problemRecorder>;
 type Pair = { key: unknown; value: unknown };
 
-const ROOT_KEYS = ['version', 'authoring', 'delivery', 'links', 'blocks', 'head', 'chrome'];
+const ROOT_KEYS = [
+  'version',
+  'authoring',
+  'pageImage',
+  'delivery',
+  'links',
+  'blocks',
+  'head',
+  'chrome',
+  'redirects',
+  'sitemap',
+  'languages',
+];
+const SITEMAP_KEYS = ['target'];
 const DELIVERY_KEYS = ['assetPrefix', 'csp'];
 const LINKS_KEYS = ['external'];
 const HEAD_KEYS = ['fields', ...HEAD_SETTING_KEYS];
@@ -134,6 +172,16 @@ function readAuthoring(pair: Pair | undefined, at: Recorder): string | null {
   if (typeof value === 'string' && AUTHORING_DIALECTS.includes(value)) return value;
   const allowed = AUTHORING_DIALECTS.join(', ');
   at(pair.value ?? pair.key, 'authoring', `unknown dialect ${JSON.stringify(value ?? null)}; allowed: ${allowed}`);
+  return null;
+}
+
+function readPageImage(pair: Pair | undefined, at: Recorder): PageImageSetting | null {
+  if (!pair) return null;
+  const value = scalarOf(pair.value);
+  const setting = PAGE_IMAGE_SETTINGS.find((known) => known === value);
+  if (setting !== undefined) return setting;
+  const allowed = PAGE_IMAGE_SETTINGS.join(', ');
+  at(pair.value ?? pair.key, 'pageImage', `unknown value ${JSON.stringify(value ?? null)}; allowed: ${allowed}`);
   return null;
 }
 
@@ -281,17 +329,65 @@ function readChrome(pair: Pair | undefined, at: Recorder): SiteChrome | null {
   return chrome;
 }
 
+function readRedirectTables(pair: Pair | undefined, at: Recorder): Pick<SiteConfig, 'redirects'> {
+  return pair ? { redirects: readRedirects(pair.value, at) } : {};
+}
+
+function readSitemapTarget(pair: Pair, at: Recorder): string {
+  const value = scalarOf(pair.value);
+  const problem = typeof value === 'string' ? sitemapSettingTargetProblem(value) : 'must be a path ending in .xml';
+  if (problem === null) return value as string;
+  at(pair.value ?? pair.key, 'sitemap.target', `${JSON.stringify(value ?? null)} ${problem}`);
+  return DEFAULT_SITEMAP_TARGET;
+}
+
+// `sitemap: true`, or a mapping with `target`; anything else is reported.
+function sitemapOf(pair: Pair, at: Recorder): SitemapSetting {
+  const setting = { target: DEFAULT_SITEMAP_TARGET };
+  if (scalarOf(pair.value) === true) return setting;
+  if (!isMap(pair.value)) {
+    const found = describeNode(pair.value);
+    at(pair.value ?? pair.key, 'sitemap', `must be \`true\` or a mapping with \`target\`, found ${found}`);
+    return setting;
+  }
+  const target = pairsOf(pair.value, SITEMAP_KEYS, 'sitemap', at).get('target');
+  if (target) return { target: readSitemapTarget(target, at) };
+  if (pair.value.items.length === 0) at(pair.value, 'sitemap', 'names no `target`; write `sitemap: true`');
+  return setting;
+}
+
+function readSitemap(pair: Pair | undefined, at: Recorder): Pick<SiteConfig, 'sitemap'> {
+  return pair ? { sitemap: sitemapOf(pair, at) } : {};
+}
+
+// A message of the engine's reader names its field first (`languages.folders: …`, `languages.default "x" …`).
+const LANGUAGES_FIELD = /^(languages(?:\.[a-z]+)?):? /;
+
+/** The engine's reader of `languages`, its problems recorded with the field apart, as this package records them. */
+function readLanguageSettings(pair: Pair | undefined, at: Recorder): Pick<SiteConfig, 'languages'> {
+  if (!pair) return {};
+  const report = (node: unknown, message: string): void => {
+    const field = LANGUAGES_FIELD.exec(message);
+    at(node, field?.[1] ?? 'languages', field ? message.slice(field[0].length) : message);
+  };
+  return { languages: readLanguages(pair.value, report) };
+}
+
 // The settings of a root mapping; every problem goes to `at`.
 function readSettings(root: { items: unknown[] }, at: Recorder): SiteConfig {
   const fields = pairsOf(root, ROOT_KEYS, null, at);
   if (scalarOf(fields.get('version')?.value) !== 1) at(root, 'version', '`version: 1` is required');
   return {
     authoring: readAuthoring(fields.get('authoring'), at),
+    pageImage: readPageImage(fields.get('pageImage'), at),
     delivery: readDelivery(fields.get('delivery'), at),
     externalLinks: readLinks(fields.get('links'), at),
     blocks: readBlocks(fields.get('blocks'), at),
     ...readHead(fields.get('head'), at),
     chrome: readChrome(fields.get('chrome'), at),
+    ...readRedirectTables(fields.get('redirects'), at),
+    ...readSitemap(fields.get('sitemap'), at),
+    ...readLanguageSettings(fields.get('languages'), at),
   };
 }
 

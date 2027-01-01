@@ -5,9 +5,9 @@ import { existsSync } from 'node:fs';
 
 import type { DockerContext } from './context.js';
 import { type ContainerInfo, type Instance, containerOf, dataVolume } from './instance.js';
+import { copiesLine } from './remote/status.js';
 import { printable } from './runner.js';
 import { instanceDir, readEnvFile } from './settings-files.js';
-import { sliceRulesProblem } from './slice-rules.js';
 
 export interface InstanceSummary {
   name: string;
@@ -57,7 +57,14 @@ export function table(cells: string[][]): string[] {
   );
 }
 
-export function listLines(summaries: readonly InstanceSummary[]): string[] {
+/** What to do about an instance of which only the data is there. `restored`: those with settings on this computer. */
+function dataOnlyHint({ name, status }: InstanceSummary, restored: ReadonlySet<string>): string {
+  if (status !== 'data only') return '';
+  if (restored.has(name)) return `  (not started yet; \`foliwake docker start ${name}\` starts it)`;
+  return `  (removed; \`foliwake docker install ${name}\` reuses it)`;
+}
+
+export function listLines(summaries: readonly InstanceSummary[], restored: ReadonlySet<string> = new Set()): string[] {
   if (!summaries.length) return ['No Foliwake instance on this Docker engine. `foliwake docker install` creates one.'];
   const rows = summaries.map((s) => [
     s.name,
@@ -65,8 +72,7 @@ export function listLines(summaries: readonly InstanceSummary[]): string[] {
     s.address ?? '—',
     s.image ? `${s.image} @${(s.imageId ?? '').slice(0, 7)}` : '—',
     s.traces === 'jaeger' && s.jaegerUi ? `Jaeger ${s.jaegerUi}` : s.status === 'data only' ? '—' : s.traces,
-    (s.dataVolume ?? '—') +
-      (s.status === 'data only' ? `  (removed; \`foliwake docker install ${s.name}\` reuses it)` : ''),
+    (s.dataVolume ?? '—') + dataOnlyHint(s, restored),
   ]);
   return table([['NAME', 'STATUS', 'ADDRESS', 'IMAGE', 'TRACES', 'DATA'], ...rows]);
 }
@@ -84,42 +90,14 @@ export interface InstanceStatus extends InstanceSummary {
   cli: string | null;
   /** The instance's Varnish (`--cache varnish`): where the live sites are cached; null without one. */
   cache: string | null;
-  /** The sizes of that Varnish's storages (`slices` null: it has none for slices); null without a Varnish. */
-  cacheStorage: { pages: string | null; slices: string | null } | null;
-  /** Slices of large indexed files; null when the instance neither keeps nor offers them. */
-  slices: SliceStatus | null;
-}
-
-export interface SliceStatus {
-  /** Readers are told that slices exist. */
-  offered: boolean;
-  /** Varnish was asked just now and keeps slices apart; null: not asked (no storage for them, or not running). */
-  keptApart: boolean | null;
-  /** Why it does not. */
-  problem: string | null;
+  /** The encrypted copies in a bucket, when they are set up: whether there is a good one that is new enough. */
+  copies: string | null;
 }
 
 /** `Varnish http://<address>:<port>` of the instance's cache container, or null. */
 function cacheText(instance: Instance): string | null {
   const port = containerOf(instance, 'cache')?.ports.find((published) => published.containerPort === 80);
   return port ? `Varnish http://${port.host}:${port.port} (live sites)` : null;
-}
-
-function cacheStorageOf(instance: Instance): InstanceStatus['cacheStorage'] {
-  const cache = containerOf(instance, 'cache');
-  return cache ? { pages: cache.env.pageStorage, slices: cache.env.sliceStorage } : null;
-}
-
-async function sliceStatus(ctx: DockerContext, instance: Instance): Promise<SliceStatus | null> {
-  const server = containerOf(instance, 'server');
-  const cache = containerOf(instance, 'cache');
-  const offered = Boolean(server?.env.slices);
-  const hasStorage = Boolean(cache?.env.sliceStorage);
-  if (!offered && !hasStorage) return null;
-  const isRunning = server?.state === 'running' && cache?.state === 'running';
-  if (!hasStorage || !isRunning) return { offered, keptApart: null, problem: null };
-  const problem = await sliceRulesProblem(ctx, instance.name);
-  return { offered, keptApart: problem === null, problem };
 }
 
 export async function instanceStatus(ctx: DockerContext, instance: Instance): Promise<InstanceStatus> {
@@ -142,8 +120,7 @@ export async function instanceStatus(ctx: DockerContext, instance: Instance): Pr
     settings: files ? dir : null,
     cli: server?.cli ?? null,
     cache: cacheText(instance),
-    cacheStorage: cacheStorageOf(instance),
-    slices: await sliceStatus(ctx, instance),
+    copies: await copiesLine(ctx, instance),
   };
 }
 
@@ -151,19 +128,6 @@ function tracesText(status: InstanceStatus): string {
   if (status.traces === 'jaeger') return `Jaeger ${status.jaegerUi ?? ''}`.trim();
   if (status.traces === 'external') return `OTLP ${status.otlpEndpoint ?? ''} (headers: ${status.otlpHeaders})`;
   return status.traces;
-}
-
-function cacheStorageText({ cacheStorage }: InstanceStatus): string | null {
-  if (cacheStorage === null) return null;
-  return `pages ${cacheStorage.pages ?? '(size unknown)'}, slices ${cacheStorage.slices ?? 'none'}`;
-}
-
-function slicesText({ slices, cacheStorage }: InstanceStatus): string | null {
-  if (slices === null) return null;
-  const offer = slices.offered ? 'offered to readers' : 'not offered to readers';
-  if (slices.problem !== null) return `${offer}; not kept apart: ${slices.problem}`;
-  if (slices.keptApart) return `${offer}; Varnish keeps them apart from pages`;
-  return cacheStorage?.slices ? `${offer}; Varnish was not asked (not running)` : `${offer}; no Varnish keeps them`;
 }
 
 export function statusLines(status: InstanceStatus): string[] {
@@ -178,8 +142,6 @@ export function statusLines(status: InstanceStatus): string[] {
     ['S3 key', status.storageKey],
     ['Traces', tracesText(status)],
     ['Cache', status.cache],
-    ['Cache memory', cacheStorageText(status)],
-    ['Slices', slicesText(status)],
     ['Data volume', status.dataVolume],
     [
       'Settings',
@@ -187,6 +149,7 @@ export function statusLines(status: InstanceStatus): string[] {
         '(files missing on this computer: start, stop, restart, logs, link and remove work; ' +
           'update and configure do not)',
     ],
+    ['Encrypted copy', status.copies],
     ['Written by', status.cli ? `foliwake ${status.cli}` : null],
   ];
   const shown = lines.filter(([, value]) => value !== null).map(([key, value]) => `  ${key.padEnd(15)}${value}`);

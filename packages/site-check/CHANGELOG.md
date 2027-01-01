@@ -5,6 +5,214 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.33.0
+
+### Minor Changes
+
+- 4323a51: `site.yaml`: `languages` with `folders` or `endings` is accepted and checked by the engine's own code: the paths, the
+  language tags from their ISO lists, the tag that is named twice, and `default`. Before, the check refused `languages`
+  as an unknown key. `parseSiteConfig` returns the settings as `languages`; the field is absent without the key.
+  
+  `robots.txt` at the root of the site code is a file of the code release (`CODE_ROOT_FILES`): it is listed among the
+  captured files, and one that is longer than 512,000 bytes or no UTF-8 text is refused (`ROBOTS_FILE_INVALID`). Before,
+  the file was not read at all.
+  
+  Both are the rules of the engine from 1 January 2027 on. Update every server that publishes the site first: an older
+  engine refuses `languages` in `site.yaml`, and leaves `robots.txt` out of the code release without a word.
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.33.0
+
+## 0.32.0
+
+### Minor Changes
+
+- 40e1b11: `query.yaml`: an index can list `image.srcset`, the sizes of a page's picture as the text of a `srcset` attribute. Any
+  other name with a dot but `image.src` is still refused, and the message names what is allowed.
+  Update every server that publishes the site first. An older engine refuses a code release with `image.srcset`. With such
+  a release live it can neither publish nor preview the site, so make a release live without it before you go back to an
+  older engine.
+- 6fdd000: `site.yaml`: `sitemap: true` and `sitemap: { target: /<path>.xml }` are accepted and checked by the engine's rules.
+  Before, the check refused `sitemap` as an unknown key. `parseSiteConfig` returns the target as `sitemap`; the field is
+  absent when the file does not have the key.
+  
+  **BREAKING** `query.yaml`: `sitemap` is refused (`QUERY_CONFIG_INVALID`) with the text of the engine, which says what
+  to write in `site.yaml` instead. `parseQueryConfig` returns no `sitemap` any more, and `QueryConfig` has no such field.
+  
+  This follows the engine from 1 January 2027 on, where the sitemap is a setting of the site code. Update every server
+  that publishes the site first: an older engine uses only the line in `query.yaml` and refuses `sitemap` in `site.yaml`.
+  For a site that stays on an older server, keep `@foliwake/site-check@0.31.0`.
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.32.0
+
+## 0.31.0
+
+### Minor Changes
+
+- 2e79f36: `query.yaml`: an index can list `image.src`, the address of a page's picture, and up to 20 properties (10 before). Any
+  other name with a dot is refused, and the message names what is allowed.
+  Update every server that publishes the site first. An older engine refuses a code release with `image.src`, and one with
+  an index of 11 to 20 properties. With such a release live it can neither publish nor preview the site, so make a release
+  live that has neither before you go back to an older engine.
+- 8636d75: **BREAKING** for code that builds a `SiteConfig` itself: it now has the required field `pageImage`. Add
+  `pageImage: null` to keep what you had.
+  
+  `site.yaml`: `pageImage: first` is accepted. A page that names no `image` then has the first picture of its body as its
+  page image, in link previews and in indexes with `image.src`. Any other value is refused, and the message names what is
+  allowed. `parseSiteConfig` returns the setting as `pageImage`, `null` when the file does not have it.
+  Update every server and Worker of the site first: an older engine refuses such a code release, and an older Worker
+  answers `503` for live pages.
+- 5cf7ba8: `site.yaml`: `redirects.from`, the tables of old and new addresses, is accepted and checked by the engine's rules.
+  Before, the check refused `redirects` as an unknown key, although the engine takes it. `parseSiteConfig` returns the
+  tables as `redirects`; the field is absent when the file does not have the key.
+- 2e79f36: **BREAKING** for code that builds a `QueryConfig` itself: `sitemap` now has the required field `target`. Add
+  `target: '/sitemap.xml'` to keep the address you had.
+  
+  `query.yaml`: `sitemap.target`, the path the sitemap is served at (such as `/news/sitemap.xml`), is accepted and checked
+  by the engine's rules. Before, the check refused it as an unknown key, although the engine takes it. `parseQueryConfig`
+  returns it as `sitemap.target`, `/sitemap.xml` when the file names none.
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.31.0
+
+## 0.30.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.30.0
+
+## 0.29.0
+
+### Minor Changes
+
+- 2f7570e: Videos (`.mp4`) in the media catalog, for a server whose engine knows them.
+  
+  - `foliwake asset add turn.mp4 --as video/turn` adds a video. Until now the command added every `.mp4` file as a
+    download. The site has to allow videos (`files.allow`), after every Foliwake engine that writes it was updated: an
+    older engine cannot read a media catalog that has a video, and that cannot be undone for the site.
+  - **Scripts that add `.mp4` files as downloads need `--as-file` now.** Without it the file is refused on a site that
+    does not allow videos, on an older server, and under a name that is a download already; the refusal says what helps.
+    It never becomes a download by itself.
+  - A video is checked on this computer before a byte is sent, by the headers of its parts, so a large file that was cut
+    off is refused without being sent. `asset add` notes an index after the pictures, with the `ffmpeg` command that moves
+    it, and pictures that are not H.264.
+  - `asset ls --type video`, `show`, `fetch`, `push`, `status`, `export`, `import` and `release diff` know videos, and
+    `foliwake dev --remote` passes them on with byte ranges.
+  - Without `--as`, `asset add content/turn.mp4` uploads the file and writes a pointer for it, as for other data files. It
+    was refused before.
+  - `foliwake preview` and `foliwake asset push` send the `.mp4` files of `content/` to a site that takes videos:
+    `preview` all of them, `push` the large ones, with a pointer for each. There a broken file, or one whose path a push
+    cannot carry, stops the preview. On a site that does not take videos, and on an older server, they are left out as
+    before, now with a line that names them; `asset push --json` has them as `leftOut`. So they are where the sign-in may
+    not ask the files API which kinds the site takes; when the server cannot answer now, the command stops. A pointer
+    (`<file>.mp4.ptr`) is never left out: a site that does not take videos refuses it.
+  - The refusal of kinds of files that the site does not allow has one command to allow all of them, with the kinds the
+    site allows already and the revision it was made for. Where your sign-in may not read the settings, it says what to
+    look at and what to add, and has no command that replaces a setting.
+  - `asset import --json` has the `code` of the server's refusal for an item that it refuses.
+  - `@foliwake/site-check`: a `file` field of a model may name the kind `video`.
+  - `@foliwake/core-contract`: `media.list` takes the kind `video`.
+  - `create-foliwake`: the skill for coding agents names `.mp4` files.
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.29.0
+
+## 0.28.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.28.0
+
+## 0.27.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.27.0
+
+## 0.26.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.26.0
+
+## 0.25.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.25.0
+
+## 0.24.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.24.0
+
+## 0.23.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.23.0
+
+## 0.22.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.22.0
+
+## 0.21.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.21.0
+
+## 0.20.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.20.0
+
+## 0.19.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.19.0
+
+## 0.18.0
+
+### Minor Changes
+
+- 2a64a0f: The site check reads `models/` and `collections/` (structured content) and refuses the models and collections the
+  engine refuses, with the engine's codes (`COLLECTION_CONFIG_INVALID`, `COLLECTION_NOT_PUBLIC`), messages and JSON paths:
+  each file on its own, then all of them together (a collection's model exists, its mapping names fields of the model,
+  `ref` targets have a key and a display, outputs read public fields only). The checks are the engine's own code,
+  copied from it. A name that is both a reference kind (`references/<name>.json`) and a collection
+  (`collections/<name>.json`) is refused, as the engine does. The result of a check has the checked models and
+  collections (`collections`); `@foliwake/site-check/collections` is a new entry. Deriving a collection from its table
+  stays the engine's (`foliwake collection check`).
+
+### Patch Changes
+
+- 65c77ab: Copies from the engine updated to foliwake/foliwake a2a141ca.
+  
+  - `@foliwake/core-contract` gains every API the engine added since the last copy: the storage-management procedures
+    and their operation kinds, the Pages answers' `dataUpdated` filter and `dataKnown` / `dataUpdated` fields
+    (structured content), the code-deploy gate `data` (an automatic release is held when a migration read collection
+    data again) and the new error codes.
+  - `@foliwake/site-check`: the structured-content checks gain file fields, refs shown in a display and picture kinds.
+  - `@foliwake/client`: the indexed-file reader records its new source commit; its files are unchanged.
+- @foliwake/blocks-contract@0.18.0
+
+## 0.17.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.17.0
+
 ## 0.16.0
 
 ### Patch Changes

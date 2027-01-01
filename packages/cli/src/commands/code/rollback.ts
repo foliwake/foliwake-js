@@ -4,14 +4,16 @@ import { CoreCommand } from '../../core-command.js';
 import { longWriteReport } from '../../render/operation-result.js';
 
 export default class CodeRollback extends CoreCommand {
+  protected static readonly needs = 'code.release' as const;
+
   static description =
-    'Make earlier live code live again; pages stay as they are; refused when live is not the release you expected ' +
-    '(core code.rollback)';
+    'Make earlier live code live again; pages stay as they are. Asks first. Refused when live is not the release you ' +
+    'expected (core code.rollback)';
 
   static examples = [
     '<%= config.bin %> site status --json   # earlier code ids are listed under history',
     '<%= config.bin %> code rollback cd_… --expect sr_…',
-    '<%= config.bin %> code rollback cd_… --latest-live',
+    '<%= config.bin %> code rollback cd_… --latest-live --yes --json   # scripts',
   ];
 
   static args = { to: Args.string({ description: 'the code release to go back to (cd_…)' }) };
@@ -19,6 +21,7 @@ export default class CodeRollback extends CoreCommand {
   static flags = {
     ...CoreCommand.siteFlags,
     ...CoreCommand.expectLiveFlags,
+    ...CoreCommand.yesFlag,
     ...CoreCommand.refreshWaitFlag,
     ...CoreCommand.inputFlag,
   };
@@ -30,6 +33,7 @@ export default class CodeRollback extends CoreCommand {
       const { site } = await this.siteInput(flags.site);
       return { site, to: args.to, expect: { live: await this.expectedLive(site, flags) } };
     });
+    if (!(await this.agreed(flags.yes, `Make code ${input.to} live again for every page?`))) return null;
     const operation = await this.follow(await this.core.code.rollback(input), {
       wait: true,
       waitTimeout: flags['wait-timeout'],

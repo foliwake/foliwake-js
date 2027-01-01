@@ -3,6 +3,7 @@
 // network. Before it starts, project-sites.ts confirms that the container will see every folder of the site.
 import { type DockerContext, DockerFailure } from '../docker/context.js';
 import { checkDaemon } from '../docker/engine.js';
+import { downloadMissing } from '../docker/images.js';
 import { type DockerResult, failureText } from '../docker/runner.js';
 import { PROJECT_FILE } from '../project-folder.js';
 import { devImage, engineContainer, hostUser, mountPoint, refuseUnmountable } from './container.js';
@@ -53,6 +54,7 @@ export async function checkProjectInDocker(
   await checkDaemon(ctx);
   const { image, from } = await devImage(ctx, undefined, cwd);
   ctx.err(`Checking this project (${PROJECT_FILE}) with the Foliwake engine in Docker: ${image} (${from}).`);
+  await downloadMissing(ctx, [image]);
   const container = engineContainer({ cwd, mount, user: hostUser() });
   const run = ['run', '--rm', '--network', 'none', ...container, image, 'page', 'check', ...request.args];
   if (request.json) return answerOf(await ctx.docker.run(run), ctx);

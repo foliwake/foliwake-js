@@ -5,6 +5,117 @@ with them. While the version is 0.x, a minor release may break; breaking changes
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.33.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.33.0
+
+## 0.32.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.32.0
+
+## 0.31.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.31.0
+
+## 0.30.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.30.0
+
+## 0.29.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.29.0
+
+## 0.28.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.28.0
+
+## 0.27.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.27.0
+
+## 0.26.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.26.0
+
+## 0.25.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.25.0
+
+## 0.24.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.24.0
+
+## 0.23.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.23.0
+
+## 0.22.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.22.0
+
+## 0.21.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.21.0
+
+## 0.20.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.20.0
+
+## 0.19.0
+
+### Minor Changes
+
+- 9716cb4: The kit reads fields of container blocks by `data-field-kind`: `items` (an object per direct `[data-item]` child),
+  `content` (its text as lines: one per child element, one per list item), `link` (`{ href, text }`, also each
+  occurrence of a repeated link field). New: `fieldKinds`, `ctx.field(name, item)`, the `ItemFieldName` type, and
+  `ctx.list` over an `items` field. A second argument of `ctx.field` that is not a DOM element is ignored, so
+  `names.map(ctx.field)` works as before. A kind the kit does not know is the block's `error`
+  (`BLOCK_FIELD_KIND_UNKNOWN`). Existing fields read as before. No engine renders these kinds yet.
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.19.0
+
+## 0.18.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.18.0
+
+## 0.17.0
+
+### Patch Changes
+
+- @foliwake/blocks-contract@0.17.0
+
 ## 0.16.0
 
 ### Patch Changes

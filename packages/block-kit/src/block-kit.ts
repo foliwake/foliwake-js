@@ -78,6 +78,33 @@ export type Events<Name extends string> = Of<Name> extends { events: infer E }
 export type Labels<Name extends string> = Of<Name> extends { ui: infer U extends string } ? U : string;
 /** The item type of a list. */
 export type ItemOf<T> = T extends ReadonlyArray<infer U> ? U : unknown;
+/**
+ * The names of the fields inside the items of `F`'s list fields (an `items` field's objects), at any depth: what
+ * `ctx.field(name, item)` accepts. Any name for fields without types. `Seen` holds the item types already
+ * visited, so an item type that holds itself (`interface Row { children?: Row[] }`) is read once.
+ */
+export type ItemFieldName<F, Seen = never> = string extends keyof F
+  ? string
+  : true extends Visited<F, Seen>
+    ? never
+    : {
+        // An item object gives its own field names and those inside its items; a list of plain values gives none.
+        [K in keyof F]-?: ItemOf<NonNullable<F[K]>> extends infer Item
+          ? Item extends object
+            ? (keyof Item & string) | ItemFieldName<Item, Seen | F>
+            : never
+          : never;
+      }[keyof F];
+
+/**
+ * `true` when `F` is one of the types in `Seen`, the same type and not only an assignable one: an item that shares
+ * an ancestor's fields, or two item types that hold each other, still have names of their own to read.
+ */
+type Visited<F, Seen> = Seen extends unknown
+  ? (<T>() => T extends F ? 1 : 2) extends <T>() => T extends Seen ? 1 : 2
+    ? true
+    : false
+  : never;
 
 /** A view: what `html` returns, or `nothing`. */
 export type View = TemplateResult | typeof nothing | string | number | null | undefined;
@@ -166,6 +193,14 @@ export interface BlockContext<Name extends string> {
   /** Aborted when the block is disposed. */
   signal: AbortSignal;
   fields: Fields<Name>;
+  /**
+   * The element of field `name` among the direct children of `item` (an item of an `items` field, as `list`
+   * passes it), or `null`. A second argument that is not a DOM element is ignored: `names.map(ctx.field)` still
+   * looks at the root.
+   */
+  field(name: ItemFieldName<Fields<Name>>, item: Element): HTMLElement | null;
+  // The root form stays last: `Parameters`, `call` and `apply` read the last overload.
+  /** The element of field `name`, a direct child of the root, or `null`. */
   field(name: keyof Fields<Name> & string): HTMLElement | null;
   /** A unique id of this block instance, for `id`/`for`/`aria-*` (`suffix` tells several apart). */
   id(suffix?: string): string;
@@ -190,7 +225,10 @@ export interface BlockContext<Name extends string> {
    * now; the first render of a page paints once lit-html.js has loaded, every later one at once.
    */
   render(view: () => View, options?: { into?: string | Element }): () => void;
-  /** For each item of a list or choices field: `fn(item, value, index)`; a returned view is rendered into the item. */
+  /**
+   * For each item of a list, choices or `items` field, or each occurrence of a repeated field:
+   * `fn(item, value, index)`; a returned view is rendered into the item.
+   */
   list<K extends keyof Fields<Name> & string>(name: K, fn: ListItem<Fields<Name>[K]>): HTMLElement[];
   mount<Props>(adapter: ViewAdapter<Props>, props: Props, options?: ViewOptions<Props>): ViewHandle<Props>;
 }
@@ -265,6 +303,15 @@ interface Image {
   width: number | null;
   height: number | null;
 }
+
+/** A `link` field (`<p data-field-kind="link"><a href>`). */
+interface Link {
+  href: string;
+  text: string;
+}
+
+/** A field kind's decoder: the value of an element marked with that `data-field-kind`. */
+type KindDecoder = (el: Element) => unknown;
 
 /** A listener of `ctx.on` as the kit calls it: `this` is the match (or the target). */
 type Handler = (this: EventTarget, event: Event, match: EventTarget) => void;
@@ -342,7 +389,64 @@ function image(el: Element): Image {
   };
 }
 
+/** The text of a `content` field: each direct child's collapsed text on its own line, a list one line per item. */
+function contentText(el: Element): string {
+  const lines = [...el.children].flatMap((child) => (isList(child) ? listLines(child) : [textOf(child)]));
+  return lines.filter((line) => line !== '').join('\n');
+}
+
+const isList = (el: Element) => el.localName === 'ul' || el.localName === 'ol';
+
+/** One line per item of a list, nested items included, each item's text without its nested lists. */
+function listLines(list: Element): string[] {
+  return [...list.children].flatMap((li) => {
+    const own = li.cloneNode(true) as Element;
+    for (const nested of own.querySelectorAll(':scope > ul, :scope > ol')) nested.remove();
+    const nested = [...li.children].filter(isList).flatMap(listLines);
+    return [textOf(own), ...nested];
+  });
+}
+
+function link(el: Element): Link {
+  const a = el.querySelector('a');
+  return { href: a?.getAttribute('href') ?? '', text: textOf(el) };
+}
+
+/** The items of an `items` field: its direct `[data-item]` children (list items inside them carry it too). */
+function itemElements(el: Element): HTMLElement[] {
+  return [...el.querySelectorAll(':scope > [data-item]')] as HTMLElement[];
+}
+
+/**
+ * Decoders of the field kinds the engine writes as `data-field-kind` (fields whose kind their tag does not tell).
+ * A new kind is one entry here; `fieldKinds` lists them.
+ */
+const KIND_DECODERS: Readonly<Record<string, KindDecoder>> = Object.freeze({
+  /** One object per item, read from the item's direct children as `readFields` reads the root's. */
+  items: (el) => itemElements(el).map(readFields),
+  content: contentText,
+  link,
+});
+
+/** The field kinds this kit decodes (`data-field-kind`); HTML with another kind is the block's `error`. */
+export const fieldKinds: readonly string[] = Object.freeze(Object.keys(KIND_DECODERS));
+
+/** The error code of a field kind this kit does not know (HTML of a newer engine). */
+const UNKNOWN_KIND = 'BLOCK_FIELD_KIND_UNKNOWN';
+
+function kindDecoder(el: Element): KindDecoder | null {
+  const kind = el.getAttribute('data-field-kind');
+  if (kind === null) return null;
+  if (Object.hasOwn(KIND_DECODERS, kind)) return KIND_DECODERS[kind]!;
+  const field = el.getAttribute('data-field') ?? el.parentElement?.getAttribute('data-field') ?? '';
+  const reads = fieldKinds.join(', ');
+  const message = `Field "${field}" has the kind "${kind}", which this block kit cannot read (it reads: ${reads}).`;
+  throw Object.assign(new TypeError(message), { code: UNKNOWN_KIND });
+}
+
 function valueOf(el: Element): unknown {
+  const decode = kindDecoder(el);
+  if (decode) return decode(el);
   switch (el.localName) {
     case 'div': // a field that may repeat: one wrapper, its occurrences inside
       return [...el.children].map(valueOf);
@@ -357,7 +461,8 @@ function valueOf(el: Element): unknown {
 
 /**
  * The block's fields by name, read from the engine's HTML (what `defineBlock` gives `setup`). Fields not on the
- * page are absent.
+ * page are absent. A field marked with `data-field-kind` is read by its kind; a kind not in `fieldKinds` throws
+ * (a TypeError with the code `BLOCK_FIELD_KIND_UNKNOWN`), and `defineBlock` reports it as the block's `error`.
  */
 export function readFields(root: Element): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -370,9 +475,39 @@ function fieldOf(root: Element, name: string): HTMLElement | null {
   return null;
 }
 
-/** The item elements of a list or choices field: `<li>`s, or the occurrences of a repeated field. */
+/**
+ * The item elements of a field: the `<li>`s of a list or choices field, the occurrences of a repeated field, the
+ * items of an `items` field.
+ */
 function itemsOf(el: Element | null): HTMLElement[] {
-  return el ? ([...el.children] as HTMLElement[]) : [];
+  if (!el) return [];
+  if (el.getAttribute('data-field-kind') === 'items') return itemElements(el);
+  return [...el.children] as HTMLElement[];
+}
+
+/**
+ * Whether `value` is a DOM element, of this window or of another frame. The browser's `contains` accepts real
+ * nodes only, so an object that only looks like an element (`{ nodeType: 1 }`) is not one.
+ */
+function isElementFor(root: Element, value: unknown): value is Element {
+  try {
+    // Both inside: a native getter on an object that is not a node (Object.create(Element.prototype)) throws.
+    if ((value as Partial<Node> | null)?.nodeType !== 1) return false;
+    root.contains(value as Node);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `ctx.field(name, item)`: among the direct children of `item`, an element inside the block, or of the root. A
+ * second argument that is not an element (the index `map` passes) is ignored, as before items existed.
+ */
+function scopedField(root: HTMLElement, name: string, item: unknown): HTMLElement | null {
+  if (!isElementFor(root, item)) return fieldOf(root, name);
+  if (root.contains(item)) return fieldOf(item, name);
+  throw new TypeError('field: the item must be an element inside the block');
 }
 
 /** Attribute values as `attrs` writes them: true → "" (aria-*: "true"), false/null/undefined → removed. */
@@ -525,6 +660,7 @@ function createContext(
   meta: BlockMeta | undefined,
   name: string,
   instance: Instance,
+  fields: Record<string, unknown>,
 ): BlockContext<string> {
   const { signal } = instance.controller;
   const key = typeof host?.keyOf === 'function' ? host.keyOf(root) : root.getAttribute('data-block-key') ?? '';
@@ -561,8 +697,8 @@ function createContext(
     host: host as Host,
     key,
     signal,
-    fields: readFields(root),
-    field: (fieldName) => fieldOf(root, fieldName),
+    fields,
+    field: (fieldName: string, item?: unknown) => scopedField(root, fieldName, item),
     id: (suffix = '') => `${name}-${id}${suffix ? `-${suffix}` : ''}`,
     attrs(el, values) {
       for (const [attribute, value] of Object.entries(values)) setAttribute(el, attribute, value);
@@ -728,6 +864,37 @@ function mountView<Props>(
   return handle;
 }
 
+/** Whether `error` is `readFields`' error for a field kind this kit does not know. */
+function isUnknownKind(error: unknown): error is TypeError {
+  return (error as { code?: unknown } | null)?.code === UNKNOWN_KIND;
+}
+
+/**
+ * Ends a block whose HTML this kit cannot read (a field kind it does not know), without setup. Its final handle is
+ * published first, so `init(root)` from an error listener returns it and starts nothing. Then the block's `error`
+ * event (BLOCK_FIELD_KIND_UNKNOWN, not recoverable), then the dispose.
+ */
+function refuseUnreadable(instance: Instance, handle: Disposable, error: TypeError): Disposable {
+  instance.handle = handle;
+  instance.dispatch('error', { code: UNKNOWN_KIND, message: error.message, recoverable: false });
+  instance.dispose();
+  return handle;
+}
+
+/**
+ * The root's fields, or null once the block was refused for a field kind this kit does not know. Any other error
+ * of reading them is thrown.
+ */
+function fieldsOrRefuse(root: Element, instance: Instance, handle: Disposable): Record<string, unknown> | null {
+  try {
+    return readFields(root);
+  } catch (error) {
+    if (!isUnknownKind(error)) throw error;
+    refuseUnreadable(instance, handle, error);
+    return null;
+  }
+}
+
 /**
  * The block `name` (its folder, `data-component`): `setup(fields, ctx)` runs once per root and may return a
  * cleanup function or `{dispose}`, or a promise of either. The result is the block's `init(root, host, meta)`
@@ -775,8 +942,11 @@ export function defineBlock<Name extends string>(
     };
     let out;
     try {
+      // Read inside this boundary: a field that throws while it is read disposes the block like a failed setup.
+      const fields = fieldsOrRefuse(root, instance, handle);
+      if (!fields) return handle;
       // The context is typed by the block's name only for its author: at run time every block's is the same.
-      const ctx = createContext(root, host, meta, name, instance) as BlockContext<Name>;
+      const ctx = createContext(root, host, meta, name, instance, fields) as BlockContext<Name>;
       out = setup(ctx.fields, ctx);
     } catch (error) {
       failed();

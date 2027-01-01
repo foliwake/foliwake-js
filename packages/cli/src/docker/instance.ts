@@ -17,7 +17,6 @@ export const LABEL = {
 
 const COMPOSE_PROJECT = 'com.docker.compose.project';
 const COMPOSE_SERVICE = 'com.docker.compose.service';
-const COMPOSE_CONFIG_HASH = 'com.docker.compose.config-hash';
 
 /** How an instance records traces; `shared` is reserved for one Jaeger of several instances (later). */
 export type TracesMode = 'none' | 'jaeger' | 'external';
@@ -44,11 +43,6 @@ export interface ShownEnv {
   otlpEndpoint: string | null;
   storageKeySet: boolean;
   otlpHeadersSet: boolean;
-  /** Of the Varnish container: the size of its storage for pages, and of the one for slices (null: none). */
-  pageStorage: string | null;
-  sliceStorage: string | null;
-  /** FOLIWAKE_SLICES of the server: the offer of slices to readers; null: off. */
-  slices: string | null;
 }
 
 export interface PublishedPort {
@@ -67,11 +61,11 @@ export interface ContainerInfo {
   startedAt: string | null;
   image: string;
   imageId: string;
+  /** The platform it runs on, where the id of an image can stand for several; `''`: the id says it. */
+  platform: string;
   ports: PublishedPort[];
   traces: string | null;
   cli: string | null;
-  /** What Compose made it from: it replaces the container when the hash of the settings is another one. */
-  configHash: string | null;
   env: ShownEnv;
 }
 
@@ -86,9 +80,17 @@ export interface Instance {
   volumes: VolumeInfo[];
 }
 
-/** The container of a service of an instance (`foliwake` or `jaeger`). */
-export const containerOf = (instance: Instance, role: string): ContainerInfo | undefined =>
-  instance.containers.find((container) => container.role === role);
+/** All containers of a service: an update that was stopped leaves the old one and the new one. */
+export const containersOf = (instance: Instance, role: string): ContainerInfo[] =>
+  instance.containers.filter((container) => container.role === role);
+
+/** The container of a service of an instance (`foliwake` or `jaeger`); of several the one that runs, or ran last. */
+export function containerOf(instance: Instance, role: string): ContainerInfo | undefined {
+  const [first, ...others] = containersOf(instance, role);
+  // Docker's times sort as text; a container that never ran has the year 1.
+  const rank = ({ state, startedAt }: ContainerInfo): string => `${state === 'running' ? 1 : 0} ${startedAt ?? ''}`;
+  return others.reduce((best, each) => (best && rank(each) > rank(best) ? each : best), first);
+}
 
 /** Only the shown values out of a container's `KEY=value` environment; the rest is dropped here. */
 export function shownEnv(entries: readonly string[]): ShownEnv {
@@ -105,10 +107,13 @@ export function shownEnv(entries: readonly string[]): ShownEnv {
     otlpEndpoint: value('OTEL_EXPORTER_OTLP_ENDPOINT'),
     storageKeySet: value('FOLIWAKE_STORAGE_SECRET_ACCESS_KEY') !== null,
     otlpHeadersSet: value('OTEL_EXPORTER_OTLP_HEADERS') !== null,
-    pageStorage: value('VARNISH_SIZE'),
-    sliceStorage: value('VARNISH_SLICES_SIZE'),
-    slices: value('FOLIWAKE_SLICES'),
   };
+}
+
+interface ManifestPlatform {
+  os: string;
+  architecture: string;
+  variant?: string;
 }
 
 interface InspectedContainer {
@@ -117,8 +122,13 @@ interface InspectedContainer {
   Image: string;
   Config: { Image: string; Labels: Record<string, string> | null; Env: string[] | null };
   State: { Status: string; StartedAt?: string; Health?: { Status: string } };
+  /** From engines that keep an image for several platforms under one id (API 1.48 and later). */
+  ImageManifestDescriptor?: { platform?: ManifestPlatform };
   NetworkSettings?: { Ports?: Record<string, Array<{ HostIp: string; HostPort: string }> | null> | null };
 }
+
+const platformText = (platform: ManifestPlatform | undefined): string =>
+  platform ? [platform.os, platform.architecture, platform.variant].filter(Boolean).join('/') : '';
 
 /** The published ports of `docker inspect` (`8080/tcp` → host address and port). */
 export function publishedPorts(ports: InspectedContainer['NetworkSettings']): PublishedPort[] {
@@ -142,10 +152,10 @@ export function containerInfo(raw: InspectedContainer): ContainerInfo {
     startedAt: raw.State.StartedAt ?? null,
     image: raw.Config.Image,
     imageId: raw.Image,
+    platform: platformText(raw.ImageManifestDescriptor?.platform),
     ports: publishedPorts(raw.NetworkSettings),
     traces: labels[LABEL.traces] ?? null,
     cli: labels[LABEL.cli] ?? null,
-    configHash: labels[COMPOSE_CONFIG_HASH] ?? null,
     env: shownEnv(raw.Config.Env ?? []),
   };
 }
@@ -250,18 +260,33 @@ export async function foreignUse(ctx: DockerContext, name: string): Promise<stri
   return network ? `network ${network.Name}` : null;
 }
 
+export interface ChooseOptions {
+  /** Also instances of which only the data volume is there. */
+  allowDataOnly?: boolean;
+  /** Also those that have no containers yet, but settings on this computer (`docker restore`). */
+  allowRestored?: boolean;
+}
+
+/** Instance `name` as Docker has it; without containers and volumes when nothing of it is there. */
+export async function findInstance(ctx: DockerContext, name: string): Promise<Instance> {
+  const found = (await discoverInstances(ctx, name)).find((instance) => instance.name === name);
+  return found ?? { name, containers: [], volumes: [] };
+}
+
 /** The instance a command acts on: the named one, the only one, or the one chosen in a terminal. */
 export async function chooseInstance(
   ctx: DockerContext,
   name: string | undefined,
-  { allowDataOnly = false } = {},
+  { allowDataOnly = false, allowRestored = false }: ChooseOptions = {},
 ): Promise<Instance> {
   if (name !== undefined) {
     const problem = instanceNameProblem(name);
     if (problem) throw new DockerUsageError(problem);
   }
+  const { hasSettings } = await import('./settings-files.js');
+  const isRestored = (instance: Instance): boolean => allowRestored && hasSettings(ctx.env, instance.name);
   const all = (await discoverInstances(ctx, name)).filter(
-    (instance) => allowDataOnly || instance.containers.length > 0,
+    (instance) => allowDataOnly || instance.containers.length > 0 || isRestored(instance),
   );
   if (name !== undefined) {
     const found = all.find((instance) => instance.name === name);

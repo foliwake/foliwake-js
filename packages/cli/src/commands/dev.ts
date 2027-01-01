@@ -1,9 +1,11 @@
-import { Command, Errors, Flags } from '@oclif/core';
+import { Errors, Flags } from '@oclif/core';
 
+import { CliCommand } from '../cli-command.js';
 import { devProblem, isRemote, withRemoteValue } from '../dev/flags.js';
 import type { StopListeners } from '../dev/signal-stop.js';
 import { UsageError } from '../dev/start.js';
 import { type LocalRuntime, localRuntime } from '../local-runtime.js';
+import { PROJECT_FILE, announce } from '../project-folder.js';
 
 /**
  * With the engine registered, the engine serves `dev`: its working files, and with --remote its own remote mode
@@ -15,6 +17,11 @@ const ENGINE = localRuntime() !== null;
 const IMAGE_FLAG =
   'without the engine on this computer: the Foliwake image dev runs in (default: the image of the Docker ' +
   'instance this folder is linked to, or of the only one; else ghcr.io/foliwake/foliwake:main)';
+
+/** The container has this folder and nothing else of the computer. */
+const DRAFTS_IN_DOCKER =
+  'Note: the project names the folder of its draft pictures. Docker sees this folder only: drafts outside of it are ' +
+  'not shown. The Foliwake engine on this computer shows them.';
 
 interface EngineDevFlags {
   port?: number;
@@ -45,7 +52,7 @@ const ENGINE_EXAMPLES = [
   '<%= config.bin %> dev --config foliwake.config.json --site a',
 ];
 
-export default class Dev extends Command {
+export default class Dev extends CliCommand {
   static summary = 'Serve working files with live diagnostics (http://127.0.0.1:3000)';
 
   static description = ENGINE
@@ -172,6 +179,8 @@ export default class Dev extends Command {
   private async serveInDocker(flags: EngineDevFlags & { image?: string }): Promise<number> {
     const { processDockerContext } = await import('../docker/process-context.js');
     const { runDevInContainer } = await import('../dev/container.js');
+    const { namesDraftsFolder } = await import('../media/project-drafts.js');
+    if (namesDraftsFolder(flags.config ?? PROJECT_FILE)) announce(DRAFTS_IN_DOCKER);
     const request = {
       port: flags.port,
       watch: flags.watch,

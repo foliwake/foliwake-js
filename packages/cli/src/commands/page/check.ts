@@ -48,7 +48,8 @@ export default class PageCheck extends CoreCommand {
     const { checkProjectInDocker } = await import('../../dev/project-check.js');
     const request = { args: this.argv, site: flags.site, input: flags.input, json: this.jsonEnabled() };
     try {
-      const { exit, answer } = await checkProjectInDocker(processDockerContext(false), request);
+      const ctx = processDockerContext(false, request.json);
+      const { exit, answer } = await checkProjectInDocker(ctx, request);
       process.exitCode = exit;
       return answer;
     } catch (error) {

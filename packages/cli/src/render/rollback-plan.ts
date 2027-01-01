@@ -4,6 +4,9 @@
 // Off, Moved) and the code. "Other pages stay as they are" is said only when it is true.
 import type { RollbackPlan } from '../core-types.js';
 
+import { oneLine } from '../lib/plain-text.js';
+import { sample } from '../redirects/display.js';
+
 type Page = RollbackPlan['pages'][number];
 
 /** The mark of one page: Changed, Back (it returns), Off (it goes) or Moved. */
@@ -17,7 +20,8 @@ const PAGE_MARK: Record<Page['change'], string> = {
 const SLOT_WORDS = { header: 'the header', footer: 'the footer' } as const;
 
 /** Whether live already is that release: nothing would change. */
-export const changesNothing = (plan: RollbackPlan): boolean => plan.pages.length === 0 && !plan.code.changes;
+export const changesNothing = (plan: RollbackPlan): boolean =>
+  plan.pages.length === 0 && !plan.code.changes && !plan.redirects?.changes;
 
 /** A code release ID as people read it: its first 7 hex digits. */
 const shortCode = (id: string): string => id.replace(/^cd_/, '').slice(0, 7);
@@ -50,7 +54,7 @@ function pageLine(page: Page, markWidth: number): string {
   const where = page.shared ? `${page.path} (on every page: ${SLOT_WORDS[page.shared]})` : page.path;
   const title = page.title ? `  ${page.title}` : '';
   const now = page.change === 'moved' && page.livePath ? `  (now ${page.livePath})` : '';
-  return `  ${PAGE_MARK[page.change].padEnd(markWidth)}  ${where}${title}${now}`;
+  return `  ${PAGE_MARK[page.change].padEnd(markWidth)}  ${oneLine(`${where}${title}${now}`)}`;
 }
 
 function codeLine(code: RollbackPlan['code']): string {
@@ -59,8 +63,16 @@ function codeLine(code: RollbackPlan['code']): string {
 }
 
 /** The plan as lines: the scope, each page, the code. */
-export function rollbackPlanLines(plan: RollbackPlan): string[] {
+export function rollbackPlanLines(plan: RollbackPlan, all = false): string[] {
   if (changesNothing(plan)) return ['Live already shows exactly that release: nothing would change.'];
-  const markWidth = Math.max(0, ...plan.pages.map((page) => PAGE_MARK[page.change].length));
-  return [scopeLine(plan), ...plan.pages.map((page) => pageLine(page, markWidth)), codeLine(plan.code)];
+  const markWidth = plan.pages.reduce((width, page) => Math.max(width, PAGE_MARK[page.change].length), 0);
+  const lines = [scopeLine(plan), ...plan.pages.map((page) => pageLine(page, markWidth)), codeLine(plan.code)];
+  const table = plan.redirects;
+  if (table?.changes) {
+    lines.push('The redirect table changes.');
+    if (!table.complete) lines.push('The server could not compare the individual redirects.');
+    else if (!table.total) lines.push('No individual rules differ.');
+    else return lines.concat(sample(table.rows, table.total, all));
+  }
+  return lines;
 }

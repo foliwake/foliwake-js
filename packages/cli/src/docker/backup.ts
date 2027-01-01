@@ -1,134 +1,303 @@
-// `docker backup` and `docker restore`: the data volume of an instance as one .tar.gz on this computer
-// (src/server/data-backup.ts does the work, inside a helper container of the instance's own image with the
-// volume mounted). The helper has no network and no labels of the instance; it is removed afterwards.
-// A backup may run while the server runs (its databases are copied consistently); a restore refuses
-// while the server runs. Archives hold the server's secrets: they are written 0600.
-import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+// `docker backup`: an instance as one .tar.gz on this computer. The engine makes it (`foliwake data backup`), in a
+// helper container of the instance's own image with the data volume mounted (helper.ts), while the server may run.
+//
+// The archive holds what brings a lost instance back: the data, its .env and compose.yaml, the files `--include` names,
+// and which image ran. An engine that is older archives the data alone, which is said. It holds the server's secrets:
+// it is private (0600) from its first byte.
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  statfsSync,
+} from 'node:fs';
 import path from 'node:path';
 
-import { askerOf } from './asker.js';
+import { onInterrupt } from '../files/interrupt.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
+import { serverEnvironment } from './env-verify.js';
+import { type HelperImage, copyStep, knowsInstanceArchives, runHelper, withHelper } from './helper.js';
+import { downloadMissing, imageFacts } from './images.js';
 import { type Instance, containerOf, dataVolume } from './instance.js';
-import { failureText } from './runner.js';
-import { instanceDir, readEnvFile } from './settings-files.js';
+import { type Mounted, checkEngineIsHere, mountOf } from './mounts.js';
+import { composePlatform } from './platform.js';
+import { type DockerResult, failureText, printable } from './runner.js';
+import { backupEnvFile, backupsDir, instanceDir, readEnvFile } from './settings-files.js';
+import { shellWord } from './shell-word.js';
+import { step } from './step.js';
 
-const IN_HELPER = '/tmp/foliwake-backup.tar.gz';
+/** The archive in the helper. */
+export const IN_HELPER = '/tmp/foliwake-backup.tar.gz';
+/** The folder in the helper where the settings lie: it is in every image, `docker cp` makes none. */
+const SETTINGS_IN_HELPER = '/tmp';
+/** Included files keep their whole path below this folder of the helper, away from the image's own files. */
+const INCLUDED_IN_HELPER = '/host';
 
-/** The image the helper runs: the server's, else the one of the instance's settings. */
-async function helperImage(ctx: DockerContext, instance: Instance): Promise<string> {
+/** The image that the instance's engine is run in: the server's, else the one of its settings. */
+export async function ownImage(ctx: DockerContext, instance: Instance): Promise<HelperImage> {
   const server = containerOf(instance, 'server');
-  if (server) return server.imageId;
+  if (server) return { image: server.imageId, platform: server.platform };
   const image = (await readEnvFile(ctx.env, instance.name))?.values.FOLIWAKE_IMAGE;
   if (!image) throw new DockerUsageError(`${instance.name} has no server container and no image in its settings.`);
-  return image;
+  return { image, platform: composePlatform(ctx, await serverEnvironment(ctx, instance.name)) };
 }
 
-interface HelperOptions {
-  user?: string;
-  /** The image to run (default: helperImage). */
-  image?: string;
+const existsAlready = (file: string) => new DockerUsageError(`${file} exists already; choose another --out.`);
+
+/** Moves the finished file to its place, never over one that came there meanwhile. */
+function putNew(from: string, file: string): void {
+  try {
+    linkSync(from, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST' || existsSync(file)) throw existsAlready(file);
+    renameSync(from, file); // a file system without links
+  }
 }
 
-/** `docker create` of a helper on the data volume running `foliwake <args>`; its name. */
-async function createHelper(ctx: DockerContext, instance: Instance, args: readonly string[], helper: HelperOptions) {
-  const { user, image = await helperImage(ctx, instance) } = helper;
-  const name = `${instance.name}-data-${randomBytes(4).toString('hex')}`;
-  const volume = `${dataVolume(instance.name)}:/data`;
-  const options = ['--name', name, '--network', 'none', '-v', volume, ...(user ? ['--user', user] : [])];
-  const created = await ctx.docker.run(['create', ...options, image, ...args]);
-  if (created.code !== 0) throw new DockerFailure(`The helper container could not be made: ${failureText(created)}`);
-  return name;
+const inGigabytes = (bytes: number): string => `${(bytes / 1e9).toFixed(1)} GB`;
+
+/** Refuses the copy when the archive does not fit; when Docker does not tell its size, the copy itself finds out. */
+export async function checkRoom(ctx: DockerContext, helper: string, folder: string, advice: string): Promise<void> {
+  // All that a helper writes into its own layer is the archive.
+  const inspected = await ctx.docker.run(['container', 'inspect', '--size', '--format', '{{.SizeRw}}', helper]);
+  const size = Number(inspected.stdout.trim() || Number.NaN);
+  const { bavail, bsize } = statfsSync(folder);
+  const free = bavail * bsize;
+  if (inspected.code !== 0 || !(size > free)) return;
+  throw new DockerFailure(
+    `The backup does not fit into ${folder}: it has ${inGigabytes(size)}, ${inGigabytes(free)} are free. ` +
+      `Nothing was written; ${advice}.`,
+  );
 }
 
-async function runHelper(ctx: DockerContext, name: string, what: string): Promise<void> {
-  const ran = await ctx.docker.run(['start', '-a', name]);
-  if (ran.code !== 0) throw new DockerFailure(`The ${what} failed: ${failureText(ran)}`);
+/**
+ * Copies the archive out of the helper to the new file `file`. It is written in a private folder of this run beside
+ * it, and moved when it is whole: a failure or a signal removes that folder and nothing else.
+ */
+async function copyOut(ctx: DockerContext, helper: string, file: string): Promise<void> {
+  await checkRoom(ctx, helper, path.dirname(file), 'choose another place with --out');
+  const folder = mkdtempSync(path.join(path.dirname(file), '.foliwake-backup-'));
+  const removeFolder = (): void => rmSync(folder, { recursive: true, force: true });
+  const release = onInterrupt(removeFolder);
+  try {
+    const part = path.join(folder, 'part');
+    const words = { doing: `Copying the backup to ${file}`, failed: 'The backup could not be copied out' };
+    await copyStep(ctx, words, `${helper}:${IN_HELPER}`, part);
+    chmodSync(part, 0o600);
+    putNew(part, file);
+  } finally {
+    removeFolder();
+    release();
+  }
 }
-
-const removeHelper = async (ctx: DockerContext, name: string) => void (await ctx.docker.run(['rm', '-f', name]));
 
 /** `<instance folder>/backups/<UTC time>.tar.gz` on this computer. */
 export function defaultBackupFile(env: NodeJS.ProcessEnv, name: string, now = new Date()): string {
   const stamp = now.toISOString().replace(/[:.]/g, '-');
-  return path.join(instanceDir(env, name), 'backups', `${name}-${stamp}.tar.gz`);
+  return path.join(backupsDir(env, name), `${name}-${stamp}.tar.gz`);
 }
 
+/** The new file of a backup, its folder made. Only the folder of the default place is ours to make private. */
+function newBackupFile(ctx: DockerContext, name: string, out: string | undefined): string {
+  const file = path.resolve(out ?? defaultBackupFile(ctx.env, name));
+  if (existsSync(file)) throw existsAlready(file);
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  if (out === undefined) chmodSync(path.dirname(file), 0o700);
+  return file;
+}
+
+/** A file of this computer that the archive takes along; `target`: where the helper has it. */
+type Included = Mounted;
+
+/** What SQLite keeps beside a database that is in use, or was when its program was killed. */
+const SIDE_FILES = ['-wal', '-journal'];
+
+function includedFile(given: string): Included {
+  const file = path.resolve(given);
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) {
+    throw new DockerUsageError(`--include ${given}: there is no such file on this computer.`);
+  }
+  const beside = SIDE_FILES.map((end) => `${file}${end}`).find(
+    (side) => statSync(side, { throwIfNoEntry: false })?.size,
+  );
+  if (beside) {
+    throw new DockerUsageError(
+      `--include ${given}: it is a database in use (${path.basename(beside)} holds its last changes). ` +
+        'Include a finished dump of it.',
+    );
+  }
+  // `C:\proxy\Caddyfile` → `/C/proxy/Caddyfile`
+  const steps = file.replace(/^([A-Za-z]):\\/, '$1\\').split(path.sep);
+  return { source: realpathSync(file), target: `${INCLUDED_IN_HELPER}/${steps.filter(Boolean).join('/')}` };
+}
+
+/** Whether both names are of one file, also by a link of either kind. */
+function isSameFile(one: string, two: string): boolean {
+  const [a, b] = [one, two].map((file) => statSync(file, { bigint: true, throwIfNoEntry: false }));
+  return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
+}
+
+async function includedFiles(ctx: DockerContext, name: string, given: readonly string[]): Promise<Included[]> {
+  if (given.length === 0) return [];
+  await checkEngineIsHere(ctx, '--include', ' Without --include the backup works there too.');
+  const files = given.map(includedFile);
+  // Whoever has the archive must not have the key of the bucket with the copies.
+  if (files.some(({ source }) => isSameFile(source, backupEnvFile(ctx.env, name)))) {
+    throw new DockerUsageError('--include: backup.env holds the key of the backups and does not belong into one.');
+  }
+  return files;
+}
+
+/** The image the server runs, for the manifest: its name, and its digest, or the id of a local build. */
+async function runningImage(ctx: DockerContext, instance: Instance, own: HelperImage): Promise<string[]> {
+  const ref = containerOf(instance, 'server')?.image ?? own.image;
+  const facts = await imageFacts(ctx, own.image, own.platform);
+  const digest = facts?.digest ?? facts?.id;
+  return ['--image', ref, ...(digest ? ['--image-digest', digest] : [])];
+}
+
+/** Who makes the archive, and of what. */
+type Maker = { image: HelperImage; isWhole: true } | { image: HelperImage; isWhole: false; why: string };
+
 /**
- * Writes the backup of the instance's data volume to `out` (default: defaultBackupFile); the file. `image`
- * runs the backup (default: the server's): `docker update` passes the image it switches to, so a fix of
- * the backup itself takes effect before the switch.
+ * The instance's own engine makes its archive. When that is too old for a whole one, the engine that an update switches
+ * to does (`next`); when no engine here can, the data alone is archived.
  */
+async function chooseMaker(
+  ctx: DockerContext,
+  instance: Instance,
+  own: HelperImage,
+  next: HelperImage | undefined,
+): Promise<Maker> {
+  const image = next ?? own;
+  const dir = instanceDir(ctx.env, instance.name);
+  const isHere = ['.env', 'compose.yaml'].every((file) => existsSync(path.join(dir, file)));
+  if (!isHere) return { image, isWhole: false, why: `they are not on this computer (${dir})` };
+  if (next === undefined) await downloadMissing(ctx, [own.image], own.platform || undefined);
+  for (const candidate of next ? [own, next] : [own]) {
+    // The engine may have lost the image of a container that still runs.
+    if (!(await imageFacts(ctx, candidate.image, candidate.platform))) continue;
+    if (await knowsInstanceArchives(ctx, candidate)) return { image: candidate, isWhole: true };
+  }
+  return { image, isWhole: false, why: 'its Foliwake engine is older and cannot archive them' };
+}
+
+/** Says what the archive lacks; refuses when files were asked for that it cannot take. */
+function tellDataAlone(ctx: DockerContext, { name }: Instance, why: string, include: readonly Included[]): void {
+  if (include.length > 0) {
+    throw new DockerUsageError(`--include is not possible for ${name}: ${why}. No backup was made.`);
+  }
+  ctx.err(
+    `The settings of ${name} are NOT in this backup, only its data: ${why}. A lost server needs its .env as well: ` +
+      'keep a private copy of it yourself.',
+  );
+}
+
+/** What the engine said while it worked, such as a copy that it had to make again. */
+function tellNotes(ctx: DockerContext, { stderr }: DockerResult): void {
+  for (const line of stderr.split('\n').filter((each) => each.trim() !== '')) ctx.err(`  ${printable(line)}`);
+}
+
+export interface BackupRequest {
+  /** The new archive (default: defaultBackupFile). */
+  out?: string;
+  /** Files of this computer to take along. */
+  include?: readonly string[];
+  /** The image that `docker update` switches to: it makes the backup when the present one cannot make a whole one. */
+  next?: HelperImage;
+  /** Refuse, before anything is made, when only the data could be saved. */
+  mustBeWhole?: boolean;
+}
+
+export interface MadeBackup {
+  file: string;
+  /** With the settings and the image; false: the data alone. */
+  isWhole: boolean;
+}
+
+/** Copies the settings into the helper: a mount would need the folder where the engine runs. */
+async function copySettingsIn(ctx: DockerContext, { name }: Instance, helper: string): Promise<void> {
+  await step(ctx, { doing: `Reading the settings of ${name}` }, async (signal) => {
+    for (const file of ['.env', 'compose.yaml']) {
+      const source = realpathSync(path.join(instanceDir(ctx.env, name), file));
+      const copied = await ctx.docker.run(['cp', source, `${helper}:${SETTINGS_IN_HELPER}/${file}`], { signal });
+      if (copied.code === 0) continue;
+      throw new DockerFailure(`The settings could not be copied into the helper: ${failureText(copied)}`);
+    }
+  });
+}
+
+/** Writes the backup of the instance to a new file on this computer. */
 export async function backupInstance(
   ctx: DockerContext,
   instance: Instance,
-  out?: string,
-  image?: string,
-): Promise<string> {
-  const file = path.resolve(out ?? defaultBackupFile(ctx.env, instance.name));
-  if (existsSync(file)) throw new DockerUsageError(`${file} exists already; choose another --out.`);
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const args = ['data', 'backup', '--data', '/data', '--out', IN_HELPER];
-  const helper = await createHelper(ctx, instance, args, { image });
-  try {
-    await runHelper(ctx, helper, 'backup');
-    const copied = await ctx.docker.run(['cp', `${helper}:${IN_HELPER}`, file]);
-    if (copied.code !== 0) throw new DockerFailure(`The backup could not be copied out: ${failureText(copied)}`);
-    chmodSync(file, 0o600);
-    return file;
-  } finally {
-    await removeHelper(ctx, helper);
-  }
-}
-
-/** `docker backup [name] [--out FILE]`. */
-export async function runBackup(ctx: DockerContext, instance: Instance, out?: string): Promise<number> {
-  const file = await backupInstance(ctx, instance, out);
-  ctx.out(`Backed up the data of ${instance.name} to ${file} (private: it holds the server's secrets).`);
-  ctx.out(`Restore it with \`foliwake docker restore ${instance.name} --from ${file}\` (the instance stopped).`);
-  return 0;
-}
-
-export interface RestoreRequest {
-  from: string;
-  /** Delete the volume's current data first (confirmed by the caller). */
-  replace: boolean;
-}
-
-/** `docker restore [name] --from FILE [--replace]`: the server must be stopped. */
-export async function runRestore(ctx: DockerContext, instance: Instance, request: RestoreRequest): Promise<number> {
-  const file = path.resolve(request.from);
-  if (!existsSync(file)) throw new DockerUsageError(`${file} does not exist.`);
-  const running = instance.containers.filter((container) => container.state === 'running');
-  if (running.length > 0) {
+  { out, include = [], next, mustBeWhole = false }: BackupRequest = {},
+): Promise<MadeBackup> {
+  const { name } = instance;
+  const included = await includedFiles(ctx, name, include);
+  const own = await ownImage(ctx, instance);
+  const maker = await chooseMaker(ctx, instance, own, next);
+  if (!maker.isWhole && mustBeWhole) {
     throw new DockerUsageError(
-      `${instance.name} is running: stop it first (\`foliwake docker stop ${instance.name}\`).`,
+      `The settings of ${name} cannot be saved: ${maker.why}. The data alone does not bring a lost server back. ` +
+        'No backup was made.',
     );
   }
-  const args = ['data', 'restore', '--data', '/data', '--from', IN_HELPER, ...(request.replace ? ['--replace'] : [])];
-  // As root: the archive's files get back their owner (the image's user); the helper has no network.
-  const helper = await createHelper(ctx, instance, args, { user: '0' });
-  try {
-    const copied = await ctx.docker.run(['cp', file, `${helper}:${IN_HELPER}`]);
-    if (copied.code !== 0) throw new DockerFailure(`The backup could not be copied in: ${failureText(copied)}`);
-    await runHelper(ctx, helper, 'restore');
-  } finally {
-    await removeHelper(ctx, helper);
+  if (!maker.isWhole) tellDataAlone(ctx, instance, maker.why, included);
+  const file = newBackupFile(ctx, name, out);
+  const args = ['data', 'backup', '--data', '/data', '--out', IN_HELPER];
+  if (maker.isWhole) {
+    args.push('--instance', SETTINGS_IN_HELPER, ...(await runningImage(ctx, instance, own)));
+    for (const { target } of included) args.push('--include', target);
   }
-  ctx.out(
-    `Restored ${file} into the data of ${instance.name}. Start it with \`foliwake docker start ${instance.name}\`.`,
-  );
-  return 0;
+  let outcome = 'No backup was written.';
+  const request = {
+    instance: name,
+    image: maker.image,
+    volume: dataVolume(name),
+    mounts: included.map(mountOf),
+    // As root: the settings and the included files are private files of somebody else.
+    user: maker.isWhole ? '0' : undefined,
+    args,
+    stopped: () => outcome,
+  };
+  await withHelper(ctx, request, async (helper) => {
+    if (maker.isWhole) await copySettingsIn(ctx, instance, helper);
+    tellNotes(ctx, await runHelper(ctx, helper, 'backup', `Backing up ${maker.isWhole ? '' : 'the data of '}${name}`));
+    await copyOut(ctx, helper, file);
+    outcome = maker.isWhole
+      ? `The backup is whole: ${file}.`
+      : `The backup is written, without the settings of ${name}: ${file}.`;
+  });
+  return { file, isWhole: maker.isWhole };
 }
 
-/** --replace deletes the volume's data: the name typed in a terminal, --yes without one; false: cancelled. */
-export async function confirmReplace(ctx: DockerContext, name: string, yes: boolean): Promise<boolean> {
-  if (!ctx.interactive) {
-    if (!yes) throw new DockerUsageError('Without a terminal, `restore --replace` needs --yes.');
-    return true;
+/** `docker backup [name] [--out FILE] [--include FILE …]`: exit 1 when the backup is not of the whole instance. */
+export async function runBackup(
+  ctx: DockerContext,
+  instance: Instance,
+  out?: string,
+  include: readonly string[] = [],
+): Promise<number> {
+  const { file, isWhole } = await backupInstance(ctx, instance, { out, include });
+  if (!isWhole) {
+    ctx.out(`Backed up the data of ${instance.name} to ${file} (private: it holds the server's secrets).`);
+    ctx.out(
+      `Restore it with \`foliwake docker restore ${instance.name} --from ${shellWord(file)}\` (the instance stopped).`,
+    );
+    ctx.err(`This backup is not whole: the settings of ${instance.name} are not in it (exit code 1).`);
+    return 1;
   }
-  const typed = await askerOf(ctx).text(`Type ${name} to delete its current data and restore the backup`);
-  if (typed === name) return true;
-  ctx.err('The name did not match; nothing was changed.');
-  return false;
+  const what = include.length > 0 ? 'its data, its settings and the included files' : 'its data and its settings';
+  ctx.out(`Backed up ${instance.name}, ${what}, to ${file} (private: it holds the server's secrets).`);
+  ctx.out(
+    `Keep a copy away from this computer. \`foliwake docker restore --from ${shellWord(path.basename(file))}\` ` +
+      'brings the instance back, on a new computer too.',
+  );
+  return 0;
 }

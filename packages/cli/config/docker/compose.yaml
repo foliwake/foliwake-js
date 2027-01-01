@@ -108,6 +108,8 @@ services:
       FOLIWAKE_PUBLIC_ORIGIN: ${FOLIWAKE_PUBLIC_ORIGIN:-http://localhost:8080}
       FOLIWAKE_DOMAIN: ${FOLIWAKE_DOMAIN:-}
       FOLIWAKE_TRUST_PROXY: ${FOLIWAKE_TRUST_PROXY:-}
+      # Optional JSON list of more listeners for sites with redirects (a Cloudflare Worker, a reserve origin).
+      FOLIWAKE_REDIRECT_ORIGINS: ${FOLIWAKE_REDIRECT_ORIGINS:-}
       FOLIWAKE_OWNER_EMAIL: ${FOLIWAKE_OWNER_EMAIL:-}
       # Read at the first start only (provisioning.storage of /data/foliwake.config.json).
       FOLIWAKE_STORAGE_ENDPOINT: ${FOLIWAKE_STORAGE_ENDPOINT:-}

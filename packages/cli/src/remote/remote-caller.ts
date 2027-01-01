@@ -1,10 +1,15 @@
 // A core caller that calls a server: `core.sites.status(input)` becomes the tRPC query `sites.status` on
 // `<server>/api/rpc`, with the sign-in token. Which procedures exist and which are queries comes from the
-// contract (`@foliwake/core-contract`); a server's `CoreError` arrives as a `CoreFailure`.
+// contract (`@foliwake/core-contract`); a server's `CoreError` arrives as a `CoreFailure`. Each request names its
+// server to the update notices of a running `foliwake` (update/notices.ts) as it is sent, through the fetch it is
+// sent with; outside a `foliwake` command line that does nothing.
 import { PROCEDURES, type CoreCaller } from '@foliwake/core-contract';
 
+import { notingFetch } from '../update/notices.js';
 import { clientName } from '../version.js';
-import { type CoreError, CoreFailure } from './core-failure.js';
+import { CoreFailure, isCoreError } from './core-failure.js';
+import { contradictionIn } from './media-contradictions.js';
+import { wrongMediaField } from './media-answers.js';
 import { RpcError, RpcTransportError, rpcCall } from './rpc-wire.js';
 
 export const RPC_PATH = '/api/rpc';
@@ -20,12 +25,28 @@ function unreachable(origin: string, cause: unknown): CoreFailure {
 function failureOf(error: unknown, origin: string): CoreFailure {
   if (error instanceof RpcTransportError) return unreachable(origin, error);
   if (error instanceof RpcError) {
-    const coreError = error.data?.coreError as CoreError | null | undefined;
-    if (coreError) return new CoreFailure(coreError, error);
+    const coreError = error.data?.coreError;
+    if (isCoreError(coreError)) return new CoreFailure(coreError, error);
     if (error.data == null) return unreachable(origin, error);
   }
   const message = `The server ${origin} answered unexpectedly.`;
   return new CoreFailure({ code: 'SERVER_FAILED', category: 'internal', retryable: false, message }, error);
+}
+
+/**
+ * The answer, when all it says of files of the media catalog can be used (media-answers.ts). Any other is a failure of
+ * the server under way: a change it answers so may be saved.
+ */
+function checkedMedia(procedure: string, answer: unknown, origin: string): unknown {
+  const field = wrongMediaField(procedure, answer);
+  const contradiction = field === null ? contradictionIn(procedure, answer) : null;
+  if (field === null && contradiction === null) return answer;
+  const what =
+    field === null
+      ? `about the media catalog without a usable "${contradiction}"`
+      : `with an item of the media catalog that has no usable "${field}"`;
+  const message = `The server ${origin} answered ${what}.`;
+  throw new CoreFailure({ code: 'SERVER_ANSWER_INVALID', category: 'internal', retryable: false, message });
 }
 
 export interface RemoteCallerOptions {
@@ -45,16 +66,16 @@ function headersOf(token: string | null, client: string): Record<string, string>
 export function createRemoteCaller(options: RemoteCallerOptions): CoreCaller {
   const { origin, token, manifest = PROCEDURES, client = clientName(), fetch: fetchImpl = fetch } = options;
   const headers = headersOf(token, client);
+  const sending = notingFetch(origin, fetchImpl);
 
   const call = async (path: string, input: unknown) => {
     const type = Object.hasOwn(manifest, path) ? manifest[path] : undefined;
     if (type === undefined) throw new TypeError(`core has no procedure ${path}`);
     const url = `${origin}${RPC_PATH}/${path}`;
-    try {
-      return await rpcCall({ url, type, input, headers, fetch: fetchImpl });
-    } catch (error) {
+    const answer = await rpcCall({ url, type, input, headers, fetch: sending }).catch((error: unknown) => {
       throw failureOf(error, origin);
-    }
+    });
+    return checkedMedia(path, answer, origin);
   };
 
   const node = (path: string[]): unknown =>
