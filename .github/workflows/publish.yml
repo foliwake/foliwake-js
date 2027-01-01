@@ -74,7 +74,7 @@ jobs:
       - name: Build and typecheck
         run: pnpm typecheck
       - name: Test
-        run: node --test --test-concurrency=2 "test/**/*.test.js"
+        run: node --test --test-timeout=600000 --test-concurrency=2 "test/**/*.test.js"
       - name: Pack
         run: |
           set -eu
