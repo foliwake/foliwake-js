@@ -11,7 +11,7 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "typecheck": "node tools/build.mjs --typecheck",
-    "test": "node tools/build.mjs && node --test --test-concurrency=4 \"test/**/*.test.js\"",
+    "test": "node tools/build.mjs && node --test --test-timeout=600000 --test-concurrency=4 \"test/**/*.test.js\"",
     "packages:reference": "node tools/build.mjs && node tools/packages-reference.mjs",
     "pack:all": "node tools/pack.mjs",
     "check:tarballs": "node tools/pack.mjs && node tools/check-package-tarballs.mjs .tarballs",
