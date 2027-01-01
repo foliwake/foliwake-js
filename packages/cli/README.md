@@ -1316,8 +1316,8 @@ problems on stderr, also with `--json`.
   go by pointer: when they alone are too large, the preview stops before anything is uploaded.
 - If somebody builds a preview while your pages are being sent, the server refuses to replace it. The command stops
   and leaves your last local preview record alone. Run `foliwake preview` again.
-- The server reads tables as the live code names them. A table that only your new code names is not read yet, so the
-  release of that code can go live without it. The preview then warns with `PREVIEW_TABLES_UNREAD` and names the
+- The server reads tables as the live code names them. A table that only your new code names may not be read
+  yet, so the release of that code can go live without it. The preview then warns with `PREVIEW_TABLES_UNREAD` and names the
   tables. After you publish the code, run `foliwake preview` once more, then `foliwake publish --redirects` for a
   redirect table or `foliwake publish` for the table of a collection. The command compares with the commit of the
   live code. When it does not know that commit, it warns only of redirect tables, and only when the preview has no

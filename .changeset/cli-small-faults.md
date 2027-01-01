@@ -8,7 +8,8 @@
   exits 2 on a server too old to honor the list.
 - When live differs from `--expect`, `release rollback` exits 1 and names both releases. A missing preview for
   `page unpreview` or `page unpublish --redirects`, or a missing live release with `--latest-live`, also gives
-  exit 1. Incomplete rollback `--input` gives exit 2. `servers` now rejects unknown flags. With `--json`,
+  exit 1. Incomplete rollback `--input` gives exit 2, unless your role forbids the
+  rollback: that is told first. `servers` now rejects unknown flags. With `--json`,
   command-line parsing errors keep the `error` object but omit the parser configuration and argument list.
 - For a named target, `release rollback`, `code rollback`, `page unpublish` and `page unpreview` stop before
   reading it when the server reports that your role forbids the action. If the role lookup fails, the reads

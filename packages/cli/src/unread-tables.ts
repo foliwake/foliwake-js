@@ -47,7 +47,7 @@ export function unreadTablesLine({ collections, redirects }: CodeTables): string
   ].map((words) => `\`${COMMAND} ${words}\``);
   const last = commands.pop();
   return (
-    `The server reads ${tables.join(', ')} only once the new site code is live: after you publish that code, run ` +
-    `${commands.join(', ')} and ${last} once more.`
+    `${tables.join(', ')} may not go live with the new site code: the server reads the tables that the live code ` +
+    `names. If anything is missing after you publish that code, run ${commands.join(', ')} and ${last} once more.`
   );
 }

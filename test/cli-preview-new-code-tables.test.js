@@ -20,8 +20,8 @@ const redirectsFrom = (...files) =>
 const REDIRECTS = { accepted: true, rows: 1, omitted: 0, errors: 0, notes: 0, examples: [] };
 const SITEMAP = { target: '/sitemap.xml', urls: 3, none: null, changes: { added: 1, removed: 0 } };
 const WARNING =
-  'The server reads moves.csv only once the new site code is live: after you publish that code, run ' +
-  '`foliwake preview` and `foliwake publish --redirects` once more.';
+  'moves.csv may not go live with the new site code: the server reads the tables that the live code names. If ' +
+  'anything is missing after you publish that code, run `foliwake preview` and `foliwake publish --redirects` once more.';
 const REQUESTS = [
   'sources.list',
   'sites.status',
