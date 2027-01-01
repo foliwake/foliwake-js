@@ -6,6 +6,7 @@ import { CACHE_MODES, type CacheMode } from './compose-file.js';
 import { type DockerContext, DockerUsageError } from './context.js';
 import type { EnvValues } from './env-keys.js';
 import { firstFreePort, parsePort, portProblem } from './ports.js';
+import { removeSlices } from './slices.js';
 
 export const DEFAULT_CACHE_PORT = 8090;
 
@@ -62,7 +63,7 @@ export async function chooseCache(
 export function applyCache(values: EnvValues, plan: CachePlan): void {
   values.FOLIWAKE_CACHE = plan.cache;
   for (const key of [...Object.keys(SERVER_VALUES), 'VARNISH_PORT'] as const) delete values[key as keyof EnvValues];
-  if (plan.cache === 'none' || plan.cachePort === null) return;
+  if (plan.cache === 'none' || plan.cachePort === null) return removeSlices(values);
   Object.assign(values, SERVER_VALUES);
   values.VARNISH_PORT = String(plan.cachePort);
 }

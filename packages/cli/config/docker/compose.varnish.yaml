@@ -4,6 +4,13 @@
 # volume whenever its sites change (src/server/one-port/varnish-vcl.ts); this container reloads it when
 # the file changes. Unknown hosts (the dashboard, preview, a site created since the last reload) are
 # passed to the server uncached. `$$` is Compose's escape for the shell's `$`.
+#
+# The rules alone decide which storages varnishd has: one for the pages, and a second one for slices of large indexed
+# files only when the rules name it (`docker configure --cache-slices`). Varnish would put pages into both in turn under
+# rules that do not. varnishd gets its storages when it starts, so rules that need others start it again, with an empty
+# cache. The checksum is taken before the file is read: a change in between is then seen in the next round. For that
+# start varnishd and its worker are killed, as one process group: asked to stop, they wait for the requests under way,
+# and one to a server that was just replaced can take a minute.
 services:
   varnish:
     image: varnish:9.0.4@sha256:8630ca5549864dd6ab87572286e83ab1011e04e160c23630e6da45cfadc23fdf
@@ -13,19 +20,37 @@ services:
       - |
         set -eu
         vcl=/etc/varnish/foliwake/default.vcl
+        needed() { if grep -q '= storage\.slices;' "$$vcl"; then echo pages+slices; else echo pages; fi; }
+        start() {
+          sum=$$(cksum < "$$vcl")
+          storages=$$(needed)
+          set -- -s "malloc,$${VARNISH_SIZE:-256M}"
+          if [ "$$storages" != pages ]; then set -- "$$@" -s "slices=malloc,$${VARNISH_SLICES_SIZE:-256M}"; fi
+          setsid varnishd -F -f "$$vcl" -a http=:80,HTTP "$$@" &
+          pid=$$!
+        }
+        kill_all() {
+          kill -KILL "-$$pid" || true
+          while kill -0 "-$$pid" 2>/dev/null; do sleep 0.1 & wait $$!; done
+        }
         until [ -s "$$vcl" ]; do sleep 1; done
-        varnishd -F -f "$$vcl" -a http=:80,HTTP -s "malloc,$${VARNISH_SIZE:-256M}" &
-        pid=$$!
+        start
         trap 'kill -TERM "$$pid"; wait "$$pid"; exit 0' TERM INT
-        sum=$$(cksum < "$$vcl")
         while kill -0 "$$pid" 2>/dev/null; do
           sleep 5 & wait $$!
           now=$$(cksum < "$$vcl")
-          if [ "$$now" != "$$sum" ] && varnishreload "$$vcl"; then sum=$$now; fi
+          if [ "$$now" = "$$sum" ]; then continue; fi
+          if [ "$$(needed)" != "$$storages" ]; then
+            kill_all
+            start
+          elif varnishreload "$$vcl"; then
+            sum=$$now
+          fi
         done
         wait "$$pid"
     environment:
       VARNISH_SIZE: ${VARNISH_SIZE:-256M}
+      VARNISH_SLICES_SIZE: ${VARNISH_SLICES_SIZE:-}
     ports:
       - '${FOLIWAKE_BIND:-127.0.0.1}:${VARNISH_PORT:-8090}:80'
     volumes:

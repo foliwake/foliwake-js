@@ -232,6 +232,30 @@ of `docker install` that fails or is stopped leaves no settings of a new instanc
 connection during a backup or a restore ends the work and removes its helper container; a restore says whether the data
 of the stopped server may have been changed.
 
+### Slices of large indexed files
+
+An indexed file over 8 MiB is sent by ranges, which no cache keeps. The server can also send it in slices of 16 KiB
+that browsers and the instance's Varnish (`--cache varnish`) keep. This is off by default, and is switched on in two
+steps:
+
+```sh
+foliwake docker configure --cache-slices 256M   # Varnish gets memory for slices alone
+foliwake docker configure --offer-slices        # readers are told that slices exist
+```
+
+- **The first step** starts Varnish again, so the live sites do not answer for 5 to 15 seconds and its cache is empty
+  afterwards. The memory is in addition to that of the pages (`VARNISH_SIZE`, 256M by default), and all sites of the
+  server share it. Slices never push a page out.
+- **The second step** is refused until Varnish keeps slices apart from pages. It starts the server again, and Varnish
+  keeps what it has. It holds for every site of the server.
+- **Off in one step:** `--cache-slices none`. Readers go back to ranges. `--no-offer-slices` takes back the offer alone.
+- A command that was interrupted can be run again or taken back. `foliwake docker status` shows what is on, and
+  whether Varnish keeps slices apart now.
+- An engine image from before 16 December 2026 does not know slices. With such an image the instance runs without them,
+  whatever its settings say, and they come back with a newer one.
+- With slices on, a version of this package from before them refuses the instance's settings. Switch slices off before
+  going back to one.
+
 ### Back up an instance and bring it back
 
 ```sh
@@ -1926,11 +1950,15 @@ its .env are kept.
 - `--bind <value>`: address the port is published on (127.0.0.1 or 0.0.0.0)
 - `--cache <value>`: a Varnish in front of the live sites, on a port of its own (none: remove it)
 - `--cache-port <value>`: with --cache varnish: its port (default: the first free one from 8090)
+- `--cache-slices <value>`: with Varnish: memory of its own for slices of large indexed files, such as 256M, besides
+  that of the pages; Varnish starts again with an empty cache (none: remove it, and the offer)
 - `--domain <value>`: sites at &lt;site&gt;.live.&lt;domain&gt; and &lt;site&gt;.preview.&lt;domain&gt;
 - `--image <value>`: the image (tag or digest)
 - `--interactive` / --no-interactive: ask for missing values (default: only when stdin and stdout are a terminal)
 - `--jaeger-port <value>`: with --traces jaeger: the UI port on 127.0.0.1
 - `--jaeger-store <value>`: with --traces jaeger: in memory (default) or on disk for a week
+- `--offer-slices` / --no-offer-slices: tell readers of large indexed files that slices exist, once Varnish has the
+  memory for them
 - `--otlp-endpoint <value>`: with --traces external: the OTLP/HTTP endpoint (headers from $OTEL_EXPORTER_OTLP_HEADERS or
   asked hidden)
 - `--port <value>`: port on this computer (the public address follows when it was the default

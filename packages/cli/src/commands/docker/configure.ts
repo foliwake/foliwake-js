@@ -13,6 +13,8 @@ export default class DockerConfigure extends DockerCommand {
   static examples = [
     '<%= config.bin %> docker configure --traces jaeger',
     '<%= config.bin %> docker configure --cache varnish --cache-port 8090',
+    '<%= config.bin %> docker configure --cache-slices 256M',
+    '<%= config.bin %> docker configure --offer-slices',
     '<%= config.bin %> docker configure staging --port 8082',
     '<%= config.bin %> docker configure --traces external --otlp-endpoint https://otlp.example.com',
   ];
@@ -41,6 +43,15 @@ export default class DockerConfigure extends DockerCommand {
     }),
     'cache-port': Flags.string({
       description: 'with --cache varnish: its port (default: the first free one from 8090)',
+    }),
+    'cache-slices': Flags.string({
+      description:
+        'with Varnish: memory of its own for slices of large indexed files, such as 256M, besides that of the pages; ' +
+        'Varnish starts again with an empty cache (none: remove it, and the offer)',
+    }),
+    'offer-slices': Flags.boolean({
+      allowNo: true,
+      description: 'tell readers of large indexed files that slices exist, once Varnish has the memory for them',
     }),
     'jaeger-store': Flags.string({
       options: ['memory', 'badger'],
@@ -75,6 +86,8 @@ export default class DockerConfigure extends DockerCommand {
       traceUrlTemplate: flags['trace-url-template'],
       cache: flags.cache,
       cachePort: flags['cache-port'],
+      cacheSlices: flags['cache-slices'],
+      offerSlices: flags['offer-slices'],
     };
     process.exitCode = await this.withInstance(ctx, args.name, 'configure', {}, (instance) =>
       runConfigure(ctx, instance, request),
