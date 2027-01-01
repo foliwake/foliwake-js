@@ -37,6 +37,13 @@ export function apiOf(body: string | null): number | null {
   }
 }
 
+/** Whether `GET /api/version` was answered by a Foliwake server: it also names its engine and its contract. */
+export function isVersionAnswer(body: string | null): boolean {
+  if (body === null || apiOf(body) === null) return false;
+  const { engine, contract } = JSON.parse(body) as { engine?: unknown; contract?: unknown };
+  return typeof engine === 'string' && typeof contract === 'string';
+}
+
 /** A server's answer: its api (null when it names none), or null when the body is no JSON object at all. */
 function serverAnswer(body: string | null): { value: CheckValue } | null {
   if (body === null) return null;

@@ -4,14 +4,14 @@ import { DockerCommand } from '../../docker-command.js';
 import { yesFlag } from '../../terminal.js';
 
 export default class DockerInstall extends DockerCommand {
-  static summary = "Install a Foliwake instance in Docker: questions, then pull, start, and the owner's sign-in link";
+  static summary = "Install a Foliwake instance in Docker: pull, start, and the owner's sign-in link";
 
   static description = [
     'An instance is a Compose project on the current Docker engine (docker context / DOCKER_HOST), found ' +
       'again by its dev.foliwake.* labels; no command looks at the current folder.',
-    'In a terminal it asks for what the flags leave open; without one it uses the defaults and refuses ' +
-      'where there is none (the owner e-mail at a first start). Its settings go to ~/.config/foliwake/docker/<name>/ ' +
-      '(compose.yaml, and .env with mode 0600).',
+    'In a terminal it asks for the owner e-mail, shows what it decided and asks once whether to change it. ' +
+      'Without one it refuses where there is no default (the e-mail at a first start). Its settings go to ' +
+      '~/.config/foliwake/docker/<name>/ (compose.yaml, and .env with mode 0600).',
     'Secrets are never flags: the S3 key is asked hidden, or read from FOLIWAKE_STORAGE_ACCESS_KEY_ID ' +
       "and FOLIWAKE_STORAGE_SECRET_ACCESS_KEY in this command's environment; OTLP headers likewise from " +
       'OTEL_EXPORTER_OTLP_HEADERS.',
@@ -109,7 +109,7 @@ export default class DockerInstall extends DockerCommand {
       allowNo: true,
       description: "open the owner's sign-in link in the browser (default: asked in a terminal, else no)",
     }),
-    ...yesFlag('accepted for older scripts; the install starts after the last question without asking'),
+    ...yesFlag('take the defaults without asking whether to change them'),
   };
 
   async run(): Promise<void> {
@@ -139,7 +139,7 @@ export default class DockerInstall extends DockerCommand {
         cache: flags.cache,
         cachePort: flags['cache-port'],
       },
-      { open: flags.open, pull: flags.pull as 'always' | 'missing' | undefined },
+      { isAgreed: flags.yes, open: flags.open, pull: flags.pull as 'always' | 'missing' | undefined },
     );
   }
 }

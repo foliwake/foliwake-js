@@ -30,6 +30,7 @@ import { type DockerResult, failureText, printable } from './runner.js';
 import { backupEnvFile, backupsDir, instanceDir, readEnvFile } from './settings-files.js';
 import { shellWord } from './shell-word.js';
 import { step } from './step.js';
+import { COMMAND } from '../settings.js';
 
 /** The archive in the helper. */
 export const IN_HELPER = '/tmp/foliwake-backup.tar.gz';
@@ -288,7 +289,8 @@ export async function runBackup(
   if (!isWhole) {
     ctx.out(`Backed up the data of ${instance.name} to ${file} (private: it holds the server's secrets).`);
     ctx.out(
-      `Restore it with \`foliwake docker restore ${instance.name} --from ${shellWord(file)}\` (the instance stopped).`,
+      `Restore it with \`${COMMAND} docker restore ${instance.name} --from ${shellWord(file)}\` ` +
+        '(the instance stopped).',
     );
     ctx.err(`This backup is not whole: the settings of ${instance.name} are not in it (exit code 1).`);
     return 1;
@@ -296,7 +298,7 @@ export async function runBackup(
   const what = include.length > 0 ? 'its data, its settings and the included files' : 'its data and its settings';
   ctx.out(`Backed up ${instance.name}, ${what}, to ${file} (private: it holds the server's secrets).`);
   ctx.out(
-    `Keep a copy away from this computer. \`foliwake docker restore --from ${shellWord(path.basename(file))}\` ` +
+    `Keep a copy away from this computer. \`${COMMAND} docker restore --from ${shellWord(path.basename(file))}\` ` +
       'brings the instance back, on a new computer too.',
   );
   return 0;

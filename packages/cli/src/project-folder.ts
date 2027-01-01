@@ -9,8 +9,9 @@ import path from 'node:path';
 import { readConnection } from './remote/connection.js';
 import { type Target, nameOrigin } from './remote/servers.js';
 import { COMMAND } from './settings.js';
+import { CLI_NAME } from './typed-command.js';
 
-export const PROJECT_FILE = `${COMMAND}.config.json`;
+export const PROJECT_FILE = `${CLI_NAME}.config.json`;
 
 /** Whether `cwd` has a project file. Anything that is there counts: a file that cannot be read is no "no project". */
 export function hasProjectFile(cwd: string = process.cwd()): boolean {

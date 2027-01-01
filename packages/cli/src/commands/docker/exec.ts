@@ -1,4 +1,5 @@
 import { DockerCommand } from '../../docker-command.js';
+import { COMMAND } from '../../settings.js';
 
 export default class DockerExec extends DockerCommand {
   static description =
@@ -23,7 +24,7 @@ export default class DockerExec extends DockerCommand {
     const rest = separator === -1 ? [] : raw.slice(separator + 1);
     const { DockerUsageError } = await import('../../docker/context.js');
     if (separator === -1 || before.length > 1)
-      throw new DockerUsageError('Usage: foliwake docker exec [NAME] -- <foliwake arguments>');
+      throw new DockerUsageError(`Usage: ${COMMAND} docker exec [NAME] -- <foliwake arguments>`);
     const ctx = await this.dockerContext(flags.interactive);
     const instance = await this.instance(ctx, before[0]);
     const { runExec } = await import('../../docker/lifecycle.js');

@@ -17,7 +17,10 @@ Docker (with Compose 2.24 or later) is the only other requirement. Foliwake Clou
 your own Foliwake server (`foliwake docker install`, or one your team runs). The server name `cloud` is reserved
 for it.
 
-Or install it: `npm i -g @foliwake/cli`, then `foliwake …`. Node.js 22.22 or later.
+Or install it: `npm i -g @foliwake/cli`, then `foliwake …`. Node.js 22.22 or later. In a terminal the commands it
+prints have the form you can run: `npx foliwake …` when npx fetched it for this run (also `pnpm dlx`, `bunx` and `yarn
+dlx`) or when it is a dependency of the project you are in, else `foliwake …`. Logs and `--json` always have `foliwake
+…`.
 
 ## Signing in
 
@@ -73,6 +76,19 @@ is under [Command reference](#command-reference).
 in when needed), then whether to create a new site (as `site create`, the folder name suggested as its id) or
 link one you may develop (as `site link`); without a terminal, `--create <id>` or `--link <id>`. A folder that
 is linked already is refused: `--force` replaces the link, `foliwake site unlink` removes it.
+
+`connect` and `create` offer your default server (`foliwake servers use` changes it), then those that run in Docker on
+this computer, by their names, then the others this computer knows, and only those that answer as Foliwake servers.
+Enter takes the default one; a server of this computer is chosen in advance only when you have used none before. When
+there is none, `create` has chosen "Not now" in advance, and `connect` says how to get one. When a site has the
+folder's id already, Enter changes nothing: choose whether to link it or to create one with another id.
+
+A new site ends with the next step, `foliwake preview`. When the folder has a Git `origin`, or `--repository` names a
+repository, what deploying from it needs follows, with the values of this site: the read token, the CI key, the
+repository variables and the two switches. GitHub cannot reach a server on your own computer, so there a link leads to
+the [guide](https://docs.foliwake.org/guide/branch-previews#connect-the-repository) instead, as without a repository;
+the installation's owner adds a repository to a site with
+`foliwake site set code.repository <https address> --site <id>`.
 
 A new site (`connect --create`, `site create`) takes the settings of `foliwake.config.json` that say how `content/` is
 read: `mappings`, `owns` and `displayName` of the enabled source that reads `content/`, and `media`,
@@ -206,15 +222,16 @@ cannot read, but it skips symbolic links without a word.
 
 ## Docker
 
-`foliwake docker install` installs a Foliwake server in Docker: it asks what the flags leave open (the image is
-never asked: `--image` pins a tag, digest or local build), writes `~/.config/foliwake/docker/<name>/compose.yaml`
-and `.env` (0600), downloads `ghcr.io/foliwake/foliwake:main` (and Varnish or Jaeger when chosen), starts it, waits
-until it is healthy and prints the owner's one-time sign-in link. The work begins after the last question. The
-`docker` commands drive this computer's own `docker` and `docker compose`
-(Docker Desktop, OrbStack, colima or the Docker engine; Compose 2.24 or later) and find instances by their
-`dev.foliwake.*` labels. Those that need the engine run it in a container of the instance's image: `link` and
-`exec` in the server container, `backup` and `restore` in a helper container on the data volume, `compare` in either.
-The engine's Docker guide describes every command.
+`foliwake docker install` installs a Foliwake server in Docker. In a terminal it asks for your e-mail address, shows
+what it decided (name, address, storage, traces) and asks once whether to change any of it; flags answer in advance,
+and `--yes` takes the defaults. The image is never asked: `--image` pins a tag, digest or local build. It then
+writes `~/.config/foliwake/docker/<name>/compose.yaml` and `.env` (0600), downloads `ghcr.io/foliwake/foliwake:main`
+(and Varnish or Jaeger when chosen), starts it, waits until it is healthy and prints the owner's one-time sign-in
+link. The work begins after the last question. The `docker` commands drive this computer's own `docker` and `docker
+compose` (Docker Desktop, OrbStack, colima or the Docker engine; Compose 2.24 or later) and find instances by their
+`dev.foliwake.*` labels. Those that need the engine run it in a container of the instance's image: `link` and `exec`
+in the server container, `backup` and `restore` in a helper container on the data volume, `compare` in either. The
+engine's Docker guide describes every command.
 
 The `docker` commands name each longer step before it starts (`install`: the downloads, the start, reading the
 sign-in link). In a terminal docker shows its own progress of a download, and the other steps count the seconds.
@@ -1949,7 +1966,7 @@ Run the foliwake CLI inside an instance's server container (it reads the contain
 
 ### `foliwake docker install [name]`
 
-Install a Foliwake instance in Docker: questions, then pull, start, and the owner's sign-in link
+Install a Foliwake instance in Docker: pull, start, and the owner's sign-in link
 
 - `--bind <value>`: address the port is published on: 127.0.0.1 (this computer only, default) or 0.0.0.0 (everywhere;
   put HTTPS in front; FOLIWAKE_TRUST_PROXY is then not set)
@@ -1981,7 +1998,7 @@ Install a Foliwake instance in Docker: questions, then pull, start, and the owne
 - `--trace-url-template <value>`: with --traces external: your collector's trace page with {traceId}
   (FOLIWAKE_TRACE_URL_TEMPLATE), for links from the dashboard and `operation get`
 - `--traces <value>`: traces: none (default), Jaeger beside the server (UI on 127.0.0.1), or your own OTLP collector
-- `--yes`: accepted for older scripts; the install starts after the last question without asking
+- `--yes`: take the defaults without asking whether to change them
 
 ### `foliwake docker link [name]`
 

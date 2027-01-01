@@ -5,7 +5,8 @@
 import { askerOf } from './asker.js';
 import { composeFile } from './compose-file.js';
 import { type DockerContext, DockerUsageError } from './context.js';
-import { type InstallPlan, type InstallRequest, planEnv, planInstall, planSummary } from './install-plan.js';
+import { type InstallPlan, type InstallRequest, planEnv, planSummary } from './install-plan.js';
+import { agreedPlan } from './install-questions.js';
 import { writeVerified } from './env-verify.js';
 import { type PullPolicy, downloadMissing, extraImages, pullImage } from './images.js';
 import { dataVolume, findInstance } from './instance.js';
@@ -13,6 +14,11 @@ import { withInstanceLock } from './instance-lock.js';
 import { composeArgs, composeEnv, hasSettings, undoUnlessDone } from './settings-files.js';
 import { startInstance } from './start.js';
 import { step } from './step.js';
+import { onServer } from '../lib/shell-word.js';
+import { hasProjectFile } from '../project-folder.js';
+import { readConnection } from '../remote/connection.js';
+import { nameOrigin } from '../remote/servers.js';
+import { COMMAND } from '../settings.js';
 
 const READY = 'Foliwake is ready at ';
 const LINK = /one-time sign-in link \([^)]*\): (\S+)/;
@@ -20,6 +26,10 @@ const LINK = /one-time sign-in link \([^)]*\): (\S+)/;
 export interface InstallOptions {
   /** Open the sign-in link in the browser: true/false, or undefined = ask in a terminal. */
   open?: boolean;
+  /** The defaults are agreed to (--yes): in a terminal too, only what has none is asked. */
+  isAgreed?: boolean;
+  /** The folder of the command, for the next step. */
+  cwd?: string;
   /** When to pull the image (default always). */
   pull?: PullPolicy;
   /** How long to wait for the ready line in the log (ms). */
@@ -65,8 +75,9 @@ export async function runInstall(
   options: InstallOptions = {},
 ): Promise<number> {
   if (ctx.interactive) askerOf(ctx).intro('Install Foliwake in Docker');
-  const plan = await planInstall(ctx, request);
-  ctx.err(`Installing ${planSummary(plan)}`);
+  const plan = await agreedPlan(ctx, request, { isAgreed: options.isAgreed });
+  const hasSeenPlan = ctx.interactive && !options.isAgreed;
+  ctx.err(`Installing ${hasSeenPlan ? `${plan.name} · ${plan.image}` : planSummary(plan)}`);
   const cache = plan.cache?.cache ?? 'none';
   const compose = await composeFile({ name: plan.name, traces: plan.traces, cliVersion: ctx.cliVersion, cache });
   await withInstanceLock(ctx, plan.name, 'install', async () => {
@@ -79,7 +90,7 @@ export async function runInstall(
       await pullImage(ctx, plan.image, platform, options.pull);
       await downloadMissing(ctx, extraImages(compose), platform);
     });
-    const remove = `\`foliwake docker remove ${plan.name}\` takes it away again.`;
+    const remove = `\`${COMMAND} docker remove ${plan.name}\` takes it away again.`;
     await startInstance(ctx, plan.name, { hint: remove });
   });
   const reading = { doing: `Reading the sign-in link from the log of ${plan.name}` };
@@ -96,14 +107,21 @@ export async function runInstall(
     const open =
       options.open ?? (ctx.interactive ? await askerOf(ctx).confirm('Open it in your browser now?', true) : false);
     if (open) (ctx.openBrowser ?? defaultOpenBrowser)(link);
-  } else
-    ctx.out(
-      `A sign-in link for an account: foliwake docker link ${plan.name}${plan.ownerEmail ? '' : ' --email <address>'}`,
-    );
+  } else {
+    const account = plan.ownerEmail ? '' : ' --email <address>';
+    ctx.out(`A sign-in link for an account: ${COMMAND} docker link ${plan.name}${account}`);
+  }
   if (plan.jaeger) ctx.out(`Traces: Jaeger at http://127.0.0.1:${plan.jaeger.port}/ (service foliwake)`);
-  ctx.out(`Next: foliwake login ${plan.publicOrigin} · foliwake create mysite`);
-  ctx.out(`Later: foliwake docker status ${plan.name} · logs · link · update · remove`);
+  ctx.out(`Next: ${nextCommand(options.cwd ?? process.cwd(), plan.publicOrigin)}`);
   return 0;
+}
+
+/** What to do with the new server: send the project of this folder there, connect it first, or make one. */
+function nextCommand(cwd: string, origin: string): string {
+  const link = readConnection(cwd);
+  if (link && nameOrigin(link.server) === origin) return `${COMMAND} preview`;
+  const what = hasProjectFile(cwd) && link === null ? 'connect' : 'create my-site';
+  return `${COMMAND} ${what}${onServer(origin)}`;
 }
 
 function defaultOpenBrowser(url: string): void {

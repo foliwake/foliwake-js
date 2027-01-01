@@ -25,6 +25,7 @@ import { ASSET_THRESHOLD_BYTES, type FolderPlan, dataBlob, planFolder, pointerFi
 import type { FolderFile } from './folder-scan.js';
 import { isCheckedHere, requireSoundBytes } from './local-check.js';
 import { type Pointer, pointerBytes } from './pointer.js';
+import { COMMAND } from '../settings.js';
 
 /** The raw bytes one push carries at most: their base64 stays below the engine's 700 KB (MAX_PUSH_BASE64). */
 export const MAX_INLINE_BYTES = 500_000;
@@ -124,7 +125,7 @@ export async function fitInline(plan: FolderPlan, tables: readonly string[] = []
         `${csv.path} must fit with the other inline files in 500,000 bytes. For a large redirect table, ` +
           'use a synced folder or Google Sheets. Each push replaces the entire folder. For 100,000 rows, ' +
           'use a synced CSV or four tabs of 25,000 rows. List the inputs under redirects.from in site.yaml, ' +
-          'release the setting, sync the source and run foliwake preview --redirects. No files were uploaded.',
+          `release the setting, sync the source and run ${COMMAND} preview --redirects. No files were uploaded.`,
       );
     }
   }

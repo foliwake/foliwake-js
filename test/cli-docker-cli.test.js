@@ -151,7 +151,7 @@ test('install without a terminal: files with labels, .env 0600 in a 0700 folder,
     'the owner link is printed',
   );
   assert.ok(!made.out.some((line) => line.startsWith('(browser)')), 'no browser without a terminal');
-  assert.ok(made.out.some((line) => line.startsWith('Next: foliwake login http://localhost:8080')));
+  assert.ok(made.out.some((line) => line === 'Next: foliwake create my-site --server http://localhost:8080'));
   const instances = await discoverInstances(made.ctx);
   assert.equal(instances[0].containers[0].role, 'server');
 });
@@ -260,17 +260,18 @@ test('a second instance takes the next free port; a kept data volume is reused w
   assert.match(made.err.join('\n'), /data volume old_data of an earlier instance old exists/);
 });
 
-test('install in a terminal: the questions, a taken port offers the next, Jaeger on 127.0.0.1, the ' +
-  'browser on yes', async () => {
+test('install in a terminal, changing what was decided: the questions, a taken port offers the next, Jaeger on ' +
+  '127.0.0.1, the browser on yes', async () => {
   const docker = new FakeDocker();
   docker.addContainer({ project: 'foliwake', ports: [{ port: 8080 }] });
   const answers = [
     'staging',
+    'you@example.com',
+    true,
     '127.0.0.1',
     '8080',
     true,
     '',
-    'you@example.com',
     'volume',
     'jaeger',
     'badger',
@@ -513,10 +514,11 @@ test('remove in a terminal with --yes: choosing Delete still takes the typed nam
     asked.push(message);
     return 'not-the-name';
   };
-  assert.equal(await runRemove(made.ctx, instance, { yes: true }), 0);
+  assert.equal(await runRemove(made.ctx, instance, { yes: true }), 130);
   assert.deepEqual(asked, ['Type foliwake to delete its data for good']);
-  assert.match(made.err.join('\n'), /did not match; the data is kept/);
+  assert.match(made.err.join('\n'), /did not match/);
   assert.ok(made.docker.volumes.some((v) => v.Name === 'foliwake_data'));
+  assert.equal((await discoverInstances(made.ctx))[0].containers.length, 1);
 });
 
 test('start, stop, restart by project name; a taken port is explained; link uses the owner e-mail of the ' +
@@ -614,18 +616,20 @@ test('remove: refused without a terminal unless --yes; keeps the data volume by 
   assert.deepEqual(await discoverInstances(made.ctx), []);
 });
 
-test('remove in a terminal: deleting the data needs the name typed; a wrong name keeps it', async () => {
+test('remove in a terminal: deleting the data needs the name typed; a wrong name changes nothing', async () => {
   const made = context({
     interactive: true,
-    answers: ['foliwake', '127.0.0.1', '', '', 'a@example.com', 'volume', 'none', false],
+    answers: ['a@example.com', false, false],
   });
   await runInstall(made.ctx, {});
   let [instance] = await discoverInstances(made.ctx);
   made.ctx.asker.confirm = async () => true;
   made.ctx.asker.select = async () => 'delete';
   made.ctx.asker.text = async () => 'wrong';
-  assert.equal(await runRemove(made.ctx, instance, {}), 0);
-  assert.match(made.err.join('\n'), /did not match; the data is kept/);
+  assert.equal(await runRemove(made.ctx, instance, {}), 130);
+  assert.deepEqual(made.err.slice(-2), ['The name did not match.', 'Nothing was changed.']);
   [instance] = await discoverInstances(made.ctx);
   assert.equal(instance.volumes.length, 1);
+  assert.equal(summarize(instance).status, 'running, healthy', 'the server is still there');
+  assert.ok(statSync(files(made, 'foliwake')).isDirectory(), 'and its settings');
 });

@@ -4,6 +4,7 @@
 import type { DockerContext } from './context.js';
 import { DockerFailure, DockerUsageError } from './context.js';
 import { failureText, jsonLines, printable } from './runner.js';
+import { COMMAND } from '../settings.js';
 
 /** The form of an instance name: the form of a site or org id (and of FOLIWAKE_ENVIRONMENT) in the engine. */
 const ID_FORM = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -292,14 +293,14 @@ export async function chooseInstance(
     const found = all.find((instance) => instance.name === name);
     if (!found)
       throw new DockerUsageError(
-        `There is no Foliwake instance "${name}" on this Docker engine. \`foliwake docker list\` shows them.`,
+        `There is no Foliwake instance "${name}" on this Docker engine. \`${COMMAND} docker list\` shows them.`,
       );
     return found;
   }
   if (all.length === 1) return all[0];
   if (all.length === 0)
     throw new DockerUsageError(
-      'There is no Foliwake instance on this Docker engine. Create one with `foliwake docker install`.',
+      `There is no Foliwake instance on this Docker engine. Create one with \`${COMMAND} docker install\`.`,
     );
   if (!ctx.interactive)
     throw new DockerUsageError(

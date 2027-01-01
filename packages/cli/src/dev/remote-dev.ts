@@ -27,7 +27,7 @@ import { HTML_CONTRACT } from '@foliwake/site-check/formats/constants';
 import { DESCRIPTOR_PATH, shellStylesheets } from '@foliwake/site-check/formats/descriptor';
 import type { Diagnostic } from '@foliwake/site-check/formats/diagnostics';
 
-import { COMMAND } from '../settings.js';
+import { CLI_NAME } from '../typed-command.js';
 import { createLiveCodeWatcher } from './code-watcher.js';
 import { createDevChecker, descriptorDiagnostics, toProblem } from './dev-checks.js';
 import {
@@ -86,7 +86,7 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = {
   avif: 'image/avif',
 };
 
-const TAG = `[${COMMAND}]`;
+const TAG = `[${CLI_NAME}]`;
 const LISTEN_HOST = '127.0.0.1';
 
 // ---------- the server ----------

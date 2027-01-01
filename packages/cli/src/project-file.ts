@@ -8,9 +8,9 @@ import { promisify } from 'node:util';
 
 import { ConnectRefused } from './connect-choices.js';
 import { COLLECTIONS_FOLDER, folderCollectionTexts, isCollectionFile } from './files/collection-tables.js';
-import { COMMAND } from './settings.js';
+import { CLI_NAME } from './typed-command.js';
 
-export const PROJECT_FILE = `${COMMAND}.config.json`;
+export const PROJECT_FILE = `${CLI_NAME}.config.json`;
 
 const run = promisify(execFile);
 
