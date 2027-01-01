@@ -2,6 +2,7 @@ import { COMMAND } from '../settings.js';
 import type { Operation } from '../core-types.js';
 import type { OperationResult } from '../core-types.js';
 import { finishedResult } from '../lib/operation-result.js';
+import { leftOutLines } from './left-out-languages.js';
 import { sitemapLine } from './sitemap.js';
 
 const C = COMMAND;
@@ -37,6 +38,7 @@ export function operationResultLines(result: OperationResult, verb: string): str
   for (const warning of result.warnings) lines.push(`Warning: ${warning}`);
   const sitemap = succeeded(result) ? sitemapLine(result, result.message) : null;
   if (sitemap) lines.push(sitemap);
+  if (succeeded(result)) lines.push(...leftOutLines(result));
   if (result.delivery?.state === 'pending')
     lines.push(
       `Cache refresh still pending${result.delivery.reason ? ` (${result.delivery.reason})` : ''}; \`${C} operation ` +

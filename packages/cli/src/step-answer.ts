@@ -4,6 +4,7 @@
 import type { Operation, OperationResult } from './core-types.js';
 import { ConnectRefused } from './connect-choices.js';
 import { succeeded } from './render/operation-result.js';
+import { type LeftOutLanguages, leftOutIn } from './render/left-out-languages.js';
 import { sitemapLine } from './render/sitemap.js';
 
 const REFUSED: ReadonlySet<string> = new Set(['failed', 'conflict', 'superseded']);
@@ -36,6 +37,8 @@ export interface StepAnswer {
   redirectsNote: string | null;
   /** What the server says of the sitemap, as one line; null: nothing. */
   sitemapNote: string | null;
+  /** The pages that the server reports as left out of the links between languages; null: none, or it says nothing. */
+  leftOutLanguages: LeftOutLanguages | null;
 }
 
 const without = (outcome: StepAnswer['outcome'], code: string, message: string): StepAnswer => ({
@@ -47,6 +50,7 @@ const without = (outcome: StepAnswer['outcome'], code: string, message: string):
   refreshPending: false,
   redirectsNote: null,
   sitemapNote: null,
+  leftOutLanguages: null,
 });
 
 function outcomeOf(result: OperationResult): StepAnswer['outcome'] {
@@ -74,6 +78,7 @@ const answered = (result: OperationResult): StepAnswer => ({
   refreshPending: result.delivery?.state === 'pending',
   redirectsNote: redirectsNoteIn(result),
   sitemapNote: succeeded(result) ? sitemapLine(result) : null,
+  leftOutLanguages: succeeded(result) ? leftOutIn(result) : null,
 });
 
 /** Sends the step once and returns its answer; a refusal is an answer too. */
