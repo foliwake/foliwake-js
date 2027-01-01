@@ -17,6 +17,7 @@ import { suggestSiteId } from 'create-foliwake';
 
 import { ConnectRefused, type OrgPicker, chooseOrg, chooseRepository } from './connect-choices.js';
 import type { TransferDisplay } from './files/transfer-display.js';
+import { shellWord } from './lib/shell-word.js';
 import {
   type ProjectSettings,
   applyProjectSettings,
@@ -178,9 +179,7 @@ export async function checkedSettings(
 }
 
 /** Refuses a new site whose project settings stop it (`ConnectRefused`), before the caller signs in or writes. */
-export async function preflightSettings(
-  request: Pick<ConnectRequest, 'cwd' | 'site' | 'skipSettings'>,
-): Promise<void> {
+export async function preflightSettings(request: Pick<ConnectRequest, 'cwd' | 'site' | 'skipSettings'>): Promise<void> {
   if (request.skipSettings === true) return;
   await checkedSettings(request, await projectHead(request.cwd), () => {});
 }
@@ -291,54 +290,53 @@ export async function chooseServer(
   );
 }
 
-/** How commits reach the server: it fetches them from the repository; a private one needs a read token. */
-function codeOnServer(site: string, repository: string | null): string[] {
-  const where = repository
-    ? `  2. Code: the server fetches the commits CI names from ${repository} over HTTPS. A public repository needs`
-    : "  2. Code: the server fetches the commits CI names from the site's repository over HTTPS (none is set: the" +
-      ` installation's owner sets it, \`${C} site set code.repository <https address> --site ${site}\`). ` +
-      'A public one needs';
-  return [
-    where,
-    `     nothing more; a private one a read token: \`${C} credential set ${codeTokenName(site)} --from-stdin\`.`,
-  ];
-}
+/** How to connect a repository on GitHub and make a CI key: for those who need it, out of the way of the others. */
+const GITHUB_GUIDE = 'https://docs.foliwake.org/guide/branch-previews#connect-the-repository';
 
 /** The repository variables of the workflows: the server, the site id and the addresses the server gave it. */
-function workflowVariables(server: string, site: string, result: SiteCreateResult): string {
-  const preview = result.addresses.preview ? `, FOLIWAKE_PREVIEW_URL=${result.addresses.preview}` : '';
-  const live = result.addresses.live ? `, FOLIWAKE_PRODUCTION_URL=${result.addresses.live}` : '';
-  return `FOLIWAKE_SERVER=${server}, FOLIWAKE_SITE_ID=${site}${preview}${live}`;
+function workflowVariables(server: string, { site, addresses }: SiteCreateResult): string[] {
+  const variables = [`FOLIWAKE_SERVER=${server}`, `FOLIWAKE_SITE_ID=${site}`];
+  if (addresses.preview) variables.push(`FOLIWAKE_PREVIEW_URL=${addresses.preview}`);
+  if (addresses.live) variables.push(`FOLIWAKE_PRODUCTION_URL=${addresses.live}`);
+  return [...variables, 'BRANCH_PREVIEWS_ENABLED=true', 'FRONTEND_PRODUCTION_DEPLOY_ENABLED=true'];
 }
 
-function workflowSteps(server: string, site: string, result: SiteCreateResult): string[] {
+/** What is left to do by hand before commits of the site's repository reach the server, with this site's values. */
+function repositorySteps(repository: string, server: string, result: SiteCreateResult): string[] {
+  const { site, addresses } = result;
   return [
-    `  3. Workflows (.github/workflows, inert until enabled): a CI key, \`${C} account keys create --site ${site} ` +
-      `--label github-actions --server ${server}\`, as the secret FOLIWAKE_TOKEN of the GitHub environments ` +
-      '`branch-previews` and `production`;',
-    `     repository variables ${workflowVariables(server, site, result)}; then BRANCH_PREVIEWS_ENABLED=true and ` +
-      'FRONTEND_PRODUCTION_DEPLOY_ENABLED=true (README.md, "Connect to Foliwake").',
+    `To deploy from ${repository} (guide: ${GITHUB_GUIDE}):`,
+    '  1. The server fetches it over HTTPS. A public repository needs nothing more; a private one a read token: ' +
+      `\`${C} credential set ${codeTokenName(site)} --from-stdin\`.`,
+    `  2. A CI key: \`${C} account keys create --site ${site} --label github-actions --server ${server}\`. It is the ` +
+      'secret FOLIWAKE_TOKEN of the GitHub environments `branch-previews` and `production`.',
+    '  3. Repository variables:',
+    ...workflowVariables(server, result).map((variable) => `       ${variable}`),
+    ...(addresses.branchPattern ? [`Branches are shown at ${addresses.branchPattern}`] : []),
   ];
 }
 
-/** The next steps, for what `site create` does not set up itself. */
+/** `cd <folder> && ` when a command belongs into `folder` and this one runs elsewhere; else nothing. */
+export function inFolder(folder: string, cwd: string = process.cwd()): string {
+  const relative = path.relative(cwd, folder);
+  return relative ? `cd ${shellWord(relative)} && ` : '';
+}
+
+/** A site without code has nothing to build a preview with yet. */
+function nextCommand({ releaseOne }: SiteCreateResult, folder: string): string {
+  const go = inFolder(folder);
+  if (releaseOne.state === 'done') return `Next: ${go}${C} preview`;
+  return `Next, after your first commit: ${go}${C} code prepare, then ${C} preview`;
+}
+
+/** After `site create`: the one next step, then the steps of the site's repository, or a link for who wants one. */
 export function nextSteps(
   result: SiteCreateResult,
-  { repository, server }: { repository: string | null; server: string },
+  { repository, server, folder }: { repository: string | null; server: string; folder: string },
 ): string[] {
-  const site = result.site;
-  const pages = result.releaseOne.state === 'done' ? 'are on the server' : 'reach the server with the first code';
-  return [
-    'Next steps (nothing of this was done for you):',
-    `  1. GitHub: push this project, e.g. \`gh repo create <owner>/${site} --public --source . --push\` (or ` +
-      '`git remote add origin <url>` and `git push -u origin main`); a private repository needs the read token of 2.',
-    ...codeOnServer(site, repository),
-    ...workflowSteps(server, site, result),
-    `  4. Preview and publish: the pages of content/ ${pages}; \`${C} preview\` in this folder builds the ` +
-      'preview, review it, then publish (`foliwake publish` or the dashboard).',
-    `  5. Content sources: the site reads content/ of this project. Others (Google Drive, Git Markdown, Drupal) ` +
-      `are added by an admin: \`${C} source add\`.`,
-  ];
+  const next = nextCommand(result, folder);
+  if (repository !== null) return [next, '', ...repositorySteps(repository, server, result)];
+  return [next, `To deploy from GitHub, with CI keys: ${GITHUB_GUIDE}`];
 }
 
 /** The signed-in caller of the server a request names. */
@@ -621,7 +619,7 @@ export async function createSite(request: ConnectRequest, io: ConnectIO): Promis
       const after =
         operation.state === 'failed'
           ? `What this attempt made was undone; \`${C} site create ${site}\` may be run again.`
-          : 'Whether release 1 was made is not known yet; the server operator runs `foliwake operation recover`.';
+          : `Whether release 1 was made is not known yet; the server operator runs \`${C} operation recover\`.`;
       io.err(
         `The site was not created (${operation.state}${error ? `: ${error.code}: ${error.message}` : ''}). ${after}`,
       );
@@ -633,16 +631,12 @@ export async function createSite(request: ConnectRequest, io: ConnectIO): Promis
     const taken = await applyProjectSettings(core, result.site, settings, io);
     if (!taken) return { exit: 1, server, operation, result };
     if (result.releaseOne.state === 'done')
-      io.out(
-        `Release 1: ${result.releaseOne.siteRelease} with code ${result.releaseOne.codeRelease} (commit ` +
-          `${result.releaseOne.commit.slice(0, 7)}); nothing is published yet.`,
-      );
+      io.out(`The server has your code (commit ${result.releaseOne.commit.slice(0, 7)}); nothing is published yet.`);
     else io.out(`Release 1 waits for the first \`${C} code prepare\` on the server.`);
     if (result.addresses.preview) io.out(`Preview: ${result.addresses.preview}`);
     if (result.addresses.live) io.out(`Live:    ${result.addresses.live}`);
-    if (result.addresses.branchPattern) io.out(`Branches: ${result.addresses.branchPattern}`);
     io.out();
-    for (const line of nextSteps(result, { repository, server })) io.out(line);
+    for (const line of nextSteps(result, { repository, server, folder: request.cwd })) io.out(line);
     return { exit: 0, server, operation, result };
   } catch (error) {
     return failed(error, server, io, cloudOrigin(request.env));

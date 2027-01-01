@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { configDir } from '../../settings.js';
+import { COMMAND, configDir } from '../../settings.js';
 import { isExecutableFile } from '../../update/package-manager.js';
 import { type DockerContext, DockerUsageError } from '../context.js';
 import { engineEndpoint } from '../mounts.js';
@@ -143,7 +143,7 @@ async function pinnedHost(ctx: DockerContext, name: string): Promise<string> {
   if (!needsMore && !TLS_SETTINGS.some((key) => ctx.env[key])) return host;
   throw new DockerUsageError(
     `The Docker engine at ${printable(host)} is reached with TLS settings, which a printed timer cannot carry along. ` +
-      'Run this on the computer of the engine itself, or write a timer of your own for `foliwake docker backup ' +
+      `Run this on the computer of the engine itself, or write a timer of your own for \`${COMMAND} docker backup ` +
       `${name} --to-remote\`.`,
   );
 }

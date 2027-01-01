@@ -10,6 +10,7 @@ import { methodName } from './install-method.js';
 import { npmFolderFor } from './package-manager.js';
 import { isUpdate, parseVersion } from './semver.js';
 import { commandLine, updatePlan } from './update-plan.js';
+import { COMMAND } from '../settings.js';
 
 export interface SelfUpdateDeps {
   current: string;
@@ -67,17 +68,17 @@ export class SelfUpdateRefused extends Error {
 const NO_REGISTRY = 'The npm registry did not answer with the latest version of @foliwake/cli; nothing was changed.';
 
 const notWritable = (folder: string, command: string): string =>
-  `npm's global folder ${folder} is not writable by you, so \`foliwake update\` does not run \`${command}\` ` +
+  `npm's global folder ${folder} is not writable by you, so \`${COMMAND} update\` does not run \`${command}\` ` +
   '(it never uses sudo). Run it yourself with the rights that folder needs, or use a Node.js version manager ' +
   '(nvm, fnm, Volta) that keeps global packages in your home folder.';
 
 const noNpm = (command: string): string =>
   'No executable npm was found beside this Node.js or in the absolute folders of PATH, so ' +
-  `\`foliwake update\` does not run it. Run it yourself: \`${command}\`.`;
+  `\`${COMMAND} update\` does not run it. Run it yourself: \`${command}\`.`;
 
 const otherFolder = (folder: string, command: string): string =>
   `npm does not name ${folder}, where this CLI is installed, as its global folder (another Node.js or ` +
-  `another configuration), so \`foliwake update\` does not run it. Run it yourself: \`${command}\`.`;
+  `another configuration), so \`${COMMAND} update\` does not run it. Run it yourself: \`${command}\`.`;
 
 const needsYes = (command: string): string =>
   `Not a terminal (or --json): pass --yes to run \`${command}\` without being asked.`;
@@ -120,7 +121,7 @@ export async function selfUpdate(request: SelfUpdateRequest, deps: SelfUpdateDep
   }
   const command = commandLine(plan.command);
   if (request.check) {
-    log(`\`foliwake update\` would run: ${command}`);
+    log(`\`${COMMAND} update\` would run: ${command}`);
     return { ...result, command };
   }
   const target = { folder: method.folder, cwd: npmFolderFor(method.folder), args: plan.command.slice(1) };

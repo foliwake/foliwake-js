@@ -14,6 +14,7 @@ import { composePlatform } from './platform.js';
 import { failureText } from './runner.js';
 import { composeArgs, composeEnv, instanceDir, readEnvFile } from './settings-files.js';
 import { type StepWords, step } from './step.js';
+import { COMMAND } from '../settings.js';
 
 /** Every Compose from MIN_COMPOSE (engine.ts) on has `up --pull never`: a missing image fails the start. */
 const UP = ['up', '-d', '--wait', '--wait-timeout', '180', '--pull', 'never'];
@@ -43,7 +44,7 @@ export async function startInstance(
     const up = await ctx.docker.run(composeArgs(ctx.env, name, [...UP, ...args]), call);
     if (up.code === 0) return;
     const reason = translatePortError(failureText(up), name);
-    const log = `See \`foliwake docker logs ${name}\`.${hint ? ` ${hint}` : ''}`;
+    const log = `See \`${COMMAND} docker logs ${name}\`.${hint ? ` ${hint}` : ''}`;
     throw new DockerFailure(`${name} did not start: ${reason}\n${log}`);
   });
 }
@@ -55,6 +56,6 @@ export async function startRestored(ctx: DockerContext, { name }: Instance): Pro
   const platform = composePlatform(ctx, await serverEnvironment(ctx, name));
   await downloadMissing(ctx, [image, ...extraImages(compose)], platform || undefined);
   await startInstance(ctx, name);
-  ctx.out(`Started ${name}. \`foliwake docker status ${name}\` shows its address.`);
+  ctx.out(`Started ${name}. \`${COMMAND} docker status ${name}\` shows its address.`);
   return 0;
 }

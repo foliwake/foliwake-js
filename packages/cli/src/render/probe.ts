@@ -1,4 +1,5 @@
 import type { ProbeAnswer } from '../core-types.js';
+import { COMMAND } from '../settings.js';
 
 const SHOWN_ROWS = 50;
 
@@ -10,7 +11,7 @@ function credentialLines(credentials: ProbeAnswer['credentials']): string[] {
   return credentials.map((c) => {
     const state = c.set
       ? 'set'
-      : 'not set: `foliwake credential set` (the installation owner) or the server environment';
+      : `not set: \`${COMMAND} credential set\` (the installation owner) or the server environment`;
     const account = c.serviceAccount ? ` · share the folder with ${c.serviceAccount.clientEmail} (Viewer)` : '';
     return `  ${c.field} → ${c.name}: ${state}${account}`;
   });

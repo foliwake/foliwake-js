@@ -311,6 +311,9 @@ export function ownPackageDir(): string {
   return realOrSame(path.resolve(fileURLToPath(new URL('../..', import.meta.url))));
 }
 
+/** The one-off runner that fetched the running CLI; null when it is installed in some way. */
+export const ownOneOffRunner = (): Runner | null => oneOffRunner(slashed(ownPackageDir()));
+
 /** The install method of the running CLI. */
 export const ownInstallMethod = (): InstallMethod => installMethodOf(ownPackageDir(), ownPlaces());
 

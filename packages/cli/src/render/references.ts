@@ -4,6 +4,7 @@ import { problemMark } from '../lib/problem-groups.js';
 import { shellWord } from '../lib/shell-word.js';
 import { type FormerNames, type Place, type ReferencesReport, type WrongName, errorsIn } from '../media/references.js';
 import { COMMAND, setting } from '../settings.js';
+import { CLI_NAME } from '../typed-command.js';
 import type { WorkingFlags } from '../working-flags.js';
 import { count, elsewhereLines, firstOf, notLookedLine, unreadLine } from './usage.js';
 
@@ -52,7 +53,7 @@ function whyNotLookedUp({ catalog, site, unread }: Checked): string[] {
 
 /** The command that tells every error of the pages here, in a linked folder too. */
 function pageCheck({ config, content }: WorkingFlags): string {
-  const file = config ?? (content === undefined ? (setting('CONFIG') ?? `./${COMMAND}.config.json`) : undefined);
+  const file = config ?? (content === undefined ? (setting('CONFIG') ?? `./${CLI_NAME}.config.json`) : undefined);
   const flags = Object.entries({ config: file, content }).filter(([, value]) => value !== undefined);
   return [`${COMMAND} page check`, ...flags.map(([name, value]) => `--${name} ${shellWord(value!)}`)].join(' ');
 }

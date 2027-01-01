@@ -8,6 +8,12 @@ import type { CreateAnswers } from './options.js';
 /** The guide that every demo of the showroom has. */
 const DEMO_GUIDE = 'HOW-IT-IS-MADE.md';
 
+/** The Foliwake CLI as everybody can run it; the CLI itself names the form it was run in. */
+const ANY_CLI = 'npx foliwake';
+
+/** A step of `Next:` with its explanation in the common column. */
+const step = (command: string, what: string): string => `  ${command.padEnd(36)}${what}`;
+
 /** What a run did: enough for the report, and for a wrapper (the Foliwake CLI) to add its own steps. */
 export interface CreateResult {
   /** 0 created; 1 created with a failed step, or refused by its own check (nothing written); 130 cancelled */
@@ -46,25 +52,23 @@ export function demoLines({ leftOut, note }: DemoSource): string[] {
   return note ? [...lines, `Note: ${note}`] : lines;
 }
 
-function demoSteps({ files }: CreateResult): string[] {
-  const guide = `  ${DEMO_GUIDE}                   the guide: change something, then publish it`;
+function demoSteps({ files }: CreateResult, cli: string): string[] {
+  const guide = step(DEMO_GUIDE, 'the guide: change something, then publish it');
   return [
-    '  foliwake dev --watch                the demo at http://127.0.0.1:3000/ (runs the engine in Docker)',
-    '                                      no `foliwake` command yet? npm i -g foliwake',
+    step(`${cli} dev --watch`, 'the demo at http://127.0.0.1:3000/ (runs the engine in Docker)'),
     ...(files.includes(DEMO_GUIDE) ? [guide] : []),
   ];
 }
 
-/** The «Next» steps after a project is created. */
-export function nextSteps(result: CreateResult): string[] {
+/** The «Next» steps after a project is created. `cli`: how the reader runs the Foliwake CLI. */
+export function nextSteps(result: CreateResult, cli = ANY_CLI): string[] {
   const steps = ['Next:'];
   if (result.shown !== '.') steps.push(`  cd ${shellWord(result.shown)}`);
-  if (result.demo) return [...steps, ...demoSteps(result)];
+  if (result.demo) return [...steps, ...demoSteps(result, cli)];
   steps.push(
-    '  npx @foliwake/site-check            re-check after every change; the platform runs the same checks',
-    '  npm i -g foliwake                   the Foliwake CLI: local preview, sign-in, sites, keys',
-    '  foliwake dev --watch                the local preview at http://127.0.0.1:3000/ (runs the engine in Docker)',
-    '  Push the repository to GitHub and link this folder to your site with `foliwake connect` ' +
+    step('npx @foliwake/site-check', 're-check after every change; the platform runs the same checks'),
+    step(`${cli} dev --watch`, 'the local preview at http://127.0.0.1:3000/ (runs the engine in Docker)'),
+    `  Push the repository to GitHub and link this folder to your site with \`${cli} connect\` ` +
       '(README.md, "Connect to Foliwake"):',
     "    every branch gets a preview with the site's content; " +
       "a merge to main goes to the site's preview, then Release in the admin.",
@@ -74,8 +78,8 @@ export function nextSteps(result: CreateResult): string[] {
   return steps;
 }
 
-/** Prints the report (and the Next steps of a created project). */
-export function printResult(result: CreateResult, io: { stdout: Writable; stderr: Writable }): void {
+/** Prints the report (and the Next steps of a created project, with `cli` as in nextSteps). */
+export function printResult(result: CreateResult, io: { stdout: Writable; stderr: Writable }, cli?: string): void {
   const out = (text = '') => io.stdout.write(`${text}\n`);
   const err = (text = '') => io.stderr.write(`${text}\n`);
   if (!result.created) {
@@ -86,5 +90,5 @@ export function printResult(result: CreateResult, io: { stdout: Writable; stderr
   for (const line of result.report) out(line);
   if (result.help) err(`The project files are complete and checked. ${result.help}`);
   out();
-  for (const line of nextSteps(result)) out(line);
+  for (const line of nextSteps(result, cli)) out(line);
 }

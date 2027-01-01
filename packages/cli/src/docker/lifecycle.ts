@@ -7,6 +7,7 @@ import { type Instance, containerOf, containersOf } from './instance.js';
 import { failureText, printable } from './runner.js';
 import { composeEnv } from './settings-files.js';
 import { step } from './step.js';
+import { COMMAND } from '../settings.js';
 
 /** Compose's "port is already allocated" in words that say what to do. */
 export function translatePortError(text: string, name: string): string {
@@ -17,7 +18,7 @@ export function translatePortError(text: string, name: string): string {
   const which = port[1] ? `Port ${port[1]}` : 'A port of the instance';
   return (
     `${which} is taken by another program or container since the instance was set up. Free it, or move ` +
-    `the instance: \`foliwake docker configure ${name} --port <port>\`.`
+    `the instance: \`${COMMAND} docker configure ${name} --port <port>\`.`
   );
 }
 
@@ -33,7 +34,7 @@ function checkOneServer(instance: Instance, verb: LifecycleVerb): void {
   throw new DockerUsageError(
     `${instance.name} has ${servers.length} server containers, as an update that was stopped leaves them: ` +
       `${servers.map(({ name, image }) => printable(`${name} (${image})`)).join(', ')}. Nothing was started. Run the ` +
-      `update again (\`foliwake docker update ${instance.name}\`, with its --image if it had one): it ` +
+      `update again (\`${COMMAND} docker update ${instance.name}\`, with its --image if it had one): it ` +
       'leaves one of them.',
   );
 }
@@ -66,7 +67,7 @@ export async function runLogs(ctx: DockerContext, instance: Instance, options: L
     throw new DockerUsageError(`--service must be foliwake or jaeger; got ${JSON.stringify(service)}.`);
   if (service === 'jaeger' && !containerOf(instance, 'jaeger')) {
     throw new DockerUsageError(
-      `Instance ${instance.name} has no Jaeger (\`foliwake docker configure ${instance.name} --traces jaeger\` ` +
+      `Instance ${instance.name} has no Jaeger (\`${COMMAND} docker configure ${instance.name} --traces jaeger\` ` +
         `adds one).`,
     );
   }
@@ -82,13 +83,13 @@ function serverContainer(instance: Instance) {
   const server = containerOf(instance, 'server');
   if (!server) {
     throw new DockerUsageError(
-      `Instance ${instance.name} has no server container (data only?): \`foliwake docker install ${instance.name}\` ` +
-        `starts it again.`,
+      `Instance ${instance.name} has no server container (data only?): ` +
+        `\`${COMMAND} docker install ${instance.name}\` starts it again.`,
     );
   }
   if (server.state !== 'running')
     throw new DockerUsageError(
-      `Instance ${instance.name} is ${server.state}: \`foliwake docker start ${instance.name}\` first.`,
+      `Instance ${instance.name} is ${server.state}: \`${COMMAND} docker start ${instance.name}\` first.`,
     );
   return server;
 }

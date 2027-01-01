@@ -11,8 +11,9 @@ import { type BackupEnv, readBackupEnv } from './backup-env.js';
 import { type Said, SETTINGS_IN_HELPER, askEngine, isObject, requireRemoteCopies, tellWarnings } from './engine.js';
 import { deleteOlder, noteArchive, noteSent, uncertain } from './local-archives.js';
 import { STATE_IN_HELPER, stateIn, takeState } from './state.js';
+import { COMMAND } from '../../settings.js';
 
-export const HOW_TO_UPDATE = (name: string): string => `\`foliwake docker update ${name}\` brings a newer one`;
+export const HOW_TO_UPDATE = (name: string): string => `\`${COMMAND} docker update ${name}\` brings a newer one`;
 
 /** The settings of the bucket of an instance; refused when it has none. */
 export function requireBackupEnv(ctx: DockerContext, name: string): BackupEnv {
@@ -20,7 +21,7 @@ export function requireBackupEnv(ctx: DockerContext, name: string): BackupEnv {
   if (existsSync(file)) return readBackupEnv(file);
   throw new DockerUsageError(
     `The encrypted copies of ${name} are not set up on this computer (there is no ${file}). ` +
-      `\`foliwake docker backup-setup ${name}\` does it.`,
+      `\`${COMMAND} docker backup-setup ${name}\` does it.`,
   );
 }
 
@@ -57,7 +58,7 @@ async function sendArchive(
     isOnline: true,
     args: ['backup-send', ...where],
     files: [{ from: settings.file, to: SETTINGS_IN_HELPER }, ...stateIn(ctx, name, settings)],
-    stopped: () => `Whether the bucket has a new copy tells \`foliwake docker backup-status ${name} --bucket\`.`,
+    stopped: () => `Whether the bucket has a new copy tells \`${COMMAND} docker backup-status ${name} --bucket\`.`,
   };
   let stateProblem: string | null = null;
   const { answer, problem, warnings } = await askEngine<SendAnswer>(ctx, request, {

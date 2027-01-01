@@ -5,6 +5,7 @@ import { Args, Flags } from '@oclif/core';
 import type { CreateRequest, CreateResult } from 'create-foliwake';
 
 import { CliCommand } from '../cli-command.js';
+import { COMMAND } from '../settings.js';
 import { insecureStorageFlag } from '../sign-in-flags.js';
 import { mayAsk } from '../terminal.js';
 
@@ -179,7 +180,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
     const io = { cwd: process.cwd(), stdin: process.stdin, stdout: process.stdout, stderr: process.stderr };
     try {
       const result = await createProject(request, { ...io, env: process.env });
-      printResult(result, io);
+      printResult(result, io, COMMAND);
       return result;
     } catch (error) {
       if (error instanceof CreateUsageError) this.error(error.message, { exit: 2 });
@@ -219,7 +220,9 @@ At the end it can create or link the site on your Foliwake server (--create-site
           );
     if (connected === null) {
       const { localSiteId } = await import('create-foliwake');
-      const site = flags['link-site'] ?? localSiteId(answers.siteId, answers.target);
+      // Somebody in a terminal who named nothing is asked again then, so the command needs to name nothing either.
+      const isOpen = flags.interactive && known === null && flags['link-site'] === undefined && !answers.siteId;
+      const site = isOpen ? null : (flags['link-site'] ?? localSiteId(answers.siteId, answers.target));
       const later = { cwd: process.cwd(), target: answers.target, site, server: known };
       io.out('To publish it, link the folder to a site on your Foliwake server (it signs in when needed):');
       io.out(`  ${laterConnectCommand({ ...later, link: flags['link-site'] !== undefined })}`);

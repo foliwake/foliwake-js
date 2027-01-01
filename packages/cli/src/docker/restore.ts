@@ -32,6 +32,7 @@ import { printable } from './runner.js';
 import { hasSettings, instanceDir } from './settings-files.js';
 import { shellWord } from './shell-word.js';
 import { step } from './step.js';
+import { COMMAND } from '../settings.js';
 
 /** Where the engine puts the settings in the helper. */
 const SETTINGS_IN_HELPER = '/tmp/foliwake-settings';
@@ -115,7 +116,7 @@ const LIVE = ['running', 'restarting', 'paused'];
 
 function checkStopped({ name, containers }: Instance): void {
   if (!containers.some(({ state }) => LIVE.includes(state))) return;
-  throw new DockerUsageError(`${name} is running: stop it first (\`foliwake docker stop ${name}\`).`);
+  throw new DockerUsageError(`${name} is running: stop it first (\`${COMMAND} docker stop ${name}\`).`);
 }
 
 const hasVolume = ({ name, volumes }: Instance): boolean => volumes.some((volume) => volume.name === dataVolume(name));
@@ -126,7 +127,7 @@ function checkSameInstance(name: string, { instance }: ArchiveHead): void {
   throw new DockerUsageError(
     instance === null
       ? 'The compose.yaml in this archive is not one of `foliwake docker`, so its settings cannot be used here. Make ' +
-          `the instance first (\`foliwake docker install ${name}\`), stop it, then restore its data with --replace.`
+          `the instance first (\`${COMMAND} docker install ${name}\`), stop it, then restore its data with --replace.`
       : `The settings in this archive are of the instance ${printable(instance)}, not of ${name}. Restore it as ` +
           `${printable(instance)}, or restore the data alone into an instance ${name} that has its settings.`,
   );
@@ -146,14 +147,15 @@ function usesSettings(
     if (replace || !whole) return false;
     throw new DockerUsageError(
       `Only the data of ${name} is here, without its settings. For all that is in the backup, remove that data first ` +
-        `(\`foliwake docker remove ${name} --delete-data\`; the backups stay) and restore again. For the data alone: ` +
+        `(\`${COMMAND} docker remove ${name} --delete-data\`; the backups stay) and restore again. ` +
+        'For the data alone: ' +
         '--replace.',
     );
   }
   if (!whole) {
     throw new DockerUsageError(
       `There is no Foliwake instance "${name}" on this Docker engine, and this archive has no settings for one. Make ` +
-        `the instance first (\`foliwake docker install ${name}\`), stop it, then restore with --replace.`,
+        `the instance first (\`${COMMAND} docker install ${name}\`), stop it, then restore with --replace.`,
     );
   }
   checkSameInstance(name, whole);
@@ -206,7 +208,7 @@ export async function checkBeforeFetch(
   if (replace || !hasVolume(instance)) return;
   throw new DockerUsageError(
     `The data of ${named} is here already, and nothing was fetched. --replace puts the copy in its place. To take ` +
-      `the settings of the copy too, remove the instance with its data first (\`foliwake docker remove ${named} ` +
+      `the settings of the copy too, remove the instance with its data first (\`${COMMAND} docker remove ${named} ` +
       '--delete-data`).',
   );
 }
@@ -227,7 +229,7 @@ type Progress = 'before' | 'during' | 'after';
 function outcomeOf({ name, archive, isNewVolume }: Plan, progress: Progress, image: string | undefined): string {
   if (isNewVolume) return `Nothing of ${name} was restored.`;
   const named = image ? ` --image ${shellWord(image)}` : '';
-  const again = `foliwake docker restore ${name} ${archive.again} --replace${named}`;
+  const again = `${COMMAND} docker restore ${name} ${archive.again} --replace${named}`;
   const data = {
     before: 'its data is unchanged',
     during: `its data may be restored only in part. Before you start it, restore it again: \`${again}\``,
@@ -278,11 +280,11 @@ function tellNext(ctx: DockerContext, plan: Plan, { exact, isOfBackup }: ImageTo
     );
   }
   ctx.out('     The old server must not run any more: two servers must not publish into the same buckets.');
-  ctx.out(`  2. foliwake docker compare ${name}   # each site against its bucket; changes nothing`);
-  ctx.out(`  3. foliwake docker start ${name}`);
+  ctx.out(`  2. ${COMMAND} docker compare ${name}   # each site against its bucket; changes nothing`);
+  ctx.out(`  3. ${COMMAND} docker start ${name}`);
   const isTag = before !== null && isOwnTag(before);
   ctx.out('It stays on that image. To follow releases again, once it runs:');
-  ctx.out(`  foliwake docker update ${name} --image ${isTag ? before : DEFAULT_IMAGE}`);
+  ctx.out(`  ${COMMAND} docker update ${name} --image ${isTag ? before : DEFAULT_IMAGE}`);
   const included = includedDir(ctx.env, name);
   if (existsSync(included)) ctx.out(`The files that the backup took along are in ${included}.`);
 }
@@ -307,7 +309,7 @@ async function tellOtherImage(ctx: DockerContext, instance: Instance, whole: Arc
   if (exact === null || !isOwnImage(exact) || !server) return;
   if ((await imageFacts(ctx, server.imageId, server.platform))?.digest === exact) return;
   ctx.out(`The backup is of another image than the one of ${instance.name}. To run that one instead of a plain start:`);
-  ctx.out(`  foliwake docker update ${instance.name} --image ${exact}`);
+  ctx.out(`  ${COMMAND} docker update ${instance.name} --image ${exact}`);
 }
 
 async function restoreData(
@@ -322,11 +324,11 @@ async function restoreData(
   await (isNewVolume ? withNewVolume(ctx, name, restore) : restore());
   const isStartable = instance.containers.length > 0 || hasSettings(ctx.env, name);
   const verb = isStartable ? 'start' : 'install';
-  ctx.out(`Restored ${archive.file} into the data of ${name}. Start it with \`foliwake docker ${verb} ${name}\`.`);
+  ctx.out(`Restored ${archive.file} into the data of ${name}. Start it with \`${COMMAND} docker ${verb} ${name}\`.`);
   if (!whole) return;
   ctx.out(
     'The settings in the backup were not used. To take them too, remove the instance with its data first ' +
-      `(\`foliwake docker remove ${name} --delete-data\`; the backups stay) and restore again.`,
+      `(\`${COMMAND} docker remove ${name} --delete-data\`; the backups stay) and restore again.`,
   );
   await tellOtherImage(ctx, instance, whole);
 }

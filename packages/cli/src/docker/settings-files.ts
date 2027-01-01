@@ -22,7 +22,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { onInterrupt } from '../files/interrupt.js';
-import { configDir } from '../settings.js';
+import { COMMAND, configDir } from '../settings.js';
 import { type DockerContext, DockerUsageError } from './context.js';
 import { type EnvFile, parseEnv, renderEnv } from './env-block.js';
 import { ENV_KEYS } from './env-keys.js';
@@ -183,7 +183,7 @@ async function previousFiles(env: NodeJS.ProcessEnv, name: string): Promise<Prev
     readFile(path.join(dir, file), 'utf8').catch((error: NodeJS.ErrnoException) => {
       throw new DockerUsageError(
         `The settings of ${name} are incomplete: ${path.join(dir, file)} cannot be read (${error.code ?? 'error'}). ` +
-          `Nothing was changed. Restore the file, or remove the instance (\`foliwake docker remove ${name}\`) ` +
+          `Nothing was changed. Restore the file, or remove the instance (\`${COMMAND} docker remove ${name}\`) ` +
           `and install it again.`,
       );
     });

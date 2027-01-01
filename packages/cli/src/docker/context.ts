@@ -23,6 +23,8 @@ export interface Choice<T> {
  */
 export interface Asker {
   intro(title: string): void;
+  /** Something to read before the next question. */
+  note(title: string, lines: readonly string[]): void;
   text(
     message: string,
     options?: { initial?: string; validate?: (value: string) => string | undefined },

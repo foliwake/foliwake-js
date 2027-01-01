@@ -4,8 +4,10 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
-/** The command people type. */
-export const COMMAND = 'foliwake';
+import { ownCommand } from './typed-command.js';
+
+/** The command as the reader of this run types it, for every command that is printed (typed-command.ts). */
+export const COMMAND = ownCommand();
 
 const ENV_PREFIX = 'FOLIWAKE_';
 

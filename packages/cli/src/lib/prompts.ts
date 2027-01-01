@@ -20,8 +20,15 @@ export interface ServerEntry {
   title?: string;
 }
 
-/** Offered as "Another server…" when no server of one's own is known. */
-export const DEFAULT_NEW_SERVER = 'http://localhost:8080';
+export interface ServerQuestion {
+  message?: string;
+  /** Offer "Another server…", an address to type. */
+  allowOther?: boolean;
+  /** The server chosen in advance (default: the first); null: none. */
+  chosen?: string | null;
+  /** When no server is chosen in advance: "Another server…" is, instead of "Not now". */
+  wantsServer?: boolean;
+}
 
 const OTHER = '\0other';
 const NOT_NOW = '\0no';
@@ -34,9 +41,9 @@ export function serverChoiceLabel(server: ServerEntry): string {
   return notes ? `${name} — ${notes}` : name;
 }
 
-function addressCheck(origin: (typed: string) => string, fallback: string | undefined) {
+function addressCheck(origin: (typed: string) => string) {
   return (value: string | undefined): string | undefined => {
-    if (!value) return fallback ? undefined : 'Give the server address, e.g. https://foliwake.example';
+    if (!value) return 'Give the server address, e.g. https://foliwake.example';
     try {
       origin(value);
       return undefined;
@@ -46,42 +53,38 @@ function addressCheck(origin: (typed: string) => string, fallback: string | unde
   };
 }
 
-async function askAddress(io: PromptStreams, origin: (typed: string) => string, fallback: string | undefined) {
+async function askAddress(io: PromptStreams, origin: (typed: string) => string): Promise<string | null> {
   const typed = await text({
     ...io,
     message: 'Server address',
-    placeholder: fallback ?? 'https://foliwake.example',
-    ...(fallback ? { defaultValue: fallback } : {}),
-    validate: addressCheck(origin, fallback),
+    placeholder: 'https://foliwake.example',
+    validate: addressCheck(origin),
   });
-  if (isCancel(typed)) return null;
-  return origin(typed || (fallback as string));
+  return isCancel(typed) ? null : origin(typed);
 }
 
 /**
- * Which server: each server signed in to, those signed out of and Foliwake Cloud ("sign in"), "Another
- * server…" (an address) and "Not now". Null: not now, or cancelled. `origin` checks an address.
+ * Which server: each as listed (signed in to, or "sign in"), "Another server…" (an address) and "Not now". Null: not now, or cancelled. `origin` checks an address.
  */
 export async function askServer(
   io: PromptStreams,
   servers: readonly ServerEntry[],
   origin: (typed: string) => string,
-  { message = 'Connect to a Foliwake server?', allowOther = true }: { message?: string; allowOther?: boolean } = {},
+  question: ServerQuestion = {},
 ): Promise<string | null> {
-  const own = servers.filter((server) => server.signedIn || !server.title);
-  const fallback = own.length ? undefined : DEFAULT_NEW_SERVER;
-  const options: Array<{ value: string; label: string; hint?: string }> = servers.map((server) => ({
+  const { message = 'Connect to a Foliwake server?', allowOther = true, wantsServer = false } = question;
+  const { chosen = servers[0]?.origin ?? null } = question;
+  const options = servers.map((server) => ({
     value: server.origin,
     label: serverChoiceLabel(server),
   }));
-  if (allowOther) options.push({ value: OTHER, label: 'Another server…', ...(fallback ? { hint: fallback } : {}) });
+  if (allowOther) options.push({ value: OTHER, label: 'Another server…' });
   options.push({ value: NOT_NOW, label: 'Not now' });
-  const initial = servers.find((s) => s.lastUsed) ?? servers.find((s) => s.signedIn) ?? own[0];
-  const initialValue = initial?.origin ?? (allowOther ? OTHER : NOT_NOW);
+  const initialValue = chosen ?? (wantsServer && allowOther ? OTHER : NOT_NOW);
   const choice = await select<string>({ ...io, message, initialValue, options });
   if (isCancel(choice) || choice === NOT_NOW) return null;
   if (choice !== OTHER) return choice;
-  return askAddress(io, origin, fallback);
+  return askAddress(io, origin);
 }
 
 /** "Create a new site": named by the folder's id when a server accepts it, else the id is asked next. */

@@ -140,6 +140,7 @@ export default class Connect extends CliCommand {
       org: flags.org,
       repository: flags.repository,
       skipSettings: flags['skip-settings'],
+      wantsServer: true,
       prompts: questionStreams(),
       signIn: (origin: string) => signInHere(origin, { insecureStorage: flags['insecure-storage'] }),
       onLinked,

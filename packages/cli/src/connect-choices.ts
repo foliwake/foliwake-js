@@ -99,7 +99,10 @@ async function folderOrigin(cwd: string): Promise<string | null> {
   }
 }
 
-/** The repository of a new site: `--repository` (`none`: null), else the folder's `origin` (said), else null. */
+/**
+ * The repository of a new site: `--repository` (`none`: null), else the folder's `origin` (said), else null (said when
+ * there is an origin that cannot be used).
+ */
 export async function chooseRepository(
   request: { cwd: string; repository?: string | null | undefined },
   say: (text: string) => void,
@@ -108,9 +111,9 @@ export async function chooseRepository(
   if (request.repository !== undefined) return request.repository;
   const origin = await folderOrigin(request.cwd);
   const https = origin === null ? null : httpsRepository(origin);
+  if (origin === null) return null;
   if (https === null) {
-    const why = origin === null ? "this folder's Git repository has no origin" : 'its origin is no repository address';
-    say(`Repository: none (${why}); add it later, or pass --repository <https address>.`);
+    say("Repository: none (this folder's origin is no repository address); --repository <https address> names one.");
     return null;
   }
   say(`Repository: ${https} (this folder's origin; --repository names another, --repository none sets none).`);

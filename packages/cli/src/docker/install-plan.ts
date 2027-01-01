@@ -1,5 +1,6 @@
-// The answers of `foliwake docker install`: each from its flag, else asked in a terminal, else its
-// default, or a refusal where there is none (exit 2, nothing written). Secrets (the S3 key, OTLP
+// The answers of `foliwake docker install`: each from its flag, else its default; without one it is asked in a
+// terminal, or refused (exit 2, nothing written). `isChanging`: everything the flags left open is asked, with the
+// default as the suggestion (install-questions.ts). Secrets (the S3 key, OTLP
 // headers) are asked hidden, or without a terminal taken from this command's environment; never
 // from a flag. Nothing here changes Docker or the disk.
 import { type CachePlan, applyCache, chooseCache } from './cache-plan.js';
@@ -22,6 +23,7 @@ import {
 import { DEFAULT_JAEGER_PORT, DEFAULT_PORT, firstFreePort, parsePort, portProblem, portsInUse } from './ports.js';
 import type { EnvValues } from './env-keys.js';
 import { hasSettings } from './settings-files.js';
+import { COMMAND } from '../settings.js';
 
 export interface InstallRequest {
   name?: string;
@@ -102,22 +104,38 @@ const refuse = (message: string): never => {
   throw new DockerUsageError(message);
 };
 
-/** A flag value, else a question in a terminal, else the default (null: refused with `missing`). */
+/** How a plan is made: what the flags leave open is decided here, or asked (only in a terminal). */
+export interface PlanContext extends DockerContext {
+  isChanging?: boolean;
+  /** Told when a default was taken, so that there is something to change. */
+  onDefault?: () => void;
+}
+
+/** A flag value, else the default; asked when there is none (null) or while changing, or refused with `missing`. */
 async function pick<T>(
-  ctx: DockerContext,
+  ctx: PlanContext,
   given: T | undefined,
   ask: (asker: Asker) => Promise<T>,
   fallback: T | null,
   missing?: string,
 ): Promise<T> {
   if (given !== undefined) return given;
-  if (ctx.interactive) return ask(askerOf(ctx));
-  if (fallback !== null) return fallback;
-  return refuse(missing ?? 'A value is missing.');
+  if (fallback !== null && !ctx.isChanging) {
+    ctx.onDefault?.();
+    return fallback;
+  }
+  return ctx.interactive ? ask(askerOf(ctx)) : refuse(missing ?? 'A value is missing.');
+}
+
+/** The default name, else `foliwake-2` and so on. */
+function freeName(taken: ReadonlySet<string>): string {
+  let name = DEFAULT_INSTANCE;
+  for (let count = 2; taken.has(name); count++) name = `${DEFAULT_INSTANCE}-${count}`;
+  return name;
 }
 
 async function chooseName(
-  ctx: DockerContext,
+  ctx: PlanContext,
   request: InstallRequest,
   instances: Instance[],
 ): Promise<{ name: string; reuseData: boolean }> {
@@ -128,13 +146,15 @@ async function chooseName(
     if (problem) return problem;
     return taken.has(value) ? `Instance ${value} exists already.` : undefined;
   };
-  const askName = (asker: Asker) => asker.text('Instance name', { initial: DEFAULT_INSTANCE, validate });
-  const name = await pick(ctx, request.name, askName, DEFAULT_INSTANCE);
+  const askName = (asker: Asker) => asker.text('Instance name', { initial: freeName(taken), validate });
+  // In a terminal a second instance gets a name of the person's own; without one the default is refused below.
+  const isDecided = !ctx.interactive || !taken.has(DEFAULT_INSTANCE);
+  const name = await pick(ctx, request.name, askName, isDecided ? DEFAULT_INSTANCE : null);
   const problem = instanceNameProblem(name);
   if (problem) refuse(problem);
   if (taken.has(name)) {
     refuse(
-      `Instance ${name} exists already on this Docker engine. Change it with \`foliwake docker configure ` +
+      `Instance ${name} exists already on this Docker engine. Change it with \`${COMMAND} docker configure ` +
         `${name}\` or \`update ${name}\`, or remove it first.`,
     );
   }
@@ -150,15 +170,15 @@ async function chooseName(
   if (!kept) return { name, reuseData: false };
   if (hasSettings(ctx.env, name)) {
     refuse(
-      `${name} is here with its data and its settings, only not started (\`foliwake docker restore\`): ` +
-        `\`foliwake docker start ${name}\` starts it.`,
+      `${name} is here with its data and its settings, only not started (\`${COMMAND} docker restore\`): ` +
+        `\`${COMMAND} docker start ${name}\` starts it.`,
     );
   }
   ctx.err(`The data volume ${dataVolume(name)} of an earlier instance ${name} exists (kept by \`remove\`).`);
   if (ctx.interactive) {
     const question =
       'Use its sites and accounts? (No: stop here; delete it with ' +
-      `\`foliwake docker remove ${name} --delete-data\`)`;
+      `\`${COMMAND} docker remove ${name} --delete-data\`)`;
     const reuse = await askerOf(ctx).confirm(question, true);
     if (!reuse) refuse('Nothing was changed.');
   }
@@ -166,7 +186,7 @@ async function chooseName(
 }
 
 async function choosePort(
-  ctx: DockerContext,
+  ctx: PlanContext,
   request: InstallRequest,
   used: Map<number, string>,
   bind: string,
@@ -184,7 +204,11 @@ async function choosePort(
     if (free && (await askerOf(ctx).confirm(`Port ${problem}; use ${free}?`, true))) return free;
     return refuse('Nothing was changed.');
   }
-  if (!ctx.interactive) return free ?? refuse(`No free port from ${DEFAULT_PORT}; choose one with --port.`);
+  if (free !== null && !ctx.isChanging) {
+    ctx.onDefault?.();
+    return free;
+  }
+  if (!ctx.interactive) return refuse(`No free port from ${DEFAULT_PORT}; choose one with --port.`);
   const message = `Port on this computer${free ? ` (${free} is free)` : ''}`;
   const validate = (value: string) => (parsePort(value) ? undefined : 'A port number, 1–65535');
   for (let initial = free ?? DEFAULT_PORT; ;) {
@@ -203,7 +227,7 @@ const STORAGE_CHOICES = [
   { value: 's3', label: 'S3-compatible storage', hint: 'S3, R2, MinIO' },
 ];
 
-async function chooseStorage(ctx: DockerContext, request: InstallRequest): Promise<StoragePlan> {
+async function chooseStorage(ctx: PlanContext, request: InstallRequest): Promise<StoragePlan> {
   const kind = await pick(
     ctx,
     request.storage,
@@ -266,7 +290,7 @@ const JAEGER_STORE_CHOICES = [
 type TracesPlan = Pick<InstallPlan, 'traces' | 'jaeger' | 'otlp' | 'traceUrl'>;
 
 /** Traces to your own collector: its endpoint, headers (secret) and trace page. */
-async function chooseExternal(ctx: DockerContext, request: InstallRequest): Promise<TracesPlan> {
+async function chooseExternal(ctx: PlanContext, request: InstallRequest): Promise<TracesPlan> {
   const askEndpoint = (asker: Asker) => asker.text('OTLP/HTTP endpoint (https://…)', { validate: httpAddressProblem });
   const endpoint = await pick(ctx, request.otlpEndpoint, askEndpoint, null, '--traces external needs --otlp-endpoint.');
   if (!HTTP_ADDRESS.test(endpoint))
@@ -281,11 +305,7 @@ async function chooseExternal(ctx: DockerContext, request: InstallRequest): Prom
   return { traces: 'external', jaeger: null, otlp: { endpoint, headers: headers || null }, traceUrl };
 }
 
-async function chooseTraces(
-  ctx: DockerContext,
-  request: InstallRequest,
-  used: Map<number, string>,
-): Promise<TracesPlan> {
+async function chooseTraces(ctx: PlanContext, request: InstallRequest, used: Map<number, string>): Promise<TracesPlan> {
   const askTraces = (asker: Asker) => asker.select('Traces', TRACES_CHOICES, 'none');
   const traces = await pick(ctx, request.traces as TracesMode | undefined, askTraces, 'none');
   if (!TRACES_MODES.includes(traces))
@@ -322,13 +342,13 @@ const BIND_CHOICES = [
 
 /** The public address, and the domain of the sites when that address is not this computer. */
 async function chooseAddress(
-  ctx: DockerContext,
+  ctx: PlanContext,
   request: InstallRequest,
   port: number,
 ): Promise<{ publicOrigin: string; domain: string | null }> {
   const defaultOrigin = `http://localhost:${port}`;
   const askOrigin = (asker: Asker) =>
-    asker.text('Public address (browsers and `foliwake login`)', {
+    asker.text(`Public address (browsers and \`${COMMAND} login\`)`, {
       initial: defaultOrigin,
       validate: (value) => originProblem(value) ?? undefined,
     });
@@ -343,10 +363,10 @@ async function chooseAddress(
 }
 
 /** The owner's e-mail; not needed when the data volume (with its owner) is reused. */
-async function chooseOwner(ctx: DockerContext, request: InstallRequest, reuseData: boolean): Promise<string | null> {
+async function chooseOwner(ctx: PlanContext, request: InstallRequest, reuseData: boolean): Promise<string | null> {
   if (reuseData && request.ownerEmail === undefined) return null;
   const askOwner = (asker: Asker) =>
-    asker.text('Owner e-mail (the first account; no mail is sent)', {
+    asker.text('Your e-mail address, for the first account (no mail is sent)', {
       validate: (value) => (EMAIL.test(value) ? undefined : 'An e-mail address'),
     });
   const ownerEmail = await pick(
@@ -360,8 +380,8 @@ async function chooseOwner(ctx: DockerContext, request: InstallRequest, reuseDat
   return ownerEmail;
 }
 
-/** All answers of an install, or a refusal; asks in a terminal only for what the flags left open. */
-export async function planInstall(ctx: DockerContext, request: InstallRequest): Promise<InstallPlan> {
+/** All answers of an install, or a refusal; asks in a terminal for what has no default (`isChanging`: for all). */
+export async function planInstall(ctx: PlanContext, request: InstallRequest): Promise<InstallPlan> {
   const instances = await discoverInstances(ctx);
   const used = portsInUse(instances);
   const { name, reuseData } = await chooseName(ctx, request, instances);
