@@ -162,25 +162,25 @@ describe('preview: the tables that new site code names', () => {
 
   test('live code, or a commit that names no table: the same requests and no warning', async () => {
     const plain = await project('no-table', PLAIN);
-    assert.doesNotMatch((await previewed(plain.cwd)).stderr, /only once/);
+    assert.doesNotMatch((await previewed(plain.cwd)).stderr, /may not go live/);
     assert.deepEqual(asked, REQUESTS);
     site.newCode = false;
     const live = await project('live-code', redirectsFrom('moves.csv'));
-    assert.doesNotMatch((await previewed(live.cwd)).stderr, /only once/);
+    assert.doesNotMatch((await previewed(live.cwd)).stderr, /may not go live/);
   });
 
   test('code that a migration left waiting in the preview: a sync reads its tables, so no warning', async () => {
     site.waiting = true;
     const { cwd } = await project('waiting', redirectsFrom('moves.csv'));
-    assert.doesNotMatch((await previewed(cwd)).stderr, /only once/);
+    assert.doesNotMatch((await previewed(cwd)).stderr, /may not go live/);
   });
 
   test('when the live commit is not known, a preview with redirects is not warned about', async () => {
     site.result = { redirects: REDIRECTS };
     const { cwd } = await project('shown', redirectsFrom('moves.csv'), 'events.csv');
-    assert.doesNotMatch((await previewed(cwd)).stderr, /only once/);
+    assert.doesNotMatch((await previewed(cwd)).stderr, /may not go live/);
     site.liveRevision = `git:${'0'.repeat(40)}`;
-    assert.doesNotMatch((await previewed(cwd)).stderr, /only once/, 'a commit that this clone lacks');
+    assert.doesNotMatch((await previewed(cwd)).stderr, /may not go live/, 'a commit that this clone lacks');
   });
 
   test('when the live commit is known, only the tables that it does not name are told', async () => {
@@ -190,11 +190,11 @@ describe('preview: the tables that new site code names', () => {
     await writeCode(cwd, redirectsFrom('moves.csv', 'more.csv'), 'events.csv');
     commitOf(cwd);
     const both = spoken(await previewed(cwd));
-    assert.match(both, /The server reads events\.csv, more\.csv only once/);
+    assert.match(both, /events\.csv, more\.csv may not go live/);
     assert.match(both, /run `foliwake preview`, `foliwake publish` and `foliwake publish --redirects` once more\./);
 
     site.liveRevision = `git:${commitOf(cwd)}`;
-    assert.doesNotMatch((await previewed(cwd)).stderr, /only once/);
+    assert.doesNotMatch((await previewed(cwd)).stderr, /may not go live/);
   });
 
   test('a new table of a collection alone needs a plain publish', async () => {
@@ -202,7 +202,7 @@ describe('preview: the tables that new site code names', () => {
     site.liveRevision = `git:${commit}`;
     await writeCode(cwd, PLAIN, 'events.csv');
     commitOf(cwd);
-    assert.match(spoken(await previewed(cwd)), /reads events\.csv only once.* and `foliwake publish` once more\./);
+    assert.match(spoken(await previewed(cwd)), /events\.csv may not go live.* and `foliwake publish` once more\./);
   });
 
   test('a preview that somebody built while the pages were being sent is not replaced', async () => {
