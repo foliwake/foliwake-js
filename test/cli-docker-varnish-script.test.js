@@ -191,6 +191,19 @@ test('a file that is replaced while the script looks at it gives no Varnish with
   await waitForLog(varnish, [...starts, ...starts]);
 });
 
+test('a file of rules that is empty or missing for a moment ends nothing', T, async (t) => {
+  const varnish = startScript(t);
+  varnish.writeRules(PAGES);
+  await waitForLog(varnish, [`start ${PAGE_STORAGE}`]);
+  varnish.writeRules('');
+  await pause(500);
+  varnish.unflag('default.vcl');
+  await pause(500);
+  assert.deepEqual(varnish.log(), [`start ${PAGE_STORAGE}`]);
+  varnish.writeRules(`${PAGES}# another site\n`);
+  await waitForLog(varnish, [`start ${PAGE_STORAGE}`, 'reload']);
+});
+
 test('the script ends with Varnish, and Varnish with the script', T, async (t) => {
   const dead = startScript(t);
   dead.flag('dies');

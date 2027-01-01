@@ -246,20 +246,19 @@ foliwake docker configure --offer-slices        # readers are told that slices e
 - **The first step** starts Varnish again: the live sites do not answer meanwhile (4 to 15 seconds in our trials, and
   that is no limit), and its cache is empty afterwards. The memory is in addition to that of the pages
   (`VARNISH_SIZE`, 256M by default), and all sites of the server share it. Slices never push a page out.
-- **The second step** starts the server with the offer once Varnish was seen to keep slices apart from pages. Otherwise
-  the offer stays off, and the command fails and says why. It holds for every site of the server.
-- **Later commands** keep both. When `docker update` brings another image, and with every `docker configure`, the server
-  first starts without the offer, and with it once Varnish was seen again. If Varnish does not follow within 30 seconds,
-  the offer stays off, and the command says so.
+- **The second step** is refused, and changes nothing, until Varnish was seen to have that memory. It starts the server
+  again, and holds for every site of the server.
+- **Later commands** leave both as they are set. While Varnish has no memory for slices, for example after an update to
+  an engine that does not know them, it stores none and passes them on.
 - **Off in one step:** `--cache-slices none`, which starts Varnish again like the first step. Readers go back to ranges.
   `--no-offer-slices` takes back the offer alone. Neither reaches copies that browsers have.
 - A command that was interrupted can be run again or taken back. `foliwake docker status` shows what is set, and
-  whether Varnish keeps slices apart now (`yes`, `no` or `not known`).
+  whether Varnish has memory for slices now (`yes`, `no` or `not known`).
 - Requests with a cookie pass by Varnish, so a site whose pages set cookies gets no slices from it.
 - **`FOLIWAKE_SLICES` in your own lines of `.env`** goes on working as before, for example for a cache of your own. The
-  flags need the line gone: they refuse it with its number. Remove it, then run both steps.
+  flags above, those that switch off too, change nothing while it is there and name its number. Remove the line first.
 - An engine image from before 16 December 2026 does not know slices. With such an image the instance runs without them,
-  whatever its settings say. Varnish has the memory again with a newer one; make the offer again then.
+  whatever its settings say, and with them again after an update to a newer one.
 - With slices on, a version of this package from before them refuses the instance's settings. Switch slices off before
   going back to one.
 

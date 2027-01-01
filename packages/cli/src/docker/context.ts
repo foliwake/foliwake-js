@@ -57,8 +57,6 @@ export interface DockerContext {
   portFree?(host: string, port: number): Promise<boolean>;
   /** Opens a URL in the browser (default: open / xdg-open). */
   openBrowser?(url: string): void;
-  /** How long Varnish may take to run new rules, in ms (default: slices.ts; shorter in tests). */
-  varnishWaitMs?: number;
 }
 
 /** A command line or a situation the command refuses before changing anything: exit 2. */

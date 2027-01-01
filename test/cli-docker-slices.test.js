@@ -10,13 +10,14 @@ import { parseEnv } from '../packages/cli/dist/docker/env-block.js';
 import { runInstall } from '../packages/cli/dist/docker/install.js';
 import { containerOf, discoverInstances } from '../packages/cli/dist/docker/instance.js';
 import { instanceStatus, statusLines } from '../packages/cli/dist/docker/report.js';
+import { finishSlices } from '../packages/cli/dist/docker/slices.js';
 import { runConfigure, runUpdate } from '../packages/cli/dist/docker/update.js';
 import { fakeContext } from './helpers/fake-docker.js';
 
 const T = { timeout: 30_000 };
 const SLICE_KEYS = ['VARNISH_SLICES_SIZE', 'FOLIWAKE_CACHE_SLICE_STORAGE', 'FOLIWAKE_SLICES'];
 const PAGES_ONLY = { code: 0, stdout: 'Storage devices:\n\tstorage.Transient = malloc\n\tstorage.s0 = malloc\n' };
-/** Varnish runs other rules than the server wrote last, or does not answer. */
+/** Varnish does not answer, or its container does not run. */
 const NO_ANSWER = { code: 1, stdout: '', stderr: '' };
 
 const cleanups = [];
@@ -25,7 +26,6 @@ after(() => cleanups.forEach((fn) => fn()));
 async function installed(cache = 'varnish') {
   const made = fakeContext();
   cleanups.push(made.remove);
-  made.ctx.varnishWaitMs = 20;
   await runInstall(made.ctx, { ownerEmail: 'a@example.com', cache });
   const instance = async () => (await discoverInstances(made.ctx))[0];
   const file = (name) => path.join(made.dir, 'docker', 'foliwake', name);
@@ -63,19 +63,6 @@ async function assertRefused(made, request, pattern) {
   assert.equal(made.ups(), ups);
 }
 
-/** Whether the server made the offer, each time Varnish was asked for its storages during `work`. */
-async function offersWhenAsked(made, work) {
-  const seen = [];
-  const answer = made.docker.storagesByRules.bind(made.docker);
-  made.docker.storagesByRules = (id) => {
-    seen.push(made.docker.containers.some(({ Config }) => Config.Env.includes('FOLIWAKE_SLICES=16k')));
-    return answer(id);
-  };
-  await work();
-  made.docker.storagesByRules = answer;
-  return seen;
-}
-
 test('without slices no setting names them, and status says nothing of them', T, async () => {
   const made = await installed();
   for (const key of SLICE_KEYS) assert.equal(made.env()[key], undefined, key);
@@ -88,98 +75,73 @@ test('--cache-slices gives Varnish the storage and offers nothing; --offer-slice
   const { VARNISH_SLICES_SIZE, FOLIWAKE_CACHE_SLICE_STORAGE, FOLIWAKE_SLICES } = made.env();
   assert.deepEqual([VARNISH_SLICES_SIZE, FOLIWAKE_CACHE_SLICE_STORAGE, FOLIWAKE_SLICES], ['256M', 'slices', undefined]);
   assert.match(made.out.at(-1), /Readers are not told yet\. Next: `foliwake docker configure foliwake --offer-slices`/);
-  assert.match(await made.status(), /^ {2}Slices\s+set: 256M memory, no offer; kept apart .* in Varnish: yes$/m);
+  assert.match(await made.status(), /^ {2}Slices\s+set: 256M memory, no offer; Varnish has memory for them now: yes$/m);
 
   assert.equal(await made.configure({ offerSlices: true }), 0);
   assert.equal(made.env().FOLIWAKE_SLICES, '16k');
   assert.equal(await made.offers(), true);
-  assert.match(await made.status(), /^ {2}Slices\s+set: 256M memory, offer; kept apart .* in Varnish: yes$/m);
+  assert.match(await made.status(), /^ {2}Slices\s+set: 256M memory, offer; Varnish has memory for them now: yes$/m);
 });
 
-test('an offer needs memory for slices, in the same command or before it', T, async () => {
+test('the offer is refused before anything changes, until Varnish was seen with memory for slices', T, async () => {
   const made = await installed();
   await assertRefused(made, { offerSlices: true }, /no memory for slices in Varnish.*--cache-slices 256M/);
+  await assertRefused(
+    made,
+    { offerSlices: true, cacheSlices: '64M' },
+    /was not seen .*Nothing was changed.*slices 64M/,
+  );
+  await made.configure({ cacheSlices: '64M' });
+  for (const [answer, state] of [
+    [PAGES_ONLY, 'no'],
+    [NO_ANSWER, 'not known'],
+  ]) {
+    made.docker.storages = answer;
+    await assertRefused(
+      made,
+      { offerSlices: true },
+      /was not seen .*Nothing was changed.*docker logs foliwake-varnish-1/,
+    );
+    const line = new RegExp(`set: 64M memory, no offer; Varnish has memory for them now: ${state}$`, 'm');
+    assert.match(await made.status(), line);
+  }
+  made.docker.storages = null;
   await assertRefused(made, { offerSlices: true, cacheSlices: 'none' }, /no memory for slices/);
   await assertRefused(made, { offerSlices: true, cache: 'none' }, /no memory for slices/);
-  assert.equal(await made.configure({ offerSlices: true, cacheSlices: '64M' }), 0);
-  assert.equal(await made.offers(), true);
+  assert.equal(await made.configure({ offerSlices: true, cacheSlices: '1G' }), 0, 'both, when Varnish has it');
 });
 
-test('the offer stays off, and the command fails, while Varnish was not seen to keep slices apart', T, async () => {
-  const cases = [
-    [
-      PAGES_ONLY,
-      /readers are not told of slices: its Varnish has no memory for slices.*docker logs foliwake-varnish-1/,
-    ],
-    [NO_ANSWER, /readers are not told of slices: its Varnish could not be asked, or does not run the rules/],
-  ];
-  for (const [answer, pattern] of cases) {
-    for (const request of [{ cacheSlices: '64M' }, { offerSlices: true }]) {
-      const made = await installed();
-      if (request.offerSlices) await made.configure({ cacheSlices: '64M' });
-      made.docker.storages = answer;
-      await assert.rejects(made.configure(request), (error) => {
-        assert.ok(error instanceof DockerFailure);
-        assert.match(error.message, pattern);
-        assert.match(error.message, /--offer-slices`.*--cache-slices none`/);
-        return true;
-      });
-      assert.equal(made.env().FOLIWAKE_SLICES, undefined);
-      assert.equal(await made.offers(), false);
-      assert.doesNotMatch(made.out.join('\n'), /readers are told/);
-      const state = answer === PAGES_ONLY ? 'no' : 'not known';
-      assert.match(await made.status(), new RegExp(`set: 64M memory, no offer; .* in Varnish: ${state}$`, 'm'));
-    }
-  }
-});
-
-test('a start with another image or another Varnish makes no offer before Varnish was seen', T, async () => {
+test('updates and other settings leave the offer as it is set, and start the server once', T, async () => {
   const changes = {
-    update: (made) => made.update('ghcr.io/foliwake/foliwake:sha-1'),
+    'the same image': (made) => made.update(),
+    'another image': (made) => made.update('ghcr.io/foliwake/foliwake:sha-1'),
     'configure --image': (made) => made.configure({ image: 'ghcr.io/foliwake/foliwake:sha-1' }),
     'another size': (made) => made.configure({ cacheSlices: '1G' }),
     'another port': (made) => made.configure({ cachePort: '8095' }),
   };
   for (const [what, change] of Object.entries(changes)) {
     const made = await withSlicesOffered();
-    assert.deepEqual(await offersWhenAsked(made, () => change(made)), [false], what);
+    // Only another size waits for Varnish; the others do not depend on what it has.
+    if (what !== 'another size') made.docker.storages = PAGES_ONLY;
+    const ups = made.ups();
+    assert.equal(await change(made), 0, what);
+    assert.equal(made.ups(), ups + 1, what);
+    assert.equal(made.env().FOLIWAKE_SLICES, '16k', what);
     assert.equal(await made.offers(), true, what);
-
-    const unseen = await withSlicesOffered();
-    unseen.docker.storages = PAGES_ONLY;
-    await change(unseen).catch((error) => assert.ok(error instanceof DockerFailure));
-    assert.equal(await unseen.offers(), false, what);
-    assert.equal(unseen.env().FOLIWAKE_SLICES, undefined, what);
-    assert.equal(typeof unseen.env().VARNISH_SLICES_SIZE, 'string', 'the memory stays');
   }
 });
 
-test('an update that Varnish does not follow stands, and says that the offer is off', T, async () => {
-  const made = await withSlicesOffered();
-  made.docker.storages = PAGES_ONLY;
-  assert.equal(await made.update('ghcr.io/foliwake/foliwake:sha-1'), 0);
-  assert.match(made.err.at(-1), /readers are not told of slices.*16 December 2026.*--offer-slices/);
-});
-
-test('an update that brings nothing new leaves the offer, unless Varnish does not keep slices apart', T, async () => {
-  const made = await withSlicesOffered();
-  const ups = made.ups();
-  assert.equal(await made.update(), 0);
-  assert.equal(made.ups(), ups + 1);
-  assert.equal(await made.offers(), true);
-  made.docker.storages = NO_ANSWER;
-  assert.equal(await made.update(), 0);
-  assert.equal(await made.offers(), false);
-});
-
-test('an update that was stopped is finished without the offer first', T, async () => {
-  const made = await withSlicesOffered();
-  made.docker.upFailsAfterSwitch = 'stopped';
-  await assert.rejects(made.update('ghcr.io/foliwake/foliwake:sha-1'), DockerFailure);
-  made.docker.upFailsAfterSwitch = null;
-  const seen = await offersWhenAsked(made, () => made.update('ghcr.io/foliwake/foliwake:sha-1'));
-  assert.equal(seen[0], false);
-  assert.equal(await made.offers(), true);
+test('a Varnish that does not get the memory fails the command, with the way back', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '256M' });
+  for (const answer of [PAGES_ONLY, NO_ANSWER]) {
+    made.docker.storages = answer;
+    await assert.rejects(finishSlices(made.ctx, 'foliwake', { cacheSlices: '256M' }, 20), (error) => {
+      assert.ok(error instanceof DockerFailure);
+      assert.match(error.message, /was not seen to have memory.*same command again.*--cache-slices none/);
+      return true;
+    });
+  }
 });
 
 test('a size that Varnish does not read, and an instance without Varnish, are refused', T, async () => {
@@ -221,17 +183,40 @@ test('a start that fails puts the settings back, and the same command can be run
   assert.equal(made.env().VARNISH_SLICES_SIZE, '256M');
 });
 
-test('a line that an operator wrote before goes on working, until the flags are used', T, async () => {
-  const made = await installed('none');
-  made.writeEnv((text) => `FOLIWAKE_SLICES=16k\n${text}`);
-  assert.equal(await made.update(), 0);
-  assert.equal(await made.configure({ port: '8099' }), 0);
-  assert.equal(await made.offers(), true);
-  assert.match(await made.status(), /^ {2}Slices\s+set: no memory, offer; kept apart .* in Varnish: no$/m);
+test(
+  'a line that an operator wrote goes on working; every flag of slices names it and changes nothing',
+  T,
+  async () => {
+    const line = 'FOLIWAKE_SLICES=16k\n';
+    const places = {
+      'line 1': (text) => `${line}${text}`,
+      // As an earlier build wrote the file: its header, its keys, then the operator's lines.
+      'line \\d+': (text) => {
+        const keys = text.split('\n').filter((each) => /^[A-Z]/.test(each));
+        return `# Written by \`foliwake docker\`\n${keys.join('\n')}\n${line}`;
+      },
+    };
+    const flags = [
+      { cache: 'varnish', cacheSlices: '64M' },
+      { cacheSlices: 'none' },
+      { offerSlices: true },
+      { offerSlices: false },
+    ];
+    for (const [place, write] of Object.entries(places)) {
+      const made = await installed('none');
+      made.writeEnv(write);
+      for (const request of flags) {
+        await assertRefused(made, request, new RegExp(`${place}: FOLIWAKE_SLICES is set outside.*Remove that line`));
+      }
+      assert.equal(await made.update(), 0);
+      assert.equal(await made.configure({ port: '8099' }), 0);
+      assert.equal(made.files().env.split(line).length, 2, 'the line is there once');
+      assert.equal(made.env().FOLIWAKE_SLICES, undefined, 'and not in the block');
+      assert.equal(await made.offers(), true);
+      assert.match(await made.status(), /^ {2}Slices\s+set: no memory, offer; Varnish has memory for them now: no$/m);
 
-  const withFlags = { cache: 'varnish', cacheSlices: '64M' };
-  await assertRefused(made, withFlags, /line 1: FOLIWAKE_SLICES is set outside the block.*Remove that line/);
-  made.writeEnv((text) => text.replace('FOLIWAKE_SLICES=16k\n', ''));
-  assert.equal(await made.configure({ ...withFlags, offerSlices: true }), 0);
-  assert.equal(await made.offers(), true);
-});
+      made.writeEnv((text) => text.replace(line, ''));
+      assert.equal(await made.configure({ cache: 'varnish', cacheSlices: '64M' }), 0);
+    }
+  },
+);

@@ -14,7 +14,7 @@
 # varnishd gets its storages when it starts, so rules that need others start it again, with an empty cache. Rules that
 # do not compile never do: Varnish goes on with those it has. For that start varnishd and its worker are killed, as one
 # process group: asked to stop, they wait for the requests under way, and one to a server that was just replaced can
-# take a minute. `loaded` is the server's file as Varnish runs it; src/docker/slices.ts compares the two.
+# take a minute. `loaded` is the server's file as Varnish runs it.
 services:
   varnish:
     image: varnish:9.0.4@sha256:8630ca5549864dd6ab87572286e83ab1011e04e160c23630e6da45cfadc23fdf
@@ -71,7 +71,7 @@ services:
         trap 'kill -TERM "$$pid"; wait "$$pid"; exit 0' TERM INT
         while kill -0 "$$pid" 2>/dev/null; do
           sleep 5 & wait $$!
-          if cmp -s "$$vcl" "$$loaded"; then continue; fi
+          if [ ! -s "$$vcl" ] || cmp -s "$$vcl" "$$loaded"; then continue; fi
           take_rules
           if [ "$$needed" = "$$running" ]; then
             if varnishreload "$$next.vcl"; then cp "$$next" "$$loaded"; fi

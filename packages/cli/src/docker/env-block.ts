@@ -6,7 +6,7 @@
 // without an apostrophe, backslash or line break), so it reads them back without emulating
 // Compose's .env syntax.
 import { DockerUsageError } from './context.js';
-import { ENV_KEYS, type EnvKey, type EnvValues, isManaged } from './env-keys.js';
+import { ENV_KEYS, type EnvKey, type EnvValues, isManaged, isSliceKey } from './env-keys.js';
 
 export const BLOCK_BEGIN =
   '# >>> managed by foliwake docker (do not edit inside; `foliwake docker configure` rewrites it) >>>';
@@ -18,6 +18,8 @@ export interface EnvFile {
   values: EnvValues;
   /** The operator's text (all lines outside the block, in their order), exactly as in the file. */
   operator?: string;
+  /** Why the flags of slices are refused: a line of the operator's sets one of their keys. */
+  slicesByHand?: string;
 }
 
 const PLAIN = /^[\w@%+=:,./-]*$/;
@@ -47,18 +49,23 @@ function ownLine(line: string): { key: EnvKey; value: string } | null {
 
 /**
  * A fast first error with a line number: a line of the operator's that starts by assigning one of
- * our keys (`KEY=`, `KEY:`, `export KEY=`). Not a full check: Compose's own reading after the write
- * (env-verify.ts) is that.
+ * our keys (`KEY=`, `KEY:`, `export KEY=`); undefined for none. Not a full check: Compose's own reading
+ * after the write (env-verify.ts) is that.
  */
-function refuseAssignedKey(outside: readonly { line: string; number: number }[], values: EnvValues, where: string) {
+function assignedKeyError(
+  outside: readonly { line: string; number: number }[],
+  isOurs: (key: string) => boolean,
+  where: string,
+): string | undefined {
   for (const { line, number } of outside) {
     const key = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[=:]/.exec(line)?.[1];
-    if (key === undefined || !isManaged(key, values)) continue;
-    throw new DockerUsageError(
-      `${where}, line ${number}: ${key} is set outside the block managed by foliwake docker ` +
-        `as well. Remove that line, and set ${key} with \`foliwake docker configure\` (or install).`,
+    if (key === undefined || !isOurs(key)) continue;
+    return (
+      `${where}, line ${number}: ${key} is set outside the block managed by foliwake docker. ` +
+      `Remove that line, and set ${key} with \`foliwake docker configure\` (or install).`
     );
   }
+  return undefined;
 }
 
 const isMarker = (line: string, marker: string): boolean => line.trimEnd() === marker;
@@ -87,7 +94,12 @@ export function parseEnv(text: string, where = '.env'): EnvFile {
     // No block: a file of an earlier build (its header and leading keys become the block), or none.
     blockStart = lines[0]?.startsWith(OLD_HEADER) ? 0 : -1;
     blockEnd = blockStart;
-    if (blockStart === 0) while (blockEnd + 1 < lines.length && ownLine(lines[blockEnd + 1])) blockEnd++;
+    // Such a build did not know the keys of slices: a line with one is the operator's.
+    const isOldOwn = (line: string): boolean => {
+      const own = ownLine(line);
+      return own !== null && !isSliceKey(own.key);
+    };
+    if (blockStart === 0) while (blockEnd + 1 < lines.length && isOldOwn(lines[blockEnd + 1])) blockEnd++;
   } else {
     if (begins.length !== 1 || ends.length !== 1) throw malformed('a marker is missing or repeated');
     [blockStart] = begins;
@@ -110,15 +122,14 @@ export function parseEnv(text: string, where = '.env'): EnvFile {
   // The block's lines: from the start marker (or an old file's header) to the end marker (or its last own line).
   const inBlock = (index: number) => blockStart !== -1 && index >= blockStart && index <= blockEnd;
   const outside = lines.map((line, index) => ({ line, number: index + 1 })).filter((_, index) => !inBlock(index));
-  refuseAssignedKey(outside, values, where);
-  return { values, operator: outside.map((entry) => entry.line).join('\n') };
+  const conflict = assignedKeyError(outside, (key) => isManaged(key, values), where);
+  if (conflict) throw new DockerUsageError(conflict);
+  const slicesByHand = assignedKeyError(outside, isSliceKey, where);
+  return { values, operator: outside.map((entry) => entry.line).join('\n'), slicesByHand };
 }
 
 /** The file: the operator's text unchanged, then the block (last, so that its values win). */
 export function renderEnv({ values, operator = '' }: EnvFile): string {
-  // This command may be the first to set a key that the operator had set by hand.
-  const byHand = operator.split('\n').map((line, index) => ({ line, number: index + 1 }));
-  refuseAssignedKey(byHand, values, '.env');
   const lines = [BLOCK_BEGIN];
   for (const key of ENV_KEYS) {
     const value = values[key];

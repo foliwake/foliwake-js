@@ -19,15 +19,7 @@ import type { EnvValues } from './env-keys.js';
 import { checkSettings, serverEnvironment, writeVerified } from './env-verify.js';
 import type { HelperImage } from './helper.js';
 import { composeArgs, composeEnv, instanceDir, readEnvFile, undoUnlessDone } from './settings-files.js';
-import {
-  type SliceRequest,
-  applySlices,
-  finishStorage,
-  setOffer,
-  slicesKept,
-  whyNotKept,
-  withholdOffer,
-} from './slices.js';
+import { type SliceRequest, applySlices, checkOffer, finishSlices } from './slices.js';
 import { startInstance } from './start.js';
 import { step } from './step.js';
 import {
@@ -147,8 +139,6 @@ interface Switched {
   /** The image before; null: it is not known. */
   before: RecordedImage | null;
   isSwitched: boolean;
-  /** The server was started without the offer of slices that its settings had (offerAgain). */
-  isOfferWithheld: boolean;
 }
 
 /** What the new settings need to start. They are checked, and not written yet: the backup takes the present ones. */
@@ -167,28 +157,6 @@ const applySettings = (ctx: DockerContext, name: string, hint?: string): Promise
     hint,
     words: { doing: `Applying the settings of ${name}`, done: `${name} runs with its settings, healthy` },
   });
-
-/**
- * The server runs without the offer of slices, which its settings had: another image or another Varnish could have put
- * slices among the pages. It is started with the offer once Varnish was seen to keep them apart. Else the offer stays
- * off, in the settings too, and the result says why.
- */
-async function offerAgain(ctx: DockerContext, instance: Instance, files: EnvFile): Promise<string | null> {
-  const problem = await whyNotKept(ctx, instance.name);
-  if (problem !== null) return problem;
-  await undoUnlessDone(ctx, instance.name, async () => {
-    setOffer(files.values);
-    await writeSettings(ctx, instance, files);
-    await applySettings(ctx, instance.name);
-  });
-  ctx.out('Varnish keeps slices apart from pages, and readers are told of them on every site of this server.');
-  return null;
-}
-
-/** The command did what it was for; what became of the offer is told beside it. */
-function tell(ctx: DockerContext, problem: string | null): void {
-  if (problem !== null) ctx.err(problem);
-}
 
 /**
  * Downloads the image, backs up the instance and only then writes the settings and recreates the server, within
@@ -213,13 +181,10 @@ async function switchImage(
   await downloadMissing(ctx, extras, platform);
   const now = await imageFacts(ctx, ref, platform);
   if (!now) throw new DockerFailure(`The image ${ref} is not on this engine after the pull.`);
-  const isSame = runsImage(instance, ref, now);
-  const mayOffer = isSame && (await slicesKept(ctx, instance)) === 'yes';
-  const isOfferWithheld = !mayOffer && withholdOffer(files.values);
-  if (isSame) {
+  if (runsImage(instance, ref, now)) {
     await writeSettings(ctx, instance, files);
     await applySettings(ctx, name);
-    return { id: now.id, before: null, isSwitched: false, isOfferWithheld };
+    return { id: now.id, before: null, isSwitched: false };
   }
   const before = await imageBefore(ctx, instance, { ref: present, platform });
   await backupBeforeSwitch(ctx, instance, { image: now.id, platform }, backup);
@@ -232,7 +197,7 @@ async function switchImage(
   }
   await writeSettings(ctx, instance, files);
   await recreate(ctx, instance, before ? againOrBack(name, before.exact) : undefined);
-  return { id: now.id, before, isSwitched: true, isOfferWithheld };
+  return { id: now.id, before, isSwitched: true };
 }
 
 /** The new server is healthy: its caches are refreshed, the record goes, and the way back is told. */
@@ -283,7 +248,6 @@ async function finishInterrupted(
   const image = await nameOf(ctx, now, ref);
   files.values.FOLIWAKE_IMAGE = image;
   files.values.FOLIWAKE_PREVIOUS_IMAGE = before.exact;
-  const isOfferWithheld = withholdOffer(files.values);
   await undoUnlessDone(ctx, name, async () => {
     const { extras, platform } = await checkedSettings(ctx, instance, files);
     await downloadMissing(ctx, [image, ...extras], platform);
@@ -291,7 +255,6 @@ async function finishInterrupted(
     await applySettings(ctx, name, againOrBack(name, before.exact));
   });
   await finishUpdate(ctx, instance, before, { image, imageId: now.imageId });
-  if (isOfferWithheld) tell(ctx, await offerAgain(ctx, instance, files));
 }
 
 /** One update, from its first look at the settings to its end. Tells what was done only when the image changed. */
@@ -302,11 +265,10 @@ async function updateTo(
   goingBack: UpdateRecord | null,
 ): Promise<Pick<Switched, 'id' | 'isSwitched'>> {
   const files = await filesOf(ctx, instance);
-  const { id, before, isSwitched, isOfferWithheld } = await undoUnlessDone(ctx, instance.name, () =>
+  const { id, before, isSwitched } = await undoUnlessDone(ctx, instance.name, () =>
     switchImage(ctx, instance, files, request, goingBack),
   );
   if (isSwitched) await finishUpdate(ctx, instance, before, { image: request.ref, imageId: id });
-  if (isOfferWithheld) tell(ctx, await offerAgain(ctx, instance, files));
   return { id, isSwitched };
 }
 
@@ -547,17 +509,16 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
     }
     applyTraceUrl(values, request.traceUrlTemplate);
   }
+  const isAboutSlices = request.cacheSlices !== undefined || request.offerSlices !== undefined;
+  if (isAboutSlices && files.slicesByHand) throw new DockerUsageError(files.slicesByHand);
   applySlices(instance.name, values, request);
-  const isOfferWithheld = withholdOffer(values);
+  if (request.offerSlices) await checkOffer(ctx, instance, values);
   await undoUnlessDone(ctx, instance.name, async () => {
     const { extras, platform } = await writeSettings(ctx, instance, files);
     await downloadMissing(ctx, [values.FOLIWAKE_IMAGE || DEFAULT_IMAGE, ...extras], platform);
     const back = `\`foliwake docker update ${instance.name} --pull missing\` goes back to the settings before.`;
     await recreate(ctx, instance, back);
   });
-  const problem = isOfferWithheld ? await offerAgain(ctx, instance, files) : null;
-  if (problem !== null && (request.offerSlices || request.cacheSlices)) throw new DockerFailure(problem);
-  tell(ctx, problem);
   const changed = Object.entries(request)
     .filter(([, value]) => value !== undefined)
     .map(([key]) => key);
@@ -565,6 +526,6 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
     `Reconfigured ${instance.name} (${changed.join(', ')}); the data volume is unchanged. ` +
       `\`foliwake docker status ${instance.name}\` shows the result.`,
   );
-  if (!isOfferWithheld) await finishStorage(ctx, instance.name, request);
+  await finishSlices(ctx, instance.name, request);
   return 0;
 }
