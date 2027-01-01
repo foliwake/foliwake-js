@@ -69,6 +69,16 @@ test('without slices no setting names them, and status says nothing of them', T,
   assert.doesNotMatch(await made.status(), /Slices/);
 });
 
+test('status tells of memory that Varnish still has after slices were switched off', T, async () => {
+  const made = await installed();
+  await made.configure({ cacheSlices: '64M' });
+  const withSlices = { code: 0, stdout: 'storage.s0.g_bytes\nstorage.slices.g_bytes\n', stderr: '' };
+  assert.equal(await made.configure({ cacheSlices: 'none' }), 0);
+  assert.doesNotMatch(await made.status(), /Slices/);
+  made.docker.storages = withSlices;
+  assert.match(await made.status(), /Slices\s+set: no memory, no offer; Varnish has memory for them now: yes$/m);
+});
+
 test('--cache-slices gives Varnish the storage and offers nothing; --offer-slices is the next step', T, async () => {
   const made = await installed();
   assert.equal(await made.configure({ cacheSlices: '256m' }), 0);

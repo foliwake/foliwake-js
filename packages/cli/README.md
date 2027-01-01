@@ -272,10 +272,12 @@ foliwake docker configure --offer-slices        # readers are told that slices e
 - A command that was interrupted can be run again or taken back. `foliwake docker status` shows what is set, and
   whether Varnish has memory for slices now (`yes`, `no` or `not known`).
 - Requests with a cookie pass by Varnish, so a site whose pages set cookies gets no slices from it.
-- **`FOLIWAKE_SLICES` in your own lines of `.env`** goes on working as before, for example for a cache of your own. The
-  flags above, those that switch off too, change nothing while it is there and name its number. Remove the line first.
-- An engine image from before 16 December 2026 does not know slices. With such an image the instance runs without them,
-  whatever its settings say, and with them again after an update to a newer one.
+- **`FOLIWAKE_SLICES` in your own lines of `.env`** goes on working, for example for a cache of your own. Write the value
+  itself there: `docker` commands do not pass `FOLIWAKE_SLICES` on from your shell. The flags above, those that switch
+  off too, change nothing while the line is there and name its number. Remove the line first.
+- Slices need an engine image from 17 December 2026 or later. An older one does not know them: the instance runs
+  without them, whatever its settings say, and with them again after an update to a newer one. Images built from a
+  commit of 16 December may refuse to start with slices on; switch them off before you go back to one.
 - With slices on, a version of this package from before them refuses the instance's settings. Switch slices off before
   going back to one.
 

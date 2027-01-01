@@ -114,13 +114,15 @@ export async function finishSlices(
 
 const notSeen = (instance: Instance): string =>
   `${instance.name} runs with the new settings, but its Varnish was not seen to have memory for slices. Run the same ` +
-  `command again. If it says the same: an engine image from before 16 December 2026 does not know slices.` +
+  `command again. If it says the same: an engine image from before 17 December 2026 does not know them.` +
   `${logsOf(instance)} ${configure(instance.name, '--cache-slices none')} goes back.`;
 
-/** The line of `docker status`: what is set, and what Varnish has; null when nothing of it is set. */
+/** The line of `docker status`: what is set, and what Varnish has; null when there is nothing of either. */
 export async function slicesText(ctx: DockerContext, instance: Instance): Promise<string | null> {
   const { slicesSize, offersSlices } = containerOf(instance, 'server')?.env ?? {};
-  if (!slicesSize && !offersSlices) return null;
+  const storage = await hasStorage(ctx, instance);
+  // Switched off, Varnish can still have the storage: the server may not have written its new rules.
+  if (!slicesSize && !offersSlices && storage !== 'yes') return null;
   const set = `set: ${slicesSize ?? 'no'} memory, ${offersSlices ? 'offer' : 'no offer'}`;
-  return `${set}; Varnish has memory for them now: ${await hasStorage(ctx, instance)}`;
+  return `${set}; Varnish has memory for them now: ${storage}`;
 }
