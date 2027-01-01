@@ -4,17 +4,23 @@ import type { DockerContext } from './context.js';
 import { DockerCancelled, DockerFailure, DockerUsageError } from './context.js';
 import { DockerMissing, execDocker } from './runner.js';
 import { cliVersion } from '../version.js';
+import { mayAsk } from '../terminal.js';
 
-/** This process as a DockerContext; questions only when `interactive` (default: a terminal). */
-export function processDockerContext(interactive: boolean | undefined): DockerContext {
-  const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
+/**
+ * This process as a DockerContext. Questions are drawn on stdout, so they are asked only when that is a terminal too,
+ * also with `interactive`: a script with `| tee` runs without them. `plain`: no progress is drawn, only lines are
+ * printed (--json).
+ */
+export function processDockerContext(interactive: boolean | undefined, plain = false): DockerContext {
+  const prompts = { input: process.stdin, output: process.stdout };
   return {
     docker: execDocker,
     env: process.env,
     out: (line = '') => void process.stdout.write(`${line}\n`),
     err: (line = '') => void process.stderr.write(`${line}\n`),
-    interactive: interactive ?? terminal,
-    prompts: { input: process.stdin, output: process.stdout },
+    progress: { output: process.stderr, plain },
+    interactive: mayAsk(interactive, prompts),
+    prompts,
     cliVersion: cliVersion(),
   };
 }

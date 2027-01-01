@@ -30,26 +30,23 @@ describe('unknown settings of foliwake.config.json', () => {
   test('unknown keys inside a setting: refused before creation, left out alone with --skip-settings', async () => {
     const extra = {
       media: { loading: 'eager', reszie: 'engine' },
-      sitemap: { origin: 'https://docs.example', orign: 'x' },
       files: { allow: ['text'], alow: [], limits: { audio: { maxBytes: 5, max: 6 } } },
     };
     const cwd = await project('nested', [site('nested', { sources: [contentSource({ mappings: RULES })], ...extra })]);
     const run = await connect(cwd, 'nested');
     assert.equal(run.code, 1);
     assert.equal(creations('nested').length, 0);
-    for (const key of ['media.reszie', 'sitemap.orign', 'files.alow', 'files.limits.audio.max'])
+    for (const key of ['media.reszie', 'files.alow', 'files.limits.audio.max'])
       assert.ok(run.stderr.includes(`unknown setting "${key}"`), `${key}: ${run.stderr}`);
     const skipped = await connect(cwd, 'nested', '--skip-settings');
     assert.equal(skipped.code, 0, skipped.stderr);
     assert.deepEqual(newSite.entry.sources[0].mappings, RULES);
     assert.deepEqual(newSite.entry.media, { loading: 'eager' });
-    assert.deepEqual(newSite.entry.sitemap, { origin: 'https://docs.example' });
     assert.deepEqual(newSite.entry.files, { allow: ['text'], limits: { audio: { maxBytes: 5 } } });
   });
 
   test('a setting that loses all its keys is left out with --skip-settings; the others are still taken', async () => {
     const empty = {
-      sitemap: { orign: 'https://docs.example' },
       media: { reszie: 'engine' },
       files: { limits: { audio: { max: 5 } } },
     };
@@ -60,7 +57,26 @@ describe('unknown settings of foliwake.config.json', () => {
     const before = createdEntry('emptied');
     const taken = { ...before, files: {}, sources: [{ ...before.sources[0], mappings: RULES }] };
     const [update] = updates('emptied');
-    assert.deepEqual(update.input.entry, taken, 'no sitemap without an origin, no empty media or limits');
+    assert.deepEqual(update.input.entry, taken, 'no empty media or limits');
+  });
+
+  test('the retired site setting `sitemap` is never sent, whatever it holds, and the command says so', async () => {
+    const values = { origin: { origin: 'https://docs.example' }, typo: { orign: 'x' }, text: 'yes' };
+    for (const [name, sitemap] of Object.entries(values)) {
+      const id = `old-${name}`;
+      const media = { loading: 'eager' };
+      const cwd = await project(id, [site(id, { sources: [contentSource({ mappings: RULES })], media, sitemap })]);
+      const run = await connect(cwd, id);
+      assert.equal(run.code, 0, run.stderr);
+      assert.equal(Object.hasOwn(newSite.entry, 'sitemap'), false, name);
+      assert.deepEqual(newSite.entry.media, media, 'the other settings are taken');
+      const said = `${run.stdout}${run.stderr}`;
+      assert.match(said, /"sitemap" is not a setting of a site any more.*write `sitemap: true` in site\.yaml/, name);
+      assert.doesNotMatch(said, /unknown setting "sitemap/, name);
+    }
+    const without = await project('old-none', [site('old-none', { sources: [contentSource()] })]);
+    const quiet = await connect(without, 'old-none');
+    assert.doesNotMatch(`${quiet.stdout}${quiet.stderr}`, /sitemap/);
   });
 
   test('a setting that needs another one is left out with it: a resizing CDN without its address', async () => {
@@ -84,6 +100,26 @@ describe('unknown settings of foliwake.config.json', () => {
     const run = await connect(cwd, 'own-empty');
     assert.equal(run.code, 0, run.stderr);
     assert.deepEqual(newSite.entry.files, {}, 'it turns data files on');
+  });
+
+  test('`collections` is `{}` or nothing: another value is named before creation, and left out whole', async () => {
+    const values = {
+      'tables-on': [true, /collections: must be \{\} \(it turns the reading of collection tables on\)/, undefined],
+      'tables-null': [null, /collections: must be \{\}/, undefined],
+      'tables-typo': [{ tabels: true }, /unknown setting "collections\.tabels"/, undefined],
+      'tables-off': [{ enabled: false }, /unknown setting "collections\.enabled"/, undefined],
+    };
+    for (const [name, [collections, said, taken]] of Object.entries(values)) {
+      const cwd = await project(name, [site(name, { sources: [contentSource({ mappings: RULES })], collections })]);
+      const run = await connect(cwd, name);
+      assert.equal(run.code, 1, name);
+      assert.equal(creations(name).length, 0, name);
+      assert.match(run.stderr, said, name);
+      const skipped = await connect(cwd, name, '--skip-settings');
+      assert.equal(skipped.code, 0, skipped.stderr);
+      assert.deepEqual(newSite.entry.collections, taken, name);
+      assert.deepEqual(newSite.entry.sources[0].mappings, RULES, 'the others are still taken');
+    }
   });
 
   test('`data`, the older name of `files`: its own keys, extensions in allow', async () => {

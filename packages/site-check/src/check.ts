@@ -1,8 +1,10 @@
 // The check of a site's code, as the platform runs it when it prepares a code release: over the captured files
 // (checkCodeRelease) or over a working folder read the way a capture would read it (checkSiteCode). Everything
 // that needs no rendering, store or Git: layout, required and generated files, query.yaml, access.yaml, the
-// block definitions, templates, site.yaml, reference tables, the descriptor, block example structure, script
-// and stylesheet references, and the limits. The engine adds what only it can do (rendering the examples).
+// block definitions, templates, site.yaml, reference tables, models and collections, the descriptor, block example
+// structure, script and stylesheet references, and the limits. The engine adds what only it can do (rendering the
+// examples, deriving collections from their tables).
+import { type CollectionSite, checkCollections } from './collections.js';
 import { checkCodeReferences } from './code-references.js';
 import { CATALOGUE_COMPONENTS, checkDescriptorOf } from './descriptor-check.js';
 import { parseExampleFile } from './blocks/examples.js';
@@ -22,6 +24,7 @@ import {
   isUnderCodeRoot,
 } from './formats/layout.js';
 import { type QueryConfig, QUERY_FILE, parseQueryConfig } from './formats/query.js';
+import { ROBOTS_FILE, robotsFileProblem } from './engine-formats/robots-file.js';
 import type { FileProblem } from './formats/yaml.js';
 import { type IgnoredFile, readFolder } from './read-folder.js';
 
@@ -43,6 +46,8 @@ export interface CodeCheckResult {
   siteCode: SiteCode;
   query: QueryConfig | null;
   access: AccessConfig | null;
+  /** the models and collections (`models/`, `collections/`); null when there are none or they are refused */
+  collections: CollectionSite | null;
   /** the files a code release would capture, sorted */
   captured: string[];
   /** files under the code roots that are not captured */
@@ -81,6 +86,9 @@ async function checkInputs(
   diagnostics.push(...REQUIRED_FILES.filter((file) => !inputs.captured.has(file)).map(requiredDiagnostic));
   const query = readRootConfig(inputs.captured, QUERY_FILE, 'QUERY_CONFIG_INVALID', parseQueryConfig, diagnostics);
   const access = readRootConfig(inputs.captured, ACCESS_FILE, 'ACCESS_CONFIG_INVALID', parseAccessConfig, diagnostics);
+  diagnostics.push(...robotsDiagnostics(inputs.captured));
+  const collections = checkCollections(inputs.captured);
+  diagnostics.push(...collections.diagnostics);
 
   const tree = filesTree(inputs.captured);
   const siteCode = await siteCodeOf(tree, htmlContract);
@@ -91,7 +99,8 @@ async function checkInputs(
   diagnostics.push(...checkCodeReferences(inputs.captured, has), ...limitDiagnostics(inputs.captured));
 
   const captured = [...inputs.captured.keys()].sort(compare);
-  return { diagnostics: sortDiagnostics(diagnostics), siteCode, query, access, captured, ignored };
+  const site = collections.site;
+  return { diagnostics: sortDiagnostics(diagnostics), siteCode, query, access, collections: site, captured, ignored };
 }
 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -157,6 +166,13 @@ function readRootConfig<T>(
   const result = parse(bytes);
   for (const problem of result.problems ?? []) diagnostics.push(fileProblemDiagnostic(code, file, problem));
   return result.config ?? null;
+}
+
+// robots.txt: the engine's own rule (engine-formats/robots-file.ts), so the same file is refused in the same words.
+function robotsDiagnostics(files: ReadonlyMap<string, Uint8Array>): Diagnostic[] {
+  const bytes = files.get(ROBOTS_FILE);
+  const message = bytes === undefined ? null : robotsFileProblem(bytes);
+  return message === null ? [] : [makeDiagnostic({ code: 'ROBOTS_FILE_INVALID', file: ROBOTS_FILE, message })];
 }
 
 function fileProblemDiagnostic(code: string, file: string, { line, column, field, message }: FileProblem): Diagnostic {

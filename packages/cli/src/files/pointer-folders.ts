@@ -3,9 +3,14 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import { isPointerPath, pointedFormatOf, pointedPathOf } from './data-paths.js';
+import { isPointerPath, laterKindOf, pointedFormatOf, pointedPathOf } from './data-paths.js';
 
-const isPointerName = (name: string): boolean => isPointerPath(name) && pointedFormatOf(pointedPathOf(name)) !== null;
+/** A folder with the name of a later kind was never minded, and a site may not take such files at all. */
+function isPointerName(name: string): boolean {
+  if (!isPointerPath(name)) return false;
+  const pointed = pointedPathOf(name);
+  return pointedFormatOf(pointed) !== null && laterKindOf(pointed) === null;
+}
 
 async function walk(dir: string, relative: string[], problems: string[]): Promise<void> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {

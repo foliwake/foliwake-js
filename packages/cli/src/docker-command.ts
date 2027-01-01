@@ -5,7 +5,7 @@
 import { Command, Errors, Flags } from '@oclif/core';
 
 import type { DockerContext } from './docker/context.js';
-import type { Instance } from './docker/instance.js';
+import type { ChooseOptions, Instance } from './docker/instance.js';
 
 export abstract class DockerCommand extends Command {
   static baseFlags = {
@@ -25,14 +25,33 @@ export abstract class DockerCommand extends Command {
     return ctx;
   }
 
+  /** The same for what works with encrypted copies: where these are not possible, Docker is not even asked. */
+  protected async remoteContext(interactive: boolean | undefined): Promise<DockerContext> {
+    const { checkPlatform } = await import('./docker/remote/backup-env.js');
+    checkPlatform();
+    return this.dockerContext(interactive);
+  }
+
   /** The named instance, the only one, or the one chosen in a terminal. */
   protected async instance(
     ctx: DockerContext,
     name: string | undefined,
-    options: { allowDataOnly?: boolean } = {},
+    options: ChooseOptions = {},
   ): Promise<Instance> {
     const { chooseInstance } = await import('./docker/instance.js');
     return chooseInstance(ctx, name, options);
+  }
+
+  /** `work` on that instance while no other command of this computer changes it (docker/instance-lock.ts). */
+  protected async withInstance<T>(
+    ctx: DockerContext,
+    name: string | undefined,
+    command: string,
+    options: ChooseOptions,
+    work: (instance: Instance) => Promise<T>,
+  ): Promise<T> {
+    const { onLockedInstance } = await import('./docker/instance-lock.js');
+    return onLockedInstance(ctx, name, command, options, work);
   }
 
   protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {

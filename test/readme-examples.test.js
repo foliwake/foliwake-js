@@ -1,7 +1,7 @@
 // The examples in the hand-written part of the app package READMEs, and in the guides of the documentation site
-// (docs/blocks, docs/embed), compile against the packages as built: every ```ts and ```tsx block is written to
-// its own module and typechecked (strict) with the TypeScript compiler API, resolving @foliwake/* through the
-// workspace like an app would.
+// (docs/blocks, docs/data, docs/embed), compile against the packages as built: every ```ts and ```tsx block is
+// written to its own module and typechecked (strict) with the TypeScript compiler API, resolving @foliwake/*
+// through the workspace like an app would.
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -26,7 +26,7 @@ export function guideBlocks(text) {
 }
 
 /** The guide pages of the documentation site whose code is checked. */
-const GUIDE_DIRS = ['docs/blocks', 'docs/embed'];
+const GUIDE_DIRS = ['docs/blocks', 'docs/data', 'docs/embed'];
 
 function guidePages() {
   return GUIDE_DIRS.flatMap((dir) => readdirSync(path.join(ROOT, dir))

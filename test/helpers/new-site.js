@@ -75,11 +75,15 @@ after(async () => {
   await home?.cleanup();
 });
 
-/** A project with one commit; `config`: foliwake.config.json as text or as sites. */
-export async function project(name, config) {
+/** A project with one commit; `config`: foliwake.config.json as text or as sites; `files`: more files by path. */
+export async function project(name, config, files = {}) {
   const cwd = path.join(home.root, name);
   await mkdir(path.join(cwd, 'content'), { recursive: true });
   await writeFile(path.join(cwd, 'content', 'index.md'), '---\nid: home\n---\n\n# Home\n');
+  for (const [file, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(cwd, file)), { recursive: true });
+    await writeFile(path.join(cwd, file), text);
+  }
   const text = typeof config === 'string' ? config : JSON.stringify({ version: 1, sites: config });
   await writeFile(path.join(cwd, 'foliwake.config.json'), text);
   const git = (args) => execFileSync('git', args, { cwd, env: { ...process.env, ...GIT_IDENTITY } });

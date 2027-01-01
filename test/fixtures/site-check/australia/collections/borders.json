@@ -1,0 +1,6 @@
+{
+  "schema": "foliwake-collection/1",
+  "model": "border",
+  "from": { "source": "content", "path": "data/borders.json" },
+  "rows": { "acknowledge": "every row of borders is public" }
+}

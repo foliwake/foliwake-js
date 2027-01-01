@@ -1,8 +1,10 @@
 // create-foliwake: the files of a new project, planned in memory from the starters (starters.ts). Nothing is
-// downloaded: React comes vendored with this package, and the project has no npm dependencies unless it has
-// Storybook. The Foliwake CLI its CI workflows run is pinned in package.json `foliwake.cli`, not a dependency.
+// downloaded: React and the agent skill (agent-files.ts) come vendored with this package, and the project has no
+// npm dependencies unless it has Storybook. The Foliwake CLI its CI workflows run is pinned in package.json
+// `foliwake.cli`, not a dependency.
 import path from 'node:path';
 
+import { withAgentSkill } from './agent-files.js';
 import { localSiteId, packageName, type TemplateName } from './options.js';
 import {
   type Layer,
@@ -119,7 +121,7 @@ function packageJson(name: string, storybook: boolean, cliVersion: string): stri
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-/** Every file of the new project, sorted by path. */
+/** Every file of the new project, the agent skill and AGENTS.md included, sorted by path. */
 export async function projectFiles(input: ProjectInput): Promise<ProjectFile[]> {
   const version = await packageVersion();
   const values = placeholders(input, version, await siteCheckVersion());
@@ -135,6 +137,5 @@ export async function projectFiles(input: ProjectInput): Promise<ProjectFile[]> 
   if (input.react) for (const [file, bytes] of await vendoredReact()) files.set(file, bytes);
   files.set(CONFIG_FILE_NAME, Buffer.from(localConfig(localSiteId(input.siteId, input.target))));
   files.set('package.json', Buffer.from(packageJson(packageName(input.target), input.storybook ?? false, version)));
-  const sorted = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return sorted.map(([file, bytes]) => ({ path: file, bytes }));
+  return withAgentSkill([...files].map(([file, bytes]) => ({ path: file, bytes })));
 }

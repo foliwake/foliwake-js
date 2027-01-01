@@ -1,18 +1,29 @@
 // A fake `docker` for the unit tests of `foliwake docker` (packages/cli/src/docker/): an in-memory engine with
 // containers and volumes that answers the calls the commands make (`ps`, `inspect`, `volume`,
-// `compose … pull|up|logs|start|stop|restart|down`, `exec`, `image inspect`), creating containers
+// `pull`, `compose … up|logs|start|stop|restart|down`, `exec`, `image inspect`), creating containers
 // from the instance's real compose.yaml and .env the way Compose would. Every call is recorded
 // (arguments and the environment it got) so tests can check what was passed and what was not.
 // Ported from the engine's test/docker/fake-docker.js with the `docker` commands.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import YAML from 'yaml';
 
+import { clientEnv } from '../../packages/cli/dist/docker/runner.js';
+import { copyOutSettings, runEngine } from './fake-engine.js';
+import { isRemoteCommand, runRemoteEngine } from './fake-remote-engine.js';
+
 export const LINK = 'http://localhost:8080/auth/api/magic-link/verify?token=fake-one-time-token';
+
+/** The mode of a file of this computer; null: it is one of a helper. */
+const modeOf = (file) => (existsSync(file) ? statSync(file).mode & 0o777 : null);
+
+/** The environment that the docker process of a call gets (execDocker); null: that of this process. */
+const seenEnv = ({ env }) => (env ? clientEnv(env) : null);
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
 const fail = (stderr, code = 1) => ({ code, stdout: '', stderr });
@@ -72,6 +83,18 @@ function publishedPorts(ports) {
 const substitute = (text, values) =>
   String(text).replace(/\$\{([A-Z0-9_]+)(?::-([^}]*))?\}/g, (_, key, fallback) => values[key] || fallback || '');
 
+/** The platform the fake engine pulls for when none is named. */
+const HOST_PLATFORM = 'linux/arm64';
+
+function manifestPlatform(platform) {
+  const [os, architecture] = platform.split('/');
+  return { os, architecture };
+}
+
+/** The digest of an image in its registry, by its id on this engine. */
+export const digestOf = (id, repository = 'ghcr.io/foliwake/foliwake') =>
+  `${repository}@sha256:${createHash('sha256').update(id).digest('hex')}`;
+
 export class FakeDocker {
   constructor({
     compose = 'v2.29.1',
@@ -90,18 +113,52 @@ export class FakeDocker {
     this.volumes = [];
     this.networks = [];
     this.calls = [];
+    /** The stderr of every `docker pull`, or of the images that `pullFailsFor` names only. */
     this.pullFails = null;
+    this.pullFailsFor = null;
+    /** `docker pull` never ends (a test stops it with a signal). */
+    this.pullHangs = false;
+    /** The verbs of a helper (`start`, `cp`) that never end; `hung`: the signals they got. */
+    this.helperHangs = null;
+    this.hung = [];
+    /** The platform of an image by its id (default: HOST_PLATFORM). */
+    this.platforms = new Map();
+    /** An engine that keeps an image for several platforms under one id: the platforms by the id; null: it does not. */
+    this.kept = null;
+    /** Images that `compose up` had to download itself, which nobody would see. */
+    this.pulledByUp = [];
     this.upFails = null;
     this.pullTo = null;
     this.configFails = null;
     /** Values Compose is made to read differently from the file (a test of the CLI's check after a write). */
     this.configOverrides = null;
+    /** Where the engine is, as the Docker context says; null: it does not. */
+    this.engineHost = 'unix:///var/run/docker.sock';
+    /** The images (names or ids) whose engine archives a whole instance; the others are older engines. */
+    this.newEngines = new Set();
+    /** Whether those engines also know encrypted copies in a bucket (fake-remote-engine.js). */
+    this.knowsCopies = true;
+    /** What `data compare` answers. */
+    this.compared = ok('mytest live: the same, r1\n');
+    /** What is in each data volume, as one text; a new volume has nothing. */
+    this.data = new Map();
+    /** The stderr of `docker rm`, of a helper that stays. */
+    this.removalFails = null;
+    /** `compose up` switches the containers and then fails, as when it is stopped or the server gets not healthy. */
+    this.upFailsAfterSwitch = null;
+    /** `compose up` is stopped with both servers there; the new one is in this state (`created`: it never ran). */
+    this.upLeavesBoth = null;
+  }
+
+  /** Whether the engine in this image knows archives of a whole instance; asked by a name or by an id. */
+  isNewEngine(image) {
+    return this.newEngines.has(image) || this.newEngines.has(this.images[image]);
   }
 
   noteDigest(ref, id) {
     if (!ref.includes('/')) return;
     const repository = ref.replace(/:[^/:]+$/, '');
-    this.digests.set(id, `${repository}@sha256:digest-${id.slice(7, 11)}`);
+    this.digests.set(id, digestOf(id, repository));
   }
 
   /** A container of an instance as a test fixture (labels, env, ports). */
@@ -155,14 +212,29 @@ export class FakeDocker {
   get runner() {
     return {
       run: async (args, call = {}) => {
-        this.calls.push({ args: [...args], env: call.env ?? null });
+        this.calls.push({ args: [...args], env: seenEnv(call) });
+        if (args[0] === 'cp') this.copyingTo = args.at(-1);
+        if (this.helperHangs === args[0]) return this.hang(call.signal);
         return this.handle([...args], call.env);
       },
+      runNow: (args) => {
+        this.calls.push({ args: [...args], env: null, now: true });
+        return this.handle([...args]);
+      },
       attached: async (args, call = {}) => {
-        this.calls.push({ args: [...args], env: call.env ?? null, attached: true });
+        this.calls.push({ args: [...args], env: seenEnv(call), attached: true });
         return this.handle([...args], call.env).code;
       },
+      shown: async (args, call = {}) => {
+        this.calls.push({ args: [...args], env: seenEnv(call), shown: true });
+        return this.handle([...args], call.env);
+      },
     };
+  }
+
+  hang(signal) {
+    this.hung.push(signal);
+    return new Promise(() => {});
   }
 
   matches(labels, filter) {
@@ -182,7 +254,16 @@ export class FakeDocker {
       if (!this.server) return fail('Cannot connect to the Docker daemon');
       return ok(JSON.stringify({ Client: {}, Server: { Version: '29.0.0' } }));
     }
+    if (first === 'pull') return this.pull(args.at(-1), args.includes('--platform') ? args.at(-2) : HOST_PLATFORM);
     // `foliwake dev` in Docker: the throwaway container of the engine's dev; nothing to model, it ends at once.
+    if (first === 'run' && args.includes('--help')) {
+      const isNew = this.isNewEngine(args[args.indexOf('data') - 1]);
+      if (args.includes('backup-send')) {
+        if (this.probeFails) return fail('killed', this.probeFails);
+        return isNew && this.knowsCopies ? ok('--settings=<value>\n') : fail('Command data:backup-send not found.', 2);
+      }
+      return ok(`USAGE\n  $ foliwake data backup --out=<value>${isNew ? ' [--instance=<value>]' : ''}\n`);
+    }
     if (first === 'run') return ok();
     if (first === 'ps') {
       const at = args.indexOf('--filter');
@@ -191,11 +272,16 @@ export class FakeDocker {
       const rows = shown.map((c) => ({ ID: c.Id, Names: c.Name.slice(1), Labels: this.labelText(c.Config.Labels) }));
       return ok(rows.map((row) => JSON.stringify(row)).join('\n'));
     }
+    if (first === 'network' && second === 'rm') {
+      this.networks = this.networks.filter((n) => n.Name !== args[2]);
+      return ok(args[2]);
+    }
     if (first === 'network' && second === 'ls') {
       return ok(
         this.networks.map((n) => JSON.stringify({ Name: n.Name, Labels: this.labelText(n.Labels) })).join('\n'),
       );
     }
+    if (first === 'container' && args.includes('--size')) return ok(String(this.sizeOfHelper ?? ''));
     if (first === 'container' && second === 'inspect')
       return ok(JSON.stringify(args.slice(2).map((id) => this.containers.find((c) => c.Id === id))));
     if (first === 'volume' && second === 'ls') {
@@ -205,8 +291,18 @@ export class FakeDocker {
     }
     if (first === 'volume' && second === 'inspect')
       return ok(JSON.stringify(args.slice(2).map((name) => this.volumes.find((v) => v.Name === name))));
+    if (first === 'volume' && second === 'create') {
+      const labels = args.filter((_, i) => args[i - 1] === '--label').map((label) => label.split('='));
+      this.onVolumeCreate?.();
+      // Docker answers the same for a volume that is there, and leaves it and its labels as they are.
+      const isThere = this.volumes.some((v) => v.Name === args.at(-1));
+      if (!isThere) this.addVolume(args.at(-1), Object.fromEntries(labels));
+      return ok(args.at(-1));
+    }
+    if (first === 'context') return this.engineHost === null ? fail('no context') : ok(this.contextJson());
     if (first === 'volume' && second === 'rm') {
       this.volumes = this.volumes.filter((v) => v.Name !== args[2]);
+      this.data.delete(args[2]);
       return ok(args[2]);
     }
     if (first === 'image' && second === 'inspect') {
@@ -214,9 +310,13 @@ export class FakeDocker {
       const id = this.images[ref] ?? (this.seen.has(ref) ? ref : null);
       if (!id) return fail(`No such image: ${ref}`);
       if (!args.includes('json')) return ok(id);
+      if (this.inspectFails) return ok('[]');
+      if (args.includes('--platform')) return this.inspectFor(id, args[args.indexOf('--platform') + 1]);
       const digest = this.digests.get(id);
-      return ok(JSON.stringify([{ Id: id, RepoDigests: digest ? [digest] : [] }]));
+      const [Os, Architecture] = this.platformOf(id).split('/');
+      return ok(JSON.stringify([{ Id: id, Os, Architecture, RepoDigests: digest ? [digest] : [] }]));
     }
+    if (first === 'exec' && args.at(-1) === 'compare') return this.compared;
     if (first === 'exec') {
       const email = args[args.indexOf('--email') + 1];
       return ok(`One-time sign-in link for ${email} (15 minutes): ${LINK}\n`);
@@ -226,32 +326,102 @@ export class FakeDocker {
     return fail(`fake docker: unexpected ${args.join(' ')}`);
   }
 
+  contextJson() {
+    const docker = { Host: this.engineHost, SkipTLSVerify: this.skipsTls ?? false };
+    return JSON.stringify([{ Name: 'default', Endpoints: { docker }, TLSMaterial: this.tlsMaterial ?? {} }], null, 4);
+  }
+
+  /** `image inspect --platform`: the image of that platform, whose id is no name to find an image by. */
+  inspectFor(id, platform) {
+    if (!this.kept) return fail('unknown flag: --platform');
+    if (!this.kept.get(id)?.includes(platform)) return fail(`does not provide the specified platform (${platform})`);
+    const [Os, Architecture] = platform.split('/');
+    return ok(JSON.stringify([{ Id: `sha256:manifest-${Architecture}`, Os, Architecture, RepoDigests: [] }]));
+  }
+
+  hasPlatform(id, platform) {
+    return this.kept ? (this.kept.get(id) ?? [HOST_PLATFORM]).includes(platform) : this.platformOf(id) === platform;
+  }
+
+  /** The engine keeps every platform it pulls, beside those it has. */
+  keep(id, platform) {
+    this.kept.set(id, [...new Set([...(this.kept.get(id) ?? []), platform])]);
+  }
+
+  /** `docker pull <image>`: the image is on the engine afterwards, as `pullTo` when its tag has moved. */
+  pull(image, platform) {
+    if (this.pullHangs) return new Promise(() => {});
+    if (this.pullFails && (this.pullFailsFor ?? image) === image) return fail(this.pullFails);
+    const isOther = !this.kept && this.images[image] && this.platformOf(this.images[image]) !== platform;
+    if (!this.images[image] || isOther || (this.pullTo && !image.includes('@'))) this.addImage(image);
+    if (this.kept) this.keep(this.images[image], platform);
+    else this.platforms.set(this.images[image], platform);
+    return ok(image);
+  }
+
+  platformOf(id) {
+    return this.platforms.get(id) ?? HOST_PLATFORM;
+  }
+
+  addImage(image) {
+    const isPinned = image.includes('@');
+    const known = [...this.digests].find(([, digest]) => digest === image)?.[0];
+    const id = (isPinned ? known : this.pullTo) ?? `sha256:pulled-${this.seen.size}`;
+    this.images[image] = id;
+    this.seen.add(id);
+    if (isPinned) this.digests.set(id, image);
+    else this.noteDigest(image, id);
+  }
+
   /**
    * The helper containers of `docker backup|restore` (src/docker/backup.ts): `create` records one with its
-   * command, `start -a` runs it (`helperFails`: its stderr), `cp` out writes `archive` to the host file.
+   * command, `start -a` runs it (fake-engine.js; `helperFails`: its stderr), `cp` moves its files.
    */
   helper(args) {
     const [verb] = args;
     this.helpers ??= new Map();
     if (verb === 'create') {
       const name = args[args.indexOf('--name') + 1];
-      this.helpers.set(name, { args: args.slice(1), started: false, removed: false });
+      const image = args[args.indexOf('data') - 1];
+      if (args.includes('data') && !this.images[image] && !this.seen.has(image)) return fail(`No such image: ${image}`);
+      this.helpers.set(name, { args: args.slice(1), started: false, removed: false, files: {} });
       return ok(name);
     }
     if (verb === 'start') {
       const helper = this.helpers.get(args.at(-1));
       if (!helper) return fail(`No such container: ${args.at(-1)}`);
       helper.started = true;
-      return this.helperFails ? fail(this.helperFails) : ok('done\n');
+      this.onHelperStart?.(helper);
+      if (this.helperFails) return fail(this.helperFails);
+      if (isRemoteCommand(helper)) return runRemoteEngine(this, helper);
+      const problem = runEngine(this, helper);
+      return problem === null ? ok('done\n') : fail(problem);
     }
     if (verb === 'cp') {
       const [from, to] = args.slice(1);
-      if (from.includes(':/')) writeFileSync(to, this.archive ?? 'fake archive');
-      this.copied = [...(this.copied ?? []), { from, to }];
-      return ok();
+      this.copied = [...(this.copied ?? []), { from, to, mode: modeOf(from) }];
+      return this.copyFile(from, to);
     }
     const helper = this.helpers.get(args.at(-1));
-    if (helper) helper.removed = true;
+    if (!helper || helper.removed) return fail(`No such container: ${args.at(-1)}`);
+    if (this.removalFails) return fail(this.removalFails);
+    helper.removed = true;
+    return ok(args.at(-1));
+  }
+
+  /** `docker cp`: into a helper, or an archive or a folder with settings (`/.`) out of one. */
+  copyFile(from, to) {
+    const [target, inside] = to.split(':/');
+    if (this.helpers.has(target)) {
+      this.helpers.get(target).files[`/${inside}`] = readFileSync(from);
+      return ok();
+    }
+    const [source, file] = from.split(':/');
+    const { files } = this.helpers.get(source);
+    if (this.copyOutFails) return fail(this.copyOutFails);
+    if (file.endsWith('/.')) copyOutSettings(files, to);
+    else if (files[`/${file}`] === undefined) return fail(`Could not find the file /${file} in container`);
+    else writeFileSync(to, files[`/${file}`]);
     return ok();
   }
 
@@ -263,27 +433,24 @@ export class FakeDocker {
     const project = args[args.indexOf('-p') + 1];
     const file = args.includes('-f') ? args[args.indexOf('-f') + 1] : null;
     const envFile = args.includes('--env-file') ? args[args.indexOf('--env-file') + 1] : null;
-    const verbs = ['pull', 'up', 'logs', 'start', 'stop', 'restart', 'down', 'config', 'exec'];
+    const verbs = ['up', 'logs', 'start', 'stop', 'restart', 'down', 'config', 'exec', 'run'];
     const takesValue = ['-p', '-f', '--env-file', '--project-directory'];
     const verb = args.find((word, i) => verbs.includes(word) && !takesValue.includes(args[i - 1]));
-    if (verb === 'pull') {
-      if (this.pullFails) return fail(this.pullFails);
-      const values = parseDotenv(readFileSync(envFile, 'utf8'));
-      if (this.pullTo) {
-        this.images[values.FOLIWAKE_IMAGE] = this.pullTo;
-        this.seen.add(this.pullTo);
-        this.noteDigest(values.FOLIWAKE_IMAGE, this.pullTo);
-      }
-      return ok();
-    }
     if (verb === 'config') return this.config(args, file, envFile, env);
+    if (verb === 'run') return this.compared;
     if (verb === 'exec') {
       this.execs = [...(this.execs ?? []), args.slice(args.indexOf('exec') + 1)];
       return this.execFails ? fail(this.execFails) : ok('mytest: refreshed\n');
     }
     if (verb === 'up') {
       if (this.upFails) return fail(this.upFails);
-      return this.up(project, file, parseDotenv(readFileSync(envFile, 'utf8')));
+      const values = parseDotenv(readFileSync(envFile, 'utf8'));
+      const missing = this.missingImage(file, values, env);
+      if (missing && args.includes('never')) return fail(missing);
+      const old = this.containers.filter((c) => c.Config.Labels['com.docker.compose.project'] === project);
+      const up = this.up(project, file, values, this.askedPlatform(values, env) || HOST_PLATFORM);
+      if (this.upLeavesBoth) return this.keepOld(old);
+      return this.upFailsAfterSwitch ? fail(this.upFailsAfterSwitch) : up;
     }
     const mine = this.containers.filter((c) => c.Config.Labels['com.docker.compose.project'] === project);
     if (verb === 'logs') {
@@ -352,11 +519,42 @@ export class FakeDocker {
     return Object.entries(env).map(([key, value]) => `${key}=${value}`);
   }
 
-  up(project, file, values) {
+  askedPlatform(values, env = {}) {
+    return 'DOCKER_DEFAULT_PLATFORM' in env ? env.DOCKER_DEFAULT_PLATFORM : values.DOCKER_DEFAULT_PLATFORM;
+  }
+
+  /** What `up --pull never` says about an image the engine lacks for the platform; null: it has them all. */
+  missingImage(file, values, env) {
+    const platform = this.askedPlatform(values, env);
+    const { services } = YAML.parse(readFileSync(file, 'utf8'), { merge: true });
+    for (const spec of Object.values(services)) {
+      const image = substitute(spec.image, values);
+      const id = this.images[image] ?? (this.seen.has(image) ? image : null);
+      if (!id) return `No such image: ${image}`;
+      if (platform && !this.hasPlatform(id, platform)) return `${image} does not match the platform ${platform}`;
+    }
+    return null;
+  }
+
+  /** What an `up` that was stopped leaves: the new containers, which Docker lists first, and the old ones, stopped. */
+  keepOld(old) {
+    for (const container of this.containers) {
+      const isNeverRun = this.upLeavesBoth === 'created';
+      Object.assign(container, { Id: `new-${container.Id}`, Name: `/abc_${container.Name.slice(1)}` });
+      container.State.Status = this.upLeavesBoth;
+      container.State.StartedAt = isNeverRun ? '0001-01-01T00:00:00Z' : '2026-11-14T10:00:00Z';
+    }
+    for (const container of old) container.State.Status = 'exited';
+    this.containers.push(...old);
+    return fail('stopped');
+  }
+
+  up(project, file, values, platform) {
     const compose = YAML.parse(readFileSync(file, 'utf8'), { merge: true });
     this.containers = this.containers.filter((c) => c.Config.Labels['com.docker.compose.project'] !== project);
     for (const [service, spec] of Object.entries(compose.services)) {
       const image = substitute(spec.image, values);
+      if (!this.images[image] && !this.seen.has(image)) this.pulledByUp.push(image);
       const env = this.serviceEnv(spec, values, path.dirname(file));
       const ports = (spec.ports ?? []).map((text) => {
         const [host, port, inner] = substitute(text, values).split(':');
@@ -364,12 +562,15 @@ export class FakeDocker {
       });
       const role = spec.labels['dev.foliwake.role'];
       this.addContainer({ project, service, role, image, env, ports, labels: spec.labels });
+      if (this.kept) this.containers.at(-1).ImageManifestDescriptor = { platform: manifestPlatform(platform) };
     }
     for (const [name, spec] of Object.entries(compose.volumes ?? {})) {
       const volume = `${project}_${name}`;
       if (this.volumes.some((v) => v.Name === volume)) continue;
       this.addVolume(volume, { 'com.docker.compose.project': project, ...(spec?.labels ?? {}) });
     }
+    const data = `${project}_data`;
+    if (!this.data.has(data)) this.data.set(data, `data that ${project} made`);
     const network = `${project}_default`;
     if (!this.networks.some((n) => n.Name === network)) {
       this.addNetwork(network, { 'com.docker.compose.project': project, ...(compose.networks?.default?.labels ?? {}) });

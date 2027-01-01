@@ -3,8 +3,7 @@
 //
 //   version: 1
 //   indices:
-//     <name>: { include: [<glob>…], exclude: [<glob>…], target: /<…>.json, properties: [<built-in>…] }
-//   sitemap: { source: <index name> }
+//     <name>: { include: [<glob>…], exclude: [<glob>…], target: /<…>.json, properties: [<property>…] }
 //
 // Unknown keys are refused at every level; the YAML subset is the strict one of yaml.ts (no tags, anchors,
 // aliases, merge keys or duplicate keys). Pure: no store, no clock, no environment.
@@ -40,7 +39,21 @@ export type QueryProperty = (typeof QUERY_PROPERTIES)[number];
 // Front matter keys that are neither built-in properties nor page fields: an index cannot list them.
 const NOT_PROPERTIES: readonly string[] = ['path', 'template', 'authoring'];
 
-/** Whether `property` is a built-in property; any other declared property reads the page field of that name. */
+/**
+ * Computed row properties: values the engine works out for a page, not text the author wrote. Their names have a
+ * dot, which no page field name has. `image.src` is the URL of the page image, and `image.srcset` its sizes, the
+ * text of a `srcset` attribute.
+ */
+export const QUERY_COMPUTED_PROPERTIES = ['image.src', 'image.srcset'] as const;
+export type QueryComputedProperty = (typeof QUERY_COMPUTED_PROPERTIES)[number];
+
+/** Whether `property` is a computed property. */
+export function isComputedProperty(property: string): property is QueryComputedProperty {
+  const computed: readonly string[] = QUERY_COMPUTED_PROPERTIES;
+  return computed.includes(property);
+}
+
+/** Whether `property` is a built-in property. One that is neither built-in nor computed reads a page field. */
 export function isBuiltInProperty(property: string): property is QueryProperty {
   const builtIn: readonly string[] = QUERY_PROPERTIES;
   return builtIn.includes(property);
@@ -49,7 +62,7 @@ export function isBuiltInProperty(property: string): property is QueryProperty {
 export const QUERY_LIMITS = Object.freeze({
   fileBytes: 64 * 1024,
   indexes: 10,
-  properties: 10,
+  properties: 20,
   globsPerList: 20,
   globLength: 200,
   targetLength: 200,
@@ -61,7 +74,7 @@ export interface QueryIndexConfig {
   include: string[];
   exclude: string[];
   target: string;
-  /** Built-in properties (QUERY_PROPERTIES) and page field names, in declared order. */
+  /** Built-in (QUERY_PROPERTIES) and computed (QUERY_COMPUTED_PROPERTIES) properties and page field names, in order. */
   properties: string[];
 }
 
@@ -69,8 +82,10 @@ export interface QueryIndexConfig {
 export interface QueryConfig {
   schema: typeof QUERY_SCHEMA;
   indices: QueryIndexConfig[];
-  sitemap: { source: string } | null;
 }
+
+/** Where the sitemap is served when the `sitemap` of site.yaml names no other path. */
+export const DEFAULT_SITEMAP_TARGET = '/sitemap.xml';
 
 export type QueryConfigResult =
   { config: QueryConfig; problems?: undefined } | { config?: undefined; problems: FileProblem[] };
@@ -86,7 +101,11 @@ const TARGET_SEGMENT_RULE =
 const GLOB_SEGMENT = /^[a-z0-9_*-]+$/;
 const ROOT_KEYS = new Set(['version', 'indices', 'sitemap']);
 const INDEX_KEYS = new Set(['include', 'exclude', 'target', 'properties']);
-const SITEMAP_KEYS = new Set(['source']);
+
+/** What the retired `sitemap` of query.yaml is refused with, in the engine's words. */
+export const SITEMAP_MOVED =
+  'the sitemap is a setting of site.yaml now and needs no index. Remove `sitemap` here and write `sitemap: true` ' +
+  'in site.yaml, or `sitemap: { target: /<path>.xml }`';
 
 /** Parses and checks the bytes of `query.yaml`. Every problem is reported; a config only when there is none. */
 export function parseQueryConfig(bytes: Uint8Array): QueryConfigResult {
@@ -154,49 +173,11 @@ export function parseQueryConfig(bytes: Uint8Array): QueryConfigResult {
     }
   }
 
-  let sitemap: QueryConfig['sitemap'] = null;
-  const sitemapField = rootFields.get('sitemap');
-  if (sitemapField) {
-    if (!isMap(sitemapField.value))
-      at(
-        sitemapField.value ?? sitemapField.key,
-        'sitemap',
-        `\`sitemap\` must be a mapping with \`source\`, found ${describeNode(sitemapField.value)}`,
-      );
-    else {
-      const fields = fieldsOf(sitemapField.value, 'sitemap', SITEMAP_KEYS, at);
-      const source = fields.get('source');
-      if (!source)
-        at(
-          sitemapField.value,
-          'sitemap.source',
-          '`sitemap.source` is required: the name of the index the sitemap lists',
-        );
-      else {
-        const name = isScalar(source.value) ? source.value.value : undefined;
-        const declared =
-          indices.some((index) => index.name === name) ||
-          (isMap(indicesField?.value) &&
-            indicesField.value.items.some((p) => isPair(p) && isScalar(p.key) && p.key.value === name));
-        if (typeof name !== 'string')
-          at(
-            source.value ?? source.key,
-            'sitemap.source',
-            `\`sitemap.source\` must be an index name, found ${describeNode(source.value)}`,
-          );
-        else if (!declared)
-          at(
-            source.value,
-            'sitemap.source',
-            `\`sitemap.source\` names index "${name}", which is not declared in \`indices\``,
-          );
-        else sitemap = { source: name };
-      }
-    }
-  }
-
+  // As the engine: the retired key is named once the rest of the file is right.
+  const retired = rootFields.get('sitemap');
+  if (problems.length === 0 && retired) at(retired.key, 'sitemap', SITEMAP_MOVED);
   if (problems.length > 0) return { problems };
-  return { config: { schema: QUERY_SCHEMA, indices, sitemap } };
+  return { config: { schema: QUERY_SCHEMA, indices } };
 }
 
 type Report = (node: unknown, field: string | null, message: string) => void;
@@ -318,16 +299,20 @@ function readTarget(found: Field | undefined, owner: unknown, field: string, at:
   return value;
 }
 
-// A declared property: a built-in property or the name of a page field.
-const isPropertyName = (name: string): boolean =>
+// A declared property: a built-in property, a computed property or the name of a page field.
+const isPropertyName = (name: string): boolean => isComputedProperty(name) || isPageFieldName(name);
+const isPageFieldName = (name: string): boolean =>
   name.length <= PAGE_FIELD_NAME_MAX_LENGTH && PAGE_FIELD_NAME_PATTERN.test(name);
 const PROPERTY_RULE =
-  `use a built-in property (${QUERY_PROPERTIES.join(', ')}) or a page field name ` +
+  `use a built-in property (${QUERY_PROPERTIES.join(', ')}), ` +
+  `a computed property (${QUERY_COMPUTED_PROPERTIES.join(', ')}) or a page field name ` +
   `(a lower-case letter, then lower-case letters, digits and _, at most ${PAGE_FIELD_NAME_MAX_LENGTH} characters)`;
 
 function readProperties(found: Field | undefined, owner: unknown, field: string, at: Report): string[] | null {
   if (!found) {
-    const kinds = `built-in properties (${QUERY_PROPERTIES.join(', ')}) and page field names`;
+    const kinds =
+      `built-in properties (${QUERY_PROPERTIES.join(', ')}), ` +
+      `computed properties (${QUERY_COMPUTED_PROPERTIES.join(', ')}) and page field names`;
     at(owner, field, `\`properties\` is required: a list of ${kinds}; \`path\` is always included`);
     return null;
   }
@@ -378,6 +363,22 @@ export function targetProblem(target: string): string | null {
   const prefix = RESERVED_PREFIXES.find((p) => target === p || target.startsWith(`${p}/`));
   if (prefix) return `is under the reserved prefix ${prefix}/`;
   return null;
+}
+
+// A normalised absolute path outside the reserved prefixes, at most targetLength characters.
+function servedPathProblem(target: string): string | null {
+  if (target.length > QUERY_LIMITS.targetLength) return `is longer than ${QUERY_LIMITS.targetLength} characters`;
+  if (!target.startsWith('/')) return 'must be an absolute path (start with /)';
+  const segments = target.slice(1).split('/');
+  if (segments.some((s) => !TARGET_SEGMENT.test(s))) return TARGET_SEGMENT_RULE;
+  const prefix = RESERVED_PREFIXES.find((p) => target === p || target.startsWith(`${p}/`));
+  return prefix ? `is under the reserved prefix ${prefix}/` : null;
+}
+
+/** Why `target` is not an allowed sitemap target (null: it is), such as `/news/sitemap.xml`. */
+export function sitemapTargetProblem(target: string): string | null {
+  if (!target.endsWith('.xml')) return 'must end in .xml';
+  return servedPathProblem(target);
 }
 
 /** Why `glob` is not a valid bounded glob (null: it is). */

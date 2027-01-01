@@ -2,26 +2,16 @@
 // which signed-in server when there are several, which organisation when the account may create sites in
 // several, and whether to replace the folder's link to
 // another server or site. Without a terminal they are not asked: connect.ts refuses instead.
-import type { Readable, Writable } from 'node:stream';
-
 import type { ConnectRequest, ExistingLink, KnownServer } from './connect.js';
 import type { CreatableOrg } from './connect-choices.js';
-
-export interface TerminalStreams {
-  input: Readable & { isTTY?: boolean };
-  output: Writable & { isTTY?: boolean };
-}
-
-/** True when both streams are a terminal. */
-export const isTerminal = (streams: TerminalStreams): boolean =>
-  streams.input.isTTY === true && streams.output.isTTY === true;
+import { type QuestionStreams, isAttended } from './terminal.js';
 
 /** `pick` and `confirmRelink` for a connect request in a terminal; nothing otherwise. */
 export function terminalQuestions(
-  streams: TerminalStreams,
+  streams: QuestionStreams,
   { ask }: { ask: boolean },
 ): Pick<ConnectRequest, 'pick' | 'confirmRelink' | 'pickOrg'> {
-  if (!ask || !isTerminal(streams)) return {};
+  if (!ask || !isAttended(streams)) return {};
   const io = { input: streams.input, output: streams.output };
   return {
     pick: async (servers: KnownServer[]) => {

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 
 import { entryOf, googleDocument } from '../packages/cli/dist/source-entry.js';
-import { cliHome, runCli } from './helpers/cli.js';
+import { typeInto } from './helpers/batch-project.js';
+import { BIN, cliHome, runCli } from './helpers/cli.js';
 import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
 
 const DOC = '1AbCdEfGhIjKlMnOp';
@@ -132,6 +133,18 @@ describe('source add and source check against a server', () => {
     ]);
     assert.equal(forced.code, 0, forced.stderr);
     assert.deepEqual(fake.rpcCalls('sources.add')[0].input.entry.operator, { allowPrivateHosts: ['cms.internal'] });
+  });
+
+  test('a piped stdout is no refusal: the question is on stderr, and the answer counts', async () => {
+    const add = ['source', 'add', ...drupal, '--id', 'news', '--force'];
+    const answer = (key) => typeInto(add, { env, cwd: home.cwd }, key, 'Save source news', BIN);
+    const count = fake.rpcCalls('sources.add').length;
+    const no = await answer('n');
+    assert.equal(no.code, 0, no.stderr);
+    assert.doesNotMatch(no.stdout, /Save source news/);
+    assert.equal(fake.rpcCalls('sources.add').length, count);
+    assert.equal((await answer('y')).code, 0);
+    assert.equal(fake.rpcCalls('sources.add').length, count + 1);
   });
 
   test('source check --id: a candidate is probed, nothing saved; --source and --id together are refused', async () => {

@@ -2,7 +2,8 @@
 // the Foliwake engine (`foliwake create`, `blocks new --react`). Layers: shared/, then minimal/, then the
 // template's own folder, then the options (storybook/, react/); a later layer replaces a file of an earlier
 // one. npm drops dotfiles such as .gitignore from a package, so they are stored as `_gitignore`, `_github/` and
-// `_storybook/`. The vendored React is built when this package is built (vendor/, not committed).
+// `_storybook/`. The vendored React is built when this package is built (vendor/, not committed). The agent skill
+// (skills/) is the engine's, copied by `pnpm skill:sync`; agent-files.ts adds it to every project.
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,14 @@ export const VENDOR_REACT_FILES: Readonly<Record<string, string>> = Object.freez
   'react.js': 'scripts/vendor/react.js',
   'react.LICENSE.txt': 'scripts/vendor/react.LICENSE.txt',
 });
+
+/**
+ * The engine's agent skill for pages and blocks, vendored by `pnpm skill:sync` (the engine commit is in the
+ * repository's packages/create-foliwake/agent-skill.json); every new project gets it in `.agents/skills/`.
+ */
+export const SKILL_NAME = 'foliwake-authoring';
+export const SKILL_ROOT = path.join(PACKAGE_ROOT, 'skills', SKILL_NAME);
+export const PROJECT_SKILL_DIR = `.agents/skills/${SKILL_NAME}`;
 
 export const LAYERS = ['shared', 'minimal', 'examples', 'storybook', 'react'] as const;
 export type Layer = (typeof LAYERS)[number];
@@ -43,6 +52,22 @@ export async function layerFiles(layer: Layer): Promise<string[]> {
 /** The bytes of one starter file, e.g. `starterFile('react', 'scripts/react-view.js')`. */
 export function starterFile(layer: Layer, starterPath: string): Promise<Buffer> {
   return readFile(path.join(STARTERS_ROOT, layer, ...starterPath.split('/')));
+}
+
+/** The files of the agent skill as project paths and bytes, sorted; throws when the package has none. */
+export async function agentSkillFiles(): Promise<Array<[string, Buffer]>> {
+  const missing = (error: NodeJS.ErrnoException): never => {
+    throw new Error(`The agent skill of create-foliwake is missing (${SKILL_ROOT}: ${error.code ?? error.message}).`);
+  };
+  const entries = await readdir(SKILL_ROOT, { recursive: true, withFileTypes: true }).catch(missing);
+  const files = entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
+  if (files.length === 0) throw new Error(`The agent skill of create-foliwake is empty (${SKILL_ROOT}).`);
+  const skill: Array<[string, Buffer]> = [];
+  for (const file of files.sort()) {
+    const relative = path.relative(SKILL_ROOT, file).split(path.sep).join('/');
+    skill.push([`${PROJECT_SKILL_DIR}/${relative}`, await readFile(file)]);
+  }
+  return skill;
 }
 
 /** The vendored React files as project paths and bytes; throws when this package was built without them. */

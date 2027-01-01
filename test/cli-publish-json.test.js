@@ -50,19 +50,24 @@ describe('publish --json', () => {
   const unpublish = (options, ...flags) =>
     answerOf({ sources: LIVE, newCode: false, ...options }, ['project', 'unpublish', 'content/notes.md', ...flags]);
 
-  /** Runs a command with `--yes --json` in a linked folder whose last preview is the reviewed one; its JSON answer. */
-  async function answerOf(options, args) {
+  /**
+   * Runs a command with `--yes --json` in a linked folder whose last preview is the reviewed one; its JSON answer.
+   * `isAgreed` false: without --yes; `hasContent` false: a folder without content/.
+   */
+  async function answerOf({ isAgreed = true, hasContent = true, ...options }, args) {
     fake = fakeReleaseCore({ live: LIVE, ...options });
     folders += 1;
     const cwd = path.join(home.root, `site-${folders}`);
     await mkdir(path.join(cwd, '.foliwake'), { recursive: true });
-    await mkdir(path.join(cwd, 'content'));
-    await writeFile(path.join(cwd, 'content', 'notes.md'), '---\nid: notes\n---\n\n# Notes\n');
+    if (hasContent) {
+      await mkdir(path.join(cwd, 'content'));
+      await writeFile(path.join(cwd, 'content', 'notes.md'), '---\nid: notes\n---\n\n# Notes\n');
+    }
     const write = (name, value) => writeFile(path.join(cwd, '.foliwake', name), JSON.stringify(value));
     await write('connection.json', { server: server.origin, site: SITE, org: 'acme-org' });
     const last = { server: server.origin, site: SITE, siteRelease: REVIEWED, commit: COMMIT, at: '' };
     await write('last-preview.json', last);
-    const run = await runCli([...args, '--yes', '--json'], { env, cwd });
+    const run = await runCli([...args, ...(isAgreed ? ['--yes'] : []), '--json'], { env, cwd });
     assert.ok(run.json, `one JSON answer: ${run.stdout}${run.stderr}`);
     assert.deepEqual(Object.keys(run.json).sort(), FIELDS);
     return { code: run.code, answer: run.json };
@@ -77,8 +82,14 @@ describe('publish --json', () => {
       siteRelease: fake.site.live.id,
       code: NEW_CODE,
       operation: null,
-      messages: [],
+      messages: answer.messages,
     });
+    assert.equal(answer.messages.length, 2);
+    assert.match(answer.messages[1], /^Not compared with .* alt texts/);
+    assert.match(
+      answer.messages[0],
+      /^The server does not tell which pictures and files of Media .*: home, notes, two\./,
+    );
   });
 
   test('pages on the live code: the operation too', async () => {
@@ -91,6 +102,46 @@ describe('publish --json', () => {
     assert.equal(answer.operation.kind, 'publish');
   });
 
+  test('--page sends that page alone, by id or by address, also without a file of it here', async () => {
+    for (const [page, sent] of [
+      ['two', 'two'],
+      ['/home', 'home'],
+    ]) {
+      const options = { sources: EDITED, newCode: false, hasContent: false };
+      const { code, answer } = await publish(options, '--page', page);
+      assert.equal(code, 0);
+      assert.deepEqual(answer.pages, [sent]);
+      assert.deepEqual(fake.site.live.pages, { ...LIVE, [sent]: EDITED[sent] });
+    }
+    const { answer } = await publish({ sources: EDITED, newCode: false }, '--page', 'notes');
+    assert.equal(answer.outcome, 'nothing');
+    assert.match(answer.messages.join('\n'), /^notes: nothing to publish/);
+    assert.deepEqual(fake.site.live.pages, LIVE);
+  });
+
+  test('pages that were named and are not there to publish: nothing goes live, new code neither', async () => {
+    for (const named of [['--page', 'typo'], ['--page', '/notes'], ['content/notes.md']]) {
+      const options = { sources: { ...LIVE, home: 'new home' }, recompiles: false };
+      const { code, answer } = await publish(options, ...named, '--with-code');
+      assert.deepEqual([code, answer.outcome, answer.code], [0, 'nothing', null], named.join(' '));
+      assert.match(answer.messages.join(), /nothing to publish/);
+      assert.deepEqual(fake.writes(), []);
+    }
+  });
+
+  test('nobody agreed: exit 2, as in every command, and nothing is sent', async () => {
+    for (const [run, options, flags] of [
+      [publish, { sources: EDITED, newCode: false }, []],
+      [publish, { sources: EDITED }, ['--with-code']],
+      [unpublish, {}, []],
+    ]) {
+      const { code, answer } = await run({ ...options, isAgreed: false }, ...flags);
+      assert.deepEqual([code, answer.outcome], [2, 'refused']);
+      assert.match(answer.messages.join('\n'), /Not a terminal: pass --yes/);
+      assert.deepEqual(fake.writes(), []);
+    }
+  });
+
   test('nothing to publish', async () => {
     const { code, answer } = await publish({ sources: LIVE, newCode: false });
     assert.equal(code, 0);
@@ -98,9 +149,9 @@ describe('publish --json', () => {
     assert.deepEqual(answer, { outcome: 'nothing', ...empty });
   });
 
-  test('a refusal: exit 1 and the reason', async () => {
+  test('--yes that does not agree to the new code: exit 2 and the reason', async () => {
     const { code, answer } = await publish({ sources: EDITED });
-    assert.equal(code, 1);
+    assert.equal(code, 2);
     assert.equal(answer.outcome, 'refused');
     assert.deepEqual(answer.pages, []);
     assert.equal(answer.siteRelease, null);

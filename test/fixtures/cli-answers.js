@@ -52,6 +52,24 @@ export const siteStatus = {
   },
 };
 
+/** A publication that stopped on its way to live, as `sites.status` lists it. */
+export const openWrite = {
+  operation_id: `op_${'1'.repeat(32)}`,
+  kind: 'content_publish',
+  state: 'commit_unknown',
+  pages: ['help', 'about'],
+  created_at: AT,
+  message: null,
+  site_release: null,
+  generation: null,
+  rollback_to: null,
+  code_release: null,
+  source_revision: null,
+  source_repository: null,
+  block_warnings: [],
+  preview_mode: null,
+};
+
 /** A finished operation of `kind`, with its stored result. */
 export function operation(kind, result, state = 'succeeded') {
   return {

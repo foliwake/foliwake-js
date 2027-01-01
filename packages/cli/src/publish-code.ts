@@ -2,6 +2,8 @@
 // commit's code (the preview records `prepared_for_code`), or a migration prepared it and the code waits there for its
 // release (`preview_update: migration`). The release itself is publish-one-release.ts.
 import type { CoreCaller, SiteStatus } from './core-types.js';
+import { EVERY_PAGE, type Selection, previewAgain, publishCommand } from './publish-command.js';
+import { type RedirectChanges, redirectsText } from './redirect-changes.js';
 import { COMMAND } from './settings.js';
 
 const C = COMMAND;
@@ -77,11 +79,21 @@ function yesWithoutCode(newCode: NewCode): string {
   );
 }
 
+/** The server has the last word: it may keep the redirects of live, and says so then. */
+const redirectsGoLive = (redirects: RedirectChanges): string =>
+  `Redirects of the site go live with it when the server accepts them then: ${redirectsText(redirects)}.`;
+
+/** The second question, when only the preview prepared for the release shows these redirects. */
+export const redirectsQuestion = (redirects: RedirectChanges): string =>
+  `The reviewed preview did not show these redirects. ${redirectsGoLive(redirects)} Release all the same?`;
+
 /** The one question of `publish` when the preview has new code. */
-export function codeQuestion(pages: number): string {
+export function codeQuestion(pages: number, redirects: RedirectChanges | null = null): string {
   const what =
     pages === 0 ? 'Release it (it changes no page content)?' : `Release it together with ${pageCount(pages)}?`;
-  return `The preview has new site code (styles, scripts, blocks). ${what} It changes every page of the live site.`;
+  const more = redirects === null ? '' : ` ${redirectsGoLive(redirects)}`;
+  const effect = `It changes every page of the live site.${more}`;
+  return `The preview has new site code (styles, scripts, blocks). ${what} ${effect}`;
 }
 
 /** The line under the page list that names the code. */
@@ -90,21 +102,43 @@ export function codeLine(newCode: NewCode): string {
   return `  code     ${newCode.code}${commit}: new site code; live runs ${newCode.live.code}`;
 }
 
+/** How many pages a line names. */
+const NAMED_MAX = 10;
+
+/** `a, b and 3 more`. */
+export function namedPages(pages: readonly string[]): string {
+  const more = pages.length > NAMED_MAX ? ` and ${pages.length - NAMED_MAX} more` : '';
+  return `${pages.slice(0, NAMED_MAX).join(', ')}${more}`;
+}
+
+/** Said before the question, of the pages that cannot be compared again before they go live. */
+export const notToldLine = (pages: readonly string[]): string =>
+  `The server does not tell which pictures and files of Media these pages have in the preview: ${namedPages(pages)}. ` +
+  'The release takes the versions that are current when it is made, which may be others than you looked at.';
+
+/** Said before the question whenever new code goes live: no answer of the server tells these texts. */
+export const TEXTS_NOT_COMPARED =
+  'Not compared with what you looked at: the texts that Media gives pictures, such as alt texts. The release takes ' +
+  'those that are current when it is made.';
+
 /** Said when only the pages of a preview with waiting code go live. */
-export const waitingLine = (newCode: NewCode): string =>
+export const waitingLine = (newCode: NewCode, chosen: Selection, expect: string): string =>
   `New site code ${newCode.code} waits in this preview and stays off live: ` +
-  `\`${C} publish --with-code\` releases it together with the pages.`;
+  `\`${publishCommand(chosen, { withCode: true, expect })}\` releases it together with the pages.`;
 
-const ROLE_REFUSAL =
+const roleRefusal = (command: string): string =>
   'Your role may not release code to live: that needs an admin, or a developer allowed to change live. ' +
-  `${NOTHING_LIVE} They can review this preview and run \`${C} publish\`.`;
+  `${NOTHING_LIVE} They can review this preview and run \`${command}\`.`;
 
-/** Why this caller may not release code with pages, before asking (null: allowed, or not known: the server decides). */
-export async function codeRoleRefusal(core: CoreCaller, site: string): Promise<string | null> {
+/**
+ * Why this caller may not release code with pages, before asking (null: allowed, or not known: the server decides).
+ * `command`: what somebody who may runs instead.
+ */
+export async function codeRoleRefusal(core: CoreCaller, site: string, command: string): Promise<string | null> {
   const access = await core.sites.access({ site }).catch(() => null);
   if (!access) return null;
   const needed = ['code.prepare', 'code.release', 'publish.live'];
-  return needed.some((action) => access.actions[action] === false) ? ROLE_REFUSAL : null;
+  return needed.some((action) => access.actions[action] === false) ? roleRefusal(command) : null;
 }
 
 /** The commands that do it by hand, printed when the author answers no. */
@@ -118,17 +152,21 @@ export function byHandLines(newCode: NewCode, newPages: readonly string[]): stri
 }
 
 /** What a refused publication tells the author to do next, from the refusal's code and message. */
-export function refusalAdvice(error: { code: string; message: string } | null | undefined): string | null {
+export function refusalAdvice(
+  error: { code: string; message: string } | null | undefined,
+  chosen: Selection = EVERY_PAGE,
+  expect?: string,
+): string | null {
   if (!error) return null;
   const preparedFor = /prepared for code (cd_[0-9a-f]+)/.exec(error.message)?.[1];
   if (error.code === 'PUBLISH_PREVIEW_CHANGED' && preparedFor)
     return (
-      `The preview has new site code ${preparedFor} that is not live: run \`${C} publish\` in a terminal to ` +
-      `release it together with the pages, or \`${C} publish --yes --with-code\`.`
+      `The preview has new site code ${preparedFor} that is not live: ` +
+      `run \`${publishCommand(chosen, { expect })}\` in a terminal to release it together with the pages, or ` +
+      `\`${publishCommand(chosen, { yes: true, withCode: true, expect })}\`.`
     );
-  if (error.code === 'PUBLISH_CODE_CHANGED')
-    return `Live code changed since this preview: run \`${C} preview\` again, review it, then publish.`;
+  if (error.code === 'PUBLISH_CODE_CHANGED') return `Live code changed since this preview. ${previewAgain(chosen)}`;
   if (error.code === 'PUBLISH_PREVIEW_CHANGED')
-    return `The preview changed since your last \`${C} preview\`; run it again.`;
+    return `The preview changed since it was reviewed. ${previewAgain(chosen)}`;
   return null;
 }

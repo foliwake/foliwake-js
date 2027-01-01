@@ -6,6 +6,15 @@ export {
   checkCodeRelease,
   checkSiteCode,
 } from './check.js';
+export {
+  type Collection,
+  type CollectionCheck,
+  type CollectionSite,
+  type Model,
+  COLLECTION_ROOTS,
+  checkCollections,
+  isCollectionFile,
+} from './collections.js';
 export { HTML_CONTRACT } from './formats/constants.js';
 export {
   type Diagnostic,

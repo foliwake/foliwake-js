@@ -1,27 +1,31 @@
 // `foliwake release rollback`: make an earlier site release live again (core channels.rollback).
-// With a release (`sr_…`): that one, expecting the live release named by --expect or --latest-live, as before.
+// With a release (`sr_…`): that one, expecting the live release named by --expect or --latest-live, once --yes or a
+// person in a terminal agrees.
 // Without one: one step back (../../rollback-decision.ts): the plan is shown, then asked in a terminal; --yes acts
 // without asking, and --json without --yes prints the plan and changes nothing.
-import { Args, Flags } from '@oclif/core';
+import { Args } from '@oclif/core';
 
+import type { RollbackPlan } from '../../core-types.js';
 import { CoreCommand } from '../../core-command.js';
-import { terminalConfirm } from '../../project-publish.js';
 import { longWriteReport } from '../../render/operation-result.js';
 import { type RollbackInput, StepBackNeedsYes, decideStepBack } from '../../rollback-decision.js';
-import { StepBackRefused } from '../../rollback-step.js';
+import { allFlag, writeRedirectJson } from '../../redirects/display.js';
+import { rollbackPlanLines } from '../../render/rollback-plan.js';
+import { rollbackComparison, StepBackRefused } from '../../rollback-step.js';
+import { terminalConfirm, yesFlag } from '../../terminal.js';
 
 export default class ReleaseRollback extends CoreCommand {
   static description =
-    'Make an earlier site release live again, code and pages as they were, as a new release. Without a release: ' +
+    'Restore earlier code, pages and redirects in a new live release. Without a release ID, go ' +
     'one step back (undo the latest change to live: the release live before it), after showing what changes and ' +
-    'asking. Refused when live is not the release you expected (core channels.rollback)';
+    'asking. With a release it asks too. Refused when live is not the release you expected (core channels.rollback)';
 
   static examples = [
     '<%= config.bin %> release rollback   # one step back: shows the plan, then asks',
     '<%= config.bin %> release rollback --yes   # one step back without asking (scripts)',
     '<%= config.bin %> release rollback --json   # the plan as JSON; nothing changes',
     '<%= config.bin %> release rollback sr_… --expect sr_…',
-    '<%= config.bin %> release rollback sr_… --latest-live',
+    '<%= config.bin %> release rollback sr_… --latest-live --yes --json   # scripts',
   ];
 
   static args = {
@@ -30,13 +34,23 @@ export default class ReleaseRollback extends CoreCommand {
 
   static flags = {
     ...CoreCommand.siteFlags,
+    all: allFlag,
     ...CoreCommand.expectLiveFlags,
     ...CoreCommand.refreshWaitFlag,
     ...CoreCommand.inputFlag,
-    yes: Flags.boolean({
-      description: 'one step back without asking (required when not in a terminal; with --json: act, not only plan)',
-    }),
+    ...yesFlag(
+      'do not ask; required without a terminal and with --json (one step back with --json and without it: the plan)',
+    ),
   };
+
+  private redirects?: RollbackPlan['redirects'];
+
+  protected logJson = writeRedirectJson;
+
+  protected toErrorJson(error: unknown) {
+    const answer = super.toErrorJson(error);
+    return this.redirects ? { ...(answer as object), redirects: this.redirects } : answer;
+  }
 
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(ReleaseRollback);
@@ -45,6 +59,16 @@ export default class ReleaseRollback extends CoreCommand {
       const { site } = await this.siteInput(flags.site);
       return { site, to: args.to as string, expect: { live: await this.expectedLive(site, flags) } };
     });
+    const plan = await rollbackComparison(this.core, { site: input.site, to: input.to });
+    if (!plan) this.say('This server cannot compare releases. Rollback restores the whole release.');
+    if (plan && (plan.live !== input.expect.live || plan.to !== input.to))
+      this.error('The releases changed. Nothing was changed.');
+    if (plan?.redirects?.changes) this.redirects = plan.redirects;
+    if (plan && this.redirects && !this.jsonEnabled()) {
+      for (const line of rollbackPlanLines(plan, flags.all)) this.log(line);
+    }
+    if (!(await this.agreed(flags.yes, `Make ${input.to} live again, including code, pages and redirects?`)))
+      return null;
     return this.rollBack(input, flags['wait-timeout']);
   }
 
@@ -54,22 +78,32 @@ export default class ReleaseRollback extends CoreCommand {
     const report = longWriteReport(operation, `Rolled back to ${input.to}`);
     if (!this.jsonEnabled()) for (const line of report.lines) this.log(line);
     process.exitCode = report.exitCode;
-    return operation;
+    return this.redirects ? { ...operation, redirects: this.redirects } : operation;
   }
 
   /** One step back: the decision (shown, asked) of rollback-decision.ts; rolls back only on `act`. */
-  private async stepBack(flags: { site?: string; expect?: string; yes: boolean; 'wait-timeout'?: number }) {
+  private async stepBack(flags: {
+    site?: string;
+    expect?: string;
+    yes: boolean;
+    all: boolean;
+    'wait-timeout'?: number;
+  }) {
     const { site } = await this.siteInput(flags.site);
     const decision = await this.refusedAsError(() =>
       decideStepBack(this.core, site, {
         expected: flags.expect,
         yes: flags.yes,
+        all: flags.all,
         json: this.jsonEnabled(),
-        confirm: terminalConfirm(process.stdin, process.stdout),
+        confirm: terminalConfirm(),
         log: (line) => this.log(line),
       }),
     );
-    if (decision.kind === 'act') return this.rollBack(decision.input, flags['wait-timeout']);
+    if (decision.kind === 'act') {
+      this.redirects = decision.redirects;
+      return this.rollBack(decision.input, flags['wait-timeout']);
+    }
     if (decision.kind === 'declined') this.log('Nothing was changed.');
     return decision.plan;
   }

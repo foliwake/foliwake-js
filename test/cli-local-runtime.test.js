@@ -2,6 +2,7 @@
 // same commands run on this computer when the engine's server order says so, and `dev` serves local content.
 // The engine is a fake here (fixtures/engine-cli.mjs): it records its local calls on stderr.
 import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -15,6 +16,9 @@ const ENGINE_BIN = fileURLToPath(new URL('./fixtures/engine-cli.mjs', import.met
 
 /** oclif wraps its error lines to the terminal width; one line each. */
 const unwrapped = (stderr) => stderr.replace(/\s*\n\s*(›\s*)?/g, ' ');
+
+/** As the command sees the file: the working directory of a process has no links in it. */
+const configIn = (folder, name) => path.join(realpathSync(folder), name);
 
 const localCalls = (stderr) => stderr.split('\n').filter((line) => line.startsWith('local: '));
 
@@ -41,7 +45,10 @@ describe('with the engine registered', () => {
     assert.match(run.stdout, /^Site {7}my-site$/m);
     const calls = localCalls(run.stderr);
     assert.ok(calls.includes('local: traced site.status'), run.stderr);
-    assert.ok(calls.some((line) => line.startsWith('local: open {"config":"site.json"')), run.stderr);
+    assert.ok(
+      calls.some((line) => line.startsWith('local: open {"config":"site.json"')),
+      run.stderr,
+    );
     assert.ok(calls.includes('local: sites.status {"site":"my-site"}'), run.stderr);
     assert.equal(calls.at(-1), 'local: close');
   });
@@ -92,7 +99,10 @@ describe('with the engine registered', () => {
     const before = fake.rpcCalls('content.validate').length;
     const run = await engine(['page', 'check', '--content', 'content'], { cwd: folder });
     const calls = localCalls(run.stderr);
-    assert.ok(calls.some((line) => line.startsWith('local: open {') && line.includes('"content":')), run.stderr);
+    assert.ok(
+      calls.some((line) => line.startsWith('local: open {') && line.includes('"content":')),
+      run.stderr,
+    );
     assert.equal(fake.rpcCalls('content.validate').length, before, 'nothing went to the linked server');
   });
 
@@ -119,6 +129,64 @@ describe('with the engine registered', () => {
     const remote = await engine(['operation', 'recover', '--break-lock', '--server', fake.origin]);
     assert.equal(remote.code, 2);
     assert.match(unwrapped(remote.stderr), /--break-lock needs the site's local configuration/);
+  });
+
+  test('recover --break-lock: what may go live is agreed to before the lock is removed', async () => {
+    const write = { ...answers.openWrite, operation_id: `op_${'a'.repeat(32)}` };
+    const args = ['operation', 'recover', '--break-lock', '--wait', '--config', 'x.json'];
+    const env = { FAKE_OPEN: JSON.stringify([write]) };
+    const steps = (run) => localCalls(run.stderr).filter((line) => /breakLock|operations\.recover/.test(line));
+    const refused = await engine(args, { env });
+    assert.equal(refused.code, 2, refused.stderr);
+    assert.deepEqual(steps(refused), []);
+    assert.match(unwrapped(refused.stderr), /add --yes\. Nothing was changed\./);
+    const ids = `--allow-live ${write.operation_id}`;
+    const config = `--config ${configIn(home.cwd, 'x.json')}`;
+    const command = `foliwake operation recover --site my-site ${ids} ${config} --break-lock --wait --yes`;
+    assert.ok(refused.stderr.includes(`\n  ${command}\n`), refused.stderr);
+    const agreed = await engine([...args, '--yes'], { env });
+    assert.equal(agreed.code, 0, agreed.stderr);
+    const input = { site: 'my-site', waitMs: 91_000, liveWrites: [write.operation_id] };
+    assert.deepEqual(steps(agreed), ['local: breakLock', `local: operations.recover ${JSON.stringify(input)}`]);
+  });
+
+  test('recover --break-lock: what is found only after the lock step claims no removed lock', async () => {
+    const env = { FAKE_OPEN: JSON.stringify([answers.openWrite]), FAKE_UNREAD: '1', FAKE_NO_LOCK: '1' };
+    const run = await engine(['operation', 'recover', '--break-lock', '--config', 'x.json', '--json'], { env });
+    assert.equal(run.code, 2, run.stderr);
+    assert.match(run.json.error.message, /add --yes\. No operation was changed\./);
+    const config = configIn(home.cwd, 'x.json');
+    assert.equal(run.json.command, `foliwake operation recover --site my-site --config ${config} --json --yes`);
+    assert.match(run.stderr, /^No state lock was held\.$/m);
+  });
+
+  test('recover: the printed command names the configuration, wherever that came from', async () => {
+    const folder = path.join(home.root, 'to-recover');
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, 'foliwake.config.json'), '{}');
+    const open = { FAKE_OPEN: JSON.stringify([answers.openWrite]) };
+    const site = `--site my-site --allow-live ${answers.openWrite.operation_id}`;
+    const named = (config) => `foliwake operation recover ${site} --config ${config} --json --yes`;
+    const found = `foliwake operation recover ${site} --json --yes`;
+    const PLACES = [
+      [{ cwd: folder, env: open }, `cd ${realpathSync(folder)} && FOLIWAKE_SERVER= FOLIWAKE_CONFIG= ${found}`],
+      [{ env: { ...open, FOLIWAKE_CONFIG: 'site.json' } }, named(configIn(home.cwd, 'site.json'))],
+      [{ env: { ...open, FOLIWAKE_CONFIG: '/data/site.json' } }, named('/data/site.json')],
+    ];
+    for (const [options, command] of PLACES) {
+      const run = await engine(['operation', 'recover', '--json'], options);
+      assert.equal(run.code, 2, run.stderr);
+      assert.equal(run.json.command, command);
+    }
+  });
+
+  test('recover --break-lock: what --allow-live leaves out is refused before the lock step', async () => {
+    const env = { FAKE_OPEN: JSON.stringify([answers.openWrite]) };
+    const args = ['--break-lock', '--config', 'x.json', '--allow-live', `op_${'9'.repeat(32)}`, '--yes'];
+    const run = await engine(['operation', 'recover', ...args], { env });
+    assert.equal(run.code, 2, run.stderr);
+    assert.match(unwrapped(run.stderr), /does not name .* Nothing was changed\./);
+    assert.ok(!localCalls(run.stderr).some((line) => /breakLock|operations\.recover/.test(line)), run.stderr);
   });
 
   test("a local failure is the engine's core error; --timings goes to the engine", async () => {

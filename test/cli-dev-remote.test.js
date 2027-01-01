@@ -99,7 +99,7 @@ describe('route classification', () => {
     }
   });
 
-  test('the /media allowlist: 64 lowercase hex and an image extension only', () => {
+  test('the /media allowlist: 64 lowercase hex and an extension of a file, never a page or a script', () => {
     for (const ext of ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif'])
       assert.ok(REMOTE_MEDIA_PATTERN.test(`/media/${HASH}.${ext}`), ext);
     for (const p of [

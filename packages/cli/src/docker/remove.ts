@@ -1,13 +1,13 @@
-// `remove [name] [--delete-data] [--yes]`: stop and remove the containers and the network
-// (`docker compose -p <name> down`) and this computer's settings folder. The data volume is kept
-// unless deleting it is asked for, and then only after the instance name is typed (in a terminal,
-// always) or with --delete-data --yes (without one). `list` shows a kept volume as "data only";
-// `install` reuses it.
+// `remove [name] [--delete-data] [--yes]`: stop and remove the containers and the network (`docker compose -p <name>
+// down`) and this computer's settings folder, but for the backups in it. The data volume is kept unless deleting it is
+// asked for, and then only after the instance name is typed (in a terminal, always) or with --delete-data --yes
+// (without one). `list` shows a kept volume as "data only"; `install` reuses it.
 import { askerOf } from './asker.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import { type Instance, dataVolume } from './instance.js';
 import { failureText, printable } from './runner.js';
-import { composeEnv, removeInstanceFiles } from './settings-files.js';
+import { composeEnv, hasSettings, removeInstanceFiles } from './settings-files.js';
+import { step } from './step.js';
 
 export interface RemoveRequest {
   deleteData?: boolean;
@@ -53,7 +53,8 @@ async function decide(ctx: DockerContext, instance: Instance, request: RemoveReq
 
 export async function runRemove(ctx: DockerContext, instance: Instance, request: RemoveRequest): Promise<number> {
   ctx.err(printable(describe(instance)));
-  if (!instance.containers.length && request.deleteData !== true && !ctx.interactive) {
+  const hasFiles = hasSettings(ctx.env, instance.name);
+  if (!instance.containers.length && !hasFiles && request.deleteData !== true && !ctx.interactive) {
     ctx.out(`Only the data of ${instance.name} is left; \`--delete-data --yes\` deletes it.`);
     return 0;
   }
@@ -63,19 +64,20 @@ export async function runRemove(ctx: DockerContext, instance: Instance, request:
     return 130;
   }
   if (instance.containers.length) {
-    const down = await ctx.docker.run(['compose', '-p', instance.name, 'down', '--remove-orphans'], {
-      env: composeEnv(ctx.env),
-    });
+    const args = ['compose', '-p', instance.name, 'down', '--remove-orphans'];
+    const run = (signal: AbortSignal) => ctx.docker.run(args, { env: composeEnv(ctx.env), signal });
+    const down = await step(ctx, { doing: `Stopping and removing ${instance.name}` }, run);
     if (down.code !== 0) throw new DockerFailure(`Could not remove ${instance.name}: ${failureText(down)}`);
   }
   if (deleteData) {
     for (const volume of instance.volumes) {
-      const removed = await ctx.docker.run(['volume', 'rm', volume.name]);
+      const run = (signal: AbortSignal) => ctx.docker.run(['volume', 'rm', volume.name], { signal });
+      const removed = await step(ctx, { doing: `Deleting volume ${volume.name}` }, run);
       if (removed.code !== 0)
         throw new DockerFailure(`Could not delete volume ${volume.name}: ${failureText(removed)}`);
     }
   }
-  await removeInstanceFiles(ctx.env, instance.name);
+  const { backups, backupEnv } = await removeInstanceFiles(ctx.env, instance.name);
   const kept = instance.volumes.find((volume) => volume.name === dataVolume(instance.name));
   if (deleteData) ctx.out(`Removed ${instance.name} and its data.`);
   else if (kept)
@@ -84,5 +86,12 @@ export async function runRemove(ctx: DockerContext, instance: Instance, request:
         `\`foliwake docker install ${instance.name}\` offers to reuse it.`,
     );
   else ctx.out(`Removed ${instance.name}.`);
+  if (backups) ctx.out(`Its backups stay in ${backups}; delete them yourself when you need none any more.`);
+  if (backupEnv) {
+    ctx.out(
+      `The settings of its encrypted copies stay in ${backupEnv}, with the key of the bucket; delete them yourself ` +
+        'when you need no copy any more, and stop its timer if it has one.',
+    );
+  }
   return 0;
 }

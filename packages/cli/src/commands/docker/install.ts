@@ -1,6 +1,7 @@
 import { Args, Flags } from '@oclif/core';
 
 import { DockerCommand } from '../../docker-command.js';
+import { yesFlag } from '../../terminal.js';
 
 export default class DockerInstall extends DockerCommand {
   static summary = "Install a Foliwake instance in Docker: questions, then pull, start, and the owner's sign-in link";
@@ -108,7 +109,7 @@ export default class DockerInstall extends DockerCommand {
       allowNo: true,
       description: "open the owner's sign-in link in the browser (default: asked in a terminal, else no)",
     }),
-    yes: Flags.boolean({ description: 'do not ask «Install?» at the end of the questions' }),
+    ...yesFlag('accepted for older scripts; the install starts after the last question without asking'),
   };
 
   async run(): Promise<void> {
@@ -138,7 +139,7 @@ export default class DockerInstall extends DockerCommand {
         cache: flags.cache,
         cachePort: flags['cache-port'],
       },
-      { yes: flags.yes, open: flags.open, pull: flags.pull as 'always' | 'missing' | undefined },
+      { open: flags.open, pull: flags.pull as 'always' | 'missing' | undefined },
     );
   }
 }

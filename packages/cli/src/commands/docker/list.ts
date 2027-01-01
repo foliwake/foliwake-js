@@ -13,8 +13,10 @@ export default class DockerList extends DockerCommand {
     const ctx = await this.dockerContext(flags.interactive);
     const { discoverInstances } = await import('../../docker/instance.js');
     const { listLines, summarize } = await import('../../docker/report.js');
+    const { hasSettings } = await import('../../docker/settings-files.js');
     const summaries = (await discoverInstances(ctx)).map(summarize);
-    for (const line of listLines(summaries)) this.log(line);
+    const restored = summaries.map(({ name }) => name).filter((name) => hasSettings(ctx.env, name));
+    for (const line of listLines(summaries, new Set(restored))) this.log(line);
     return { instances: summaries };
   }
 }

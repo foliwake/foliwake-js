@@ -35,18 +35,32 @@ async function linkedFolder() {
 }
 
 export async function publish(fake, options = {}) {
-  const { paths = [], yes = true, withCode = true, answer = null, expect, cwd = await linkedFolder() } = options;
+  const {
+    paths = [],
+    pages = [],
+    yes = true,
+    withCode = true,
+    answer = null,
+    expect,
+    cwd = await linkedFolder(),
+  } = options;
   const out = [];
   const err = [];
   const questions = [];
+  /** All that was printed, and `?` for a question, in their order. */
+  const events = [];
   const ask = async (question) => {
     questions.push(question);
-    return answer;
+    events.push('?');
+    return Array.isArray(answer) ? answer[questions.length - 1] : answer;
   };
-  const io = { out: (text = '') => out.push(text), err: (text = '') => err.push(text), callerFor: () => fake.core };
+  const print =
+    (lines) =>
+    (text = '') => (lines.push(text), events.push(text));
+  const io = { out: print(out), err: print(err), callerFor: () => fake.core };
   const confirm = answer === null ? null : ask;
-  const outcome = await publishProject({ cwd, env: {}, paths, expect, yes, withCode, confirm }, io);
-  return { outcome, out: out.join('\n'), err: err.join('\n'), questions, cwd };
+  const outcome = await publishProject({ cwd, env: {}, paths, pages, expect, yes, withCode, confirm }, io);
+  return { outcome, out: out.join('\n'), err: err.join('\n'), questions, events, cwd };
 }
 
 export const lastPreview = async (cwd) =>

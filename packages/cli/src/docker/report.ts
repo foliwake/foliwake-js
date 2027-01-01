@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 
 import type { DockerContext } from './context.js';
 import { type ContainerInfo, type Instance, containerOf, dataVolume } from './instance.js';
+import { copiesLine } from './remote/status.js';
 import { printable } from './runner.js';
 import { instanceDir, readEnvFile } from './settings-files.js';
 
@@ -56,7 +57,14 @@ export function table(cells: string[][]): string[] {
   );
 }
 
-export function listLines(summaries: readonly InstanceSummary[]): string[] {
+/** What to do about an instance of which only the data is there. `restored`: those with settings on this computer. */
+function dataOnlyHint({ name, status }: InstanceSummary, restored: ReadonlySet<string>): string {
+  if (status !== 'data only') return '';
+  if (restored.has(name)) return `  (not started yet; \`foliwake docker start ${name}\` starts it)`;
+  return `  (removed; \`foliwake docker install ${name}\` reuses it)`;
+}
+
+export function listLines(summaries: readonly InstanceSummary[], restored: ReadonlySet<string> = new Set()): string[] {
   if (!summaries.length) return ['No Foliwake instance on this Docker engine. `foliwake docker install` creates one.'];
   const rows = summaries.map((s) => [
     s.name,
@@ -64,8 +72,7 @@ export function listLines(summaries: readonly InstanceSummary[]): string[] {
     s.address ?? '—',
     s.image ? `${s.image} @${(s.imageId ?? '').slice(0, 7)}` : '—',
     s.traces === 'jaeger' && s.jaegerUi ? `Jaeger ${s.jaegerUi}` : s.status === 'data only' ? '—' : s.traces,
-    (s.dataVolume ?? '—') +
-      (s.status === 'data only' ? `  (removed; \`foliwake docker install ${s.name}\` reuses it)` : ''),
+    (s.dataVolume ?? '—') + dataOnlyHint(s, restored),
   ]);
   return table([['NAME', 'STATUS', 'ADDRESS', 'IMAGE', 'TRACES', 'DATA'], ...rows]);
 }
@@ -83,6 +90,8 @@ export interface InstanceStatus extends InstanceSummary {
   cli: string | null;
   /** The instance's Varnish (`--cache varnish`): where the live sites are cached; null without one. */
   cache: string | null;
+  /** The encrypted copies in a bucket, when they are set up: whether there is a good one that is new enough. */
+  copies: string | null;
 }
 
 /** `Varnish http://<address>:<port>` of the instance's cache container, or null. */
@@ -111,6 +120,7 @@ export async function instanceStatus(ctx: DockerContext, instance: Instance): Pr
     settings: files ? dir : null,
     cli: server?.cli ?? null,
     cache: cacheText(instance),
+    copies: await copiesLine(ctx, instance),
   };
 }
 
@@ -139,6 +149,7 @@ export function statusLines(status: InstanceStatus): string[] {
         '(files missing on this computer: start, stop, restart, logs, link and remove work; ' +
           'update and configure do not)',
     ],
+    ['Encrypted copy', status.copies],
     ['Written by', status.cli ? `foliwake ${status.cli}` : null],
   ];
   const shown = lines.filter(([, value]) => value !== null).map(([key, value]) => `  ${key.padEnd(15)}${value}`);

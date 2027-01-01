@@ -19,6 +19,7 @@ export interface StepBackOptions {
   yes: boolean;
   /** `--json`: print nothing; without `yes`, only return the plan. */
   json: boolean;
+  all?: boolean;
   /** The question in a terminal (null: not a terminal). */
   confirm: ((question: string) => Promise<boolean>) | null;
   log: (line: string) => void;
@@ -26,7 +27,7 @@ export interface StepBackOptions {
 
 /** `act`: roll back with `input`. `shown`: the plan was the answer. `declined`: the person said no. */
 export type StepBackDecision =
-  | { kind: 'act'; input: RollbackInput }
+  | { kind: 'act'; input: RollbackInput; redirects?: RollbackPlan['redirects'] }
   | { kind: 'shown'; plan: RollbackPlan }
   | { kind: 'declined'; plan: RollbackPlan };
 
@@ -44,13 +45,15 @@ export async function decideStepBack(
   const step = await readStepBack(core, site, options.expected);
   if (!options.json) {
     options.log(stepBackLead(site, step));
-    for (const line of rollbackPlanLines(step.plan)) options.log(line);
+    for (const line of rollbackPlanLines(step.plan, options.all)) options.log(line);
   }
   if (changesNothing(step.plan) || (options.json && !options.yes)) return shown(step.plan);
   const role = await roleRefusal(core, site);
   if (role) throw new StepBackRefused(role);
   if (!options.yes && !(await asked(options.confirm, stepBackQuestion(step)))) return declined(step.plan);
-  return act({ site, to: step.plan.to, expect: { live: step.plan.live } });
+  const input = { site, to: step.plan.to, expect: { live: step.plan.live } };
+  const { redirects } = step.plan;
+  return redirects?.changes ? { kind: 'act', input, redirects } : { kind: 'act', input };
 }
 
 async function asked(confirm: StepBackOptions['confirm'], question: string): Promise<boolean> {
@@ -60,4 +63,3 @@ async function asked(confirm: StepBackOptions['confirm'], question: string): Pro
 
 const shown = (plan: RollbackPlan): StepBackDecision => ({ kind: 'shown', plan });
 const declined = (plan: RollbackPlan): StepBackDecision => ({ kind: 'declined', plan });
-const act = (input: RollbackInput): StepBackDecision => ({ kind: 'act', input });

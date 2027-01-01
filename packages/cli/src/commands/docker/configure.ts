@@ -61,9 +61,8 @@ export default class DockerConfigure extends DockerCommand {
   async run(): Promise<void> {
     const { args, flags } = await this.parse(DockerConfigure);
     const ctx = await this.dockerContext(flags.interactive);
-    const instance = await this.instance(ctx, args.name);
     const { runConfigure } = await import('../../docker/update.js');
-    process.exitCode = await runConfigure(ctx, instance, {
+    const request = {
       traces: flags.traces,
       port: flags.port,
       bind: flags.bind,
@@ -76,6 +75,9 @@ export default class DockerConfigure extends DockerCommand {
       traceUrlTemplate: flags['trace-url-template'],
       cache: flags.cache,
       cachePort: flags['cache-port'],
-    });
+    };
+    process.exitCode = await this.withInstance(ctx, args.name, 'configure', {}, (instance) =>
+      runConfigure(ctx, instance, request),
+    );
   }
 }

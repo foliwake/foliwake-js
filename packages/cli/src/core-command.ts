@@ -8,11 +8,13 @@ import type { CoreCaller } from '@foliwake/core-contract';
 import { type LocalCore, localRuntime } from './local-runtime.js';
 import { debugStack, errorText, failureOf } from './command-error.js';
 import { ENGINE, NEEDS_ENGINE, SERVER_FLAG, SITE_FLAG, localFlag } from './core-flags.js';
+import { type CommandTarget, adviceWithTarget, withTarget } from './media/restore-command.js';
 import type { CoreError } from './remote/core-failure.js';
 import type { SiteFrom } from './project-folder.js';
 import type { Target } from './remote/servers.js';
 import { type Operation, waitInSlices } from './remote/wait-slices.js';
 import { COMMAND } from './settings.js';
+import { isAttended, questionStreams, terminalConfirm, yesFlag } from './terminal.js';
 
 /** Commit or end: a long sync or publication finishes long before; the wait stops nothing. */
 const COMMIT_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -22,6 +24,8 @@ const REMOTE_SETTLE_DELAY_MS = 30_000;
 const NO_SERVER =
   `No Foliwake server is named: pass --server, link this folder (\`${COMMAND} site link <id>\`), ` +
   `set FOLIWAKE_SERVER, or sign in with \`${COMMAND} login\`.`;
+
+const UNCHANGED = 'Nothing was changed.';
 
 /** The entry name of a command's trace: its words joined by dots (`code:deploy` → `code.deploy`). */
 const commandSpanName = (id: string | undefined): string => (id ?? 'command').replaceAll(':', '.');
@@ -83,6 +87,9 @@ export abstract class CoreCommand extends Command {
     }),
   };
 
+  /** For a command that asks before it acts: see `agreed`. */
+  static yesFlag = yesFlag('do not ask; required without a terminal and with --json');
+
   static expectBranchFlags = {
     expect: Flags.string({
       helpValue: 'sel_…|none',
@@ -122,6 +129,8 @@ export abstract class CoreCommand extends Command {
   protected onProject = false;
   /** The site line is printed once, whatever asks for the site. */
   private saidSite = false;
+  /** The site of a server that the command is about. */
+  private asked: CommandTarget | null = null;
 
   protected core!: CoreCaller;
   /** The server this command's calls go to; unset when it runs locally (`local`). */
@@ -137,10 +146,16 @@ export abstract class CoreCommand extends Command {
     return engine.traced(commandSpanName(this.id), () => super._run<T>());
   }
 
+  /** Commands with a direct HTTP mode need no site, settings or sign-in there. */
+  protected needsCore(_flags: Record<string, unknown>): boolean {
+    return true;
+  }
+
   async init(): Promise<void> {
     await super.init();
     // `parse()` without its command cannot type the flags of the subclass.
     const { flags } = await this.parse();
+    if (!this.needsCore(flags)) return;
     const text = (name: string) => (typeof flags[name] === 'string' ? (flags[name] as string) : undefined);
     const engine = localRuntime();
     if (!engine) {
@@ -194,7 +209,20 @@ export abstract class CoreCommand extends Command {
 
   /** On stderr, also with `--json`: see `announce`. */
   protected say(line: string): void {
-    process.stderr.write(`${line}\n`);
+    process.stderr.write(`${this.targeted(line)}\n`);
+  }
+
+  log(message?: string, ...args: unknown[]): void {
+    super.log(message === undefined ? message : this.targeted(message), ...args);
+  }
+
+  logToStderr(message?: string, ...args: unknown[]): void {
+    super.logToStderr(message === undefined ? message : this.targeted(message), ...args);
+  }
+
+  /** What is told of a site names it in the commands to run: the folder may be linked to another one. */
+  private targeted(text: string): string {
+    return this.asked === null ? text : withTarget(text, this.asked);
   }
 
   /** Before the first request: a command for one site says the server with the site, as soon as that is known. */
@@ -204,7 +232,9 @@ export abstract class CoreCommand extends Command {
   }
 
   private async saySite(site: string, from: SiteFrom): Promise<void> {
-    if (this.local || this.saidSite) return;
+    if (this.local) return;
+    this.asked = { origin: this.target.origin, site };
+    if (this.saidSite) return;
     this.saidSite = true;
     const { siteLine } = await import('./project-folder.js');
     this.say(siteLine(site, from, this.target));
@@ -269,7 +299,9 @@ export abstract class CoreCommand extends Command {
     return { site: sites[0].id };
   }
 
-  private async linkedSite(): Promise<string | null> {
+  /** The site this folder is linked to on the server of this command; null: none there, or it runs locally. */
+  protected async linkedSite(): Promise<string | null> {
+    if (this.local) return null;
     const { readConnection } = await import('./remote/connection.js');
     const { nameOrigin } = await import('./remote/servers.js');
     const connection = readConnection(process.cwd());
@@ -368,12 +400,49 @@ export abstract class CoreCommand extends Command {
     return super.finally(error);
   }
 
+  /** Whether a person can be asked here. `--json` is for programs: what it prints is the answer, never a question. */
+  protected get canAsk(): boolean {
+    return !this.jsonEnabled() && isAttended();
+  }
+
+  /**
+   * The one rule for what takes something off live or away for good: `--yes`, or a person's yes in a terminal. Where
+   * nobody can be asked it is refused, exit 2; no other flag stands for the yes, `--json` least of all. `unchanged`:
+   * what is true without the yes.
+   */
+  protected async agreed(yes: boolean, question: string, unchanged = UNCHANGED): Promise<boolean> {
+    if (yes) return true;
+    const confirm = terminalConfirm({ json: this.jsonEnabled() });
+    if (!confirm) this.refuseUnasked(`Nobody can be asked here (no terminal, or --json): add --yes. ${unchanged}`);
+    if (await confirm(question)) return true;
+    this.log(unchanged);
+    return false;
+  }
+
+  /** The site id typed in a terminal, for what deletes a site or its storage; where nobody can be asked, `refusal`. */
+  protected async typedSiteId(message: string, site: string, refusal: string): Promise<string> {
+    if (!this.canAsk) this.refuseUnasked(refusal);
+    const { isCancel, text } = await import('@clack/prompts');
+    const answer = await text({ ...questionStreams(), message, placeholder: site });
+    if (isCancel(answer)) this.error('Cancelled; nothing was changed.', { exit: 1 });
+    return String(answer).trim();
+  }
+
+  protected refuseUnasked(message: string): never {
+    process.exitCode = 2; // with --json oclif exits 1 otherwise, whatever the error says
+    this.error(message, { exit: 2 });
+  }
+
   protected noteProvisional(provisional: boolean): void {
     if (!provisional || this.jsonEnabled()) return;
     this.logToStderr(
       'Note: page IDs of new pages are provisional here (the published pages were not consulted); ' +
         'preview/publish decide them.',
     );
+  }
+
+  protected toSuccessJson(result: unknown): unknown {
+    return this.asked === null ? result : adviceWithTarget(result, this.asked);
   }
 
   protected toErrorJson(error: unknown): unknown {

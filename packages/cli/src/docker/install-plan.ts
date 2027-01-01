@@ -21,6 +21,7 @@ import {
 } from './instance.js';
 import { DEFAULT_JAEGER_PORT, DEFAULT_PORT, firstFreePort, parsePort, portProblem, portsInUse } from './ports.js';
 import type { EnvValues } from './env-keys.js';
+import { hasSettings } from './settings-files.js';
 
 export interface InstallRequest {
   name?: string;
@@ -147,6 +148,12 @@ async function chooseName(
   const earlier = instances.find((instance) => instance.name === name);
   const kept = earlier?.volumes.some((volume) => volume.name === dataVolume(name)) ?? false;
   if (!kept) return { name, reuseData: false };
+  if (hasSettings(ctx.env, name)) {
+    refuse(
+      `${name} is here with its data and its settings, only not started (\`foliwake docker restore\`): ` +
+        `\`foliwake docker start ${name}\` starts it.`,
+    );
+  }
   ctx.err(`The data volume ${dataVolume(name)} of an earlier instance ${name} exists (kept by \`remove\`).`);
   if (ctx.interactive) {
     const question =
