@@ -311,8 +311,23 @@ export function ownPackageDir(): string {
   return realOrSame(path.resolve(fileURLToPath(new URL('../..', import.meta.url))));
 }
 
-/** The one-off runner that fetched the running CLI; null when it is installed in some way. */
-export const ownOneOffRunner = (): Runner | null => oneOffRunner(slashed(ownPackageDir()));
+/**
+ * Whether `npx foliwake` in `cwd` runs the package in `packageDir`: npx takes the command of the project it is in, and
+ * the package is a dependency there.
+ */
+export function isOfProject(packageDir: string, cwd: string, places: Pick<InstallPlaces, 'exists'>): boolean {
+  const dir = slashed(packageDir);
+  return upwards(slashed(cwd)).some((folder) => {
+    const modules = fileIn(folder, 'node_modules');
+    return dir.startsWith(`${modules}/`) && places.exists(`${modules}/.bin/foliwake`);
+  });
+}
+
+/** What the running CLI needs in front of its name; null when it is a command of this computer. */
+export function ownRunner(cwd: string = process.cwd()): Runner | null {
+  const dir = ownPackageDir();
+  return oneOffRunner(slashed(dir)) ?? (isOfProject(dir, realOrSame(cwd), { exists: existsSync }) ? 'npx' : null);
+}
 
 /** The install method of the running CLI. */
 export const ownInstallMethod = (): InstallMethod => installMethodOf(ownPackageDir(), ownPlaces());

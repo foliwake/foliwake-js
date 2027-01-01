@@ -224,7 +224,7 @@ At the end it can create or link the site on your Foliwake server (--create-site
       const isOpen = flags.interactive && known === null && flags['link-site'] === undefined && !answers.siteId;
       const site = isOpen ? null : (flags['link-site'] ?? localSiteId(answers.siteId, answers.target));
       const later = { cwd: process.cwd(), target: answers.target, site, server: known };
-      io.out('To publish it, link the folder to a site on your Foliwake server (it signs in when needed):');
+      io.out('Connect this project:');
       io.out(`  ${laterConnectCommand({ ...later, link: flags['link-site'] !== undefined })}`);
     }
     return connected === null || connected === 0 ? result.status : connected;

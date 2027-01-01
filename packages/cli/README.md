@@ -18,8 +18,9 @@ your own Foliwake server (`foliwake docker install`, or one your team runs). The
 for it.
 
 Or install it: `npm i -g @foliwake/cli`, then `foliwake …`. Node.js 22.22 or later. In a terminal the commands it
-prints have the form you can run: `npx foliwake …` when npx fetched it for this run (also `pnpm dlx`, `bunx` and
-`yarn dlx`), else `foliwake …`. Logs and `--json` always have `foliwake …`.
+prints have the form you can run: `npx foliwake …` when npx fetched it for this run (also `pnpm dlx`, `bunx` and `yarn
+dlx`) or when it is a dependency of the project you are in, else `foliwake …`. Logs and `--json` always have `foliwake
+…`.
 
 ## Signing in
 
@@ -76,16 +77,18 @@ in when needed), then whether to create a new site (as `site create`, the folder
 link one you may develop (as `site link`); without a terminal, `--create <id>` or `--link <id>`. A folder that
 is linked already is refused: `--force` replaces the link, `foliwake site unlink` removes it.
 
-`connect` and `create` offer the server you used last, then those that run in Docker on this computer, by their names,
-then the others this computer knows, and only those that answer. Enter takes the one you used last; a server of this
-computer is chosen in advance only when you have used none before. When there is none, `create` has chosen "Not now"
-in advance, and `connect` says how to get one.
+`connect` and `create` offer your default server (`foliwake servers use` changes it), then those that run in Docker on
+this computer, by their names, then the others this computer knows, and only those that answer as Foliwake servers.
+Enter takes the default one; a server of this computer is chosen in advance only when you have used none before. When
+there is none, `create` has chosen "Not now" in advance, and `connect` says how to get one. When a site has the
+folder's id already, Enter changes nothing: choose whether to link it or to create one with another id.
 
 A new site ends with the next step, `foliwake preview`. When the folder has a Git `origin`, or `--repository` names a
-repository, what deploying from it needs follows, with the values of this site: the read token, the CI key and the
-repository variables. Without one, a link leads to the
-[guide](https://docs.foliwake.org/guide/branch-previews#connect-the-repository); the installation's owner adds a
-repository to a site with `foliwake site set code.repository <https address> --site <id>`.
+repository, what deploying from it needs follows, with the values of this site: the read token, the CI key, the
+repository variables and the two switches. GitHub cannot reach a server on your own computer, so there a link leads to
+the [guide](https://docs.foliwake.org/guide/branch-previews#connect-the-repository) instead, as without a repository;
+the installation's owner adds a repository to a site with `foliwake site set code.repository <https address> --site
+<id>`.
 
 A new site (`connect --create`, `site create`) takes the settings of `foliwake.config.json` that say how `content/` is
 read: `mappings`, `owns` and `displayName` of the enabled source that reads `content/`, and `media`,

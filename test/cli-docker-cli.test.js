@@ -151,7 +151,7 @@ test('install without a terminal: files with labels, .env 0600 in a 0700 folder,
     'the owner link is printed',
   );
   assert.ok(!made.out.some((line) => line.startsWith('(browser)')), 'no browser without a terminal');
-  assert.ok(made.out.some((line) => line === 'Next: foliwake create my-site'));
+  assert.ok(made.out.some((line) => line === 'Next: foliwake create my-site --server http://localhost:8080'));
   const instances = await discoverInstances(made.ctx);
   assert.equal(instances[0].containers[0].role, 'server');
 });

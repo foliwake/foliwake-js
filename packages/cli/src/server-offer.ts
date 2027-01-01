@@ -1,32 +1,29 @@
-// Which servers `create` and `connect` offer in a terminal, and which one Enter takes: the server used before, as the
-// other commands do. A server that runs in Docker on this computer is listed by its name after it, and is chosen in
-// advance only when no server was used before: Enter must not send a team's project to it by surprise. Each server is
-// asked first whether it is there; one that does not answer is not offered, and no other is chosen in its place.
+// Which servers `create` and `connect` offer in a terminal, and which one Enter takes: the default one, as the other
+// commands do, else another used before. A server that runs in Docker on this computer is listed by its name after
+// it, and is chosen in advance only when no server was used before: Enter must not send a team's project to it by
+// surprise. Each server is asked first whether it is there; one that does not answer is not offered, and no other is
+// chosen in its place.
 import type { KnownServer } from './connect.js';
 import { type LocalServer, localServers } from './docker/local-servers.js';
 import type { ServerEntry } from './lib/prompts.js';
+import { apiOf } from './update/check-run.js';
+import { getText } from './update/http-get.js';
 
 const ANSWER_MS = 2000;
 
-/** Whether anything answers there; what it says does not matter. */
+/** Whether a Foliwake server answers there: another website may have its port, or its old address. */
 async function isThere(origin: string): Promise<boolean> {
-  try {
-    const signal = AbortSignal.timeout(ANSWER_MS);
-    const response = await fetch(`${origin}/api/version`, { redirect: 'manual', signal });
-    await response.body?.cancel();
-    return true;
-  } catch {
-    return false;
-  }
+  const options = { timeoutMs: ANSWER_MS, accept: 'application/json' };
+  return apiOf(await getText(`${origin}/api/version`, options)) !== null;
 }
 
-/** The server used before: `known` has the last used one first; Foliwake Cloud may be there without having been used. */
+/** The server used before: `known` has the default one first; Foliwake Cloud may be there without having been used. */
 const usedBefore = (known: readonly KnownServer[]): KnownServer | undefined =>
   known.find(({ signedIn, title }) => signedIn || title === undefined);
 
 /** The server used before, those of this computer by their names, then the others; each once. */
 function listed(known: readonly KnownServer[], local: readonly LocalServer[]): ServerEntry[] {
-  const unknown = { signedIn: false, account: null, lastUsed: false };
+  const unknown = { signedIn: false, account: null, isDefault: false };
   const usual = usedBefore(known);
   const origins = [usual, ...local, ...known].flatMap((entry) => (entry ? [entry.origin] : []));
   return [...new Set(origins)].map((origin) => {

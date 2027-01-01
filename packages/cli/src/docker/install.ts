@@ -14,6 +14,7 @@ import { withInstanceLock } from './instance-lock.js';
 import { composeArgs, composeEnv, hasSettings, undoUnlessDone } from './settings-files.js';
 import { startInstance } from './start.js';
 import { step } from './step.js';
+import { onServer } from '../lib/shell-word.js';
 import { hasProjectFile } from '../project-folder.js';
 import { readConnection } from '../remote/connection.js';
 import { nameOrigin } from '../remote/servers.js';
@@ -112,7 +113,6 @@ export async function runInstall(
   }
   if (plan.jaeger) ctx.out(`Traces: Jaeger at http://127.0.0.1:${plan.jaeger.port}/ (service foliwake)`);
   ctx.out(`Next: ${nextCommand(options.cwd ?? process.cwd(), plan.publicOrigin)}`);
-  ctx.out(`Later: ${COMMAND} docker status ${plan.name} · logs · link · update · remove`);
   return 0;
 }
 
@@ -120,7 +120,8 @@ export async function runInstall(
 function nextCommand(cwd: string, origin: string): string {
   const link = readConnection(cwd);
   if (link && nameOrigin(link.server) === origin) return `${COMMAND} preview`;
-  return hasProjectFile(cwd) && link === null ? `${COMMAND} connect` : `${COMMAND} create my-site`;
+  const what = hasProjectFile(cwd) && link === null ? 'connect' : 'create my-site';
+  return `${COMMAND} ${what}${onServer(origin)}`;
 }
 
 function defaultOpenBrowser(url: string): void {

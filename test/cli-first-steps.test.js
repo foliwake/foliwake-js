@@ -9,9 +9,13 @@ import { fileURLToPath } from 'node:url';
 
 import { nextSteps } from '../packages/cli/dist/connect.js';
 import { connectStep, laterConnectCommand } from '../packages/cli/dist/create-connect.js';
+import { planSummary } from '../packages/cli/dist/docker/install-plan.js';
 import { runInstall } from '../packages/cli/dist/docker/install.js';
+import { planLines } from '../packages/cli/dist/docker/install-questions.js';
 import { localServers } from '../packages/cli/dist/docker/local-servers.js';
+import { askConnect, askNewSiteId } from '../packages/cli/dist/lib/prompts.js';
 import { typedCommand } from '../packages/cli/dist/typed-command.js';
+import { isOfProject } from '../packages/cli/dist/update/install-method.js';
 import { siteCreateResult } from './fixtures/cli-answers.js';
 import { CLEAN_ENV, cliHome, runCli } from './helpers/cli.js';
 import { KEY, terminalIO } from './helpers/create.js';
@@ -19,6 +23,8 @@ import { FakeDocker, LINK, fakeContext } from './helpers/fake-docker.js';
 import { startStubOrigin } from './helpers/stub-origin.js';
 
 const PACKAGE = fileURLToPath(new URL('../packages/cli/', import.meta.url));
+/** What makes a stub a Foliwake server. */
+const FOLIWAKE = { '/api/version': { body: '{"api":1}' } };
 /** Nothing listens there. */
 const NOBODY = 'http://127.0.0.1:9';
 
@@ -29,6 +35,19 @@ describe('commands are printed as the reader runs them', () => {
     assert.equal(typedCommand({ ...attended, runner: 'npx' }), 'npx foliwake');
     assert.equal(typedCommand({ ...attended, runner: 'pnpm dlx' }), 'pnpm dlx foliwake');
     assert.equal(typedCommand({ ...attended, runner: null }), 'foliwake');
+  });
+
+  test('a dependency runs with npx inside its project only', () => {
+    const exists = (file) => file === '/work/site/node_modules/.bin/foliwake';
+    const isOf = (dir, cwd) => isOfProject(dir, cwd, { exists });
+    const npm = '/work/site/node_modules/@foliwake/cli';
+    const pnpm = '/work/site/node_modules/.pnpm/@foliwake+cli@1.0.0/node_modules/@foliwake/cli';
+    for (const dir of [npm, pnpm]) {
+      assert.ok(isOf(dir, '/work/site'));
+      assert.ok(isOf(dir, '/work/site/content/en'));
+      assert.ok(!isOf(dir, '/work/other'));
+    }
+    assert.ok(!isOf('/usr/local/lib/node_modules/@foliwake/cli', '/work/site'));
   });
 
   test('a program and a log get `foliwake`, as before', () => {
@@ -86,7 +105,7 @@ describe('the servers that are offered', () => {
   };
   before(async () => {
     home = await cliHome();
-    server = await startStubOrigin();
+    server = await startStubOrigin(FOLIWAKE);
     // connectStep reads the sign-ins and FOLIWAKE_SERVER of this process's environment.
     saved = { ...process.env };
     for (const name of Object.keys(process.env)) if (name.startsWith('FOLIWAKE_')) delete process.env[name];
@@ -158,7 +177,7 @@ describe('the servers that are offered', () => {
   describe('a team server was used before, and one runs on this computer', () => {
     let team;
     before(async () => {
-      team = await startStubOrigin();
+      team = await startStubOrigin(FOLIWAKE);
     });
     after(() => team.close());
     const both = (wantsServer, known) => ({ wantsServer, local: [local()], known });
@@ -172,7 +191,7 @@ describe('the servers that are offered', () => {
         for (const known of [[team.origin], [team.origin, server.origin]]) {
           const run = await choose(ENTER, both(wantsServer, known));
           assert.deepEqual(listed(run).slice(0, 2), [
-            `${team.origin} — cook@example.com · last used`,
+            `${team.origin} — cook@example.com · default`,
             `kitchen-tour on this computer (${server.origin}) — ${known.length === 1 ? 'sign in' : 'cook@example.com'}`,
           ]);
           assert.deepEqual(listed(run).slice(2), ['Another server…', 'Not now']);
@@ -192,11 +211,27 @@ describe('the servers that are offered', () => {
       });
     }
 
-    test('the local one is the last used one: Enter takes it, by its name', async () => {
+    test('the local one is the default one: Enter takes it, by its name', async () => {
       const run = await choose(ENTER, both(true, [server.origin, team.origin]));
-      assert.match(run.screen, /● kitchen-tour on this computer \(\S+\) — cook@example\.com · last used/);
+      assert.match(run.screen, /● kitchen-tour on this computer \(\S+\) — cook@example\.com · default/);
       assert.equal(run.server, server.origin);
     });
+  });
+
+  test('another website at the address of a server is no server', async () => {
+    const pages = { '/api/version': { headers: { 'content-type': 'text/html' }, body: '<h1>A shop</h1>' } };
+    for (const routes of [{}, pages, { '/api/version': { status: 302, headers: { location: '/' } } }]) {
+      const website = await startStubOrigin(routes);
+      const run = await choose(ENTER, {
+        wantsServer: false,
+        local: [{ name: 'asleep', origin: website.origin }],
+        known: [website.origin],
+      });
+      await website.close();
+      assert.match(run.screen, /● Not now/);
+      assert.doesNotMatch(run.screen, /asleep/);
+      assert.equal(run.server, null);
+    }
   });
 
   test('a server with a sign-in that does not answer is named and not offered', async () => {
@@ -213,22 +248,31 @@ describe('the servers that are offered', () => {
       [/Give the server address/, KEY.ctrlC],
     ];
     const run = await choose(script, { wantsServer: true });
-    assert.match(run.said, /No Foliwake server was found on this computer; `foliwake docker install` sets one up\./);
+    assert.match(run.said, /No local server found; `foliwake docker install` sets one up\./);
     assert.deepEqual(run.signIns, []);
   });
 });
 
 describe('the servers in Docker on this computer', () => {
   const contextWith = (docker) => fakeContext({ docker });
-  const containerAt = (publicOrigin, more = {}) => ({ env: [`FOLIWAKE_PUBLIC_ORIGIN=${publicOrigin}`], ...more });
+  const containerAt = (publicOrigin, more = {}) => ({
+    env: [`FOLIWAKE_PUBLIC_ORIGIN=${publicOrigin}`],
+    ports: [{ port: Number(new URL(publicOrigin).port) }],
+    ...more,
+  });
 
   test('running instances with an address of this computer', async () => {
     const docker = new FakeDocker();
     docker.addContainer({ project: 'kitchen-tour', ...containerAt('http://localhost:8080') });
     docker.addContainer({ project: 'asleep', ...containerAt('http://localhost:8081', { state: 'exited' }) });
     docker.addContainer({ project: 'public', ...containerAt('https://foliwake.example.com') });
+    docker.addContainer({ project: 'moved', ...containerAt('http://localhost:8082', { ports: [{ port: 9000 }] }) });
+    const elsewhere = { ports: [{ port: 8083, host: '192.168.1.5' }] };
+    docker.addContainer({ project: 'elsewhere', ...containerAt('http://localhost:8083', elsewhere) });
     const made = contextWith(docker);
     assert.deepEqual(await localServers(made.ctx), [{ name: 'kitchen-tour', origin: 'http://localhost:8080' }]);
+    docker.engineHost = 'ssh://me@example.com';
+    assert.deepEqual(await localServers(made.ctx), [], 'that Docker is on another computer');
     made.remove();
   });
 
@@ -345,16 +389,85 @@ describe('docker install in a terminal', () => {
     };
     const home = await cliHome();
     cleanups.push(home.cleanup);
-    assert.equal(await next(home.cwd), 'Next: foliwake create my-site');
+    const here = '--server http://localhost:8080';
+    assert.equal(await next(home.cwd), `Next: foliwake create my-site ${here}`);
     await writeFile(path.join(home.cwd, 'foliwake.config.json'), '{}');
-    assert.equal(await next(home.cwd), 'Next: foliwake connect');
+    assert.equal(await next(home.cwd), `Next: foliwake connect ${here}`);
     await mkdir(path.join(home.cwd, '.foliwake'));
     const link = (server) => JSON.stringify({ server, site: 'kitchen', org: 'default' });
     await writeFile(path.join(home.cwd, '.foliwake/connection.json'), link('http://localhost:8080'));
     assert.equal(await next(home.cwd), 'Next: foliwake preview');
     await writeFile(path.join(home.cwd, '.foliwake/connection.json'), link('https://foliwake.example'));
-    assert.equal(await next(home.cwd), 'Next: foliwake create my-site', 'this project has its server');
+    assert.equal(await next(home.cwd), `Next: foliwake create my-site ${here}`, 'this project has its server');
     assert.ok((await readdir(home.cwd)).includes('foliwake.config.json'));
+  });
+});
+
+describe('the summary of an install', () => {
+  const plan = {
+    name: 'prod',
+    image: 'x',
+    bind: '127.0.0.1',
+    port: 8081,
+    publicOrigin: 'https://foliwake.example.com',
+    domain: 'example.com',
+    storage: { kind: 'volume' },
+    jaeger: null,
+    otlp: null,
+  };
+  const valueOf = (name, more) =>
+    planLines({ ...plan, ...more })
+      .find((line) => line.startsWith(name))
+      ?.slice(11);
+
+  test('a public address: the domain and the port that a proxy needs; who reaches it', () => {
+    assert.equal(valueOf('Domain'), '<site>.live.example.com');
+    assert.equal(valueOf('Reachable'), 'from this computer only, at 127.0.0.1:8081');
+    assert.equal(valueOf('Reachable', { bind: '::1' }), 'from this computer only, at [::1]:8081');
+    assert.equal(valueOf('Reachable', { bind: '0.0.0.0' }), 'from everywhere, at 0.0.0.0:8081');
+    assert.equal(valueOf('Reachable', { bind: '192.168.1.5' }), 'at 192.168.1.5:8081');
+  });
+
+  test('S3: the region, the buckets and who makes them; no secret of an address', () => {
+    const s3 = { kind: 's3', endpoint: 'https://me:pass@s3.example.com/eu?sig=hidden', region: 'eu-1' };
+    const storage = { ...s3, bucket: 'foliwake-{org}-{site}', createBuckets: true };
+    const otlp = { endpoint: 'https://otlp.example.com/v1?key=hidden', headers: null };
+    assert.equal(valueOf('Sites', { storage }), 'at https://s3.example.com/eu, region eu-1');
+    assert.equal(valueOf('Buckets', { storage }), 'foliwake-{org}-{site}; the server creates them');
+    const own = { ...storage, createBuckets: false };
+    assert.equal(valueOf('Buckets', { storage: own }), 'foliwake-{org}-{site}; you create them');
+    const shown = `${planLines({ ...plan, storage, otlp }).join('\n')}${planSummary({ ...plan, storage, otlp })}`;
+    assert.doesNotMatch(shown, /pass|hidden/);
+  });
+});
+
+describe('a site with the id of the folder is there already', () => {
+  const ask = async (script, sites, question = askConnect) => {
+    const term = terminalIO(process.cwd(), process.env, script);
+    const on = { server: 'https://foliwake.example', site: 'kitchen', mayCreate: true, sites };
+    return { answer: await question(term.io.prompts, on), screen: term.screen() };
+  };
+
+  test('Enter neither creates nor links; both are offered, with the id', async () => {
+    const { answer, screen } = await ask([[/already/, KEY.enter]], ['kitchen']);
+    assert.equal(answer, null);
+    assert.match(screen, /There is a site "kitchen" on https:\/\/foliwake\.example already/);
+    assert.match(screen, /○ Link the existing site "kitchen"[^]*○ Create a site with another id[^]*● Not now/);
+  });
+
+  test('without one Enter creates it, as before', async () => {
+    const { answer } = await ask([[/Site on/, KEY.enter]], ['other']);
+    assert.deepEqual(answer, { create: 'kitchen' });
+  });
+
+  test('another id: a taken one is refused, the suggestion is free', async () => {
+    const question = { rejected: 'kitchen', why: 'is taken', suggestion: 'kitchen-2', taken: ['kitchen'] };
+    const script = [
+      [/Id of the new site/, `kitchen${KEY.enter}`],
+      [/There is a site "kitchen" already/, `\x15${KEY.enter}`],
+    ];
+    const { answer } = await ask(script, [], (prompts) => askNewSiteId(prompts, question));
+    assert.equal(answer, 'kitchen-2');
   });
 });
 
@@ -366,18 +479,14 @@ describe('the end of connect', () => {
   test('without a repository: one next step, and where the rest is', () => {
     assert.deepEqual(nextSteps(siteCreateResult, { ...here, repository: null }), [
       'Next: foliwake preview',
-      `To deploy from GitHub, with CI keys: ${GUIDE}`,
+      `Deploy from GitHub: ${GUIDE}`,
     ]);
   });
 
   test('with a repository: the same next step first, then its steps with the values of this site', () => {
     const repository = 'https://github.com/acme/my-site';
     const lines = nextSteps(siteCreateResult, { ...here, repository });
-    assert.deepEqual(lines.slice(0, 3), [
-      'Next: foliwake preview',
-      '',
-      `To deploy from ${repository} (guide: ${GUIDE}):`,
-    ]);
+    assert.deepEqual(lines.slice(0, 3), ['Next: foliwake preview', '', `Deploy from ${repository} (guide: ${GUIDE}):`]);
     const text = lines.join('\n');
     assert.match(text, /`foliwake credential set MY_SITE__CODE_TOKEN --from-stdin`/);
     assert.match(text, /`foliwake account keys create --site my-site --label github-actions --server \S+example`/);
@@ -386,23 +495,40 @@ describe('the end of connect', () => {
       'FOLIWAKE_SITE_ID=my-site',
       'FOLIWAKE_PREVIEW_URL=https://my-site.preview.example.com/',
       'FOLIWAKE_PRODUCTION_URL=https://my-site.example.com/',
-      'BRANCH_PREVIEWS_ENABLED=true',
-      'FRONTEND_PRODUCTION_DEPLOY_ENABLED=true',
     ]) {
       assert.ok(lines.includes(`       ${variable}`), variable);
     }
+    const turnOn = lines.slice(lines.findIndex((line) => line.startsWith('  4. Turn on what you want')) + 1);
+    assert.deepEqual(turnOn, [
+      '       BRANCH_PREVIEWS_ENABLED=true: every branch gets a preview',
+      '       FRONTEND_PRODUCTION_DEPLOY_ENABLED=true: a merge to main goes live when its checks pass',
+    ]);
+  });
+
+  test('GitHub cannot reach a server on this computer: one line, no steps', () => {
+    const local = { server: 'http://localhost:8080', folder: process.cwd(), repository: 'https://github.com/a/b' };
+    assert.deepEqual(nextSteps(siteCreateResult, local), [
+      'Next: foliwake preview',
+      '',
+      `GitHub cannot reach a server on your computer. Once you have a public one: ${GUIDE}`,
+    ]);
   });
 
   test('a site without code has no preview yet: its code comes first', () => {
     const waiting = { ...siteCreateResult, releaseOne: { state: 'waiting' } };
     const [next] = nextSteps(waiting, { ...here, repository: null });
-    assert.equal(next, 'Next, after your first commit: foliwake code prepare, then foliwake preview');
+    assert.match(
+      next,
+      /^Next: this site has no code, which a preview needs\. .*512 KiB.* connect --create <id> --force$/,
+    );
+    const [push] = nextSteps(waiting, { ...here, repository: 'https://github.com/a/b' });
+    assert.equal(push, 'Next: push your code to https://github.com/a/b, then foliwake code prepare');
   });
 
   test('from `create`, which runs beside the new folder: the way into it', () => {
     const folder = path.join(process.cwd(), 'my kitchen');
     const [next] = nextSteps(siteCreateResult, { server: SERVER, folder, repository: null });
-    assert.equal(next, "Next: cd 'my kitchen' && foliwake preview");
+    assert.equal(next, "Then: cd 'my kitchen' && foliwake preview");
   });
 
   test('not connected by `create`: nothing was named, so the command names nothing', () => {

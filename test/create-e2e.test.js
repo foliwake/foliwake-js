@@ -99,9 +99,7 @@ describe('create-foliwake, end to end', () => {
       '  npx @foliwake/site-check            re-check after every change; the platform runs the same checks',
       '  npx foliwake dev --watch            the local preview at http://127.0.0.1:3000/ (runs the engine in Docker)',
       '  Push the repository to GitHub and link this folder to your site with `npx foliwake connect` ' +
-        '(README.md, "Connect to Foliwake"):',
-      "    every branch gets a preview with the site's content; " +
-        "a merge to main goes to the site's preview, then Release in the admin.",
+        '(README.md, "Connect to Foliwake")',
       '',
     ]);
     assert.doesNotMatch(created.stdout, /@foliwake\/cli|not public yet|npm i -g/, 'npx runs the CLI');

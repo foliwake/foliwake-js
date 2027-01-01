@@ -24,7 +24,7 @@ import {
   checkProjectSettings,
   readProjectSettings,
 } from './project-settings.js';
-import { setting } from './settings.js';
+import { isLoopbackHost, setting } from './settings.js';
 
 import type { CoreCaller, Grant, Operation, SiteCreateResult } from './core-types.js';
 import { announce } from './project-folder.js';
@@ -191,13 +191,13 @@ export interface KnownServer {
   /** The signed-in account's e-mail address, when the server said it. */
   account: string | null;
   /** The default server: the first `login`, or the one `servers use` chose. */
-  lastUsed: boolean;
+  isDefault: boolean;
   /** How it is named in a list instead of its origin ("Foliwake Cloud (cloud)"). */
   title?: string;
 }
 
 /**
- * The servers to offer: those signed in to (the last used first, then by origin; a
+ * The servers to offer: those signed in to (the default first, then by origin; a
  * FOLIWAKE_SERVER with FOLIWAKE_TOKEN counts), then those signed out of, then Foliwake Cloud
  * when not signed in to it (`withCloud`). Reads no token.
  */
@@ -216,14 +216,14 @@ export async function knownServers(
     if (!origin) continue;
     // Signed in only where its token was issued: a "cloud" sign-in made elsewhere needs a new login.
     if (issuerOf(name, profile) !== origin)
-      moved.push(titled({ origin, signedIn: false, account: null, lastUsed: false }));
+      moved.push(titled({ origin, signedIn: false, account: null, isDefault: false }));
     else if (!signed.some((known) => known.origin === origin))
       signed.push(
         titled({
           origin,
           signedIn: true,
           account: typeof profile.email === 'string' ? profile.email : null,
-          lastUsed: name === profiles.default,
+          isDefault: name === profiles.default,
         }),
       );
   }
@@ -231,24 +231,24 @@ export async function knownServers(
   if (envServer && setting('TOKEN', env)) {
     const origin = nameOrigin(envServer, env);
     if (origin && !signed.some((known) => known.origin === origin))
-      signed.push(titled({ origin, signedIn: true, account: null, lastUsed: false }));
+      signed.push(titled({ origin, signedIn: true, account: null, isDefault: false }));
   }
-  signed.sort((a, b) => Number(b.lastUsed) - Number(a.lastUsed) || a.origin.localeCompare(b.origin));
+  signed.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.origin.localeCompare(b.origin));
   const all = [...signed];
   for (const entry of moved) if (!all.some((known) => known.origin === entry.origin)) all.push(entry);
   for (const name of profiles.signedOut) {
     const origin = nameOrigin(name, env);
     if (origin && !all.some((known) => known.origin === origin))
-      all.push(titled({ origin, signedIn: false, account: null, lastUsed: false }));
+      all.push(titled({ origin, signedIn: false, account: null, isDefault: false }));
   }
   if (withCloud && !all.some((known) => known.origin === cloud))
-    all.push(titled({ origin: cloud, signedIn: false, account: null, lastUsed: false }));
+    all.push(titled({ origin: cloud, signedIn: false, account: null, isDefault: false }));
   return all;
 }
 
 /** How a server is shown in a list: its name or origin, the account and whether it was used last. */
 export function serverLabel(server: KnownServer): string {
-  const notes = [server.account, server.lastUsed ? 'last used' : null, server.signedIn ? null : 'signed out'].filter(
+  const notes = [server.account, server.isDefault ? 'default' : null, server.signedIn ? null : 'signed out'].filter(
     Boolean,
   );
   const name = server.title ? `${server.title}, ${server.origin}` : server.origin;
@@ -293,26 +293,32 @@ export async function chooseServer(
 /** How to connect a repository on GitHub and make a CI key: for those who need it, out of the way of the others. */
 const GITHUB_GUIDE = 'https://docs.foliwake.org/guide/branch-previews#connect-the-repository';
 
-/** The repository variables of the workflows: the server, the site id and the addresses the server gave it. */
+/** The repository variables that the workflows need: the server, the site id and the addresses the server gave it. */
 function workflowVariables(server: string, { site, addresses }: SiteCreateResult): string[] {
   const variables = [`FOLIWAKE_SERVER=${server}`, `FOLIWAKE_SITE_ID=${site}`];
   if (addresses.preview) variables.push(`FOLIWAKE_PREVIEW_URL=${addresses.preview}`);
   if (addresses.live) variables.push(`FOLIWAKE_PRODUCTION_URL=${addresses.live}`);
-  return [...variables, 'BRANCH_PREVIEWS_ENABLED=true', 'FRONTEND_PRODUCTION_DEPLOY_ENABLED=true'];
+  return variables;
 }
 
 /** What is left to do by hand before commits of the site's repository reach the server, with this site's values. */
 function repositorySteps(repository: string, server: string, result: SiteCreateResult): string[] {
   const { site, addresses } = result;
+  if (isLoopbackHost(new URL(server).host)) {
+    return [`GitHub cannot reach a server on your computer. Once you have a public one: ${GITHUB_GUIDE}`];
+  }
   return [
-    `To deploy from ${repository} (guide: ${GITHUB_GUIDE}):`,
+    `Deploy from ${repository} (guide: ${GITHUB_GUIDE}):`,
     '  1. The server fetches it over HTTPS. A public repository needs nothing more; a private one a read token: ' +
       `\`${C} credential set ${codeTokenName(site)} --from-stdin\`.`,
     `  2. A CI key: \`${C} account keys create --site ${site} --label github-actions --server ${server}\`. It is the ` +
       'secret FOLIWAKE_TOKEN of the GitHub environments `branch-previews` and `production`.',
     '  3. Repository variables:',
     ...workflowVariables(server, result).map((variable) => `       ${variable}`),
-    ...(addresses.branchPattern ? [`Branches are shown at ${addresses.branchPattern}`] : []),
+    '  4. Turn on what you want, each with a variable of its own:',
+    '       BRANCH_PREVIEWS_ENABLED=true: every branch gets a preview' +
+      (addresses.branchPattern ? `, at ${addresses.branchPattern}` : ''),
+    '       FRONTEND_PRODUCTION_DEPLOY_ENABLED=true: a merge to main goes live when its checks pass',
   ];
 }
 
@@ -322,21 +328,31 @@ export function inFolder(folder: string, cwd: string = process.cwd()): string {
   return relative ? `cd ${shellWord(relative)} && ` : '';
 }
 
-/** A site without code has nothing to build a preview with yet. */
-function nextCommand({ releaseOne }: SiteCreateResult, folder: string): string {
+interface SiteSteps {
+  repository: string | null;
+  server: string;
+  folder: string;
+}
+
+/** A preview needs the code of the site, which the server has from the folder's commit or from a repository. */
+function nextStep({ releaseOne }: SiteCreateResult, { repository, folder }: SiteSteps): string {
   const go = inFolder(folder);
-  if (releaseOne.state === 'done') return `Next: ${go}${C} preview`;
-  return `Next, after your first commit: ${go}${C} code prepare, then ${C} preview`;
+  // `create` has printed its own next steps before.
+  const lead = go ? 'Then' : 'Next';
+  if (releaseOne.state === 'done') return `${lead}: ${go}${C} preview`;
+  if (repository !== null) return `${lead}: push your code to ${repository}, then ${go}${C} code prepare`;
+  return (
+    `${lead}: this site has no code, which a preview needs. Create another one from a commit (at most ` +
+    `${MAX_BUNDLE_BYTES / 1024} KiB of Git history): ${go}${C} connect --create <id> --force`
+  );
 }
 
 /** After `site create`: the one next step, then the steps of the site's repository, or a link for who wants one. */
-export function nextSteps(
-  result: SiteCreateResult,
-  { repository, server, folder }: { repository: string | null; server: string; folder: string },
-): string[] {
-  const next = nextCommand(result, folder);
+export function nextSteps(result: SiteCreateResult, steps: SiteSteps): string[] {
+  const { repository, server } = steps;
+  const next = nextStep(result, steps);
   if (repository !== null) return [next, '', ...repositorySteps(repository, server, result)];
-  return [next, `To deploy from GitHub, with CI keys: ${GITHUB_GUIDE}`];
+  return [next, `Deploy from GitHub: ${GITHUB_GUIDE}`];
 }
 
 /** The signed-in caller of the server a request names. */

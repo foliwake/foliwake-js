@@ -27,7 +27,7 @@ A note needs only text; the title is optional.
 - Edit a page or a block.
 - Check it locally with `npx @foliwake/site-check`.
 - Push a branch: the branch preview shows it.
-- Merge into main: the preview is rebuilt, and you release it in the admin.
+- Merge into main: when every page builds without problems, it goes live.
 
 :::
 

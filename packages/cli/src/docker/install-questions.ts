@@ -3,7 +3,14 @@
 // was answered a moment ago.
 import { askerOf } from './asker.js';
 import type { Asker, DockerContext } from './context.js';
-import { type InstallPlan, type InstallRequest, type PlanContext, planInstall } from './install-plan.js';
+import {
+  type InstallPlan,
+  type InstallRequest,
+  type PlanContext,
+  type StoragePlan,
+  planInstall,
+  shownAddress,
+} from './install-plan.js';
 
 /** The same questions; the answers of the first round are given again in the second, each once. */
 class TwoRounds {
@@ -53,20 +60,45 @@ class TwoRounds {
 
 function tracesWords({ jaeger, otlp }: InstallPlan): string {
   if (jaeger) return `Jaeger at http://127.0.0.1:${jaeger.port}`;
-  return otlp ? otlp.endpoint : 'off';
+  return otlp ? `sent to ${shownAddress(otlp.endpoint)}` : 'off';
+}
+
+const LOOPBACK = new Set(['127.0.0.1', '::1']);
+const ANY_ADDRESS = new Set(['0.0.0.0', '::']);
+
+const published = (bind: string, port: number): string => `${bind.includes(':') ? `[${bind}]` : bind}:${port}`;
+
+/** Who reaches the server, and at which port when the address does not say it (a proxy needs it). */
+function reachWords({ bind, port, publicOrigin }: InstallPlan): string {
+  const isPlain = bind === '127.0.0.1' && publicOrigin === `http://localhost:${port}`;
+  if (isPlain) return 'from this computer only';
+  const where = published(bind, port);
+  if (LOOPBACK.has(bind)) return `from this computer only, at ${where}`;
+  return ANY_ADDRESS.has(bind) ? `from everywhere, at ${where}` : `at ${where}`;
+}
+
+/** The storage; with S3 also what the server makes there, which may cost money. */
+function storageLines(storage: StoragePlan): Array<[string, string]> {
+  if (storage.kind === 'volume') return [['Sites', 'in a Docker volume of this computer']];
+  const made = storage.createBuckets ? 'the server creates them' : 'you create them';
+  return [
+    ['Sites', `at ${shownAddress(storage.endpoint)}, region ${storage.region}`],
+    ['Buckets', `${storage.bucket}; ${made}`],
+  ];
 }
 
 /** What was decided, for a person who may never have thought about it; no secret. */
 export function planLines(plan: InstallPlan): string[] {
-  const { name, bind, port, publicOrigin, storage, cache } = plan;
+  const { name, bind, publicOrigin, domain, storage, cache } = plan;
   const lines: Array<[string, string]> = [
     ['Name', name],
     ['Address', publicOrigin],
-    ['Reachable', bind === '127.0.0.1' ? 'from this computer only' : `from everywhere (${bind}:${port})`],
-    ['Sites', storage.kind === 's3' ? `in ${storage.endpoint}` : 'in a Docker volume of this computer'],
+    ...(domain ? [['Domain', `<site>.live.${domain}`] as [string, string]] : []),
+    ['Reachable', reachWords(plan)],
+    ...storageLines(storage),
     ['Traces', tracesWords(plan)],
   ];
-  if (cache?.cachePort) lines.push(['Cache', `Varnish on port ${cache.cachePort}`]);
+  if (cache?.cachePort) lines.push(['Cache', `Varnish at ${published(bind, cache.cachePort)}`]);
   return lines.map(([what, value]) => `${what.padEnd(11)}${value}`);
 }
 

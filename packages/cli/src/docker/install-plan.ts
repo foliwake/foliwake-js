@@ -96,6 +96,13 @@ export function originProblem(value: string): string | null {
   return `"${value}" is not an http(s) origin such as https://foliwake.example.com (no path, no trailing slash).`;
 }
 
+/** An address as it may be shown: a name, a password or a query in it can be a secret. */
+export function shownAddress(value: string): string {
+  if (!URL.canParse(value)) return '(an address that cannot be read)';
+  const { origin, pathname } = new URL(value);
+  return pathname === '/' ? origin : `${origin}${pathname}`;
+}
+
 const HTTP_ADDRESS = /^https?:\/\/\S+$/;
 const httpAddressProblem = (value: string): string | undefined =>
   HTTP_ADDRESS.test(value) ? undefined : 'An http(s) address';
@@ -473,11 +480,11 @@ export function planEnv(plan: InstallPlan): EnvValues {
 export function planSummary(plan: InstallPlan): string {
   let data = `data volume ${dataVolume(plan.name)}`;
   if (plan.reuseData) data = `existing ${data}`;
-  else if (plan.storage.kind === 's3') data = `S3 ${plan.storage.endpoint}`;
+  else if (plan.storage.kind === 's3') data = `S3 ${shownAddress(plan.storage.endpoint)}`;
   const traces = plan.jaeger
     ? `Jaeger http://127.0.0.1:${plan.jaeger.port}`
     : plan.otlp
-      ? `OTLP ${plan.otlp.endpoint}`
+      ? `OTLP ${shownAddress(plan.otlp.endpoint)}`
       : 'no traces';
   const cache = plan.cache?.cachePort ? ` · Varnish ${plan.bind}:${plan.cache.cachePort}` : '';
   const address = `${plan.publicOrigin} (${plan.bind}:${plan.port})`;

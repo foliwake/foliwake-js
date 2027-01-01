@@ -87,8 +87,8 @@ git add -A && git commit -m "Describe the change"
 With the repository connected to your site (below):
 
 - **Push a branch** → the branch preview `https://<branch>--<site>--<org>.<branch host domain>/` shows the site's pages with that branch's code. Deleting the branch removes its preview.
-- **Merge into `main`** → the checks run, the server prepares a code release from exactly that commit and rebuilds every page with it in the site's **preview**. Live does not change.
-- **Release** → review the preview, then release it in the Foliwake admin: *Frontend → New code → Release*. A rollback is in the same place (or `foliwake release rollback`, by an admin of the site).
+- **Merge into `main`** → the checks run, the server prepares a code release from exactly that commit and rebuilds every page with it in the site's **preview**. When every page builds without problems, it goes **live** (the site setting `codeRelease: auto`, the default; with `manual` live does not change).
+- **Release** → with `codeRelease: manual`, or when a page had a problem: review the preview, then release it in the Foliwake admin: *Frontend → New code → Release*. A rollback is in the same place (or `foliwake release rollback`, by an admin of the site).
 
 ## Connect to Foliwake
 

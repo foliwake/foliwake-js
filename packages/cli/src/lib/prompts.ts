@@ -15,7 +15,7 @@ export interface ServerEntry {
   signedIn: boolean;
   /** The signed-in account's e-mail address, when known. */
   account: string | null;
-  lastUsed: boolean;
+  isDefault: boolean;
   /** Shown instead of the origin (Foliwake Cloud: "Foliwake Cloud (cloud)"). */
   title?: string;
 }
@@ -33,9 +33,9 @@ export interface ServerQuestion {
 const OTHER = '\0other';
 const NOT_NOW = '\0no';
 
-/** A server in a list: its title or origin, then its account and "last used", or "sign in". */
+/** A server in a list: its title or origin, then its account and "default", or "sign in". */
 export function serverChoiceLabel(server: ServerEntry): string {
-  const signedNotes = [server.account, server.lastUsed ? 'last used' : null].filter(Boolean).join(' · ');
+  const signedNotes = [server.account, server.isDefault ? 'default' : null].filter(Boolean).join(' · ');
   const notes = server.signedIn ? signedNotes : 'sign in';
   const name = server.title ?? server.origin;
   return notes ? `${name} — ${notes}` : name;
@@ -99,26 +99,43 @@ export async function askConnect(
   { server, site, mayCreate, sites }: { server: string; site: string; mayCreate: boolean; sites: readonly string[] },
 ): Promise<{ create: string } | { link: string } | null> {
   const options: Array<{ value: string; label: string; hint?: string }> = [];
-  if (mayCreate) options.push(createOption(site));
-  if (sites.length)
+  // A site with the folder's id may be this project's or another one: that is for the person to say.
+  const isTaken = sites.includes(site);
+  if (isTaken) options.push({ value: 'own', label: `Link the existing site "${site}"` });
+  if (mayCreate)
+    options.push(isTaken ? { value: 'create', label: 'Create a site with another id' } : createOption(site));
+  if (sites.length > (isTaken ? 1 : 0))
     options.push({ value: 'link', label: 'Link an existing site', hint: `${sites.length} you may develop` });
   options.push({ value: 'no', label: 'Not now' });
-  const choice = await select<string>({ ...io, message: `Site on ${server}`, initialValue: options[0].value, options });
+  const message = isTaken ? `There is a site "${site}" on ${server} already` : `Site on ${server}`;
+  const initialValue = isTaken ? 'no' : options[0].value;
+  const choice = await select<string>({ ...io, message, initialValue, options });
   if (isCancel(choice) || choice === 'no') return null;
   if (choice === 'create') return { create: site };
+  if (choice === 'own') return { link: site };
   const sitesList = sites.map((id) => ({ value: id, label: id }));
   const picked = await select<string>({ ...io, message: 'Which site?', options: sitesList });
   return isCancel(picked) ? null : { link: picked };
 }
 
-/** The folder's id does not fit a new site: the id to create it with (Enter takes the suggestion); null: cancelled. */
-export async function askNewSiteId(io: PromptStreams, rejected: string, suggestion: string): Promise<string | null> {
+export interface NewSiteId {
+  /** The folder's id, and why a new site cannot have it. */
+  rejected: string;
+  why: string;
+  suggestion: string;
+  taken: readonly string[];
+}
+
+/** The id to create a site with, when it cannot have the folder's (Enter takes the suggestion); null: cancelled. */
+export async function askNewSiteId(io: PromptStreams, question: NewSiteId): Promise<string | null> {
+  const { rejected, why, suggestion, taken } = question;
+  const problem = (id: string) => (taken.includes(id) ? `There is a site "${id}" already.` : createdSiteIdProblem(id));
   const typed = await text({
     ...io,
-    message: `Id of the new site ("${rejected}" does not fit). ${CREATED_SITE_ID_RULE}`,
+    message: `Id of the new site ("${rejected}" ${why}). ${CREATED_SITE_ID_RULE}`,
     placeholder: suggestion,
     defaultValue: suggestion,
-    validate: (value) => (value ? (createdSiteIdProblem(value) ?? undefined) : undefined),
+    validate: (value) => (value ? (problem(value) ?? undefined) : undefined),
   });
   if (isCancel(typed)) return null;
   return typed || suggestion;

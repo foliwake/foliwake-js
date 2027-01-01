@@ -3,7 +3,7 @@
 // sign-in when it is needed (as `login`), then a new site (offered to admins), an existing one, or not now.
 // Without a terminal: only --create-site or --link-site, on the server `site create` would choose. Runs the
 // same code as `site create` and `site link` in the new folder.
-import { createdSiteIdProblem } from '@foliwake/core-contract';
+import { CREATED_SITE_ID_MAX, createdSiteIdProblem } from '@foliwake/core-contract';
 import { localSiteId, suggestSiteId } from 'create-foliwake';
 
 import {
@@ -20,7 +20,7 @@ import {
 import type { LocalServer } from './docker/local-servers.js';
 import { terminalQuestions } from './connect-prompts.js';
 import { type PromptStreams, askConnect, askNewSiteId, askServer } from './lib/prompts.js';
-import { shellWord } from './lib/shell-word.js';
+import { onServer, shellWord } from './lib/shell-word.js';
 import { cloudConfigured, serverOrigin } from './remote/servers.js';
 import { serverOffer } from './server-offer.js';
 import { COMMAND, setting } from './settings.js';
@@ -121,7 +121,7 @@ async function chosenServer(step: ConnectStep, known: KnownServer[], io: Connect
   for (const origin of silent) io.err(`${origin} does not answer now, so it is not offered.`);
   const wantsServer = step.wantsServer === true;
   if (wantsServer && servers.length === 0) {
-    io.out(`No Foliwake server was found on this computer; \`${COMMAND} docker install\` sets one up.`);
+    io.out(`No local server found; \`${COMMAND} docker install\` sets one up.`);
   }
   const message = wantsServer ? 'Which Foliwake server?' : 'Connect to a Foliwake server?';
   return askServer(step.prompts, servers, (typed) => serverOrigin(typed), { message, chosen, wantsServer });
@@ -131,8 +131,7 @@ async function chosenServer(step: ConnectStep, known: KnownServer[], io: Connect
 const NO_COMMIT =
   'This folder has no Git commit yet, so a new site would start without code. To send the code with the site, ' +
   'commit first (`git init -b main` unless the folder is a repository of its own already, `git add -A`, ' +
-  `\`git commit -m "Create the site"\`) and run \`${COMMAND} connect\` again; or connect now and run ` +
-  `\`${COMMAND} code prepare\` after your first commit.`;
+  `\`git commit -m "Create the site"\`) and run \`${COMMAND} connect\` again.`;
 
 /** The connect step; its exit status, or null when nothing ran (not now, a failed sign-in, no answer). */
 export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<number | null> {
@@ -156,7 +155,7 @@ export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<num
   if (!choices) return null;
   const answer = await askConnect(step.prompts, { server, site, ...choices });
   if (!answer) return null;
-  const chosen = 'create' in answer ? await newSiteId(step.prompts, site) : answer.link;
+  const chosen = 'create' in answer ? await newSiteId(step.prompts, site, choices.sites) : answer.link;
   if (chosen === null) return null;
   io.out('');
   return 'create' in answer ? run(server, chosen) : linkWith(step, io, chosen, server);
@@ -174,10 +173,22 @@ async function settingsAllow(step: ConnectStep, site: string, io: ConnectIO): Pr
   }
 }
 
+/** `id`, or with a number when a site has it already: `kitchen-2`. */
+function freeSiteId(id: string, taken: readonly string[]): string {
+  let free = id;
+  for (let count = 2; taken.includes(free); count++) {
+    const end = `-${count}`;
+    free = `${id.slice(0, CREATED_SITE_ID_MAX - end.length).replace(/-+$/, '')}${end}`;
+  }
+  return free;
+}
+
 /** The id of the new site: the folder's when a server accepts it, else the one asked for (null: cancelled). */
-async function newSiteId(prompts: PromptStreams, site: string): Promise<string | null> {
-  if (createdSiteIdProblem(site) === null) return site;
-  return askNewSiteId(prompts, site, suggestSiteId(site));
+async function newSiteId(prompts: PromptStreams, site: string, taken: readonly string[]): Promise<string | null> {
+  const fits = createdSiteIdProblem(site) === null;
+  if (fits && !taken.includes(site)) return site;
+  const why = fits ? 'is taken' : 'does not fit';
+  return askNewSiteId(prompts, { rejected: site, why, suggestion: freeSiteId(suggestSiteId(site), taken), taken });
 }
 
 async function linkWith(step: ConnectStep, io: ConnectIO, site: string, server: string): Promise<number> {
@@ -201,6 +212,5 @@ export interface LaterConnect {
 /** The command that links the new folder later: `cd <folder> && foliwake connect --create <id> …`. */
 export function laterConnectCommand({ cwd, target, site, link, server }: LaterConnect): string {
   const what = site === null ? '' : ` ${link ? '--link' : '--create'} ${shellWord(site)}`;
-  const on = server ? ` --server ${shellWord(server)}` : '';
-  return `${inFolder(target, cwd)}${COMMAND} connect${what}${on}`;
+  return `${inFolder(target, cwd)}${COMMAND} connect${what}${onServer(server)}`;
 }
