@@ -3,8 +3,9 @@
 import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
-import { Command, Flags } from '@oclif/core';
+import { Flags } from '@oclif/core';
 
+import { CliCommand } from '../cli-command.js';
 import { localRuntime } from '../local-runtime.js';
 import { COMMAND } from '../settings.js';
 import { getText } from '../update/http-get.js';
@@ -61,7 +62,7 @@ function installedVersion(folder: string): string | null {
 const ownNpm = (): string | null =>
   findNpm({ env: process.env, execPath: process.execPath, isExecutable: isExecutableFile });
 
-export default class Update extends Command {
+export default class Update extends CliCommand {
   static description = [
     `Update this CLI to the latest @foliwake/cli on npm (a server in Docker: \`${COMMAND} docker update\`)`,
     'On macOS and Linux a global npm install of this CLI is updated with npm, never with sudo. Other installs ' +
@@ -91,18 +92,9 @@ export default class Update extends Command {
       process.exitCode = exitCode;
       return result;
     } catch (error) {
-      if (error instanceof SelfUpdateRefused) this.refuse(error);
+      if (error instanceof SelfUpdateRefused) this.error(error.message, { exit: error.exitCode });
       throw error;
     }
-  }
-
-  /**
-   * Ends the command with the refusal's exit code. oclif's catch keeps a process.exitCode already set (with
-   * --json it reads no other), so it is set before the error is thrown.
-   */
-  private refuse(refusal: SelfUpdateRefused): never {
-    process.exitCode = refusal.exitCode;
-    this.error(refusal.message, { exit: refusal.exitCode });
   }
 
   /** The surroundings of the update; replaced in tests by a subclass. */

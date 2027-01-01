@@ -1,12 +1,13 @@
-import { Args, Command, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
 
+import { CliCommand } from '../cli-command.js';
 import { TOKEN_LIFETIME } from '../remote/device-login.js';
 import { ServerAddressError, defaultOrigin, serverDisplay, serverOrigin } from '../remote/servers.js';
 import { COMMAND } from '../settings.js';
 
 const NOT_REVOKED_HINT = `it then stays valid until ${TOKEN_LIFETIME}`;
 
-export default class Logout extends Command {
+export default class Logout extends CliCommand {
   static description = 'Revoke this computer’s sign-in to a Foliwake server and forget its token';
 
   static examples = [

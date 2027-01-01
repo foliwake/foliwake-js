@@ -1,12 +1,13 @@
 // `foliwake project publish` (project-publish.ts), and `foliwake publish` in a linked folder.
-import { Args, Command, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
 
+import { CliCommand } from '../../cli-command.js';
 import { writeRedirectJson } from '../../redirects/display.js';
 import { reviewFlags } from '../../redirects/review.js';
 import { projectErrorJson } from '../../remote/core-failure.js';
 import { terminalConfirm, yesFlag } from '../../terminal.js';
 
-export default class ProjectPublish extends Command {
+export default class ProjectPublish extends CliCommand {
   static summary = 'Publish the pages your last preview changed (or the pages of the given files and folders) to live';
 
   static description =

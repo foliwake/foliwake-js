@@ -110,13 +110,25 @@ export async function settleKinds(scan: FolderScan, target: FilesTarget, io: Con
   return files.map((file) => ({ path: file, reason: 'type' }));
 }
 
-/**
- * The tables that collections and redirects in the sent commit read from the source `sourceId` of
- * content/: a push carries them inline, whatever their size. The folder's own changes to collections/ do not count.
- */
-export async function contentTables(cwd: string, sourceId: string, commit: string): Promise<string[]> {
+/** The tables of content/ that the code of a commit names, by what reads them. */
+export interface CodeTables {
+  collections: string[];
+  redirects: string[];
+}
+
+/** The tables that `commit` names from the source `sourceId`. The folder's own changes to its code do not count. */
+export async function codeTables(cwd: string, sourceId: string, commit: string): Promise<CodeTables> {
   const collections = tablePathsOf(collectionInputs(await readCollectionTexts(cwd, commit)), sourceId);
   const redirects = redirectTables(await committedText(cwd, commit, 'site.yaml'), sourceId);
+  return { collections, redirects };
+}
+
+/**
+ * The tables that collections and redirects in the sent commit read from the source `sourceId` of
+ * content/: a push carries them inline, whatever their size.
+ */
+export async function contentTables(cwd: string, sourceId: string, commit: string): Promise<string[]> {
+  const { collections, redirects } = await codeTables(cwd, sourceId, commit);
   return [...new Set([...collections, ...redirects])].sort();
 }
 

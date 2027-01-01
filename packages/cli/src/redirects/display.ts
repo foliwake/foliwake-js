@@ -28,6 +28,22 @@ export function location(at: Problem['at']) {
   return `${at.source}/${at.path}${tab} row ${at.row}`;
 }
 
+/** What a result says of a table it did not take as it is: a message, or examples with where and what to do. */
+interface RefusedTable {
+  message?: string | null | undefined;
+  examples?: ReadonlyArray<{ at: Problem['at']; fix: string }> | undefined;
+}
+
+/**
+ * Why the server did not take a redirect table: its message, else the first example it gives, with the file and row
+ * and what to do there. Null: it says neither. One rule for every command that reports such a table.
+ */
+export function refusalReason({ message, examples }: RefusedTable): string | null {
+  if (message) return oneLine(message);
+  const first = examples?.[0];
+  return first ? oneLine(`${location(first.at)}. ${first.fix}`) : null;
+}
+
 function problemText(p: Problem) {
   const column = p.column ? `, ${p.column}` : '';
   const related = p.related ? ` See ${location(p.related)}.` : '';

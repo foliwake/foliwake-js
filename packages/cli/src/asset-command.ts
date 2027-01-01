@@ -6,8 +6,9 @@
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
-import { Command, Errors, Flags } from '@oclif/core';
+import { Errors, Flags } from '@oclif/core';
 
+import { CliCommand } from './cli-command.js';
 import { EndedCommand, type FailedFile, type FileReport, type Progress, problemOf } from './asset-report.js';
 import type { FilesClient } from './files/files-http.js';
 import type { AddOptions, AddedItem, Catalog, ItemSource, MediaItem } from './media/add-item.js';
@@ -38,7 +39,7 @@ export interface AssetTargetFlags {
   site?: string | undefined;
 }
 
-export abstract class AssetCommand extends Command {
+export abstract class AssetCommand extends CliCommand {
   static enableJsonFlag = true;
 
   static baseFlags = {
@@ -254,11 +255,11 @@ export abstract class AssetCommand extends Command {
   }
 
   protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {
-    if (error instanceof UsageError) return this.refuse(error.message, 2);
+    if (error instanceof UsageError) return this.refuse(error.message);
     if (error instanceof Errors.CLIError) {
-      const isEnd = error instanceof Errors.ExitError;
-      if (isEnd || !this.jsonEnabled()) return super.catch(error);
-      return this.refuse(error.message.replace(HELP_ADVICE, ''), error.oclif.exit ?? 2);
+      if (error instanceof Errors.ExitError || !this.jsonEnabled()) return super.catch(error);
+      this.say(error.message.replace(HELP_ADVICE, ''));
+      return super.catch(error);
     }
     const isSaid = error instanceof EndedCommand;
     const problem = isSaid ? error.problem : problemOf(await this.sayFailure(error, this.currentFile), error);
@@ -267,11 +268,15 @@ export abstract class AssetCommand extends Command {
     return this.exit(1);
   }
 
+  protected toErrorJson(error: Error) {
+    return { error: { problem: error.message.replace(HELP_ADVICE, ''), code: REFUSED_LINE } };
+  }
+
   /** Ends a command line that is refused. With --json too, whose answer says why and nothing else. */
-  private refuse(problem: string, exit: number): never {
+  private refuse(problem: string): never {
     this.say(problem);
     if (this.jsonEnabled()) this.logJson({ error: { problem, code: REFUSED_LINE } });
-    return this.exit(exit);
+    return this.exit(2);
   }
 
   /**

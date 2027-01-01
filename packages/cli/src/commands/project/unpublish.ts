@@ -1,9 +1,10 @@
 // `foliwake project unpublish` (project-publish.ts).
-import { Args, Command, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
 
+import { CliCommand } from '../../cli-command.js';
 import { terminalConfirm, yesFlag } from '../../terminal.js';
 
-export default class ProjectUnpublish extends Command {
+export default class ProjectUnpublish extends CliCommand {
   static summary = 'Take the pages of the given files and folders off live';
 
   static description =

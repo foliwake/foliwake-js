@@ -3,8 +3,9 @@
 // --create <id> or --link <id>. It runs the same code as `site create` and `site link` (create-connect.ts).
 import { execFileSync } from 'node:child_process';
 
-import { Command, Flags } from '@oclif/core';
+import { Flags } from '@oclif/core';
 
+import { CliCommand } from '../cli-command.js';
 import { ServerAddressError, serverOrigin } from '../remote/servers.js';
 import { COMMAND } from '../settings.js';
 import { insecureStorageFlag } from '../sign-in-flags.js';
@@ -33,7 +34,7 @@ function hasCommit(cwd: string): boolean {
   }
 }
 
-export default class Connect extends Command {
+export default class Connect extends CliCommand {
   static summary = 'Link this project folder to a site on your Foliwake server: a new one or an existing one';
 
   static description =

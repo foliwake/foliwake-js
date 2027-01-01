@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { Command } from '@oclif/core';
 
+import { CliCommand } from '../../cli-command.js';
 import { cliVersion } from '../../version.js';
 
 /** The bin of the app's own @foliwake/next, or null when the app has none. */
@@ -20,7 +20,7 @@ export function installedInit(cwd: string): string | null {
   }
 }
 
-export default class NextInit extends Command {
+export default class NextInit extends CliCommand {
   static summary = 'Set up Foliwake pages in this Next.js app (runs `npx @foliwake/next init`)';
 
   static description = `Takes the same flags as \`npx @foliwake/next init\`; \`foliwake next init --help\` lists them.

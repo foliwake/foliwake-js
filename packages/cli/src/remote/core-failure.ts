@@ -50,3 +50,14 @@ export function toCoreFailure(error: unknown): CoreFailure {
 export function harmlessFailure<T>(error: T): T | CoreFailure {
   return error instanceof CoreFailure ? new CoreFailure(harmlessAnswer(error.coreError), error) : error;
 }
+
+/**
+ * What the server answers to a write that the caller's role does not allow, said by a command that asked the role
+ * first (`sites.access`): the same code, and nothing was read or changed.
+ */
+export function roleForbids(action: string): CoreFailure {
+  const message =
+    `The role of this sign-in or key does not allow this operation on the site (it needs \`${action}\`). ` +
+    'Nothing was changed.';
+  return new CoreFailure({ code: 'ROLE_FORBIDS', category: 'forbidden', retryable: false, message });
+}

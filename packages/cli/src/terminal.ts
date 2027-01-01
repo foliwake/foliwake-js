@@ -38,7 +38,6 @@ export function plainSwitch(name: string) {
   return async (isGiven: boolean, { argv }: { argv: string[] }): Promise<boolean> => {
     const valued = argv.find((word) => word.startsWith(`--${name}=`));
     if (valued === undefined) return isGiven;
-    process.exitCode = 2; // with --json oclif exits 1 otherwise, whatever the error says
     throw new Errors.CLIError(`${valued}: --${name} takes no value; leave it out to say no. Nothing was changed.`, {
       exit: 2,
     });

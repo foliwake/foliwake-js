@@ -61,10 +61,21 @@ function pendingLine(status: SiteStatus): string {
   return `Pending    ${pending.length ? `${pending.join(', ')} — run \`${C} operation recover --wait\`` : 'nothing'}`;
 }
 
+/** How many page IDs the row of the last operation names; a larger operation gets its count and the first of them. */
+const PAGES_NAMED = 5;
+
+/** The pages of an operation in one row: all of a few, else how many and the first ones. */
+function pagesOfOperation(pages: readonly string[]): string {
+  if (pages.length === 0) return '';
+  if (pages.length <= PAGES_NAMED) return ` ${pages.join(', ')}`;
+  const first = pages.slice(0, PAGES_NAMED).join(', ');
+  return ` ${pages.length} pages (${first} and ${pages.length - PAGES_NAMED} more)`;
+}
+
 function lastOperationLines(status: SiteStatus): string[] {
   const last = status.operations.at(-1);
   if (last == null) return [];
-  const pages = last.pages.length ? ` ${last.pages.join(', ')}` : '';
+  const pages = pagesOfOperation(last.pages);
   return [`Last       ${last.kind}${pages} → ${last.state}${last.message ? ` (${last.message})` : ''}`];
 }
 

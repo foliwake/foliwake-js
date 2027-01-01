@@ -1,5 +1,4 @@
-import { Command } from '@oclif/core';
-
+import { CliCommand } from '../../cli-command.js';
 import { type Profiles, type ServerProfile, nameOrigin, readProfiles, serverDisplay } from '../../remote/servers.js';
 import { COMMAND } from '../../settings.js';
 
@@ -37,7 +36,7 @@ function lineOf(row: ServerRow): string {
   return `${row.default ? '*' : ' '} ${shown}  ${who}  ${orgs}  (${row.store})`;
 }
 
-export default class Servers extends Command {
+export default class Servers extends CliCommand {
   static description = 'List the Foliwake servers this computer is signed in to; * marks the default';
 
   static examples = ['<%= config.bin %> servers', '<%= config.bin %> servers --json'];
@@ -45,6 +44,7 @@ export default class Servers extends Command {
   static enableJsonFlag = true;
 
   async run(): Promise<unknown> {
+    await this.parse(Servers);
     const profiles = readProfiles();
     const rows = Object.entries(profiles.servers).map(([name, profile]) => rowOf(name, profile, profiles));
     if (rows.length === 0) this.log(`Not signed in to any server; \`${COMMAND} login <server>\` signs in.`);

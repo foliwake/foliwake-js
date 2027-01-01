@@ -35,7 +35,7 @@ import { followPublication } from './follow-publication.js';
 import { publishOneRelease } from './publish-one-release.js';
 import { redirectsText } from './redirect-changes.js';
 import { type LeftOutLanguages, leftOutLines } from './render/left-out-languages.js';
-import { sitemapLine } from './render/sitemap.js';
+import { type SitemapReport, sitemapLine } from './render/sitemap.js';
 import { requireKnownPages } from './release-diff/one-page.js';
 import { releaseChanged } from './release-diff/read-diff.js';
 import { notTold, previewContent } from './reviewed-content.js';
@@ -183,6 +183,8 @@ export interface PublishOutcome {
    * languages. A publication on the live code has them in `operation.result`.
    */
   leftOutLanguages?: LeftOutLanguages;
+  /** With new code: what the server says of the sitemap of the release. On the live code: in `operation.result`. */
+  sitemap?: SitemapReport;
 }
 
 const nothingDone = (exit: number): PublishOutcome => ({
@@ -376,6 +378,7 @@ async function publishWithCode(
   const live = await publishOneRelease(core, release, io);
   if (live === null) return nothingDone(0);
   const leftOut = live.leftOutLanguages ? { leftOutLanguages: live.leftOutLanguages } : {};
+  const sitemap = live.sitemap ? { sitemap: live.sitemap } : {};
   return {
     ...nothingDone(0),
     outcome: 'published',
@@ -383,6 +386,7 @@ async function publishWithCode(
     code: newCode.code,
     siteRelease: live.siteRelease,
     ...leftOut,
+    ...sitemap,
   };
 }
 
@@ -408,6 +412,10 @@ async function publishPages(request: PublishRequest, publication: Publication, i
   return operationOutcome(operation, { done: 'published', pages, exit: await finish(operation, io, verbs) });
 }
 
+/** A review of the table alone that adds, replaces, removes and leaves out no row. */
+const changesNothing = (review: Review, pages: readonly string[]): boolean =>
+  pages.length === 0 && review.total === 0 && review.omitted === 0;
+
 async function publishRedirects(
   request: PublishRequest,
   publication: Publication,
@@ -419,6 +427,11 @@ async function publishRedirects(
   const review = await reviewOf(core, { site, pages, expect: { live, preview } });
   if (pages.length) listPages(io, preview, pages, changed);
   for (const line of reviewLines(review, !!request.all)) io.out(line);
+  if (changesNothing(review, pages)) {
+    // Nothing to agree to: as `publish` without the flag, this is no refusal, with or without a terminal.
+    io.out(`${alreadyLive}.`);
+    return { ...nothingDone(0), review };
+  }
   if ((!request.yes && !request.confirm) || (review.omitted && request.yes && !request.acceptOmissions)) {
     io.err(review.omitted ? needsOmissions : 'Nobody can be asked here. Add --yes. Nothing was published.');
     return { ...nothingDone(2), review };

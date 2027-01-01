@@ -6,7 +6,7 @@
 import { Args } from '@oclif/core';
 
 import type { RollbackPlan } from '../../core-types.js';
-import { CoreCommand } from '../../core-command.js';
+import { type CommandLine, CoreCommand, type SiteAction } from '../../core-command.js';
 import { longWriteReport } from '../../render/operation-result.js';
 import { type RollbackInput, StepBackNeedsYes, decideStepBack } from '../../rollback-decision.js';
 import { allFlag, writeRedirectJson } from '../../redirects/display.js';
@@ -14,7 +14,11 @@ import { rollbackPlanLines } from '../../render/rollback-plan.js';
 import { rollbackComparison, StepBackRefused } from '../../rollback-step.js';
 import { terminalConfirm, yesFlag } from '../../terminal.js';
 
+const UNCHANGED = 'Nothing was changed.';
+
 export default class ReleaseRollback extends CoreCommand {
+  protected static readonly needs = 'release.rollback' as const;
+
   static description =
     'Restore earlier code, pages and redirects in a new live release. Without a release ID, go ' +
     'one step back (undo the latest change to live: the release live before it), after showing what changes and ' +
@@ -45,6 +49,12 @@ export default class ReleaseRollback extends CoreCommand {
 
   private redirects?: RollbackPlan['redirects'];
 
+  /** One step back shows its plan to every reader, and looks at the role itself before it asks. */
+  protected roleNeeded(line: CommandLine): SiteAction | null {
+    const stepsBack = line.args.to == null && line.flags.input == null;
+    return stepsBack ? null : super.roleNeeded(line);
+  }
+
   protected logJson = writeRedirectJson;
 
   protected toErrorJson(error: unknown) {
@@ -59,10 +69,10 @@ export default class ReleaseRollback extends CoreCommand {
       const { site } = await this.siteInput(flags.site);
       return { site, to: args.to as string, expect: { live: await this.expectedLive(site, flags) } };
     });
+    if (flags.input != null) this.checkInput(input);
     const plan = await rollbackComparison(this.core, { site: input.site, to: input.to });
     if (!plan) this.say('This server cannot compare releases. Rollback restores the whole release.');
-    if (plan && (plan.live !== input.expect.live || plan.to !== input.to))
-      this.error('The releases changed. Nothing was changed.');
+    if (plan) this.requireSameReleases(plan, input);
     if (plan?.redirects?.changes) this.redirects = plan.redirects;
     if (plan && this.redirects && !this.jsonEnabled()) {
       for (const line of rollbackPlanLines(plan, flags.all)) this.log(line);
@@ -70,6 +80,22 @@ export default class ReleaseRollback extends CoreCommand {
     if (!(await this.agreed(flags.yes, `Make ${input.to} live again, including code, pages and redirects?`)))
       return null;
     return this.rollBack(input, flags['wait-timeout']);
+  }
+
+  /** The comparison needs these fields before the server can validate the full rollback request. */
+  private checkInput(input: RollbackInput): void {
+    const fields = [input?.site, input?.to, input?.expect?.live];
+    if (fields.some((value) => typeof value !== 'string' || !value.trim())) {
+      this.error('--input requires site, to and expect.live as non-empty strings.', { exit: 2 });
+    }
+  }
+
+  /** A refusal (exit 1, also with --json): the comparison is not of the live release the caller expects. */
+  private requireSameReleases(plan: RollbackPlan, input: RollbackInput): void {
+    if (plan.live !== input.expect.live) {
+      this.error(`Live is ${plan.live}, not the release you expected (${input.expect.live}). ${UNCHANGED}`);
+    }
+    if (plan.to !== input.to) this.error(`The server compared another release than ${input.to}. ${UNCHANGED}`);
   }
 
   /** The rollback itself, followed to its commit and its cache refresh. */
@@ -104,7 +130,7 @@ export default class ReleaseRollback extends CoreCommand {
       this.redirects = decision.redirects;
       return this.rollBack(decision.input, flags['wait-timeout']);
     }
-    if (decision.kind === 'declined') this.log('Nothing was changed.');
+    if (decision.kind === 'declined') this.log(UNCHANGED);
     return decision.plan;
   }
 

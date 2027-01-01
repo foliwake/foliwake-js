@@ -1,5 +1,6 @@
-import { Command, Errors, Flags } from '@oclif/core';
+import { Errors, Flags } from '@oclif/core';
 
+import { CliCommand } from '../cli-command.js';
 import { devProblem, isRemote, withRemoteValue } from '../dev/flags.js';
 import type { StopListeners } from '../dev/signal-stop.js';
 import { UsageError } from '../dev/start.js';
@@ -51,7 +52,7 @@ const ENGINE_EXAMPLES = [
   '<%= config.bin %> dev --config foliwake.config.json --site a',
 ];
 
-export default class Dev extends Command {
+export default class Dev extends CliCommand {
   static summary = 'Serve working files with live diagnostics (http://127.0.0.1:3000)';
 
   static description = ENGINE

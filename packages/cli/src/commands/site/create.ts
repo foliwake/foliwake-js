@@ -1,9 +1,11 @@
 // `foliwake site create <id>`: create this project's site on the signed-in server (connect.ts).
 // Not a CoreCommand: it never runs against a local configuration, the folder's included.
-import { Args, Command, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
+
+import { CliCommand } from '../../cli-command.js';
 import { questionStreams } from '../../terminal.js';
 
-export default class SiteCreate extends Command {
+export default class SiteCreate extends CliCommand {
   static summary = "Create this project's site on your Foliwake server (core sites.create; admin)";
 
   static description =

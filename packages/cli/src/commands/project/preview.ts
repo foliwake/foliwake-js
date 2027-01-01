@@ -1,14 +1,15 @@
 // `foliwake project preview`, and `foliwake preview` in a folder linked to a site
 // (command-words.ts routes it here; project-preview.ts).
-import { Args, Command, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
 
+import { CliCommand } from '../../cli-command.js';
 import { redirectFlag } from '../../redirects/review.js';
 import { projectErrorJson } from '../../remote/core-failure.js';
 import { adviceWithTarget } from '../../media/restore-command.js';
 import { readConnection } from '../../remote/connection.js';
 import { nameOrigin } from '../../remote/servers.js';
 
-export default class ProjectPreview extends Command {
+export default class ProjectPreview extends CliCommand {
   static summary = "Preview this project's pages on its site's server (a folder linked with site create / site link)";
 
   static description =

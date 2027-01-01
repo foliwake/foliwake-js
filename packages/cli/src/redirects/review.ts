@@ -2,7 +2,7 @@ import { Flags } from '@oclif/core';
 import type { CoreCaller, CoreInput, CoreOutput } from '@foliwake/core-contract';
 import { oneLine } from '../lib/plain-text.js';
 import type { Operation } from '../core-types.js';
-import { sample } from './display.js';
+import { refusalReason, sample } from './display.js';
 import { collect, refuse } from './read.js';
 import { plainSwitch } from '../terminal.js';
 import { COMMAND } from '../settings.js';
@@ -31,19 +31,26 @@ function reviewFailure(error: unknown): never {
   throw new CoreFailure({ ...error.coreError, message: `${message} ${next}` }, error);
 }
 
-export const redirectFlag = Flags.boolean({
-  description: 'include the redirect table, alone when no pages are named',
-  parse: plainSwitch('redirects'),
-});
+const redirectSwitch = (description: string) => Flags.boolean({ description, parse: plainSwitch('redirects') });
 
-export const reviewFlags = {
-  redirects: redirectFlag,
+/** For `preview` and `publish`, which may name no page. */
+export const redirectFlag = redirectSwitch('include the redirect table, alone when no pages are named');
+
+const reviewChoices = {
   'accept-omissions': Flags.boolean({
     dependsOn: ['redirects'],
     description: 'agree to leave out the rows named in the review (required with --yes if any are omitted)',
     parse: plainSwitch('accept-omissions'),
   }),
   all: Flags.boolean({ description: 'show all changes and omitted rows', dependsOn: ['redirects'] }),
+};
+
+export const reviewFlags = { redirects: redirectFlag, ...reviewChoices };
+
+/** For a command that always names pages (`page unpublish`): the table never goes alone there. */
+export const pagesReviewFlags = {
+  redirects: redirectSwitch('include the redirect table, in one release with the named pages'),
+  ...reviewChoices,
 };
 
 export async function reviewOf(core: CoreCaller, input: Input) {
@@ -116,8 +123,8 @@ export function incomplete(operation: Operation, pages: boolean) {
     return 'The server did not confirm which changes took effect. Check live before trying again.';
   if (!accepted.redirects) {
     const prefix = accepted.pages ? 'The page changes were accepted. ' : '';
-    const reason = result?.redirects?.message;
-    const detail = reason ? ' ' + oneLine(reason) : '';
+    const reason = result?.redirects ? refusalReason(result.redirects) : null;
+    const detail = reason ? ` ${reason}` : '';
     return `${prefix}The requested redirects were not accepted.${detail} ${checkTable} ${refreshTable}`;
   }
   if (pages && !accepted.pages) return 'The redirects were accepted, but the page changes were refused.';
