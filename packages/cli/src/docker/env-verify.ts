@@ -6,7 +6,7 @@
 // values; the caller (undoUnlessDone, settings-files.ts) puts the previous files back byte for byte.
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import type { EnvFile } from './env-block.js';
-import { ENV_KEYS, type EnvKey } from './env-keys.js';
+import { ENV_KEYS, type EnvKey, isManaged } from './env-keys.js';
 import { composePlatform } from './platform.js';
 import { composeArgs, composeEnv, instanceDir, withStagedFiles, writeInstanceFiles } from './settings-files.js';
 
@@ -40,7 +40,7 @@ export async function serverEnvironment(
 
 /** The keys whose effective value differs from what the CLI wrote (empty: all as written). */
 export const differingKeys = (environment: Record<string, string>, values: EnvFile['values']): EnvKey[] =>
-  ENV_KEYS.filter((key) => (environment[key] ?? '') !== (values[key] ?? ''));
+  ENV_KEYS.filter((key) => isManaged(key, values) && (environment[key] ?? '') !== (values[key] ?? ''));
 
 function overridden(dir: string, differing: readonly EnvKey[]): DockerUsageError {
   const them = differing.length > 1 ? 'them' : 'it';

@@ -6,7 +6,7 @@
 // without an apostrophe, backslash or line break), so it reads them back without emulating
 // Compose's .env syntax.
 import { DockerUsageError } from './context.js';
-import { ENV_KEYS, type EnvKey, type EnvValues } from './env-keys.js';
+import { ENV_KEYS, type EnvKey, type EnvValues, isManaged } from './env-keys.js';
 
 export const BLOCK_BEGIN =
   '# >>> managed by foliwake docker (do not edit inside; `foliwake docker configure` rewrites it) >>>';
@@ -50,15 +50,15 @@ function ownLine(line: string): { key: EnvKey; value: string } | null {
  * our keys (`KEY=`, `KEY:`, `export KEY=`). Not a full check: Compose's own reading after the write
  * (env-verify.ts) is that.
  */
-function firstAssignedKey(
-  lines: readonly string[],
-  lineNumbers: readonly number[],
-): { key: string; line: number } | null {
-  for (let i = 0; i < lines.length; i++) {
-    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[=:]/.exec(lines[i]);
-    if (match && (ENV_KEYS as readonly string[]).includes(match[1])) return { key: match[1], line: lineNumbers[i] };
+function refuseAssignedKey(outside: readonly { line: string; number: number }[], values: EnvValues, where: string) {
+  for (const { line, number } of outside) {
+    const key = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[=:]/.exec(line)?.[1];
+    if (key === undefined || !isManaged(key, values)) continue;
+    throw new DockerUsageError(
+      `${where}, line ${number}: ${key} is set outside the block managed by foliwake docker ` +
+        `as well. Remove that line, and set ${key} with \`foliwake docker configure\` (or install).`,
+    );
   }
-  return null;
 }
 
 const isMarker = (line: string, marker: string): boolean => line.trimEnd() === marker;
@@ -110,21 +110,15 @@ export function parseEnv(text: string, where = '.env'): EnvFile {
   // The block's lines: from the start marker (or an old file's header) to the end marker (or its last own line).
   const inBlock = (index: number) => blockStart !== -1 && index >= blockStart && index <= blockEnd;
   const outside = lines.map((line, index) => ({ line, number: index + 1 })).filter((_, index) => !inBlock(index));
-  const conflict = firstAssignedKey(
-    outside.map((entry) => entry.line),
-    outside.map((entry) => entry.number),
-  );
-  if (conflict) {
-    throw new DockerUsageError(
-      `${where}, line ${conflict.line}: ${conflict.key} is set outside the block managed by foliwake docker ` +
-        `as well. Remove that line, and set ${conflict.key} with \`foliwake docker configure\` (or install).`,
-    );
-  }
+  refuseAssignedKey(outside, values, where);
   return { values, operator: outside.map((entry) => entry.line).join('\n') };
 }
 
 /** The file: the operator's text unchanged, then the block (last, so that its values win). */
 export function renderEnv({ values, operator = '' }: EnvFile): string {
+  // This command may be the first to set a key that the operator had set by hand.
+  const byHand = operator.split('\n').map((line, index) => ({ line, number: index + 1 }));
+  refuseAssignedKey(byHand, values, '.env');
   const lines = [BLOCK_BEGIN];
   for (const key of ENV_KEYS) {
     const value = values[key];

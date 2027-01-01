@@ -5,12 +5,16 @@
 # the file changes. Unknown hosts (the dashboard, preview, a site created since the last reload) are
 # passed to the server uncached. `$$` is Compose's escape for the shell's `$`.
 #
-# The rules alone decide which storages varnishd has: one for the pages, and a second one for slices of large indexed
-# files only when the rules name it (`docker configure --cache-slices`). Varnish would put pages into both in turn under
-# rules that do not. varnishd gets its storages when it starts, so rules that need others start it again, with an empty
-# cache. The checksum is taken before the file is read: a change in between is then seen in the next round. For that
-# start varnishd and its worker are killed, as one process group: asked to stop, they wait for the requests under way,
-# and one to a server that was just replaced can take a minute.
+# The script works on one copy of the rules at a time, since the server may replace the file at any moment. The copy
+# alone decides which storages varnishd has: one for the pages, and a second one for slices of large indexed files only
+# when the rules name it (`docker configure --cache-slices`), or Varnish would put pages into both in turn. Under rules
+# that do not name it nothing below an indexed file is stored, or slices would take the place of pages. That part goes
+# before the rules, so it holds for those of every engine.
+#
+# varnishd gets its storages when it starts, so rules that need others start it again, with an empty cache. Rules that
+# do not compile never do: Varnish goes on with those it has. For that start varnishd and its worker are killed, as one
+# process group: asked to stop, they wait for the requests under way, and one to a server that was just replaced can
+# take a minute. `loaded` is the server's file as Varnish runs it; src/docker/slices.ts compares the two.
 services:
   varnish:
     image: varnish:9.0.4@sha256:8630ca5549864dd6ab87572286e83ab1011e04e160c23630e6da45cfadc23fdf
@@ -20,13 +24,41 @@ services:
       - |
         set -eu
         vcl=/etc/varnish/foliwake/default.vcl
-        needed() { if grep -q '= storage\.slices;' "$$vcl"; then echo pages+slices; else echo pages; fi; }
+        loaded=/var/lib/varnish/loaded
+        next=/var/lib/varnish/next
+        store_no_slices='vcl 4.1;
+        sub vcl_backend_response {
+          if (bereq.url ~ "(?i)^[^?]*[.]fwix/") {
+            set beresp.uncacheable = true;
+            set beresp.ttl = 0s;
+            return (deliver);
+          }
+        }'
+        take_rules() {
+          cp "$$vcl" "$$next"
+          if grep -q '= storage\.slices;' "$$next"; then
+            needed=pages+slices
+            cp "$$next" "$$next.vcl"
+          else
+            needed=pages
+            { echo "$$store_no_slices"; cat "$$next"; } > "$$next.vcl"
+          fi
+        }
+        storages() {
+          echo "-s malloc,$${VARNISH_SIZE:-256M}"
+          if [ "$$needed" != pages ]; then echo "-s slices=malloc,$${VARNISH_SLICES_SIZE:-256M}"; fi
+        }
+        compiles() {
+          if varnishd -C -n /var/lib/varnish/check -f "$$next.vcl" $$(storages) 2> "$$next.log"; then return 0; fi
+          cat "$$next.log" >&2
+          echo 'The new rules do not compile: Varnish goes on with those it has.' >&2
+          return 1
+        }
         start() {
-          sum=$$(cksum < "$$vcl")
-          storages=$$(needed)
-          set -- -s "malloc,$${VARNISH_SIZE:-256M}"
-          if [ "$$storages" != pages ]; then set -- "$$@" -s "slices=malloc,$${VARNISH_SLICES_SIZE:-256M}"; fi
-          setsid varnishd -F -f "$$vcl" -a http=:80,HTTP "$$@" &
+          running=$$needed
+          cp "$$next" "$$loaded"
+          cp "$$next.vcl" "$$loaded.vcl"
+          setsid varnishd -F -f "$$loaded.vcl" -a http=:80,HTTP $$(storages) &
           pid=$$!
         }
         kill_all() {
@@ -34,17 +66,18 @@ services:
           while kill -0 "-$$pid" 2>/dev/null; do sleep 0.1 & wait $$!; done
         }
         until [ -s "$$vcl" ]; do sleep 1; done
+        take_rules
         start
         trap 'kill -TERM "$$pid"; wait "$$pid"; exit 0' TERM INT
         while kill -0 "$$pid" 2>/dev/null; do
           sleep 5 & wait $$!
-          now=$$(cksum < "$$vcl")
-          if [ "$$now" = "$$sum" ]; then continue; fi
-          if [ "$$(needed)" != "$$storages" ]; then
+          if cmp -s "$$vcl" "$$loaded"; then continue; fi
+          take_rules
+          if [ "$$needed" = "$$running" ]; then
+            if varnishreload "$$next.vcl"; then cp "$$next" "$$loaded"; fi
+          elif compiles; then
             kill_all
             start
-          elif varnishreload "$$vcl"; then
-            sum=$$now
           fi
         done
         wait "$$pid"

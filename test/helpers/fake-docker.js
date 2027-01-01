@@ -319,7 +319,7 @@ export class FakeDocker {
       return ok(JSON.stringify([{ Id: id, Os, Architecture, RepoDigests: digest ? [digest] : [] }]));
     }
     if (first === 'exec' && args.at(-1) === 'compare') return this.compared;
-    if (first === 'exec' && args.at(-1) === 'storage.list') return this.storages ?? this.storagesByRules(args[1]);
+    if (first === 'exec' && args.at(-1).endsWith('storage.list')) return this.storages ?? this.storagesByRules(args[1]);
     if (first === 'exec') {
       const email = args[args.indexOf('--email') + 1];
       return ok(`One-time sign-in link for ${email} (15 minutes): ${LINK}\n`);

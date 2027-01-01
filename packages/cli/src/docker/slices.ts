@@ -2,8 +2,9 @@
 // Varnish for slices alone (`--cache-slices`), then the offer to readers (`--offer-slices`).
 //
 // That pages and slices never share a storage is not decided here but where Varnish starts (compose.varnish.yaml): it
-// has the second storage exactly while the rules that the server writes name it, whatever the settings, the image and
-// an interrupted command left. So to see that storage is to know that the rules keep slices apart.
+// has the second storage exactly while the rules it runs name it, and stores no slice under others. Here the offer
+// follows: a server that may write other rules starts without it, and gets it back once Varnish was seen with the
+// storage, under the rules of that server (update.ts).
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import type { EnvValues } from './env-keys.js';
 import { type Instance, containerOf, findInstance } from './instance.js';
@@ -15,20 +16,23 @@ export interface SliceRequest {
   offerSlices?: boolean;
 }
 
+/** Whether Varnish keeps slices in a storage of their own, under the rules the server wrote last. */
+type Kept = 'yes' | 'no' | 'not known';
+
 /** The name of the storage in the server's rules; compose.varnish.yaml looks for it there. */
 const STORAGE = 'slices';
 /** The one size of a slice that the engine knows. */
 const SLICE_SIZE = '16k';
 
 const SIZE = /^[1-9]\d{0,5}[MG]$/;
-/** Varnish looks for new rules every 5 seconds, and the server may write them after it is healthy. */
+/** Varnish looks for new rules every 5 seconds, and compiles them. */
 const SEEN_WITHIN_MS = 30_000;
 const ASK_EVERY_MS = 1000;
 
-const configure = (name: string, flags: string): string => `\`foliwake docker configure ${name} ${flags}\``;
+/** Fails while Varnish does not run the file that the server wrote last. */
+const LIST_STORAGES = 'cmp -s /etc/varnish/foliwake/default.vcl /var/lib/varnish/loaded && varnishadm storage.list';
 
-/** Compose gives a container another name than usual after a start that was interrupted. */
-const logsOf = (instance: Instance): string => `\`docker logs ${containerOf(instance, 'cache')?.name}\``;
+const configure = (name: string, flags: string): string => `\`foliwake docker configure ${name} ${flags}\``;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -65,57 +69,70 @@ export function applySlices(name: string, values: EnvValues, { cacheSlices, offe
       `${name} has no memory for slices in Varnish. First run ${configure(name, '--cache-slices 256M')}.`,
     );
   }
+  setOffer(values);
+}
+
+export const setOffer = (values: EnvValues): void => {
   values.FOLIWAKE_SLICES = SLICE_SIZE;
+};
+
+/** Takes the offer out of the values for a start after which Varnish must be seen first; whether it was there. */
+export function withholdOffer(values: EnvValues): boolean {
+  const isOffered = values.FOLIWAKE_SLICES !== undefined;
+  delete values.FOLIWAKE_SLICES;
+  return isOffered;
 }
 
-/** Whether the instance's Varnish keeps slices in a storage of their own now. */
-async function keepsSlices(ctx: DockerContext, instance: Instance): Promise<boolean> {
+export async function slicesKept(ctx: DockerContext, instance: Instance): Promise<Kept> {
   const cache = containerOf(instance, 'cache');
-  if (cache?.state !== 'running') return false;
-  const listed = await ctx.docker.run(['exec', cache.id, 'varnishadm', 'storage.list']);
-  return listed.code === 0 && new RegExp(`\\bstorage\\.${STORAGE}\\b`).test(listed.stdout);
+  if (!cache) return 'no';
+  if (cache.state !== 'running') return 'not known';
+  const listed = await ctx.docker.run(['exec', cache.id, 'sh', '-c', LIST_STORAGES]);
+  if (listed.code !== 0) return 'not known';
+  return new RegExp(`\\bstorage\\.${STORAGE}\\b`).test(listed.stdout) ? 'yes' : 'no';
 }
 
-/** Before anything changes: readers are told of slices only when Varnish keeps them apart already. */
-export async function checkOffer(ctx: DockerContext, instance: Instance, values: EnvValues): Promise<void> {
-  if (await keepsSlices(ctx, instance)) return;
+/** Waits until Varnish keeps slices apart. Null: it does; else why readers are not told, and what to do. */
+export async function whyNotKept(ctx: DockerContext, name: string): Promise<string | null> {
+  const withinMs = ctx.varnishWaitMs ?? SEEN_WITHIN_MS;
+  const deadline = Date.now() + withinMs;
+  for (;;) {
+    const instance = await findInstance(ctx, name);
+    const kept = await slicesKept(ctx, instance);
+    if (kept === 'yes') return null;
+    if (Date.now() >= deadline) return notKept(instance, kept);
+    await sleep(Math.min(ASK_EVERY_MS, withinMs));
+  }
+}
+
+function notKept(instance: Instance, kept: Kept): string {
   const { name } = instance;
-  throw new DockerUsageError(
-    `The Varnish of ${name} does not keep slices apart from pages yet. Nothing was changed. First run ` +
-      `${configure(name, `--cache-slices ${values.VARNISH_SLICES_SIZE}`)}; ${logsOf(instance)} says what Varnish does.`,
+  const what =
+    kept === 'no'
+      ? 'its Varnish has no memory for slices: an engine image from before 16 December 2026 does not know them'
+      : 'its Varnish could not be asked, or does not run the rules that the server wrote last';
+  // Compose gives a container another name than usual after a start that was interrupted.
+  const cache = containerOf(instance, 'cache');
+  const logs = cache ? ` \`docker logs ${cache.name}\` says what Varnish does.` : '';
+  return (
+    `${name} runs with the new settings, and readers are not told of slices: ${what}.${logs} When that is settled: ` +
+    `${configure(name, '--offer-slices')}. To give the memory back: ${configure(name, '--cache-slices none')}.`
   );
 }
 
-/** After the new containers run: waits until Varnish has the storage, and tells the next step. */
-export async function finishSlices(
-  ctx: DockerContext,
-  name: string,
-  { cacheSlices, offerSlices }: SliceRequest,
-  withinMs = SEEN_WITHIN_MS,
-): Promise<void> {
-  if (offerSlices) ctx.out('Slices are offered to the readers of every site of this server.');
+/** After `--cache-slices <size>` without an offer: sees that Varnish has the storage, and tells the next step. */
+export async function finishStorage(ctx: DockerContext, name: string, { cacheSlices }: SliceRequest): Promise<void> {
   if (cacheSlices === undefined || cacheSlices === 'none') return;
-  const instance = await findInstance(ctx, name);
-  const deadline = Date.now() + withinMs;
-  while (!(await keepsSlices(ctx, instance))) {
-    if (Date.now() >= deadline) throw new DockerFailure(notSeen(instance));
-    await sleep(Math.min(ASK_EVERY_MS, withinMs));
-  }
+  const problem = await whyNotKept(ctx, name);
+  if (problem !== null) throw new DockerFailure(problem);
   ctx.out('Varnish keeps slices of large indexed files in memory of their own.');
-  const isOffered = containerOf(instance, 'server')?.env.offersSlices;
-  if (!isOffered) ctx.out(`Readers are not told yet. Next: ${configure(name, '--offer-slices')}.`);
+  ctx.out(`Readers are not told yet. Next: ${configure(name, '--offer-slices')}.`);
 }
 
-const notSeen = (instance: Instance): string =>
-  `${instance.name} runs with the new settings, but its Varnish has no memory for slices yet. Run the same command ` +
-  `again. If it says the same: an engine image from before 16 December 2026 does not know slices, and ` +
-  `${logsOf(instance)} says what Varnish does. ${configure(instance.name, '--cache-slices none')} goes back.`;
-
-/** The line of `docker status`; null when the instance has no memory for slices. */
+/** The line of `docker status`: what is set, and what Varnish was seen to do; null when nothing of it is set. */
 export async function slicesText(ctx: DockerContext, instance: Instance): Promise<string | null> {
   const { slicesSize, offersSlices } = containerOf(instance, 'server')?.env ?? {};
-  if (!slicesSize) return null;
-  const offer = offersSlices ? 'offered to readers' : 'not offered to readers';
-  const state = (await keepsSlices(ctx, instance)) ? 'kept apart from pages' : 'Varnish does not keep them now';
-  return `${slicesSize} of memory, ${offer}; ${state}`;
+  if (!slicesSize && !offersSlices) return null;
+  const set = `set: ${slicesSize ?? 'no'} memory, ${offersSlices ? 'offer' : 'no offer'}`;
+  return `${set}; kept apart from pages in Varnish: ${await slicesKept(ctx, instance)}`;
 }
