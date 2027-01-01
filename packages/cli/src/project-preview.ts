@@ -9,6 +9,7 @@ import type { CoreCaller, Operation, SiteStatus } from './core-types.js';
 import { COMMAND } from './settings.js';
 import { ConnectRefused, type ConnectIO, projectCommit, signedInTo } from './connect.js';
 import {
+  checkPlainPreview,
   checkPreview,
   readTablesForCode,
   readingLine,
@@ -272,6 +273,7 @@ interface PushedTables {
   source: string;
   tables: readonly string[];
   snapshot: string;
+  attempt: number | null;
 }
 
 /** Only the first build can prepare this folder's commit for a sync. Never adopt a later preview as our own. */
@@ -285,7 +287,7 @@ async function withCodeTables(run: PreviewRun, commit: Commit, pushed: PushedTab
   if (!newCode) return { built: first, status };
 
   io.out(readingLine(tables));
-  const read = await readTablesForCode(core, { site, source, code: newCode.code }, waitFor);
+  const read = await readTablesForCode(core, { site, source, code: newCode.code, pushed: pushed.attempt }, waitFor);
   if ('reason' in read) {
     const message = unreadLine(tables, read.reason);
     io.err(message);
@@ -305,11 +307,13 @@ async function withCodeTables(run: PreviewRun, commit: Commit, pushed: PushedTab
 async function buildProject(run: PreviewRun, commit: Commit, content: ContentToSend, previous: string | null) {
   const synced = await sendContent(run, content);
   const { source, tables } = content;
-  const snapshot = tables.length ? syncedSnapshot(synced, source.id) : null;
+  const pushed = tables.length ? syncedSnapshot(synced, source.id) : null;
   run.io.out(`Building the preview with code ${commit.commit.slice(0, 7)}…`);
   const first = await buildPreview(run, commit, previous);
-  if (snapshot === null) return { built: first, status: null };
-  return withCodeTables(run, commit, { source: source.id, tables, snapshot }, first);
+  if (pushed) return withCodeTables(run, commit, { source: source.id, tables, ...pushed }, first);
+  const status = await optional(() => run.core.sites.status({ site: run.site }), ADVICE, run);
+  if (status) checkPlainPreview(status, first.result.siteRelease, source.id, synced);
+  return { built: first, status };
 }
 
 /** Says what the server found in the preview it built; its release. */
@@ -364,12 +368,11 @@ async function reportPreview(
   const url = listed?.sites.find((candidate) => candidate.id === site)?.previewUrl;
   outcome.previewUrl = url && url !== '-' ? url : null;
   io.out(`Preview ${siteRelease} is ready${outcome.previewUrl ? `: ${outcome.previewUrl}` : ''}.`);
-  const built = status ?? (await optional(() => core.sites.status({ site }), ADVICE, run));
-  if (!built) return;
-  for (const line of publishAdvice(built, siteRelease, commit)) io.out(line);
+  if (!status) return;
+  for (const line of publishAdvice(status, siteRelease, commit)) io.out(line);
   // A preview says nothing of redirects that only code which is not live names, so the command does.
   const unseen = outcome.redirects === undefined && redirectTables.length > 0;
-  if (unseen && newCodeOf(built, siteRelease, commit) !== null) io.out(redirectsWaitLine(redirectTables));
+  if (unseen && newCodeOf(status, siteRelease, commit) !== null) io.out(redirectsWaitLine(redirectTables));
 }
 
 const coreErrorOf = (error: unknown): { code: string; message: string } | undefined =>

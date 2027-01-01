@@ -117,9 +117,13 @@ nobody who has no terminal. `--json` is only a format of the answer, and `--expe
 release you saw: none of them is a yes. Without a release, `release rollback --json` prints the plan and changes
 nothing.
 
-One meaning has one exit code, with `--json` as without it. Exit 2 is for a command line that lacks something: a flag,
-a value, or the yes. A refusal of a complete command line exits 1: live is not the release that `--expect` names, a
-role may not do it, there is nothing to take away.
+The same exit codes apply with and without `--json`. A missing flag, value or required confirmation gives exit 2.
+Refusing a complete command normally gives exit 1. For example, the live release differs from `--expect`, your
+role forbids the action, or there is nothing to remove. These commands have special rules.
+
+- `foliwake docker …` exits 2 for a refusal and 1 when Docker fails.
+- Commands with `--exit-code` use 2 to report findings, such as a tested address returning 404.
+- `operation recover --allow-live` exits 2 if the server is too old to limit recovery to the named changes.
 
 For a named release, `release rollback` checks your role on the server before comparing releases. `code rollback`,
 `page unpublish` and `page unpreview` also check before reading their targets. An explicit denial gives
@@ -1310,10 +1314,14 @@ problems on stderr, also with `--json`.
   push larger than 500 KB, or its request (paths and base64 data) larger than the server's 1 MB, smaller data files
   go by pointer too, largest first. Pages, images, companion records, sidecars and prepared companion files never
   go by pointer: when they alone are too large, the preview stops before anything is uploaded.
+- If somebody builds a preview while your pages are being sent, `preview` stops before replacing theirs.
+  It also stops if the server reports that the build used a different snapshot of your source than the one
+  you pushed. In either case it leaves your last local preview record alone. Run `foliwake preview` again.
 - The server normally reads tables declared by live code. When the preview prepares new code that names tables
-  in the pushed source, the command syncs that source against the prepared code. If the snapshot changes, it
-  rebuilds the preview once. A competing preview or a different snapshot stops the command before it saves the
-  release locally. If the command cannot verify the tables, it warns with `PREVIEW_TABLES_UNREAD`. Run
+  in the pushed source, the command syncs that source against the prepared code. That sync must be the next
+  attempt for this source after your push. A gap, a competing preview or a snapshot mismatch stops the command
+  before it saves the release locally. If the sync selects a new snapshot, the command rebuilds once.
+  If the sync or the lookup of its selection fails, the command warns with `PREVIEW_TABLES_UNREAD`. Run
   `foliwake preview` again before publishing. The preview does not show redirects declared only by new code.
   `publish --with-code` can release them with the code. For a connected Sheet, sync its source separately.
 - A redirect CSV named in `redirects.from` in the commit's `site.yaml` for the pushed source travels inline, even

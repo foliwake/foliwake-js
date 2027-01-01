@@ -18,12 +18,21 @@ const endOf = (operation: Operation): string =>
 
 const changed = (what: string) => new ConnectRefused(`${what}. Run \`${COMMAND} preview\` again before publishing.`);
 
+const resultFor = (operation: Operation, source: string) =>
+  (operation.result as SyncResultCore | undefined)?.results?.find((item) => item.source === source);
+
 /** The snapshot made by this operation. Its selection may already have been superseded. */
-export function syncedSnapshot(operation: Operation, source: string): string {
-  const result = (operation.result as SyncResultCore | undefined)?.results?.find((item) => item.source === source);
+export function syncedSnapshot(operation: Operation, source: string) {
+  const result = resultFor(operation, source);
   if (!result?.accepted || !result.snapshot) throw changed(`The sync did not identify a snapshot for ${source}`);
   if (result.selected?.snapshot !== result.snapshot) throw changed(`The selected snapshot of ${source} changed`);
-  return result.snapshot;
+  return { snapshot: result.snapshot, attempt: result.attempt };
+}
+
+/** Without a table sync, compare the snapshots when reported. Rereading identical pages can advance the sequence. */
+export function checkPlainPreview(status: SiteStatus, release: string, source: string, push: Operation): void {
+  const snapshot = resultFor(push, source)?.snapshot;
+  if (snapshot && status.previewVersion?.inputs?.[source]?.snapshot) checkPreview(status, release, source, snapshot);
 }
 
 /** The server checks the previous release on write. Only the resulting version tells which inputs it took. */
@@ -37,17 +46,27 @@ export function checkPreview(status: SiteStatus, release: string, source: string
   }
 }
 
+interface TableSync {
+  site: string;
+  source: string;
+  code: string;
+  pushed: number | null;
+}
+
 /** A failed request leaves the first preview available. A known conflict must stop the command. */
 export async function readTablesForCode(
   core: CoreCaller,
-  { site, source, code }: { site: string; source: string; code: string },
+  { site, source, code, pushed }: TableSync,
   wait: Wait,
 ): Promise<TablesRead> {
   try {
     const asked = await core.sources.sync({ site, target: { source }, validationCode: code });
     const synced = await wait(core, asked);
     if (synced.state !== 'succeeded') return { reason: endOf(synced) };
-    const snapshot = syncedSnapshot(synced, source);
+    const { snapshot, attempt } = syncedSnapshot(synced, source);
+    // The sync reads the latest push. Its own snapshot and selection can agree even if someone else pushed.
+    if (pushed == null || attempt == null) throw changed(`The server did not report a sync attempt for ${source}`);
+    if (attempt !== pushed + 1) throw changed(`The source ${source} changed before the sync for the new code`);
     const { sources } = await core.sources.list({ site });
     const current = sources.find((candidate) => candidate.id === source);
     if (current?.selected?.snapshot !== snapshot) throw changed(`The selected snapshot of ${source} changed`);

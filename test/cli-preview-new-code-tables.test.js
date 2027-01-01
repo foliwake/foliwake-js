@@ -13,6 +13,8 @@ import { cliHome, runCli } from './helpers/cli.js';
 import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
 
 const NEW_CODE = `cd_${'7'.repeat(64)}`;
+const A = { pages: 'ss_pushed', tables: 'ss_with_tables' };
+const B = { pages: 'ss_other', tables: 'ss_other_with_tables' };
 const REDIRECTS = 'version: 1\nredirects:\n  from:\n    - path: moves.csv\n';
 const UNAVAILABLE = { code: 'UNAVAILABLE', message: 'Try again.', category: 'unavailable', retryable: true };
 const SITEMAP = { target: '/sitemap.xml', urls: 3, none: null, changes: { added: 1, removed: 0 } };
@@ -30,17 +32,31 @@ describe('preview: the tables that new site code names', () => {
     site_release: site.preview,
     generation: site.previews.length,
     pages: ['d'],
-    inputs: { content: { snapshot: site.builtFrom } },
+    inputs: {
+      content: { snapshot: site.builtFrom, sequence: site.builtAt },
+      news: { snapshot: 'ss_news', sequence: 7 },
+    },
     code_release: answers.CD,
     live_code_release: answers.CD,
     ...(server.newCode ? { prepared_for_code: NEW_CODE } : {}),
   });
   const done = (kind, id, result) => ({ ...answers.operation(kind, { diagnostics: [], ...result }), id });
 
-  function synced(id) {
-    const snapshot = site.selected;
-    const result = { source: 'content', accepted: true, snapshot, selected: { snapshot } };
+  // A sync reads the latest push, even when another folder sent it after the first build.
+  function synced(id, tables = false) {
+    const snapshot = tables ? site.latest.tables : site.latest.pages;
+    site.selected = snapshot;
+    const attempt = ++site.attempt;
+    const selected = { snapshot, sequence: attempt };
+    const result = { source: 'content', accepted: true, snapshot, selected, attempt };
+    if (server.omitAttempt === id) delete result.attempt;
     return done('sync', id, { results: [result] });
+  }
+
+  function push(files) {
+    site.latest = files;
+    if (server.race === 'sending') site.preview = answers.SR_OLD;
+    return synced('push');
   }
 
   function preview(input) {
@@ -48,12 +64,16 @@ describe('preview: the tables that new site code names', () => {
     if (input.expect.preview !== site.preview) {
       throw { coreError: { ...UNAVAILABLE, code: 'PREVIEW_CHANGED', message: 'Another preview came first.' } };
     }
-    if (site.previews.length === 2) {
+    if (site.previews.length === 1) {
+      if (server.race === 'before-build') push(B);
+      if (server.race === 'resync') synced('automatic');
+    } else if (site.previews.length === 2) {
       if (server.failBuild) return { ...done('preview', 'failed', {}), state: 'failed', error: UNAVAILABLE };
-      if (server.race === 'building') site.selected = 'ss_other';
+      if (server.race === 'building') push(B);
     }
     site.preview = `sr_${String(site.previews.length).repeat(32)}`;
     site.builtFrom = site.selected;
+    site.builtAt = site.attempt;
     const result = { siteRelease: site.preview, generation: site.previews.length, ...server.result };
     if (server.replaceAfter === site.previews.length) site.preview = answers.SR_OLD;
     return done('preview', `preview-${site.previews.length}`, result);
@@ -62,10 +82,10 @@ describe('preview: the tables that new site code names', () => {
   function syncForCode(input) {
     site.syncs.push(input);
     if (server.reading === 'fails') throw { coreError: UNAVAILABLE };
-    if (server.reading === 'selects') site.selected = 'ss_with_tables';
-    const operation = synced('code-sync');
+    if (server.race === 'before-sync') push(B);
+    const operation = synced('code-sync', server.reading === 'selects');
     if (server.race === 'preview') site.preview = answers.SR_OLD;
-    if (server.race === 'source') site.selected = 'ss_other';
+    if (server.race === 'source') push(B);
     if (server.race === 'result') operation.result.results[0].selected.snapshot = 'ss_other';
     if (server.race === 'missing') operation.result.results = [];
     return operation;
@@ -83,7 +103,7 @@ describe('preview: the tables that new site code names', () => {
         const selected = { snapshot: site.selected };
         return { site: 'my-site', sources: [{ id: 'content', plugin: 'cli-push', selected }] };
       },
-      'sources.push': () => kept(synced('push')),
+      'sources.push': () => kept(push(A)),
       'sources.sync': (input) => kept(syncForCode(input)),
       'sites.status': () => ({
         ...answers.siteStatus,
@@ -102,8 +122,9 @@ describe('preview: the tables that new site code names', () => {
     env = { ...home.env, FOLIWAKE_SERVER: fake.origin, FOLIWAKE_TOKEN: FAKE_TOKEN };
   });
   beforeEach(() => {
+    fake.requests.length = 0;
     server = { newCode: true, reading: 'selects', result: {} };
-    site = { selected: 'ss_pushed', preview: null, builtFrom: null, previews: [], syncs: [] };
+    site = { attempt: 40, selected: 'ss_initial', preview: null, builtFrom: null, previews: [], syncs: [] };
     Object.assign(fake.handlers, handlers());
   });
   after(async () => {
@@ -182,8 +203,8 @@ describe('preview: the tables that new site code names', () => {
     assert.doesNotMatch(run.stdout, /Redirects: the new site code/);
   });
 
-  async function refused(name, message) {
-    const cwd = await project(name);
+  async function refused(name, message, siteYaml) {
+    const cwd = await project(name, siteYaml);
     const run = await runCli(['preview', '--json'], { env, cwd });
     assert.equal(run.code, 1, run.stderr);
     assert.equal(run.json.siteRelease, null);
@@ -209,7 +230,70 @@ describe('preview: the tables that new site code names', () => {
     assert.equal(site.preview, answers.SR_OLD);
   });
 
-  for (const race of ['source', 'result', 'missing']) {
+  test('a preview built while the pages are being sent survives a plain preview', async () => {
+    server.race = 'sending';
+    await refused('sending', /Another preview came first/, 'version: 1\n');
+    assert.equal(site.previews[0].expect.preview, null);
+    assert.equal(site.preview, answers.SR_OLD);
+  });
+
+  for (const [name, yaml] of [
+    ['tables', REDIRECTS],
+    ['plain', 'version: 1\n'],
+  ]) {
+    test(`B pushes before the first build (${name}): refuse B's pages before saving`, async () => {
+      server.race = 'before-build';
+      await refused(`before-build-${name}`, /does not use the snapshot of content/, yaml);
+      assert.equal(site.builtFrom, B.pages);
+      assert.equal(site.previews.length, 1);
+      assert.equal(site.syncs.length, 0);
+    });
+  }
+
+  test('B pushes between the first build and the sync for the code: stop before rebuilding', async () => {
+    server.race = 'before-sync';
+    await refused('before-sync', /content.*changed/);
+    assert.equal(site.previews.length, 1);
+    assert.equal(site.builtFrom, A.pages);
+    assert.equal(site.syncs.length, 1);
+    assert.equal(site.selected, B.tables);
+    assert.equal(site.attempt, 43);
+  });
+
+  for (const scenario of ['resync', 'older-server']) {
+    test(`a plain preview accepts the pushed snapshot without another request (${scenario})`, async () => {
+      if (scenario === 'resync') server.race = 'resync';
+      else server.omitAttempt = 'push';
+      const cwd = await project(scenario, 'version: 1\n');
+      const run = await runCli(['preview'], { env, cwd });
+      assert.equal(run.code, 0, run.stderr);
+      assert.equal(site.builtAt, scenario === 'resync' ? 42 : 41);
+      assert.equal(site.builtFrom, A.pages);
+      assert.equal(await lastPreview(cwd), site.preview);
+      assert.equal(fake.rpcCalls('sites.status').length, 2);
+      assert.equal(fake.rpcCalls('sources.list').length, 1);
+      assert.equal(site.syncs.length, 0);
+    });
+  }
+
+  for (const id of ['push', 'code-sync']) {
+    test(`a missing attempt on the ${id} cannot establish consecutive reads`, async () => {
+      server.omitAttempt = id;
+      await refused(`missing-${id}`, /attempt/);
+      assert.equal(site.previews.length, 1);
+    });
+  }
+
+  test('B pushes after the sync for the code: refuse the new selection before rebuilding', async () => {
+    server.race = 'source';
+    await refused('source', /snapshot of content changed/);
+    assert.equal(site.previews.length, 1);
+    assert.equal(site.syncs.length, 1);
+    assert.equal(site.builtFrom, A.pages);
+    assert.equal(site.selected, B.pages);
+  });
+
+  for (const race of ['result', 'missing']) {
     test(`a sync with no matching selection stops before rebuilding (${race})`, async () => {
       server.race = race;
       await refused(race, /snapshot of content changed|did not identify a snapshot for content/);
