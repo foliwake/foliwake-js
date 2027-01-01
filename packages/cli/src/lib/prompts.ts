@@ -15,28 +15,35 @@ export interface ServerEntry {
   signedIn: boolean;
   /** The signed-in account's e-mail address, when known. */
   account: string | null;
-  lastUsed: boolean;
+  isDefault: boolean;
   /** Shown instead of the origin (Foliwake Cloud: "Foliwake Cloud (cloud)"). */
   title?: string;
 }
 
-/** Offered as "Another server…" when no server of one's own is known. */
-export const DEFAULT_NEW_SERVER = 'http://localhost:8080';
+export interface ServerQuestion {
+  message?: string;
+  /** Offer "Another server…", an address to type. */
+  allowOther?: boolean;
+  /** The server chosen in advance (default: the first); null: none. */
+  chosen?: string | null;
+  /** When no server is chosen in advance: "Another server…" is, instead of "Not now". */
+  wantsServer?: boolean;
+}
 
 const OTHER = '\0other';
 const NOT_NOW = '\0no';
 
-/** A server in a list: its title or origin, then its account and "last used", or "sign in". */
+/** A server in a list: its title or origin, then its account and "default", or "sign in". */
 export function serverChoiceLabel(server: ServerEntry): string {
-  const signedNotes = [server.account, server.lastUsed ? 'last used' : null].filter(Boolean).join(' · ');
+  const signedNotes = [server.account, server.isDefault ? 'default' : null].filter(Boolean).join(' · ');
   const notes = server.signedIn ? signedNotes : 'sign in';
   const name = server.title ?? server.origin;
   return notes ? `${name} — ${notes}` : name;
 }
 
-function addressCheck(origin: (typed: string) => string, fallback: string | undefined) {
+function addressCheck(origin: (typed: string) => string) {
   return (value: string | undefined): string | undefined => {
-    if (!value) return fallback ? undefined : 'Give the server address, e.g. https://foliwake.example';
+    if (!value) return 'Give the server address, e.g. https://foliwake.example';
     try {
       origin(value);
       return undefined;
@@ -46,42 +53,38 @@ function addressCheck(origin: (typed: string) => string, fallback: string | unde
   };
 }
 
-async function askAddress(io: PromptStreams, origin: (typed: string) => string, fallback: string | undefined) {
+async function askAddress(io: PromptStreams, origin: (typed: string) => string): Promise<string | null> {
   const typed = await text({
     ...io,
     message: 'Server address',
-    placeholder: fallback ?? 'https://foliwake.example',
-    ...(fallback ? { defaultValue: fallback } : {}),
-    validate: addressCheck(origin, fallback),
+    placeholder: 'https://foliwake.example',
+    validate: addressCheck(origin),
   });
-  if (isCancel(typed)) return null;
-  return origin(typed || (fallback as string));
+  return isCancel(typed) ? null : origin(typed);
 }
 
 /**
- * Which server: each server signed in to, those signed out of and Foliwake Cloud ("sign in"), "Another
- * server…" (an address) and "Not now". Null: not now, or cancelled. `origin` checks an address.
+ * Which server: each as listed (signed in to, or "sign in"), "Another server…" (an address) and "Not now". Null: not now, or cancelled. `origin` checks an address.
  */
 export async function askServer(
   io: PromptStreams,
   servers: readonly ServerEntry[],
   origin: (typed: string) => string,
-  { message = 'Connect to a Foliwake server?', allowOther = true }: { message?: string; allowOther?: boolean } = {},
+  question: ServerQuestion = {},
 ): Promise<string | null> {
-  const own = servers.filter((server) => server.signedIn || !server.title);
-  const fallback = own.length ? undefined : DEFAULT_NEW_SERVER;
-  const options: Array<{ value: string; label: string; hint?: string }> = servers.map((server) => ({
+  const { message = 'Connect to a Foliwake server?', allowOther = true, wantsServer = false } = question;
+  const { chosen = servers[0]?.origin ?? null } = question;
+  const options = servers.map((server) => ({
     value: server.origin,
     label: serverChoiceLabel(server),
   }));
-  if (allowOther) options.push({ value: OTHER, label: 'Another server…', ...(fallback ? { hint: fallback } : {}) });
+  if (allowOther) options.push({ value: OTHER, label: 'Another server…' });
   options.push({ value: NOT_NOW, label: 'Not now' });
-  const initial = servers.find((s) => s.lastUsed) ?? servers.find((s) => s.signedIn) ?? own[0];
-  const initialValue = initial?.origin ?? (allowOther ? OTHER : NOT_NOW);
+  const initialValue = chosen ?? (wantsServer && allowOther ? OTHER : NOT_NOW);
   const choice = await select<string>({ ...io, message, initialValue, options });
   if (isCancel(choice) || choice === NOT_NOW) return null;
   if (choice !== OTHER) return choice;
-  return askAddress(io, origin, fallback);
+  return askAddress(io, origin);
 }
 
 /** "Create a new site": named by the folder's id when a server accepts it, else the id is asked next. */
@@ -96,26 +99,43 @@ export async function askConnect(
   { server, site, mayCreate, sites }: { server: string; site: string; mayCreate: boolean; sites: readonly string[] },
 ): Promise<{ create: string } | { link: string } | null> {
   const options: Array<{ value: string; label: string; hint?: string }> = [];
-  if (mayCreate) options.push(createOption(site));
-  if (sites.length)
+  // A site with the folder's id may be this project's or another one: that is for the person to say.
+  const isTaken = sites.includes(site);
+  if (isTaken) options.push({ value: 'own', label: `Link the existing site "${site}"` });
+  if (mayCreate)
+    options.push(isTaken ? { value: 'create', label: 'Create a site with another id' } : createOption(site));
+  if (sites.length > (isTaken ? 1 : 0))
     options.push({ value: 'link', label: 'Link an existing site', hint: `${sites.length} you may develop` });
   options.push({ value: 'no', label: 'Not now' });
-  const choice = await select<string>({ ...io, message: `Site on ${server}`, initialValue: options[0].value, options });
+  const message = isTaken ? `Site "${site}" already exists on ${server}` : `Site on ${server}`;
+  const initialValue = isTaken ? 'no' : options[0].value;
+  const choice = await select<string>({ ...io, message, initialValue, options });
   if (isCancel(choice) || choice === 'no') return null;
   if (choice === 'create') return { create: site };
+  if (choice === 'own') return { link: site };
   const sitesList = sites.map((id) => ({ value: id, label: id }));
   const picked = await select<string>({ ...io, message: 'Which site?', options: sitesList });
   return isCancel(picked) ? null : { link: picked };
 }
 
-/** The folder's id does not fit a new site: the id to create it with (Enter takes the suggestion); null: cancelled. */
-export async function askNewSiteId(io: PromptStreams, rejected: string, suggestion: string): Promise<string | null> {
+export interface NewSiteId {
+  /** The folder's id, and why a new site cannot have it. */
+  rejected: string;
+  why: string;
+  suggestion: string;
+  taken: readonly string[];
+}
+
+/** The id to create a site with, when it cannot have the folder's (Enter takes the suggestion); null: cancelled. */
+export async function askNewSiteId(io: PromptStreams, question: NewSiteId): Promise<string | null> {
+  const { rejected, why, suggestion, taken } = question;
+  const problem = (id: string) => (taken.includes(id) ? `There is a site "${id}" already.` : createdSiteIdProblem(id));
   const typed = await text({
     ...io,
-    message: `Id of the new site ("${rejected}" does not fit). ${CREATED_SITE_ID_RULE}`,
+    message: `Id of the new site ("${rejected}" ${why}). ${CREATED_SITE_ID_RULE}`,
     placeholder: suggestion,
     defaultValue: suggestion,
-    validate: (value) => (value ? (createdSiteIdProblem(value) ?? undefined) : undefined),
+    validate: (value) => (value ? (problem(value) ?? undefined) : undefined),
   });
   if (isCancel(typed)) return null;
   return typed || suggestion;

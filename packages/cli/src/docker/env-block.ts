@@ -7,6 +7,7 @@
 // Compose's .env syntax.
 import { DockerUsageError } from './context.js';
 import { ENV_KEYS, type EnvKey, type EnvValues, isManaged, isSliceKey } from './env-keys.js';
+import { COMMAND } from '../settings.js';
 
 export const BLOCK_BEGIN =
   '# >>> managed by foliwake docker (do not edit inside; `foliwake docker configure` rewrites it) >>>';
@@ -62,7 +63,7 @@ function assignedKeyError(
     if (key === undefined || !isOurs(key)) continue;
     return (
       `${where}, line ${number}: ${key} is set outside the block managed by foliwake docker. ` +
-      `Remove that line, and set ${key} with \`foliwake docker configure\` (or install).`
+      `Remove that line, and set ${key} with \`${COMMAND} docker configure\` (or install).`
     );
   }
   return undefined;
@@ -85,7 +86,7 @@ export function parseEnv(text: string, where = '.env'): EnvFile {
   const malformed = (what: string) =>
     new DockerUsageError(
       `${where}: the block managed by foliwake docker is damaged (${what}). Nothing was changed; restore ` +
-        `the file, or remove the block's lines and run \`foliwake docker configure\` again.`,
+        `the file, or remove the block's lines and run \`${COMMAND} docker configure\` again.`,
     );
   if (stray !== -1) throw malformed(`line ${stray + 1} names a marker but is not one`);
   let blockStart: number;
@@ -114,7 +115,7 @@ export function parseEnv(text: string, where = '.env'): EnvFile {
     if (!own) {
       throw new DockerUsageError(
         `${where}, line ${i + 1}: the block managed by foliwake docker was edited by hand. Restore it, or ` +
-          `change the setting with \`foliwake docker configure\`.`,
+          `change the setting with \`${COMMAND} docker configure\`.`,
       );
     }
     values[own.key] = own.value;

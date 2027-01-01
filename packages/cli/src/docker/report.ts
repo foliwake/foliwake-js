@@ -9,6 +9,7 @@ import { copiesLine } from './remote/status.js';
 import { printable } from './runner.js';
 import { instanceDir, readEnvFile } from './settings-files.js';
 import { slicesText } from './slices.js';
+import { COMMAND } from '../settings.js';
 
 export interface InstanceSummary {
   name: string;
@@ -61,12 +62,14 @@ export function table(cells: string[][]): string[] {
 /** What to do about an instance of which only the data is there. `restored`: those with settings on this computer. */
 function dataOnlyHint({ name, status }: InstanceSummary, restored: ReadonlySet<string>): string {
   if (status !== 'data only') return '';
-  if (restored.has(name)) return `  (not started yet; \`foliwake docker start ${name}\` starts it)`;
-  return `  (removed; \`foliwake docker install ${name}\` reuses it)`;
+  if (restored.has(name)) return `  (not started yet; \`${COMMAND} docker start ${name}\` starts it)`;
+  return `  (removed; \`${COMMAND} docker install ${name}\` reuses it)`;
 }
 
 export function listLines(summaries: readonly InstanceSummary[], restored: ReadonlySet<string> = new Set()): string[] {
-  if (!summaries.length) return ['No Foliwake instance on this Docker engine. `foliwake docker install` creates one.'];
+  if (!summaries.length) {
+    return [`No Foliwake instance on this Docker engine. \`${COMMAND} docker install\` creates one.`];
+  }
   const rows = summaries.map((s) => [
     s.name,
     s.status,

@@ -6,6 +6,7 @@ import { open } from 'node:fs/promises';
 
 import type { DataFormat } from './data-kinds.js';
 import { pointedFormatOf } from './data-paths.js';
+import { COMMAND } from '../settings.js';
 
 export { pointerPathOf } from './data-paths.js';
 
@@ -33,7 +34,7 @@ export type ParsedPointer = { ok: true; pointer: Pointer } | ({ ok: false } & Po
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const FIELDS = ['bytes', 'schema', 'sha256', 'type'];
 const NOT_CANONICAL = 'is not written as `foliwake asset add` writes it (canonical JSON, one trailing newline)';
-const REWRITE_FIX = 'Write the pointer again with `foliwake asset add <file>`; do not edit it by hand.';
+const REWRITE_FIX = `Write the pointer again with \`${COMMAND} asset add <file>\`; do not edit it by hand.`;
 
 /** The bytes of a pointer file: canonical JSON (keys sorted) and one trailing newline. */
 export function pointerBytes(pointer: Pointer): Buffer {

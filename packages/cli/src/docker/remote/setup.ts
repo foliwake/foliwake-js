@@ -26,6 +26,7 @@ import {
 } from './backup-env.js';
 import { type Said, SETTINGS_IN_HELPER, askEngine, isObject, requireRemoteCopies } from './engine.js';
 import { HOW_TO_UPDATE } from './send.js';
+import { COMMAND } from '../../settings.js';
 
 const HOW_TO_MAKE_KEYS = [
   'The copies are encrypted for public keys. Make two pairs of keys on ANOTHER computer, one of your own whose Docker',
@@ -145,8 +146,8 @@ async function tryValues(
 function tellSaved(ctx: DockerContext, name: string, file: string): void {
   ctx.out(`The settings are saved in ${file} (private: it holds the key of the bucket).`);
   ctx.out('Keep a copy of this file with your private keys: a new computer needs it. Next:');
-  ctx.out(`  foliwake docker backup ${name} --to-remote   # the first copy`);
-  ctx.out(`  foliwake docker backup-timer ${name}         # prints a timer for every night`);
+  ctx.out(`  ${COMMAND} docker backup ${name} --to-remote   # the first copy`);
+  ctx.out(`  ${COMMAND} docker backup-timer ${name}         # prints a timer for every night`);
 }
 
 /** `docker backup-setup [name]`, under the lock of the instance; exit 1 when a backup would fail with the settings. */

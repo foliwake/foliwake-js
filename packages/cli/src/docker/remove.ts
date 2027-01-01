@@ -1,13 +1,14 @@
 // `remove [name] [--delete-data] [--yes]`: stop and remove the containers and the network (`docker compose -p <name>
 // down`) and this computer's settings folder, but for the backups in it. The data volume is kept unless deleting it is
-// asked for, and then only after the instance name is typed (in a terminal, always) or with --delete-data --yes
-// (without one). `list` shows a kept volume as "data only"; `install` reuses it.
+// asked for, and then only after the instance name is typed (in a terminal, always; another name changes nothing) or
+// with --delete-data --yes (without one). `list` shows a kept volume as "data only"; `install` reuses it.
 import { askerOf } from './asker.js';
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import { type Instance, dataVolume } from './instance.js';
 import { failureText, printable } from './runner.js';
 import { composeEnv, hasSettings, removeInstanceFiles } from './settings-files.js';
 import { step } from './step.js';
+import { COMMAND } from '../settings.js';
 
 export interface RemoveRequest {
   deleteData?: boolean;
@@ -45,8 +46,8 @@ async function decide(ctx: DockerContext, instance: Instance, request: RemoveReq
   // In a terminal, deleting the data always takes the name typed, --yes or not.
   const typed = await asker.text(`Type ${instance.name} to delete its data for good`);
   if (typed !== instance.name) {
-    ctx.err('The name did not match; the data is kept.');
-    return false;
+    ctx.err('The name did not match.');
+    return null;
   }
   return true;
 }
@@ -83,7 +84,7 @@ export async function runRemove(ctx: DockerContext, instance: Instance, request:
   else if (kept)
     ctx.out(
       `Removed ${instance.name}. Data kept in ${kept.name}; ` +
-        `\`foliwake docker install ${instance.name}\` offers to reuse it.`,
+        `\`${COMMAND} docker install ${instance.name}\` offers to reuse it.`,
     );
   else ctx.out(`Removed ${instance.name}.`);
   if (backups) ctx.out(`Its backups stay in ${backups}; delete them yourself when you need none any more.`);

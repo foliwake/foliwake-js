@@ -8,6 +8,7 @@
 import { type DockerContext, DockerFailure, DockerUsageError } from './context.js';
 import type { EnvValues } from './env-keys.js';
 import { type Instance, containerOf, findInstance } from './instance.js';
+import { COMMAND } from '../settings.js';
 
 export interface SliceRequest {
   /** The size of the storage for slices, such as `256M`, or `none`. */
@@ -26,7 +27,7 @@ const SIZE = /^[1-9]\d{0,5}[MG]$/;
 const SEEN_WITHIN_MS = 30_000;
 const ASK_EVERY_MS = 1000;
 
-const configure = (name: string, flags: string): string => `\`foliwake docker configure ${name} ${flags}\``;
+const configure = (name: string, flags: string): string => `\`${COMMAND} docker configure ${name} ${flags}\``;
 
 /** Compose gives a container another name than usual after a start that was interrupted. */
 function logsOf(instance: Instance): string {

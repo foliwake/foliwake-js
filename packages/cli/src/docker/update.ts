@@ -31,6 +31,7 @@ import {
   removeUpdateRecord,
   writeUpdateRecord,
 } from './update-record.js';
+import { COMMAND } from '../settings.js';
 
 async function filesOf(ctx: DockerContext, instance: Instance): Promise<EnvFile> {
   const files = await readEnvFile(ctx.env, instance.name);
@@ -89,7 +90,7 @@ async function refreshCaches(ctx: DockerContext, instance: Instance): Promise<vo
   for (const line of ran.stdout.trim().split('\n').filter(Boolean)) ctx.out(`  cache refresh ${line}`);
   if (ran.code !== 0) {
     ctx.err(`Some caches were not refreshed: ${failureText(ran)}`);
-    ctx.err(`Run it again: foliwake docker exec ${instance.name} -- data refresh-caches`);
+    ctx.err(`Run it again: ${COMMAND} docker exec ${instance.name} -- data refresh-caches`);
   }
 }
 
@@ -98,7 +99,7 @@ async function refreshCaches(ctx: DockerContext, instance: Instance): Promise<vo
  * which no registry has: that takes --pull missing.
  */
 const rollbackCommand = (name: string, image: string): string =>
-  `foliwake docker update ${name} --image ${image}${image.startsWith('sha256:') ? ' --pull missing' : ''}`;
+  `${COMMAND} docker update ${name} --image ${image}${image.startsWith('sha256:') ? ' --pull missing' : ''}`;
 
 const exactOf = ({ digest, id }: ImageFacts): string => digest ?? id;
 
@@ -516,7 +517,7 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
   await undoUnlessDone(ctx, instance.name, async () => {
     const { extras, platform } = await writeSettings(ctx, instance, files);
     await downloadMissing(ctx, [values.FOLIWAKE_IMAGE || DEFAULT_IMAGE, ...extras], platform);
-    const back = `\`foliwake docker update ${instance.name} --pull missing\` goes back to the settings before.`;
+    const back = `\`${COMMAND} docker update ${instance.name} --pull missing\` goes back to the settings before.`;
     await recreate(ctx, instance, back);
   });
   const changed = Object.entries(request)
@@ -524,7 +525,7 @@ export async function runConfigure(ctx: DockerContext, instance: Instance, reque
     .map(([key]) => key);
   ctx.out(
     `Reconfigured ${instance.name} (${changed.join(', ')}); the data volume is unchanged. ` +
-      `\`foliwake docker status ${instance.name}\` shows the result.`,
+      `\`${COMMAND} docker status ${instance.name}\` shows the result.`,
   );
   await finishSlices(ctx, instance.name, request);
   return 0;

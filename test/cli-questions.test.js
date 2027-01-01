@@ -2,10 +2,14 @@
 // most commands, stdout for `foliwake docker` and `foliwake create`. --interactive asks nobody who is not there.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { BIN, CLEAN_ENV, cliHome } from './helpers/cli.js';
 
+/** `create` looks for a server in Docker on this computer: here there is none. */
+const FAKE_BIN = fileURLToPath(new URL('./fixtures/fake-docker-bin', import.meta.url));
 const CONTEXT = new URL('../packages/cli/dist/docker/process-context.js', import.meta.url).href;
 
 let home;
@@ -27,7 +31,7 @@ function runAttended(streams, args, awaited = null) {
   const loaded = `data:text/javascript,${encodeURIComponent(marked.join('\n'))}`;
   const child = spawn(process.execPath, ['--import', loaded, ...args], {
     cwd: home.cwd,
-    env: { ...CLEAN_ENV, ...home.env, NO_COLOR: '1' },
+    env: { ...CLEAN_ENV, ...home.env, NO_COLOR: '1', PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH}` },
     timeout: 20_000,
     killSignal: 'SIGKILL',
   });

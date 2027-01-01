@@ -10,6 +10,7 @@ import { probeLines } from '../../render/probe.js';
 import { type EntryFlags, entryOf } from '../../source-entry.js';
 import { entryFlags } from '../../source-flags.js';
 import { terminalConfirm, yesFlag } from '../../terminal.js';
+import { COMMAND } from '../../settings.js';
 
 const usable = (probe: ProbeAnswer): boolean => Object.keys(probe.fields).length === 0;
 
@@ -31,7 +32,7 @@ export function ownershipHints(owner: string, index: number, site: string): stri
     `Source "${owner}" owns the whole site (/), so no other source can own pages beside it. Narrow it to the home`,
     'page and the prefixes its pages use (`source check --source <id> --listing` shows them), then add this',
     'source again, e.g.:',
-    `  foliwake site set --site ${site} sources.${index}.owns '["=/", "/blocks"]'`,
+    `  ${COMMAND} site set --site ${site} sources.${index}.owns '["=/", "/blocks"]'`,
   ];
 }
 

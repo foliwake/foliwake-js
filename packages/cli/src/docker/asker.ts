@@ -1,7 +1,7 @@
 // The questions of `foliwake docker` in a terminal, drawn by @clack/prompts as in `foliwake create`
 // (src/create/prompts.ts). Secrets use the hidden `password` prompt and are never echoed.
 // Ctrl+C or Escape throws DockerCancelled.
-import { confirm, intro, isCancel, password, select, text } from '@clack/prompts';
+import { confirm, intro, isCancel, note, password, select, text } from '@clack/prompts';
 
 import { type Asker, type DockerContext, DockerCancelled, type PromptStreams } from './context.js';
 
@@ -13,6 +13,7 @@ function answered<T>(value: T): Exclude<T, symbol> {
 export function clackAsker(io: PromptStreams): Asker {
   return {
     intro: (title) => intro(title, io),
+    note: (title, lines) => note(lines.join('\n'), title, io),
     text: async (message, { initial, validate } = {}) => {
       // An empty answer takes the initial value; it is validated as that value.
       const defaults = initial !== undefined ? { placeholder: initial, defaultValue: initial } : {};

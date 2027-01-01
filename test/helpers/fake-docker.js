@@ -604,6 +604,7 @@ export function fakeContext({
   const out = [];
   const err = [];
   const asked = [];
+  const notes = [];
   const next = (message) => {
     asked.push(message);
     if (!answers.length) throw new Error(`unexpected question: ${message}`);
@@ -621,6 +622,7 @@ export function fakeContext({
     openBrowser: (url) => out.push(`(browser) ${url}`),
     asker: {
       intro: () => {},
+      note: (title, lines) => void notes.push([title, ...lines]),
       text: async (message, { initial } = {}) => {
         const value = next(message);
         return value === '' && initial !== undefined ? initial : value;
@@ -637,6 +639,7 @@ export function fakeContext({
     out,
     err,
     asked,
+    notes,
     text: () => [...out, ...err].join('\n'),
     remove: () => rmSync(dir, { recursive: true, force: true }),
   };

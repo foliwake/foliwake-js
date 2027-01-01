@@ -95,7 +95,7 @@ describe('connect', () => {
     assert.equal(both.code, 2);
   });
 
-  test('--create: the organisation is said, the repository is the folder\'s origin as https://', async () => {
+  test("--create: the organisation is said, the repository is the folder's origin as https://", async () => {
     const cwd = await project(home.root, 'withorigin');
     execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/withorigin.git'], { cwd });
     const run = await runCli(['connect', '--create', 'withorigin'], { env, cwd });
@@ -106,8 +106,8 @@ describe('connect', () => {
     assert.match(run.stdout, /Organisation: acme-org \(the only one where you may create sites\)/);
     assert.match(run.stdout, /Repository: https:\/\/github\.com\/acme\/withorigin \(this folder's origin/);
     assert.doesNotMatch(run.stdout, /SSH|BRANCH_PREVIEW_SSH_KEY/, 'no SSH secrets in the next steps');
-    assert.match(run.stdout, /account keys create --site withorigin --label github-actions/);
-    assert.match(run.stdout, /A public repository needs\s+nothing more/);
+    assert.match(run.stdout, /GitHub's runners need a server they can reach/, 'the fake server is on localhost');
+    assert.doesNotMatch(run.stdout, /account keys create|FOLIWAKE_TOKEN/);
     const none = await project(home.root, 'norepo');
     execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/norepo'], { cwd: none });
     const args = ['connect', '--create', 'norepo', '--repository', 'none', '--json'];
@@ -283,7 +283,7 @@ describe('connect in a terminal: «Create a new site» with a folder name that d
     assert.equal(exit, 0, `${said}\n${term.screen()}`);
     assert.match(said, /This folder has no Git commit yet, so a new site would start without code\./);
     assert.match(said, /`git add -A`, `git commit -m "Create the site"`\) and run `foliwake connect` again/);
-    assert.match(said, /`foliwake code prepare` after your first commit/);
+    assert.doesNotMatch(said, /code prepare` after your first commit/, 'a commit alone gives the server no code');
     const call = fake.rpcCalls('sites.create').find((each) => each.input.site === 'own-id');
     assert.ok(call, 'created with the typed id');
     assert.equal(call.input.code ?? null, null, 'no code without a commit');

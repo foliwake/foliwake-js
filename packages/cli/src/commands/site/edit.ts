@@ -1,6 +1,7 @@
 import { Flags } from '@oclif/core';
 
 import { CoreCommand } from '../../core-command.js';
+import { COMMAND } from '../../settings.js';
 
 export default class SiteEdit extends CoreCommand {
   static description =
@@ -27,7 +28,9 @@ export default class SiteEdit extends CoreCommand {
     const { site } = await this.siteInput(flags.site);
     const current = await this.core.sites.get({ site });
     const editor = process.env.VISUAL || process.env.EDITOR;
-    if (!editor) this.error('Set $VISUAL or $EDITOR, or change one setting with `foliwake site set`.', { exit: 2 });
+    if (!editor) {
+      this.error(`Set $VISUAL or $EDITOR, or change one setting with \`${COMMAND} site set\`.`, { exit: 2 });
+    }
     const dir = await mkdtemp(path.join(os.tmpdir(), 'foliwake-site-'));
     try {
       const file = path.join(dir, `${site}.json`);

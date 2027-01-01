@@ -2,6 +2,7 @@
 // and the server that were asked, so that it means the same picture wherever it is run.
 import { shellWord } from '../lib/shell-word.js';
 import { COMMAND } from '../settings.js';
+import { CLI_NAME } from '../typed-command.js';
 
 export interface CommandTarget {
   origin: string;
@@ -16,11 +17,12 @@ export const targetFlagsOf = ({ origin, site }: CommandTarget): string =>
 export const restoreCommand = (name: string, target: CommandTarget): string =>
   `${COMMAND} asset restore ${shellWord(name)} ${targetFlagsOf(target)}`;
 
-const UNTARGETED = new RegExp(`\`(${COMMAND} asset restore (?:'[^']+'|[^\\s\`']+))\``, 'g');
+/** The server writes the plain name of the command, however this one is run. */
+const UNTARGETED = new RegExp(`\`${CLI_NAME} asset restore ('[^']+'|[^\\s\`']+)\``, 'g');
 
 /** A text of the server, which does not know how it was reached: its restore commands get the site and the server. */
 export const withTarget = (text: string, target: CommandTarget): string =>
-  text.replace(UNTARGETED, (_whole, command: string) => `\`${command} ${targetFlagsOf(target)}\``);
+  text.replace(UNTARGETED, (_whole, name: string) => `\`${COMMAND} asset restore ${name} ${targetFlagsOf(target)}\``);
 
 /** The fields of a diagnostic, and of a problem made of one, that say what to do. */
 const ADVICE: ReadonlySet<string> = new Set(['fix', 'hint']);

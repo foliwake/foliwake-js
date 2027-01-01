@@ -10,6 +10,7 @@ import { type FolderFile, pushablePath, unpushableLine } from './folder-scan.js'
 import { HeldFile } from './held-file.js';
 import { isCheckedHere, requireSound } from './local-check.js';
 import { readPointerFor } from './pointer.js';
+import { COMMAND } from '../settings.js';
 
 /** Data files above this size go by pointer (the engine's ASSET_THRESHOLD_BYTES). */
 export const ASSET_THRESHOLD_BYTES = 256 * 1024;
@@ -49,7 +50,7 @@ async function pointerBlob(
   if (local === undefined) return { ...blob, local: null };
   const hashed = await hashedFile(local, hash);
   if (hashed.sha256 !== pointer.sha256 || hashed.size !== pointer.bytes) {
-    const fix = `write its pointer again with \`foliwake asset add\`, or remove the file or its pointer`;
+    const fix = `write its pointer again with \`${COMMAND} asset add\`, or remove the file or its pointer`;
     return { problem: `CONTENT_POINTER_MISMATCH: ${dataPath} is not the file its pointer names; ${fix}` };
   }
   return { ...blob, local: hashed.held };

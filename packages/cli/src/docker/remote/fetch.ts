@@ -17,6 +17,7 @@ import { withStagingFolder } from '../restored-settings.js';
 import { shellWord } from '../shell-word.js';
 import { type BackupEnv, readBackupEnv } from './backup-env.js';
 import { type Said, SETTINGS_IN_HELPER, askEngine, requireRemoteCopies, tellWarnings } from './engine.js';
+import { COMMAND } from '../../settings.js';
 
 const KEY_IN_HELPER = '/tmp/foliwake-private-key';
 const ARCHIVE_IN_HELPER = '/tmp/foliwake-fetched.tar.gz';
@@ -114,7 +115,7 @@ async function fetchInto(
 /** What must not stay on a server, and what it may not have yet. */
 function tellAfter(ctx: DockerContext, { identity }: FetchRequest): void {
   ctx.out(`If the server is to run on this computer, take the private key away from it: ${path.resolve(identity)}.`);
-  ctx.out('Its new copies go to the bucket again after `foliwake docker backup-setup`.');
+  ctx.out(`Its new copies go to the bucket again after \`${COMMAND} docker backup-setup\`.`);
 }
 
 type RemoteRestore = FetchRequest & RestoreRequest;

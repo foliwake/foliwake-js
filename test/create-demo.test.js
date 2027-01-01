@@ -163,8 +163,8 @@ describe('create --template <demo>', () => {
     ]);
     const next = lines.slice(lines.indexOf('Next:'));
     assert.equal(next[1], '  cd my-story');
-    assert.match(next[2], /^ {2}foliwake dev --watch /);
-    assert.match(next[4], /^ {2}HOW-IT-IS-MADE\.md /);
+    assert.match(next[2], /^ {2}npx foliwake dev --watch /);
+    assert.match(next[3], /^ {2}HOW-IT-IS-MADE\.md /);
   });
 
   test('what is left out: the paths, the lines that only link them, and template.json', TIMEOUT, async () => {

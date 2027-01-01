@@ -3,24 +3,26 @@
 // sign-in when it is needed (as `login`), then a new site (offered to admins), an existing one, or not now.
 // Without a terminal: only --create-site or --link-site, on the server `site create` would choose. Runs the
 // same code as `site create` and `site link` in the new folder.
-import path from 'node:path';
-
-import { createdSiteIdProblem } from '@foliwake/core-contract';
+import { CREATED_SITE_ID_MAX, createdSiteIdProblem } from '@foliwake/core-contract';
 import { localSiteId, suggestSiteId } from 'create-foliwake';
 
 import {
   ConnectRefused,
   connectChoices,
   createSite,
+  inFolder,
   knownServers,
   linkSite,
   preflightSettings,
   type ConnectIO,
+  type KnownServer,
 } from './connect.js';
+import type { LocalServer } from './docker/local-servers.js';
 import { terminalQuestions } from './connect-prompts.js';
 import { type PromptStreams, askConnect, askNewSiteId, askServer } from './lib/prompts.js';
-import { shellWord } from './lib/shell-word.js';
+import { onServer, shellWord } from './lib/shell-word.js';
 import { cloudConfigured, serverOrigin } from './remote/servers.js';
+import { serverOffer } from './server-offer.js';
 import { COMMAND, setting } from './settings.js';
 import type { QuestionStreams } from './terminal.js';
 
@@ -44,6 +46,10 @@ export interface ConnectStep {
   skipSettings?: boolean | undefined;
   /** Where it asks; `interactive` was decided by these. */
   prompts: QuestionStreams;
+  /** The person asked to connect (`connect`); `create` only offers it. */
+  wantsServer?: boolean;
+  /** The servers in Docker on this computer (tests). */
+  findLocal?: () => Promise<LocalServer[]>;
   signIn: (origin: string) => Promise<boolean>;
   /** In a terminal: told the server once it is known (--server, FOLIWAKE_SERVER or the answer). */
   onServer?: (origin: string) => void;
@@ -109,12 +115,23 @@ async function choicesOn(server: string, io: ConnectIO): Promise<{ mayCreate: bo
   }
 }
 
+/** Asks which server, of those that answer now. */
+async function chosenServer(step: ConnectStep, known: KnownServer[], io: ConnectIO): Promise<string | null> {
+  const { servers, chosen, silent } = await serverOffer(known, step.findLocal);
+  for (const origin of silent) io.err(`${origin} does not answer now, so it is not offered.`);
+  const wantsServer = step.wantsServer === true;
+  if (wantsServer && servers.length === 0) {
+    io.out(`No local server found; \`${COMMAND} docker install\` sets one up.`);
+  }
+  const message = wantsServer ? 'Which Foliwake server?' : 'Connect to a Foliwake server?';
+  return askServer(step.prompts, servers, (typed) => serverOrigin(typed), { message, chosen, wantsServer });
+}
+
 /** Said before a new site is offered to a folder without a commit of its own. */
 const NO_COMMIT =
   'This folder has no Git commit yet, so a new site would start without code. To send the code with the site, ' +
   'commit first (`git init -b main` unless the folder is a repository of its own already, `git add -A`, ' +
-  `\`git commit -m "Create the site"\`) and run \`${COMMAND} connect\` again; or connect now and run ` +
-  `\`${COMMAND} code prepare\` after your first commit.`;
+  `\`git commit -m "Create the site"\`) and run \`${COMMAND} connect\` again.`;
 
 /** The connect step; its exit status, or null when nothing ran (not now, a failed sign-in, no answer). */
 export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<number | null> {
@@ -125,8 +142,7 @@ export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<num
   // A new site that was asked for: its settings are checked before a server is asked or signed in to.
   if (step.createSite && !step.linkSite && !(await settingsAllow(step, site, io))) return 1;
   const known = await knownServers(process.env, { withCloud: cloudConfigured() });
-  const server =
-    step.server ?? presetServer() ?? (await askServer(step.prompts, known, (typed) => serverOrigin(typed)));
+  const server = step.server ?? presetServer() ?? (await chosenServer(step, known, io));
   if (server === null) return null;
   step.onServer?.(server);
   if (!known.some((entry) => entry.origin === server && entry.signedIn)) {
@@ -139,7 +155,7 @@ export async function connectStep(step: ConnectStep, io: ConnectIO): Promise<num
   if (!choices) return null;
   const answer = await askConnect(step.prompts, { server, site, ...choices });
   if (!answer) return null;
-  const chosen = 'create' in answer ? await newSiteId(step.prompts, site) : answer.link;
+  const chosen = 'create' in answer ? await newSiteId(step.prompts, site, choices.sites) : answer.link;
   if (chosen === null) return null;
   io.out('');
   return 'create' in answer ? run(server, chosen) : linkWith(step, io, chosen, server);
@@ -157,10 +173,22 @@ async function settingsAllow(step: ConnectStep, site: string, io: ConnectIO): Pr
   }
 }
 
+/** `id`, or with a number when a site has it already: `kitchen-2`. */
+function freeSiteId(id: string, taken: readonly string[]): string {
+  let free = id;
+  for (let count = 2; taken.includes(free); count++) {
+    const end = `-${count}`;
+    free = `${id.slice(0, CREATED_SITE_ID_MAX - end.length).replace(/-+$/, '')}${end}`;
+  }
+  return free;
+}
+
 /** The id of the new site: the folder's when a server accepts it, else the one asked for (null: cancelled). */
-async function newSiteId(prompts: PromptStreams, site: string): Promise<string | null> {
-  if (createdSiteIdProblem(site) === null) return site;
-  return askNewSiteId(prompts, site, suggestSiteId(site));
+async function newSiteId(prompts: PromptStreams, site: string, taken: readonly string[]): Promise<string | null> {
+  const fits = createdSiteIdProblem(site) === null;
+  if (fits && !taken.includes(site)) return site;
+  const why = fits ? 'is taken' : 'does not fit';
+  return askNewSiteId(prompts, { rejected: site, why, suggestion: freeSiteId(suggestSiteId(site), taken), taken });
 }
 
 async function linkWith(step: ConnectStep, io: ConnectIO, site: string, server: string): Promise<number> {
@@ -174,18 +202,15 @@ export interface LaterConnect {
   /** Where the command runs, and the new project folder. */
   cwd: string;
   target: string;
-  /** The site to create, or the existing one to link (`--link-site`). */
-  site: string;
+  /** The site to create, or the existing one to link (`--link-site`); null: `connect` asks. */
+  site: string | null;
   link: boolean;
   /** The server, when it is known. */
   server: string | null;
 }
 
-/** The exact command that links the new folder later: `cd <folder> && foliwake connect --create <id> …`. */
+/** The command that links the new folder later: `cd <folder> && foliwake connect --create <id> …`. */
 export function laterConnectCommand({ cwd, target, site, link, server }: LaterConnect): string {
-  const folder = path.relative(cwd, target);
-  const cd = folder ? `cd ${shellWord(folder)} && ` : '';
-  const what = `${link ? '--link' : '--create'} ${shellWord(site)}`;
-  const on = server ? ` --server ${shellWord(server)}` : '';
-  return `${cd}${COMMAND} connect ${what}${on}`;
+  const what = site === null ? '' : ` ${link ? '--link' : '--create'} ${shellWord(site)}`;
+  return `${inFolder(target, cwd)}${COMMAND} connect${what}${onServer(server)}`;
 }

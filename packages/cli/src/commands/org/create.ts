@@ -2,6 +2,7 @@
 import { Args, Flags } from '@oclif/core';
 
 import { CoreCommand } from '../../core-command.js';
+import { COMMAND } from '../../settings.js';
 
 export default class OrgCreate extends CoreCommand {
   static description =
@@ -32,7 +33,7 @@ export default class OrgCreate extends CoreCommand {
     const created = await this.core.org.create({ id: args.id, name: flags.name ?? args.id });
     const role = created.membership ? `; you are its ${created.membership.role}` : '';
     this.log(`Created organisation ${created.id} (${created.name})${role}.`);
-    this.log(`Create a site in it: \`foliwake site create <id> --org ${created.id}\`.`);
+    this.log(`Create a site in it: \`${COMMAND} site create <id> --org ${created.id}\`.`);
     return created;
   }
 }
