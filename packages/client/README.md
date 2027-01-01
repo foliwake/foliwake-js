@@ -188,7 +188,7 @@ for await (const { encodedKey, value } of file.scanEach({ from: ['a'], to: ['c']
   console.log(value.name, await file.get(encodedKey)); // the key of an iterated record is a key for `get`
 }
 void file.prefetch([['ikea', '18'], ['ikea', '19']]); // in the background, for later calls
-console.log(store, file.stats); // { requests, bytes, cacheHits, aborted }
+console.log(store, file.stats); // { requests, bytes, cacheHits, aborted, transport, fallback }
 ```
 
 - **A page** (`scan`, `prefix`) has `rows`, `complete` and `next`. It ends at `limit` or at its `budget`, which is never
@@ -216,14 +216,55 @@ console.log(store, file.stats); // { requests, bytes, cacheHits, aborted }
   `/latest.fwix` may redirect to the current file.
 - **The server** must answer `Range: bytes=a-b` with a `206`, a correct `Content-Range` and no `Content-Encoding`. No
   request asks for more than 1,048,679 bytes. Range requests go past the browser's HTTP cache; the open file keeps
-  what it read in memory.
+  what it read in memory. A server may also offer [slices](#slices), which caches keep.
 - **Another origin** must allow the page (`Access-Control-Allow-Origin`) and send
   `Access-Control-Expose-Headers: Content-Range, Content-Encoding, ETag`. Without the first nothing opens; without the
   others the reader cannot see an encoding or a changed `ETag`.
 - **Trust**: the checks find damage, not forgery. Read files only from an origin you trust like the page's own.
 - **Small files**: `{ whole: true }` reads the file with one plain GET, at most `maxWholeBytes` (8 MiB).
 - **In a site's block**: the files of a code release import only each other and the block kit, so bundle the reader into
-  a script of the site with your build (about 20 KB with gzip).
+  a script of the site with your build (about 21 KB with gzip).
+
+#### Slices
+
+No cache keeps the answer to a range request. A server can therefore offer a large file in **slices** too: fixed parts
+of 16 KiB, each at an address of its own below the file's, sent as a plain `200` that the browser and every cache on
+the way may keep for a year. The reader uses them by itself where the server offers them; the calls stay the same.
+
+- **When**: the opening ends at an address `/media/<sha256>.fwix`, below any prefix and without a query string; its
+  answer has the strong `ETag` `"<the same sha256>"` and the header `X-Foliwake-Slices: 16k`; and you did not pass
+  `slices: false`. In every other case the reader uses ranges, as with a server that knows no slices.
+- **What is read**: a block or an index page of at most 16,384 bytes as the one or two slices that hold it, anything
+  longer as one range. The opening is always a range. `get`, `prefetch` and the iterations use slices from their first
+  read. A page (`scan`, `prefix`) has a budget that its first record may pass, so it reads exact ranges up to that
+  record and slices behind it.
+- **What it costs**: a first visit loads more bytes, because whole slices travel. A slice that a cache holds costs
+  the server nothing, and one in the browser's own cache no request, also after a reload of the page.
+- **Budgets and `parallel` hold as before**: a `prefetch` never asks for more than its budget, a page only as far as
+  its first record needs. Before a read by slices the reader also sets aside one range, in case it has to fall back,
+  and frees it when the slices were good. If that does not fit, it reads the range. So a page near its budget may hold
+  fewer rows than by ranges; pass `next` as `after` as always. `parallel` counts reads, each of one or two requests.
+- **Fallback**: when a slice answers with another status (a redirect too), a `Content-Encoding` or another length, or
+  when its bytes are damaged, the reader reads the range instead and stays on ranges until the file is opened again.
+  After damage it also tries once, if the budget allows, to load those slices past the browser's cache, which replaces
+  a bad copy there when it succeeds. This goes on behind the answer: it waits for its turn among the `parallel`
+  background reads, may then take 10 seconds, and ends with the signal of the call. A lost connection is an error, as
+  before. `file.stats` has `transport` (`slices`, `ranges`, or `memory` when all of the file is there) and `fallback`
+  (`status`, `encoding`, `length`, `damaged`, or null).
+- **Not found out**: a wrong copy of a slice whose blocks are well formed. The checks of the format find damage only.
+
+**If your app has a proxy of its own before the file's address**, nothing has to change: a proxy that drops
+`X-Foliwake-Slices` gives ranges. To pass slices on:
+
+- forward `X-Foliwake-Slices` and the unchanged strong `ETag` on the answers for the file, and keep
+  `/media/<sha256>.fwix` as the end of its address in the browser;
+- forward `GET` below that address, `…/<sha256>.fwix/slice/16k/<n>.bin`, with the answer's `Cache-Control`, its exact
+  bytes, no `Content-Encoding` and no redirect; do not let a catch-all route answer it with a page;
+- do not cache the file's own address: its answers are `no-store`, and the offer comes with them.
+
+**A page of another origin** reads `X-Foliwake-Slices` only when `Access-Control-Expose-Headers` names it. Add it there
+only if the slices are sent with `Access-Control-Allow-Origin` as well: without that each slice looks like a lost
+connection to the page, which is an error and no fallback. `slices: false` keeps such a page on ranges.
 
 ### The import map of `@foliwake/block-kit`
 
@@ -642,7 +683,7 @@ function dataLinks(block: ParentNode): DataLink[]
 
 #### `openIndexedFile()`
 
-Opens an indexed file (`.fwix`) by its URL with one request, the first 64 KiB, and checks its header, meta and index. Later calls read only the index pages and blocks they need, each with one bounded range request.
+Opens an indexed file (`.fwix`) by its URL with one request, the first 64 KiB, and checks its header, meta and index. Later calls read only the index pages and blocks they need, each with one bounded range request, or as one or two slices that every cache may keep where the server offers them.
 
 ```ts
 function openIndexedFile<Value = IndexedValue>(url: string | URL, options?: OpenIndexedFileOptions): Promise<IndexedFile<Value>>
@@ -651,7 +692,7 @@ function openIndexedFile<Value = IndexedValue>(url: string | URL, options?: Open
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `url` | `string \| URL` | Where the file is; resolved once, against the page. A redirect is followed here, and later calls read the address it led to. That address must keep answering the same file: a change is `FILE_CHANGED` when the server sends a strong `ETag` or the size differs, and can go unnoticed otherwise. |
-| `options?` | `OpenIndexedFileOptions` | The signal of the opening, the tags the caller accepts, the cache's bounds, whole-file mode. |
+| `options?` | `OpenIndexedFileOptions` | The signal of the opening, the tags the caller accepts, the cache's bounds, slices, whole-file mode. |
 
 **Returns** `Promise<IndexedFile<Value>>`: The open file. It holds no connection and needs no closing.
 
@@ -768,7 +809,7 @@ interface IndexedFileMeta
 
 #### `IndexedFileStats`
 
-What the file cost so far.
+What the file cost so far, and how it is read.
 
 ```ts
 interface IndexedFileStats
@@ -776,10 +817,12 @@ interface IndexedFileStats
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `readonly requests` | `number` | HTTP requests sent. |
-| `readonly bytes` | `number` | Body bytes received. |
+| `readonly requests` | `number` | HTTP requests made. A slice that the browser's own cache answers counts too. |
+| `readonly bytes` | `number` | Body bytes received, from the network or from the browser's own cache. |
 | `readonly cacheHits` | `number` | Blocks and index pages answered from memory. |
-| `readonly aborted` | `number` | Requests aborted because nobody waited for them any more. |
+| `readonly aborted` | `number` | Requests aborted because nobody needed them any more. |
+| `readonly transport` | `IndexedFileTransport` | How parts that are not in memory are read now. |
+| `readonly fallback` | `IndexedFileFallback \| null` | Why the file went from slices to ranges, which it keeps until it is opened again; null while it did not. |
 
 #### `OpenIndexedFileOptions`
 
@@ -797,6 +840,7 @@ interface OpenIndexedFileOptions
 | `cacheBytes?` | `number` | The most memory they may take, in bytes (estimated). Default 32 MiB. |
 | `parallel?` | `number` | Background reads `prefetch` runs at once, 1 to 16. Default 4. |
 | `prefetchBudgetBytes?` | `number` | The most bytes one `prefetch` call may request; the first read that does not fit ends it. Default 256 KiB. |
+| `slices?` | `boolean` | Reads the file's public slices where the server offers them: fixed parts that the browser and every cache on the way may keep. A page (`scan`, `prefix`) reads up to its first record by ranges all the same. `false` always reads byte ranges, which no cache keeps. Default true. |
 | `whole?` | `boolean` | Reads the whole file with one plain GET and answers every call from memory. Default false. |
 | `maxWholeBytes?` | `number` | The largest file `whole` accepts. Default 8 MiB. A Foliwake site refuses a plain GET of a larger indexed file (`HTTP`, status 403), so raise it only for files served by something else. |
 
@@ -839,7 +883,7 @@ interface ReadBudget
 | Member | Type | Description |
 | --- | --- | --- |
 | `requests?` | `number` | Requests. Default 8. |
-| `bytes?` | `number` | Bytes requested. Default 1 MiB. |
+| `bytes?` | `number` | Bytes requested: of a slice, all of it. Default 1 MiB. |
 
 #### `ScanOptions`
 
@@ -876,6 +920,22 @@ Why a call failed: - `NOT_FWIX`: the bytes are not an indexed file; - `UNSUPPORT
 
 ```ts
 type IndexedFileErrorCode = 'NOT_FWIX' | 'UNSUPPORTED_VERSION' | 'INCOMPATIBLE_TAG' | 'DAMAGED' | 'FILE_CHANGED' | 'RANGE_NOT_SUPPORTED' | 'TOO_LARGE' | 'HTTP' | 'INVALID_ARGUMENT'
+```
+
+#### `IndexedFileFallback`
+
+Why an open file went from slices to ranges: a slice answered with another status, with a `Content-Encoding` or with another length, or the bytes of the slices were damaged.
+
+```ts
+type IndexedFileFallback = 'status' | 'encoding' | 'length' | 'damaged'
+```
+
+#### `IndexedFileTransport`
+
+How an open file reads its parts: from public slices, with byte ranges, or from memory when all of it is there.
+
+```ts
+type IndexedFileTransport = 'slices' | 'ranges' | 'memory'
 ```
 
 #### `IndexedPage`
