@@ -1,8 +1,10 @@
 // `foliwake site link <id>`: link this project folder to an existing site (connect.ts).
-import { Args, Command, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
+
+import { CliCommand } from '../../cli-command.js';
 import { questionStreams } from '../../terminal.js';
 
-export default class SiteLink extends Command {
+export default class SiteLink extends CliCommand {
   static summary = 'Link this project folder to an existing site on your Foliwake server (developer or admin)';
 
   static description =

@@ -1,6 +1,6 @@
 // `foliwake source remove <id>`: take a disabled source out of a site for good (core sources.removePlan and
 // sources.remove). The steps are in ../../source-removal/removal.ts, the rules on the server.
-import { Args, Errors, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
 
 import { CoreCommand } from '../../core-command.js';
 import type { RemovePlan } from '../../core-types.js';
@@ -145,8 +145,6 @@ export default class SourceRemove extends CoreCommand {
   }
 
   protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {
-    // oclif exits 1 with --json, whatever the error says.
-    if (error instanceof Errors.CLIError) process.exitCode ??= error.oclif.exit;
     return super.catch(harmlessFailure(error));
   }
 }

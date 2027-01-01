@@ -119,9 +119,12 @@ nothing.
 
 One meaning has one exit code, with `--json` as without it. Exit 2 is for a command line that lacks something: a flag,
 a value, or the yes. A refusal of a complete command line exits 1: live is not the release that `--expect` names, a
-role may not do it, there is nothing to take away. `release rollback`, `code rollback`, `page unpublish` and
-`page unpreview` ask the server for your role first, before they read anything else about the site. A sign-in or key
-that may not do it gets `ROLE_FORBIDS` whatever release or page the command line names.
+role may not do it, there is nothing to take away.
+
+For a named release, `release rollback` checks your role on the server before comparing releases. `code rollback`,
+`page unpublish` and `page unpreview` also check before reading their targets. An explicit denial gives
+`ROLE_FORBIDS`. If the role lookup fails, including on older servers, the reads proceed and the server checks
+any write. One step back reads the plan first, even with `--yes`, so readers can see it with `--json`.
 
 `operation recover` asks only when something may go live. A publication, rollback, unpublish or code release can stop
 on its way, so that nobody knows whether it arrived; recovery may bring it live now. The command names each one: its
@@ -1307,14 +1310,12 @@ problems on stderr, also with `--json`.
   push larger than 500 KB, or its request (paths and base64 data) larger than the server's 1 MB, smaller data files
   go by pointer too, largest first. Pages, images, companion records, sidecars and prepared companion files never
   go by pointer: when they alone are too large, the preview stops before anything is uploaded.
-- A server reads the tables of a source as its live code names them. When the commit that is sent names a table for
-  the first time (`redirects.from`, or a collection), the snapshot of the push has no such table yet. So when the
-  preview has new site code and the commit names tables of `content/`, the command has the server read the source
-  again for that code (as `foliwake source sync --code` does) and, when that selected another snapshot, builds the
-  preview again on it. `publish --with-code` then releases the code with its tables: the redirects of a new site
-  go live with its first release. A preview still shows no redirects that only code which is not live names, and the
-  command says so; `publish` names them before it releases the code. When the reading fails, the first preview
-  stays, with the warning `PREVIEW_TABLES_UNREAD`.
+- The server normally reads tables declared by live code. When the preview prepares new code that names tables
+  in the pushed source, the command syncs that source against the prepared code. If the snapshot changes, it
+  rebuilds the preview once. A competing preview or a different snapshot stops the command before it saves the
+  release locally. If the command cannot verify the tables, it warns with `PREVIEW_TABLES_UNREAD`. Run
+  `foliwake preview` again before publishing. The preview does not show redirects declared only by new code.
+  `publish --with-code` can release them with the code. For a connected Sheet, sync its source separately.
 - A redirect CSV named in `redirects.from` in the commit's `site.yaml` for the pushed source travels inline, even
   above 256 KiB. A pointer for it stops the push. If it cannot fit with the other inline files in 500,000 bytes,
   [use a synced folder or Google Sheets](#import-a-large-table). Set `redirects.from` to the new inputs,

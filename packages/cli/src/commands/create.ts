@@ -1,9 +1,10 @@
 // `foliwake create [<folder>]`: create-foliwake's new site frontend, then «Connect to a Foliwake server?»
 // (`site create` or `site link` in the new folder). Reads no project configuration; only its last step reads
 // this computer's sign-ins and may sign in, as `login` does.
-import { Args, Command, Flags } from '@oclif/core';
+import { Args, Flags } from '@oclif/core';
 import type { CreateRequest, CreateResult } from 'create-foliwake';
 
+import { CliCommand } from '../cli-command.js';
 import { insecureStorageFlag } from '../sign-in-flags.js';
 import { mayAsk } from '../terminal.js';
 
@@ -26,7 +27,7 @@ function mayCreateSite(flags: Pick<ConnectFlags, 'link-site' | 'connect'>): bool
 /** Where all questions of `create` are drawn, those of the connect step too. */
 const STREAMS = { input: process.stdin, output: process.stdout };
 
-export default class Create extends Command {
+export default class Create extends CliCommand {
   static summary = 'Create a new site frontend: blocks, styles, local pages, checks and workflows';
 
   static description =

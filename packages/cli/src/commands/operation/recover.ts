@@ -64,7 +64,6 @@ const LIVE_WRITE_ID = /^op_[0-9a-f]{32}$/;
 
 async function liveWriteId(id: string): Promise<string> {
   if (LIVE_WRITE_ID.test(id)) return id;
-  process.exitCode = 2; // with --json oclif exits 1 otherwise, whatever the error says
   throw new Errors.CLIError(`--allow-live takes IDs such as op_…, separated by commas. Nothing was changed.`, {
     exit: 2,
   });

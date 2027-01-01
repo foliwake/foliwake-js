@@ -2,12 +2,13 @@
 // docker CLI, stdin/stdout, the environment), checks the engine and Compose first, and maps the
 // errors to exit codes: a refusal 2, a Docker failure 1, a cancelled question 130.
 // The commands drive this computer's own `docker` and `docker compose`; they need no engine checkout.
-import { Command, Errors, Flags } from '@oclif/core';
+import { Errors, Flags } from '@oclif/core';
 
+import { CliCommand } from './cli-command.js';
 import type { DockerContext } from './docker/context.js';
 import type { ChooseOptions, Instance } from './docker/instance.js';
 
-export abstract class DockerCommand extends Command {
+export abstract class DockerCommand extends CliCommand {
   static baseFlags = {
     interactive: Flags.boolean({
       allowNo: true,

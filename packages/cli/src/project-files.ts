@@ -114,15 +114,11 @@ export async function settleKinds(scan: FolderScan, target: FilesTarget, io: Con
  * The tables that collections and redirects in the sent commit read from the source `sourceId` of
  * content/: a push carries them inline, whatever their size. The folder's own changes to collections/ do not count.
  */
-export async function contentTables(cwd: string, sourceId: string, commit: string): Promise<string[]> {
+export async function contentTables(cwd: string, sourceId: string, commit: string) {
   const collections = tablePathsOf(collectionInputs(await readCollectionTexts(cwd, commit)), sourceId);
-  const redirects = await contentRedirectTables(cwd, sourceId, commit);
-  return [...new Set([...collections, ...redirects])].sort();
-}
-
-/** Those of `contentTables` that site.yaml of the sent commit names as redirect tables. */
-export async function contentRedirectTables(cwd: string, sourceId: string, commit: string): Promise<string[]> {
-  return redirectTables(await committedText(cwd, commit, 'site.yaml'), sourceId);
+  const redirects = redirectTables(await committedText(cwd, commit, 'site.yaml'), sourceId);
+  const all = [...new Set([...collections, ...redirects])].sort();
+  return { all, redirects };
 }
 
 /**

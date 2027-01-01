@@ -1,5 +1,5 @@
 // Small faults of the command line that were found by using it, each with the run that showed it: one exit code for
-// one meaning, the role before anything is read, the help of `page unpublish --redirects`, `publish --redirects`
+// one meaning, role checks for named targets, the help of `page unpublish --redirects`, `publish --redirects`
 // with nothing to change, the row `Last` of `site status`, and why the server did not take a redirect table.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -20,15 +20,37 @@ const SR_MADE_UP = `sr_${'0'.repeat(32)}`;
 const flat = (text) => text.replace(/\n\s*›\s*/g, ' ').replace(/\s+/g, ' ');
 
 const PLAN = { live: SR, to: SR_OLD, code: { changes: false, live: CD, to: CD }, pages: [], pagesAfter: 1 };
-const access = (actions) => ({ site: 'my-site', installation: false, role: 'ci', live: false, actions });
-const MAY = access({ 'release.rollback': true, 'publish.live': true, preview: true, 'code.release': true });
-const MAY_NOT = access({ 'release.rollback': false, 'publish.live': false, preview: false, 'code.release': false });
+function access(role) {
+  const admin = role === 'admin';
+  const member = role !== 'ci';
+  const code = role !== 'author';
+  const actions = {
+    read: true,
+    preview: member,
+    'publish.live': member,
+    'branches.write': code,
+    'code.prepare': code,
+    'code.release': code,
+    'release.rollback': admin,
+    'site.admin': admin,
+    'site.reset-storage': admin,
+    'site.move-storage': admin,
+    'storage.inspect': admin,
+    'org.admin': admin,
+    'org.members.read': admin,
+    'files.read': member,
+    'files.write': member,
+    'media.read': member,
+    'media.write': member,
+  };
+  return { site: 'my-site', installation: false, role, live: false, actions };
+}
 
 function handlers() {
   return {
     'sites.list': () => answers.sitesList,
     'sites.status': () => answers.siteStatus,
-    'sites.access': () => MAY,
+    'sites.access': () => access('admin'),
     'channels.rollbackChanges': ({ to }) => {
       if (to === SR_MADE_UP) throw failure('ROLLBACK_TARGET_UNKNOWN', 'not_found', 'Not a release of this site.', 404);
       return PLAN;
@@ -91,8 +113,23 @@ describe('one meaning, one exit code; the role first', () => {
     assert.match(broken.json.error.message, /not valid JSON/);
   });
 
+  test('raw rollback needs a target and expected live release before comparing', async () => {
+    const target = { site: 'my-site', to: SR_OLD };
+    for (const input of [target, { ...target, expect: {} }, { ...target, expect: { live: 1 } }, null]) {
+      const args = ['release', 'rollback', '--input', JSON.stringify(input), '--yes'];
+      const text = await cli(...args);
+      const json = await cli(...args, '--json');
+      assert.equal(text.code, 2, text.stderr);
+      assert.equal(json.code, 2, json.stdout);
+      assert.match(flat(text.stderr), /expect\.live/);
+      assert.match(json.json.error.message, /expect\.live/);
+    }
+    assert.equal(asked('channels.rollbackChanges'), 0);
+    assert.equal(asked('channels.rollback'), 0);
+  });
+
   test('a role that may not roll back: one answer for a made-up release and a real one; nothing is read', async () => {
-    fake.handlers['sites.access'] = () => MAY_NOT;
+    fake.handlers['sites.access'] = () => access('ci');
     for (const release of [SR_MADE_UP, SR_OLD]) {
       const run = await cli('release', 'rollback', release, '--expect', SR, '--yes');
       assert.equal(run.code, 1, release);
@@ -116,19 +153,28 @@ describe('one meaning, one exit code; the role first', () => {
   });
 
   test('the same rule for the other commands that take something off live or back', async () => {
-    fake.handlers['sites.access'] = () => MAY_NOT;
     const lines = [
-      ['page', 'unpublish', 'about', '--redirects', '--latest-live', '--yes'],
-      ['page', 'unpreview', '--path', '/about', '--latest-preview'],
-      ['code', 'rollback', CD, '--latest-live', '--yes'],
+      ['ci', 'page', 'unpublish', 'about', '--redirects', '--latest-live', '--yes'],
+      ['ci', 'page', 'unpreview', '--path', '/about', '--latest-preview'],
+      ['author', 'code', 'rollback', CD, '--latest-live', '--yes'],
     ];
-    for (const line of lines) {
+    for (const [role, ...line] of lines) {
+      fake.handlers['sites.access'] = () => access(role);
       const run = await cli(...line);
       assert.equal(run.code, 1, line.join(' '));
       assert.match(run.stderr, /ROLE_FORBIDS/, line.join(' '));
     }
     assert.equal(asked('sites.status'), 0);
     assert.equal(asked('redirects.review'), 0);
+  });
+
+  test('a CI key can roll back code', async () => {
+    fake.handlers['sites.access'] = () => access('ci');
+    fake.handlers['code.rollback'] = () => answers.operation('code.rollback', null, 'queued');
+    fake.handlers['operations.wait'] = () => answers.operation('code.rollback', answers.releaseResult);
+    const run = await cli('code', 'rollback', CD, '--expect', SR, '--yes');
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(asked('code.rollback'), 1);
   });
 
   test('a server that does not tell the role decides at the write, as before', async () => {
@@ -140,7 +186,7 @@ describe('one meaning, one exit code; the role first', () => {
   });
 
   test('one step back still shows its plan to a reader, and refuses the role in its own words', async () => {
-    fake.handlers['sites.access'] = () => MAY_NOT;
+    fake.handlers['sites.access'] = () => access('ci');
     const plan = await cli('release', 'rollback', '--json');
     assert.equal(plan.code, 0, plan.stderr);
     assert.deepEqual(plan.json, PLAN);

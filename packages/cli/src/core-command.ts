@@ -2,10 +2,11 @@
 // turns flags into the operation's input, calls it, writes text for people with `this.log` and returns the
 // raw answer, which `--json` prints. Flags, texts and JSON are the engine CLI's own for the same command.
 // With the engine's runtime registered (local-runtime.ts) the same command also runs on this computer.
-import { Command, Errors, Flags } from '@oclif/core';
+import { Errors, Flags } from '@oclif/core';
 import type { PrettyPrintableError } from '@oclif/core/interfaces';
 import type { CoreCaller, CoreOutput } from '@foliwake/core-contract';
 
+import { CliCommand } from './cli-command.js';
 import { type LocalCore, localRuntime } from './local-runtime.js';
 import { debugStack, errorText, failureOf } from './command-error.js';
 import { ENGINE, NEEDS_ENGINE, SERVER_FLAG, SITE_FLAG, localFlag } from './core-flags.js';
@@ -40,7 +41,7 @@ export interface CommandLine {
 /** The entry name of a command's trace: its words joined by dots (`code:deploy` → `code.deploy`). */
 const commandSpanName = (id: string | undefined): string => (id ?? 'command').replaceAll(':', '.');
 
-export abstract class CoreCommand extends Command {
+export abstract class CoreCommand extends CliCommand {
   static enableJsonFlag = true;
 
   static baseFlags = {
@@ -132,12 +133,7 @@ export abstract class CoreCommand extends Command {
     }),
   };
 
-  /**
-   * The action of the role that the write of this command needs, as `sites.access` names it. The role is looked at
-   * first, before anything else is asked about the site: so a caller who may not do it gets the same answer whatever
-   * the command line names, and learns nothing from the reads that come before the write. Null: the command only
-   * reads, or its first request is the write itself.
-   */
+  /** A remote write that checks the role before reading its target. Null skips the check. */
   protected static readonly needs: SiteAction | null = null;
 
   /** True for a command whose work a local project folder allows (`page check`): see project-folder.ts. */
@@ -267,10 +263,7 @@ export abstract class CoreCommand extends Command {
     return this.own.needs;
   }
 
-  /**
-   * The one place where the role is looked at before the first read of a site. Refused as the server refuses the
-   * write (ROLE_FORBIDS, exit 1). A server that does not tell the role decides at the write, as before.
-   */
+  /** Only an explicit denial stops the reads. If access is unavailable, the server still checks the write. */
   private async requireRole(site: string): Promise<void> {
     const action = this.roleNeeded(this.given);
     if (action === null) return;
@@ -504,11 +497,7 @@ export abstract class CoreCommand extends Command {
 
   // Anything that is not oclif's own goes through core's error shape and exits 1. Parse errors keep exit 2.
   protected async catch(error: Error & { exitCode?: number }): Promise<unknown> {
-    if (error instanceof Errors.CLIError) {
-      // With --json oclif prints the error and leaves the exit code at 1, whatever the error says.
-      if (typeof error.oclif.exit === 'number') process.exitCode ??= error.oclif.exit;
-      return super.catch(error);
-    }
+    if (error instanceof Errors.CLIError) return super.catch(error);
     const failure = await failureOf(error);
     this.coreError = failure.coreError;
     const origin = this.local ? undefined : this.target?.origin;

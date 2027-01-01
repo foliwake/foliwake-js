@@ -12,7 +12,7 @@ import * as answers from './fixtures/cli-answers.js';
 import { cliHome, runCli } from './helpers/cli.js';
 import { FAKE_TOKEN, startFakeCoreServer } from './helpers/fake-core-server.js';
 
-const NEW_CODE = `cd_${'7'.repeat(32)}`;
+const NEW_CODE = `cd_${'7'.repeat(64)}`;
 const REDIRECTS = 'version: 1\nredirects:\n  from:\n    - path: moves.csv\n';
 const UNAVAILABLE = { code: 'UNAVAILABLE', message: 'Try again.', category: 'unavailable', retryable: true };
 const SITEMAP = { target: '/sitemap.xml', urls: 3, none: null, changes: { added: 1, removed: 0 } };
@@ -37,11 +37,25 @@ describe('preview: the tables that new site code names', () => {
   });
   const done = (kind, id, result) => ({ ...answers.operation(kind, { diagnostics: [], ...result }), id });
 
+  function synced(id) {
+    const snapshot = site.selected;
+    const result = { source: 'content', accepted: true, snapshot, selected: { snapshot } };
+    return done('sync', id, { results: [result] });
+  }
+
   function preview(input) {
     site.previews.push(input);
+    if (input.expect.preview !== site.preview) {
+      throw { coreError: { ...UNAVAILABLE, code: 'PREVIEW_CHANGED', message: 'Another preview came first.' } };
+    }
+    if (site.previews.length === 2) {
+      if (server.failBuild) return { ...done('preview', 'failed', {}), state: 'failed', error: UNAVAILABLE };
+      if (server.race === 'building') site.selected = 'ss_other';
+    }
     site.preview = `sr_${String(site.previews.length).repeat(32)}`;
     site.builtFrom = site.selected;
     const result = { siteRelease: site.preview, generation: site.previews.length, ...server.result };
+    if (server.replaceAfter === site.previews.length) site.preview = answers.SR_OLD;
     return done('preview', `preview-${site.previews.length}`, result);
   }
 
@@ -49,18 +63,27 @@ describe('preview: the tables that new site code names', () => {
     site.syncs.push(input);
     if (server.reading === 'fails') throw { coreError: UNAVAILABLE };
     if (server.reading === 'selects') site.selected = 'ss_with_tables';
-    return done('sync', 'code-sync', {});
+    const operation = synced('code-sync');
+    if (server.race === 'preview') site.preview = answers.SR_OLD;
+    if (server.race === 'source') site.selected = 'ss_other';
+    if (server.race === 'result') operation.result.results[0].selected.snapshot = 'ss_other';
+    if (server.race === 'missing') operation.result.results = [];
+    return operation;
   }
 
   function handlers() {
     const finished = new Map();
-    const kept = (operation) => (finished.set(operation.id, operation), operation);
+    const kept = (operation) => {
+      finished.set(operation.id, operation);
+      return operation;
+    };
     return {
-      'sources.list': () => ({
-        site: 'my-site',
-        sources: [{ id: 'content', plugin: 'cli-push', selected: { snapshot: site.selected } }],
-      }),
-      'sources.push': () => kept(done('sync', 'push', {})),
+      'sources.list': () => {
+        if (server.failList && site.syncs.length) throw { coreError: UNAVAILABLE };
+        const selected = { snapshot: site.selected };
+        return { site: 'my-site', sources: [{ id: 'content', plugin: 'cli-push', selected }] };
+      },
+      'sources.push': () => kept(synced('push')),
       'sources.sync': (input) => kept(syncForCode(input)),
       'sites.status': () => ({
         ...answers.siteStatus,
@@ -159,7 +182,70 @@ describe('preview: the tables that new site code names', () => {
     assert.doesNotMatch(run.stdout, /Redirects: the new site code/);
   });
 
-  test('the tables were not read: the first preview stands, and a warning says what a release would lack', async () => {
+  async function refused(name, message) {
+    const cwd = await project(name);
+    const run = await runCli(['preview', '--json'], { env, cwd });
+    assert.equal(run.code, 1, run.stderr);
+    assert.equal(run.json.siteRelease, null);
+    assert.match(run.json.problems[0].message, message);
+    assert.doesNotMatch(run.stdout + run.stderr, /is ready/);
+    await assert.rejects(lastPreview(cwd), { code: 'ENOENT' });
+  }
+
+  for (const build of [1, 2]) {
+    test(`a replacement after build ${build} is refused before saving`, async () => {
+      server.replaceAfter = build;
+      await refused(`replaced-${build}`, /The preview changed/);
+      assert.equal(site.preview, answers.SR_OLD);
+      assert.equal(site.previews.length, build);
+      assert.equal(site.syncs.length, build - 1);
+    });
+  }
+
+  test('a competing preview survives the second build', async () => {
+    server.race = 'preview';
+    await refused('competing-preview', /Another preview came first/);
+    assert.equal(site.previews[1].expect.preview, `sr_${'1'.repeat(32)}`);
+    assert.equal(site.preview, answers.SR_OLD);
+  });
+
+  for (const race of ['source', 'result', 'missing']) {
+    test(`a sync with no matching selection stops before rebuilding (${race})`, async () => {
+      server.race = race;
+      await refused(race, /snapshot of content changed|did not identify a snapshot for content/);
+      assert.equal(site.previews.length, 1);
+    });
+  }
+
+  test('a push after the selection check cannot become the saved preview', async () => {
+    server.race = 'building';
+    await refused('during-build', /does not use the snapshot of content/);
+    assert.equal(site.previews.length, 2);
+    assert.equal(site.builtFrom, 'ss_other');
+  });
+
+  test('a failed second build leaves the first on the server and saves neither locally', async () => {
+    server.failBuild = true;
+    await refused('failed-rebuild', /The preview did not succeed/);
+    assert.equal(site.previews.length, 2);
+    assert.equal(site.preview, `sr_${'1'.repeat(32)}`);
+    assert.equal(site.builtFrom, 'ss_pushed');
+    assert.equal(site.selected, 'ss_with_tables');
+  });
+
+  test('a failed selection lookup after a successful sync reports uncertainty', async () => {
+    server.failList = true;
+    const cwd = await project('list-unavailable');
+    const run = await runCli(['preview', '--json'], { env, cwd });
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(site.selected, 'ss_with_tables');
+    assert.equal(site.previews.length, 1);
+    assert.equal(await lastPreview(cwd), site.preview);
+    assert.match(run.json.problems[0].message, /Could not verify moves\.csv/);
+    assert.doesNotMatch(run.stderr, /did not read|would go live without/);
+  });
+
+  test('a failed sync leaves the first preview and a warning to retry', async () => {
     server.reading = 'fails';
     const cwd = await project('unread');
     const run = await runCli(['preview', '--json'], { env, cwd });
@@ -170,8 +256,9 @@ describe('preview: the tables that new site code names', () => {
       run.json.problems.map(({ code, severity }) => [code, severity]),
       [['PREVIEW_TABLES_UNREAD', 'warning']],
     );
-    assert.match(run.stderr, /did not read moves\.csv for the new site code \(UNAVAILABLE: Try again\.\)/);
-    assert.match(run.stderr, /would go live without that table: run `foliwake preview` again first/);
+    assert.match(run.stderr, /Could not verify moves\.csv for the new site code \(UNAVAILABLE: Try again\.\)/);
+    assert.match(run.stderr, /Run `foliwake preview` again before publishing/);
+    assert.doesNotMatch(run.stderr, /did not read|would go live without/);
   });
 
   test('--json has the sitemap of the result, which the text prints as a line', async () => {

@@ -69,6 +69,7 @@ export default class ReleaseRollback extends CoreCommand {
       const { site } = await this.siteInput(flags.site);
       return { site, to: args.to as string, expect: { live: await this.expectedLive(site, flags) } };
     });
+    if (flags.input != null) this.checkInput(input);
     const plan = await rollbackComparison(this.core, { site: input.site, to: input.to });
     if (!plan) this.say('This server cannot compare releases. Rollback restores the whole release.');
     if (plan) this.requireSameReleases(plan, input);
@@ -79,6 +80,14 @@ export default class ReleaseRollback extends CoreCommand {
     if (!(await this.agreed(flags.yes, `Make ${input.to} live again, including code, pages and redirects?`)))
       return null;
     return this.rollBack(input, flags['wait-timeout']);
+  }
+
+  /** The comparison needs these fields before the server can validate the full rollback request. */
+  private checkInput(input: RollbackInput): void {
+    const fields = [input?.site, input?.to, input?.expect?.live];
+    if (fields.some((value) => typeof value !== 'string' || !value.trim())) {
+      this.error('--input requires site, to and expect.live as non-empty strings.', { exit: 2 });
+    }
   }
 
   /** A refusal (exit 1, also with --json): the comparison is not of the live release the caller expects. */

@@ -42,8 +42,14 @@ esac
   t.after(() => {
     process.env.PATH = previous;
   });
-  assert.deepEqual(await contentTables(home.cwd, 'content', 'revision'), ['events.csv', 'moves.csv']);
-  assert.deepEqual(await contentTables(home.cwd, 'articles', 'revision'), ['more.csv']);
+  assert.deepEqual(await contentTables(home.cwd, 'content', 'revision'), {
+    all: ['events.csv', 'moves.csv'],
+    redirects: ['moves.csv'],
+  });
+  assert.deepEqual(await contentTables(home.cwd, 'articles', 'revision'), {
+    all: ['more.csv'],
+    redirects: ['more.csv'],
+  });
 });
 
 test('large CSV goes inline, oversized folder or explicit pointer stops before any blob request', async (t) => {
