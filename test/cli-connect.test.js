@@ -95,7 +95,7 @@ describe('connect', () => {
     assert.equal(both.code, 2);
   });
 
-  test('--create: the organisation is said, the repository is the folder\'s origin as https://', async () => {
+  test("--create: the organisation is said, the repository is the folder's origin as https://", async () => {
     const cwd = await project(home.root, 'withorigin');
     execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/withorigin.git'], { cwd });
     const run = await runCli(['connect', '--create', 'withorigin'], { env, cwd });
@@ -106,7 +106,7 @@ describe('connect', () => {
     assert.match(run.stdout, /Organisation: acme-org \(the only one where you may create sites\)/);
     assert.match(run.stdout, /Repository: https:\/\/github\.com\/acme\/withorigin \(this folder's origin/);
     assert.doesNotMatch(run.stdout, /SSH|BRANCH_PREVIEW_SSH_KEY/, 'no SSH secrets in the next steps');
-    assert.match(run.stdout, /GitHub cannot reach a server on your computer/, 'the fake server is on localhost');
+    assert.match(run.stdout, /GitHub's runners need a server they can reach/, 'the fake server is on localhost');
     assert.doesNotMatch(run.stdout, /account keys create|FOLIWAKE_TOKEN/);
     const none = await project(home.root, 'norepo');
     execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/norepo'], { cwd: none });

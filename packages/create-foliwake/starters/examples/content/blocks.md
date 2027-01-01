@@ -27,7 +27,7 @@ A note needs only text; the title is optional.
 - Edit a page or a block.
 - Check it locally with `npx @foliwake/site-check`.
 - Push a branch: the branch preview shows it.
-- Merge into main: when every page builds without problems, it goes live.
+- Push or merge into main: when every page builds without problems, it goes live, unless your site releases code by hand.
 
 :::
 

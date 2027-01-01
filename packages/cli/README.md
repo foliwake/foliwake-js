@@ -87,8 +87,8 @@ A new site ends with the next step, `foliwake preview`. When the folder has a Gi
 repository, what deploying from it needs follows, with the values of this site: the read token, the CI key, the
 repository variables and the two switches. GitHub cannot reach a server on your own computer, so there a link leads to
 the [guide](https://docs.foliwake.org/guide/branch-previews#connect-the-repository) instead, as without a repository;
-the installation's owner adds a repository to a site with `foliwake site set code.repository <https address> --site
-<id>`.
+the installation's owner adds a repository to a site with
+`foliwake site set code.repository <https address> --site <id>`.
 
 A new site (`connect --create`, `site create`) takes the settings of `foliwake.config.json` that say how `content/` is
 read: `mappings`, `owns` and `displayName` of the enabled source that reads `content/`, and `media`,

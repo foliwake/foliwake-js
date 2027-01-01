@@ -221,7 +221,8 @@ At the end it can create or link the site on your Foliwake server (--create-site
     if (connected === null) {
       const { localSiteId } = await import('create-foliwake');
       // Somebody in a terminal who named nothing is asked again then, so the command needs to name nothing either.
-      const isOpen = flags.interactive && known === null && flags['link-site'] === undefined && !answers.siteId;
+      const isNamed = flags['create-site'] || flags['link-site'] !== undefined || Boolean(answers.siteId);
+      const isOpen = flags.interactive && !isNamed;
       const site = isOpen ? null : (flags['link-site'] ?? localSiteId(answers.siteId, answers.target));
       const later = { cwd: process.cwd(), target: answers.target, site, server: known };
       io.out('Connect this project:');

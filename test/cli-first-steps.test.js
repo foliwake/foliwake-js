@@ -24,7 +24,8 @@ import { startStubOrigin } from './helpers/stub-origin.js';
 
 const PACKAGE = fileURLToPath(new URL('../packages/cli/', import.meta.url));
 /** What makes a stub a Foliwake server. */
-const FOLIWAKE = { '/api/version': { body: '{"api":1}' } };
+const VERSION = { api: 1, engine: '0.0.0', build: null, contract: 'faa87505afda8a37' };
+const FOLIWAKE = { '/api/version': { body: JSON.stringify(VERSION) } };
 /** Nothing listens there. */
 const NOBODY = 'http://127.0.0.1:9';
 
@@ -220,7 +221,8 @@ describe('the servers that are offered', () => {
 
   test('another website at the address of a server is no server', async () => {
     const pages = { '/api/version': { headers: { 'content-type': 'text/html' }, body: '<h1>A shop</h1>' } };
-    for (const routes of [{}, pages, { '/api/version': { status: 302, headers: { location: '/' } } }]) {
+    const otherApi = { '/api/version': { body: '{"api":1}' } };
+    for (const routes of [{}, pages, otherApi, { '/api/version': { status: 302, headers: { location: '/' } } }]) {
       const website = await startStubOrigin(routes);
       const run = await choose(ENTER, {
         wantsServer: false,
@@ -304,7 +306,7 @@ describe('docker install in a terminal', () => {
     const answers = ['cook@example.com', false, false];
     const made = terminal(answers);
     assert.equal(await runInstall(made.ctx, {}), 0);
-    assert.deepEqual(made.asked, ['Your e-mail address, for the first account (no mail is sent)', CHANGE, OPEN]);
+    assert.deepEqual(made.asked, ['Your e-mail, for the first account (no mail is sent)', CHANGE, OPEN]);
     assert.deepEqual(made.notes, [
       [
         'Your server',
@@ -451,7 +453,7 @@ describe('a site with the id of the folder is there already', () => {
   test('Enter neither creates nor links; both are offered, with the id', async () => {
     const { answer, screen } = await ask([[/already/, KEY.enter]], ['kitchen']);
     assert.equal(answer, null);
-    assert.match(screen, /There is a site "kitchen" on https:\/\/foliwake\.example already/);
+    assert.match(screen, /Site "kitchen" already exists on https:\/\/foliwake\.example/);
     assert.match(screen, /○ Link the existing site "kitchen"[^]*○ Create a site with another id[^]*● Not now/);
   });
 
@@ -500,8 +502,9 @@ describe('the end of connect', () => {
     }
     const turnOn = lines.slice(lines.findIndex((line) => line.startsWith('  4. Turn on what you want')) + 1);
     assert.deepEqual(turnOn, [
-      '       BRANCH_PREVIEWS_ENABLED=true: every branch gets a preview',
-      '       FRONTEND_PRODUCTION_DEPLOY_ENABLED=true: a merge to main goes live when its checks pass',
+      '       BRANCH_PREVIEWS_ENABLED=true: every branch but main gets a preview',
+      '       FRONTEND_PRODUCTION_DEPLOY_ENABLED=true: every push to main goes live when its checks pass, unless the ' +
+        "site's setting codeRelease is manual",
     ]);
   });
 
@@ -510,7 +513,7 @@ describe('the end of connect', () => {
     assert.deepEqual(nextSteps(siteCreateResult, local), [
       'Next: foliwake preview',
       '',
-      `GitHub cannot reach a server on your computer. Once you have a public one: ${GUIDE}`,
+      `GitHub's runners need a server they can reach. Guide: ${GUIDE}`,
     ]);
   });
 
@@ -519,7 +522,7 @@ describe('the end of connect', () => {
     const [next] = nextSteps(waiting, { ...here, repository: null });
     assert.match(
       next,
-      /^Next: this site has no code, which a preview needs\. .*512 KiB.* connect --create <id> --force$/,
+      /^Next: this site has no code, which a preview needs\. .*512 KiB.* connect --create <id> --force --server https:\/\/foliwake\.example$/,
     );
     const [push] = nextSteps(waiting, { ...here, repository: 'https://github.com/a/b' });
     assert.equal(push, 'Next: push your code to https://github.com/a/b, then foliwake code prepare');

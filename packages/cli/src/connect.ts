@@ -17,7 +17,7 @@ import { suggestSiteId } from 'create-foliwake';
 
 import { ConnectRefused, type OrgPicker, chooseOrg, chooseRepository } from './connect-choices.js';
 import type { TransferDisplay } from './files/transfer-display.js';
-import { shellWord } from './lib/shell-word.js';
+import { onServer, shellWord } from './lib/shell-word.js';
 import {
   type ProjectSettings,
   applyProjectSettings,
@@ -305,7 +305,7 @@ function workflowVariables(server: string, { site, addresses }: SiteCreateResult
 function repositorySteps(repository: string, server: string, result: SiteCreateResult): string[] {
   const { site, addresses } = result;
   if (isLoopbackHost(new URL(server).host)) {
-    return [`GitHub cannot reach a server on your computer. Once you have a public one: ${GITHUB_GUIDE}`];
+    return [`GitHub's runners need a server they can reach. Guide: ${GITHUB_GUIDE}`];
   }
   return [
     `Deploy from ${repository} (guide: ${GITHUB_GUIDE}):`,
@@ -315,10 +315,11 @@ function repositorySteps(repository: string, server: string, result: SiteCreateR
       'secret FOLIWAKE_TOKEN of the GitHub environments `branch-previews` and `production`.',
     '  3. Repository variables:',
     ...workflowVariables(server, result).map((variable) => `       ${variable}`),
-    '  4. Turn on what you want, each with a variable of its own:',
-    '       BRANCH_PREVIEWS_ENABLED=true: every branch gets a preview' +
+    '  4. Turn on what you want:',
+    '       BRANCH_PREVIEWS_ENABLED=true: every branch but main gets a preview' +
       (addresses.branchPattern ? `, at ${addresses.branchPattern}` : ''),
-    '       FRONTEND_PRODUCTION_DEPLOY_ENABLED=true: a merge to main goes live when its checks pass',
+    '       FRONTEND_PRODUCTION_DEPLOY_ENABLED=true: every push to main goes live when its checks pass, unless the ' +
+      "site's setting codeRelease is manual",
   ];
 }
 
@@ -335,7 +336,7 @@ interface SiteSteps {
 }
 
 /** A preview needs the code of the site, which the server has from the folder's commit or from a repository. */
-function nextStep({ releaseOne }: SiteCreateResult, { repository, folder }: SiteSteps): string {
+function nextStep({ releaseOne }: SiteCreateResult, { repository, server, folder }: SiteSteps): string {
   const go = inFolder(folder);
   // `create` has printed its own next steps before.
   const lead = go ? 'Then' : 'Next';
@@ -343,7 +344,7 @@ function nextStep({ releaseOne }: SiteCreateResult, { repository, folder }: Site
   if (repository !== null) return `${lead}: push your code to ${repository}, then ${go}${C} code prepare`;
   return (
     `${lead}: this site has no code, which a preview needs. Create another one from a commit (at most ` +
-    `${MAX_BUNDLE_BYTES / 1024} KiB of Git history): ${go}${C} connect --create <id> --force`
+    `${MAX_BUNDLE_BYTES / 1024} KiB of Git history): ${go}${C} connect --create <id> --force${onServer(server)}`
   );
 }
 

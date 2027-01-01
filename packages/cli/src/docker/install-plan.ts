@@ -373,7 +373,7 @@ async function chooseAddress(
 async function chooseOwner(ctx: PlanContext, request: InstallRequest, reuseData: boolean): Promise<string | null> {
   if (reuseData && request.ownerEmail === undefined) return null;
   const askOwner = (asker: Asker) =>
-    asker.text('Your e-mail address, for the first account (no mail is sent)', {
+    asker.text('Your e-mail, for the first account (no mail is sent)', {
       validate: (value) => (EMAIL.test(value) ? undefined : 'An e-mail address'),
     });
   const ownerEmail = await pick(

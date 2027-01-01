@@ -21,15 +21,17 @@ const within = (docker: DockerRunner, signal: AbortSignal): DockerRunner => ({
   run: (args, call) => docker.run(args, { ...call, signal }),
 });
 
-const HERE = new Set(['', '0.0.0.0', '::', '127.0.0.1', '::1']);
+const IPV4 = ['', '0.0.0.0', '127.0.0.1'];
+const IPV6 = ['', '::', '::1'];
 /** The port of the server in its container. */
 const SERVER_PORT = 8080;
 
 /** Whether the container itself publishes this address of this computer: another program may have the port now. */
-function publishes({ ports }: ContainerInfo, { host, port }: URL): boolean {
-  const wanted = Number(port || 80);
+function publishes({ ports }: ContainerInfo, { host, hostname, port, protocol }: URL): boolean {
+  const wanted = Number(port || (protocol === 'https:' ? 443 : 80));
+  const binds = hostname === '[::1]' ? IPV6 : hostname === 'localhost' ? [...IPV4, ...IPV6] : IPV4;
   const isPublished = (each: PublishedPort): boolean =>
-    each.containerPort === SERVER_PORT && each.port === wanted && HERE.has(each.host);
+    each.containerPort === SERVER_PORT && each.port === wanted && binds.includes(each.host);
   return isLoopbackHost(host) && ports.some(isPublished);
 }
 

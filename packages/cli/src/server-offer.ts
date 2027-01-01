@@ -6,7 +6,7 @@
 import type { KnownServer } from './connect.js';
 import { type LocalServer, localServers } from './docker/local-servers.js';
 import type { ServerEntry } from './lib/prompts.js';
-import { apiOf } from './update/check-run.js';
+import { isVersionAnswer } from './update/check-run.js';
 import { getText } from './update/http-get.js';
 
 const ANSWER_MS = 2000;
@@ -14,7 +14,7 @@ const ANSWER_MS = 2000;
 /** Whether a Foliwake server answers there: another website may have its port, or its old address. */
 async function isThere(origin: string): Promise<boolean> {
   const options = { timeoutMs: ANSWER_MS, accept: 'application/json' };
-  return apiOf(await getText(`${origin}/api/version`, options)) !== null;
+  return isVersionAnswer(await getText(`${origin}/api/version`, options));
 }
 
 /** The server used before: `known` has the default one first; Foliwake Cloud may be there without having been used. */

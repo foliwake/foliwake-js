@@ -107,7 +107,7 @@ export async function askConnect(
   if (sites.length > (isTaken ? 1 : 0))
     options.push({ value: 'link', label: 'Link an existing site', hint: `${sites.length} you may develop` });
   options.push({ value: 'no', label: 'Not now' });
-  const message = isTaken ? `There is a site "${site}" on ${server} already` : `Site on ${server}`;
+  const message = isTaken ? `Site "${site}" already exists on ${server}` : `Site on ${server}`;
   const initialValue = isTaken ? 'no' : options[0].value;
   const choice = await select<string>({ ...io, message, initialValue, options });
   if (isCancel(choice) || choice === 'no') return null;
