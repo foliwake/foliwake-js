@@ -85,12 +85,13 @@ const INTERNAL_REFERENCES = [
 /**
  * Files that are the engine's own, byte for byte, with the recorded SHA-256 of every file checked by a test:
  * create-foliwake's skills/, the engine's public agent skill (`pnpm skill:sync`), and, in @foliwake/site-check
- * only, dist/engine/, the engine's checks of models and collections (`pnpm structured-content:sync`). They cite the
+ * only, dist/engine/, the engine's checks of models and collections (`pnpm structured-content:sync`), and
+ * dist/engine-formats/, its rules for robots.txt and `languages` (`pnpm site-formats:sync`). They cite the
  * engine's public contracts by path, `docs/contracts/…`; only that citation is allowed there, every other rule
  * applies.
  */
 const ENGINE_SKILL_FILE = /^skills\//;
-const ENGINE_PACKAGE_FILES = Object.freeze({ '@foliwake/site-check': /^dist\/engine\// });
+const ENGINE_PACKAGE_FILES = Object.freeze({ '@foliwake/site-check': /^dist\/engine(?:-formats)?\// });
 const ENGINE_CONTRACT = /\bdocs\/contracts\//gi;
 
 /** Whether a file of the package `packageName` (from its packed package.json) is a copy of the engine's. */

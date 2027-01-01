@@ -146,14 +146,26 @@ test('jsonPointerPosition: object members at their key, items at their value, th
   assert.deepEqual(jsonPointerPosition('{"é": {"b": 1}}', '/é/b'), { line: 1, column: 8 });
 });
 
-test('formats/* import nothing of Node and no other module of the package', () => {
-  for (const name of readdirSync(FORMATS)) {
-    const text = readFileSync(path.join(FORMATS, name), 'utf8');
-    const specifiers = [...text.matchAll(/\bfrom\s+'([^']+)'/g)].map((match) => match[1]);
-    for (const specifier of specifiers) {
-      const allowed = specifier === 'yaml' || /^\.\/[a-z-]+\.js$/.test(specifier);
-      assert.ok(allowed, `formats/${name} imports ${specifier}`);
+// The pure modules: formats/, and the engine's rules that formats/ reads (engine-formats/, copies of engine files).
+const PURE = { formats: FORMATS, 'engine-formats': path.join(FORMATS, '../engine-formats') };
+const isPureImport = (folder, specifier) => {
+  const other = folder === 'formats' ? 'engine-formats' : 'formats';
+  const ofOther = new RegExp(`^\\.\\./${other}/[a-z-]+\\.js$`);
+  return specifier === 'yaml' || /^\.\/[a-z-]+\.js$/.test(specifier) || ofOther.test(specifier);
+};
+
+test('formats/* and engine-formats/* import nothing of Node and no other module of the package', () => {
+  for (const [folder, dir] of Object.entries(PURE)) {
+    for (const name of readdirSync(dir)) {
+      const text = readFileSync(path.join(dir, name), 'utf8');
+      const specifiers = [...text.matchAll(/\bfrom\s+'([^']+)'/g)].map((match) => match[1]);
+      for (const specifier of specifiers) {
+        assert.ok(isPureImport(folder, specifier), `${folder}/${name} imports ${specifier}`);
+      }
+      assert.doesNotMatch(text, /\b(Buffer|process|NodeJS)\b/, `${folder}/${name} uses a Node global`);
     }
-    assert.doesNotMatch(text, /\b(Buffer|process|NodeJS)\b/, `formats/${name} uses a Node global`);
   }
+  assert.equal(isPureImport('formats', '../check.js'), false);
+  assert.equal(isPureImport('formats', 'node:fs'), false);
+  assert.equal(isPureImport('engine-formats', '../engine/tabular-core/model.js'), false);
 });

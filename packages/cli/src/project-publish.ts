@@ -34,6 +34,7 @@ import {
 import { followPublication } from './follow-publication.js';
 import { publishOneRelease } from './publish-one-release.js';
 import { redirectsText } from './redirect-changes.js';
+import { type LeftOutLanguages, leftOutLines } from './render/left-out-languages.js';
 import { sitemapLine } from './render/sitemap.js';
 import { requireKnownPages } from './release-diff/one-page.js';
 import { releaseChanged } from './release-diff/read-diff.js';
@@ -154,6 +155,7 @@ async function finish(operation: Operation, io: ConnectIO, verbs: Verbs): Promis
   io.out(`${verbs.done}: live is release ${result?.generation ?? '?'} (${result?.siteRelease ?? '?'}).`);
   const sitemap = sitemapLine(result);
   if (sitemap) io.out(sitemap);
+  for (const line of leftOutLines(result)) io.out(line);
   if (operation.delivery?.state === 'pending')
     io.out(`The cache refresh is still running; \`${C} operation recover\` on the server finishes it.`);
   return 0;
@@ -176,6 +178,11 @@ export interface PublishOutcome {
   siteRelease: string | null;
   /** Everything said on stderr: why it was refused, what to do, warnings of a publication that succeeded. */
   messages: string[];
+  /**
+   * With new code (`operation` is null then): the pages that the server reports as left out of the links between
+   * languages. A publication on the live code has them in `operation.result`.
+   */
+  leftOutLanguages?: LeftOutLanguages;
 }
 
 const nothingDone = (exit: number): PublishOutcome => ({
@@ -368,7 +375,15 @@ async function publishWithCode(
   const release = { site, reviewed: preview, content, newCode, pages, newPages, chosen, confirm };
   const live = await publishOneRelease(core, release, io);
   if (live === null) return nothingDone(0);
-  return { ...nothingDone(0), outcome: 'published', pages, code: newCode.code, siteRelease: live.siteRelease };
+  const leftOut = live.leftOutLanguages ? { leftOutLanguages: live.leftOutLanguages } : {};
+  return {
+    ...nothingDone(0),
+    outcome: 'published',
+    pages,
+    code: newCode.code,
+    siteRelease: live.siteRelease,
+    ...leftOut,
+  };
 }
 
 /** The pages of the reviewed preview on the live code. */

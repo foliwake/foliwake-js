@@ -25,6 +25,7 @@ import {
   skippedLines,
 } from './project-files.js';
 import { operationProblemLines, operationProblems } from './render/operation-problems.js';
+import { type LeftOutLanguages, leftOutIn, leftOutLines } from './render/left-out-languages.js';
 import { sitemapLine } from './render/sitemap.js';
 import { refresh, tableWarning } from './redirects/preview.js';
 import { type TableReport, resultOf } from './redirects/review.js';
@@ -155,6 +156,8 @@ const failure = (what: string, operation: Operation): ConnectRefused =>
 /** What `preview` answers; `--json` prints it without `exit` (README, "Data files and pointers in preview"). */
 export interface PreviewOutcome {
   redirects?: TableReport;
+  /** The pages that the server reports as left out of the links between languages; absent: none, or it says nothing. */
+  leftOutLanguages?: LeftOutLanguages;
   exit: number;
   siteRelease: string | null;
   previewUrl: string | null;
@@ -250,6 +253,9 @@ async function buildPreview({ core, site, io, outcome }: PreviewRun, commit: Com
   if (result.message) io.out(result.message);
   const sitemap = sitemapLine(result, result.message);
   if (sitemap) io.out(sitemap);
+  const leftOut = leftOutIn(result);
+  if (leftOut) outcome.leftOutLanguages = leftOut;
+  for (const line of leftOutLines(result)) io.out(line);
   return result.siteRelease;
 }
 

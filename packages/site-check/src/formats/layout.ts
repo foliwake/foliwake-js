@@ -1,6 +1,7 @@
 // The layout of a site code repository: which paths the platform captures into a code release, which files
 // every release needs, and which files the engine generates (never inputs). A release is captured from the
 // code roots and the root files below; nothing else in the repository is read (content/ never is).
+import { ROBOTS_FILE } from '../engine-formats/robots-file.js';
 import { CODE_FILE_EXTENSIONS, extensionOf } from './code-files.js';
 
 /** The folders of site code. */
@@ -18,7 +19,12 @@ export const CODE_ROOTS: readonly string[] = Object.freeze([
 ]);
 
 /** Release-root files captured by exact name; nothing else at the root is an input. */
-export const CODE_ROOT_FILES: readonly string[] = Object.freeze(['query.yaml', 'access.yaml', 'site.yaml']);
+export const CODE_ROOT_FILES: readonly string[] = Object.freeze([
+  'query.yaml',
+  'access.yaml',
+  'site.yaml',
+  ROBOTS_FILE,
+]);
 
 /** Files every code release must have: the loader and the page stylesheet. */
 export const REQUIRED_FILES: readonly string[] = Object.freeze(['scripts/components.js', 'styles/styles.css']);

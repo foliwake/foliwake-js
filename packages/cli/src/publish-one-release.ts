@@ -30,6 +30,7 @@ import { EVERY_PAGE, type Selection, previewAgain as previewAdvice } from './pub
 import { redirectsText } from './redirect-changes.js';
 import { type PreviewContent, changedSince, previewContent } from './reviewed-content.js';
 import { COMMAND } from './settings.js';
+import { type LeftOutLanguages, leftOutLines } from './render/left-out-languages.js';
 import { OutcomeUnknown, type StepAnswer, answerOf } from './step-answer.js';
 import { waitForCommit } from './remote/wait-slices.js';
 
@@ -57,6 +58,8 @@ const previewAgain = ({ chosen }: OneRelease): string => previewAdvice(chosen, {
 export interface LiveRelease {
   siteRelease: string | null;
   generation: number | null;
+  /** The pages that the server reports as left out of the links between languages; null: none. */
+  leftOutLanguages: LeftOutLanguages | null;
 }
 
 const refusal = (...lines: string[]): ConnectRefused => new ConnectRefused(lines.join('\n'));
@@ -252,6 +255,7 @@ function reportRelease(request: OneRelease, live: StepAnswer, io: ConnectIO): vo
   const what = pages.length === 0 ? 'Released the new code' : `Published ${pageCount(pages.length)} with the new code`;
   io.out(`${what}: live is release ${live.generation ?? '?'} (${live.siteRelease ?? '?'}).`);
   if (live.sitemapNote !== null) io.out(live.sitemapNote);
+  for (const line of leftOutLines({ leftOutLanguages: live.leftOutLanguages })) io.out(line);
   const left = newPages.filter((page) => !pages.includes(page));
   if (left.length > 0) io.out(`Not published: ${left.join(', ')} (not chosen).`);
   io.out(`\`${C} release rollback\` takes back the code and the pages together.`);
@@ -298,5 +302,6 @@ export async function publishOneRelease(
   reportRelease(request, answer, io);
   if (answer.redirectsNote !== null) io.err(`The new redirects were not taken as they are: ${answer.redirectsNote}`);
   await refreshPreview(core, request, prepared, io);
-  return { siteRelease: answer.siteRelease, generation: answer.generation };
+  const { siteRelease, generation, leftOutLanguages } = answer;
+  return { siteRelease, generation, leftOutLanguages };
 }

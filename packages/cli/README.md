@@ -955,6 +955,26 @@ of `site.yaml`.
   a sitemap that nobody will see, because the site has no live address or its `access.yaml` closes it.
 - `--json` has the fields as the server sends them: `sitemap` in a result, `live.sitemap` and `notes` in the status.
 
+## Pages without their other languages
+
+A site whose code has `languages` in `site.yaml` links each page with the same page in the other languages. A page
+whose `lang` is missing or does not fit its folder is left out of these links. The server reports such pages from 1
+January 2027 on, and the command line prints them after `preview`, `publish` (also with new code), `code release`,
+`code rollback` and `release rollback`:
+
+```
+1 page in /de (/de/odd): no `lang`; write `lang: de`.
+4 pages in /fr (/fr/a, /fr/b, /fr/c): its `lang` does not fit `lang: fr`.
+And 7 more pages elsewhere, not listed.
+No page in another language links these pages. Write `lang` in the front matter, or in a path mapping rule of the source.
+```
+
+One line stands for one folder, or one ending of the addresses, and one reason, with the paths of its first pages.
+Nothing is printed when the server reports no such page, or is older and reports nothing. `--json` has the report as
+the server sends it, in `leftOutLanguages`: in the object of `preview --json`; in `operation.result` of `publish --json`
+and, when the pages went live with new code (`operation` is `null` then), beside `siteRelease`; in the result of the
+other commands.
+
 ## Before you publish
 
 `foliwake release diff` shows how the current preview differs from live. It reads only. First come the warnings, above
@@ -1194,6 +1214,9 @@ and checks the expected live release. Redirect commands require a server that su
 - For `publish`, `error.code` identifies a server refusal when the request failed before an operation was returned.
 - `messages`: what people get on stderr: the reason of a refusal and what to do, or a warning of a publication that
   succeeded, for example that the preview could not be built again after it.
+- `leftOutLanguages`: only when the pages went live with new code and the server reports
+  [pages without their other languages](#pages-without-their-other-languages); else the report is in
+  `operation.result`.
 
 With pages named by file or with `--page`, only those pages are chosen. If none needs publishing, `--redirects`
 still offers the table. Without that flag, the command leaves live and its code alone in this case (`nothing`, exit 0).
@@ -1246,6 +1269,8 @@ Plain `preview --json` answers one object, also when it is refused (exit 1):
 - `notSent`: every path of `content/` that was left out, `{ "path", "reason" }` with the reason `type` or `symlink`;
 - `unknownKinds`: the kinds of data files that only the server knows (see above);
 - `redirects` holds the server's table report when available, including `accepted`, `errors` and `omitted`.
+- `leftOutLanguages`: the server's report of [pages without their other
+  languages](#pages-without-their-other-languages), when it has one.
 - `problems`: what the server found in the pages (`code`, `severity`, `file`, `line`, `message`, `hint` and so on), or
   one problem that says why the preview stopped. With exit 0 there are warnings only, for example that the address of
   the new preview could not be read. Such a warning can also stand after the error of a refused preview.

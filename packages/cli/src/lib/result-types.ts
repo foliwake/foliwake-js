@@ -37,6 +37,15 @@ export type OperationResult = {
     /** A preview: how many addresses would come and go if exactly this went live. */
     changes?: { added: number; removed: number };
   };
+  /** The pages that `languages` of the site code leaves out of the links between languages; only when there are any. */
+  leftOutLanguages?: {
+    /** All of them. */
+    pages: number;
+    /** The first groups: one folder or ending and one reason each, with the paths of its first pages. */
+    groups: Array<{ where: string; place: string; tag: string; reason: string; pages: number; paths: string[] }>;
+    /** How many more groups there are. */
+    omitted: number;
+  };
 };
 
 export type ResetStorageResult = {

@@ -6,7 +6,8 @@ fast, finished pages that keep running without the CMS.
 <!-- usage -->
 
 `@foliwake/site-check` holds the checks the Foliwake platform runs on a site's code repository: block
-definitions, page templates, `site.yaml`, `query.yaml`, `access.yaml`, reference tables, models and collections,
+definitions, page templates, `site.yaml`, `query.yaml`, `access.yaml`, `robots.txt`, reference tables, models and
+collections,
 the component descriptor, the layout of the code folders and the references of scripts and stylesheets. The
 platform runs exactly this code before its own steps, so a problem found here has the same code, text and fix
 locally and on the server.
@@ -65,7 +66,8 @@ process.exitCode = hasErrors(result.diagnostics) ? 1 : 0;
 
 - `checkSiteCode(dir, options?)` reads a folder the way the platform captures a commit of it: the regular files
   under `components/`, `scripts/`, `styles/`, `templates/`, `references/`, `editor/`, `models/` and `collections/`
-  with a code file type, the block example files, and `site.yaml`, `query.yaml` and `access.yaml` at the root.
+  with a code file type, the block example files, and `site.yaml`, `query.yaml`, `access.yaml` and `robots.txt` at
+  the root.
   Other files under those folders are listed in `ignored` with a `CODE_PATH_IGNORED` note. Nothing else is read
   (`content/` never is).
 - `checkCodeRelease(files, options?)` checks the captured files themselves (a `Map` of posix path → bytes).
@@ -134,6 +136,37 @@ sitemap: { target: /news/sitemap.xml }   # for a section of a larger site
   `access.yaml` over the sitemap. The engine says it when the code is prepared (`SITEMAP_NOT_SHOWN`, a warning) and in
   the result of each release.
 
+## Languages and robots.txt
+
+Two things of the site code are checked by the engine's own code, copied from it (`pnpm site-formats:sync`), so a file
+refused here is refused by the engine in the same words.
+
+```yaml
+languages:
+  default: en                              # optional: for readers of no listed language
+  folders: { /: en, /de: de, /uk: en-GB }  # a folder of the site, and whom its pages are for
+```
+
+```yaml
+languages:
+  endings: { /en: en, /ru: ru }            # for a site whose addresses end with the language
+```
+
+- `languages` in `site.yaml` has `folders` or `endings`, one of the two, with 2 to 100 paths. A path is `/` or
+  lower-case segments such as `/de` or `/shop/fr`. A tag is a language with an optional script and country (`de`,
+  `zh-Hant`, `en-GB`, `sr-Latn-RS`), each from its ISO list (639-1, 15924, 3166-1); capitals do not matter, and a
+  tag is named once. `default` is one of the tags of the list. Anything else is refused (`SITE_CONFIG_INVALID`).
+- `parseSiteConfig` returns `languages: { at, folders, default }` with every tag in its one spelling; the field is
+  absent when the file does not have the key. `at` is `start` for `folders` and `end` for `endings`.
+- `robots.txt` at the root of the site code is a file of the code release, by this exact name. It is text in UTF-8 of
+  at most 512,000 bytes, the most that the large search engines read; an empty file is fine. Another one is refused
+  (`ROBOTS_FILE_INVALID`). What its lines say is not checked.
+- Which pages belong together, and whether a page's `lang` fits its folder, is known only with the pages: the engine
+  says it at a preview and a release.
+- **Which engine.** These are the rules of the engine from 1 January 2027 on. An older engine refuses `languages` in
+  `site.yaml` as an unknown key, and does not take `robots.txt`: the file is left out of the code release without a
+  word, and the site serves none. Update every server that publishes the site first.
+
 ## Formats
 
 `@foliwake/site-check/formats/*` are pure modules: no Node imports, no file system, no network. They describe
@@ -145,7 +178,7 @@ the files an author writes and are shared with the platform's delivery.
 | `formats/code-files` | the file types of site code: `CODE_FILE_EXTENSIONS`, `CODE_ASSET_TYPES`, `isCodeExtension` |
 | `formats/layout` | what a code release captures (`CODE_ROOTS`, `CODE_ROOT_FILES`, `isCapturedInput`), the required and the generated files, `CODE_LIMITS` |
 | `formats/yaml` | the strict YAML reader: no tags, anchors, aliases, merge keys, duplicate keys or extra documents |
-| `formats/site-config` | `site.yaml` (`authoring`, `pageImage`, `delivery`, `links`, `blocks`, `head`, `chrome`, `redirects`, `sitemap`): `parseSiteConfig`, `DEFAULT_SITE_CONFIG` |
+| `formats/site-config` | `site.yaml` (`authoring`, `pageImage`, `delivery`, `links`, `blocks`, `head`, `chrome`, `redirects`, `sitemap`, `languages`): `parseSiteConfig`, `DEFAULT_SITE_CONFIG` |
 | `formats/query` | `query.yaml` (`foliwake-query/1`, indexes only): `parseQueryConfig`, the bounded glob grammar and matching |
 | `formats/access` | `access.yaml`: `parseAccessConfig`, `isOpenPath` |
 | `formats/templates` | page templates (`foliwake-templates/1`): definitions, the registry and the page rules |

@@ -22,6 +22,7 @@
     "video-check:sync": "node tools/video-check-sync.mjs",
     "skill:sync": "node tools/agent-skill-sync.mjs",
     "structured-content:sync": "node tools/structured-content-sync.mjs",
+    "site-formats:sync": "node tools/site-formats-sync.mjs",
     "cli:reference": "node tools/build.mjs && node tools/cli-reference.mjs",
     "changeset": "changeset",
     "version-packages": "changeset version"
