@@ -20,6 +20,7 @@ export interface CurrentFile {
   version: number;
   sha256: string;
   bytes: number;
+  ext: string;
   title: string;
   alt: SiteItem['alt'];
   tags: readonly string[];
@@ -94,8 +95,8 @@ function currentOf(entry: BatchEntry, item: SiteItem | undefined): CurrentFile |
   if (!isReplacing(entry) || item === undefined) return null;
   const { item: id, rev, version } = entry.replaces;
   if (item.id !== id || item.rev !== rev || item.current.n !== version) return null;
-  const { sha256, bytes } = item.current;
-  return { item: id, version, sha256, bytes, title: item.title, alt: item.alt, tags: item.tags };
+  const { sha256, bytes, ext } = item.current;
+  return { item: id, version, sha256, bytes, ext, title: item.title, alt: item.alt, tags: item.tags };
 }
 
 /** `session`: a decision of an earlier review is none of this one. */

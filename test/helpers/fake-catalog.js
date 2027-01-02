@@ -7,7 +7,7 @@ import { isItemPath } from '../../packages/cli/dist/media/names.js';
 
 /** The kind of an item by the extension of its file, as the journal of the catalog has it. */
 const KINDS = {
-  ...{ jpg: 'image', png: 'image', webp: 'image', gif: 'image', avif: 'image' },
+  ...{ jpg: 'image', png: 'image', webp: 'image', gif: 'image', avif: 'image', svg: 'image' },
   ...{ mp3: 'audio', csv: 'text', json: 'text', txt: 'text', geojson: 'geojson', fwix: 'indexed', fwdl: 'file' },
   mp4: 'video',
 };
@@ -24,10 +24,14 @@ function itemIdOf(site, request) {
 
 const refusal = (code, category, message, retryable = false) => ({ code, category, message, retryable });
 
+/** The advice of the engine to a client of its API. */
+const wayOutOf = (ext) =>
+  'To keep the file as it is, only to be downloaded, upload it with the extension "fwdl" and name it with ext ' +
+  `"fwdl" and original "${ext}".`;
+
 const VIDEO_NOT_ALLOWED =
-  'The media catalog of this site does not take a video: "files.allow" of the site does not name "video". To keep ' +
-  'the file as it is, only to be downloaded, upload it with the extension "fwdl" and name it with ext "fwdl" and ' +
-  'original "mp4".';
+  'The media catalog of this site does not take a video: "files.allow" of the site does not name "video". ' +
+  wayOutOf('mp4');
 
 class Refused extends Error {
   constructor(status, coreError) {
@@ -57,13 +61,17 @@ export function fakeCatalog(stored) {
     return item;
   }
 
-  const isKnown = (ext) => KINDS[ext] !== undefined && (ext !== 'mp4' || catalog.videos !== 'unknown');
+  const isKnown = (ext) => {
+    if (ext === 'mp4') return catalog.videos !== 'unknown';
+    return ext === 'svg' ? catalog.svg !== 'unknown' : KINDS[ext] !== undefined;
+  };
 
   /** The file as a version names it: of a format the catalog knows, and with `original` exactly for a download. */
   function requireNamed({ ext, original }) {
     if (!catalog.takesFiles && original !== undefined) throw unknownWord('file');
     if (!isKnown(ext) || (!catalog.takesFiles && KINDS[ext] !== 'image')) {
-      throw new Refused(422, refusal('MEDIA_KIND_UNSUPPORTED', 'refused', `"${ext}" is no format it knows.`));
+      const text = `"${ext}" is no format the media catalog knows. ${wayOutOf(ext)}`;
+      throw new Refused(422, refusal('MEDIA_KIND_UNSUPPORTED', 'refused', text));
     }
     if (ext === 'mp4' && catalog.videos === 'not-allowed') {
       throw new Refused(422, refusal('FILE_KIND_NOT_ALLOWED', 'refused', VIDEO_NOT_ALLOWED));
@@ -333,6 +341,8 @@ export function fakeCatalog(stored) {
     takesFiles: true,
     /** `not-allowed`: the site does not name the kind; `unknown`: the server is older than it. */
     videos: 'taken',
+    /** `unknown`: the server is older than SVG pictures. */
+    svg: 'taken',
     /** The SHA-256 of stored files whose check has not ended; a batch that answers `present` ends it. */
     unverified: new Set(),
     /** False plays a server older than the trash. */

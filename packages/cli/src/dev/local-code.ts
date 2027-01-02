@@ -7,14 +7,10 @@ import type { ServerResponse } from 'node:http';
 
 import { CODE_ASSET_TYPES } from '@foliwake/site-check/formats/code-files';
 
+import { SVG_HEADERS } from '../lib/svg-headers.js';
 import { KIT_FILES, KIT_PREFIX, isKitFile, kitFileBytes } from './kit-files.js';
 
 export { isKitFile };
-
-/** An SVG is served so that it cannot run script, as a code release serves it. */
-const SVG_HEADERS: Readonly<Record<string, string>> = Object.freeze({
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
-});
 
 const codeFileHeaders = (extension: string): Readonly<Record<string, string>> =>
   extension === '.svg' ? SVG_HEADERS : {};

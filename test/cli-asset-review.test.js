@@ -15,6 +15,7 @@ import { DRAFTS, LIST, batchSite, fileOf } from './helpers/batch-project.js';
 import { sha256Of } from './helpers/fake-files-api.js';
 import { JPG, png } from './helpers/pictures.js';
 import { enterReview, rawRequest, startReview, within } from './helpers/review-page.js';
+import { HARMFUL, drawn } from './helpers/svg.js';
 
 const PAGE_DIR = new URL('../packages/cli/review-page/', import.meta.url);
 const [ONE, TWO, THREE, FOUR, FIVE] = [1, 2, 3, 4, 5].map(png);
@@ -529,6 +530,22 @@ describe('foliwake asset review', { timeout: 280_000 }, () => {
       }
       assert.equal(picture.headers['content-type'], 'image/png');
     });
+
+    test('an SVG is sent so that a browser runs and loads nothing of it; one that is refused is not sent', async () => {
+      const folder = await project();
+      const draftAt = (file) => path.join(folder.cwd, DRAFTS, file);
+      await writeFile(draftAt('signs/drawn.svg'), drawn(1));
+      await writeFile(draftAt('signs/script.svg'), HARMFUL['a script'][0]);
+      const { page } = await open(folder);
+      const [{ status, headers, bytes }] = (await page.look('signs/drawn')).answers;
+      assert.deepEqual([status, headers['content-type'], bytes], [200, 'image/svg+xml', drawn(1)]);
+      const policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+      assert.equal(headers['content-security-policy'], policy);
+      assert.deepEqual([headers['x-content-type-options'], headers['x-frame-options']], ['nosniff', 'DENY']);
+      const { state, why, seal } = page.card('signs/script');
+      assert.deepEqual([state, seal], ['refused', null]);
+      assert.match(why, /it has a script \(line 3\)/);
+    });
   });
 
   describe('the command', () => {
@@ -777,16 +794,17 @@ test('the review ends some time after its page was closed, and not when it is lo
   assert.deepEqual(ends, ['closed']);
 });
 
-test('the type of a picture is what its first bytes say', () => {
+test('the type of a picture is what its first bytes say, and of an SVG its extension', () => {
   const box = (brands) => Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from(`ftyp${brands}`), Buffer.alloc(20)]);
-  assert.equal(pictureTypeOf(ONE), 'image/png');
-  assert.equal(pictureTypeOf(JPG), 'image/jpeg');
-  assert.equal(pictureTypeOf(Buffer.from('GIF89a…')), 'image/gif');
-  assert.equal(pictureTypeOf(Buffer.from('RIFF\x01\x02\x03\x04WEBPVP8 ', 'latin1')), 'image/webp');
-  assert.equal(pictureTypeOf(box('avif\0\0\0\0')), 'image/avif');
-  assert.equal(pictureTypeOf(box('mif1\0\0\0\0avif')), 'image/avif');
+  assert.equal(pictureTypeOf(ONE, 'png'), 'image/png');
+  assert.equal(pictureTypeOf(JPG, 'png'), 'image/jpeg');
+  assert.equal(pictureTypeOf(Buffer.from('GIF89a…'), 'png'), 'image/gif');
+  assert.equal(pictureTypeOf(Buffer.from('RIFF\x01\x02\x03\x04WEBPVP8 ', 'latin1'), 'png'), 'image/webp');
+  assert.equal(pictureTypeOf(box('avif\0\0\0\0'), 'png'), 'image/avif');
+  assert.equal(pictureTypeOf(box('mif1\0\0\0\0avif'), 'png'), 'image/avif');
   for (const other of ['<svg xmlns="http://www.w3.org/2000/svg"/>', '<!doctype html>', '', 'ftyp']) {
-    assert.equal(pictureTypeOf(Buffer.from(other)), null, other);
+    assert.equal(pictureTypeOf(Buffer.from(other), 'png'), null, other);
   }
-  assert.equal(pictureTypeOf(box('mp42\0\0\0\0isom')), null);
+  assert.equal(pictureTypeOf(Buffer.from('<svg/>'), 'svg'), 'image/svg+xml');
+  assert.equal(pictureTypeOf(box('mp42\0\0\0\0isom'), 'png'), null);
 });

@@ -100,10 +100,10 @@ describe('route classification', () => {
   });
 
   test('the /media allowlist: 64 lowercase hex and an extension of a file, never a page or a script', () => {
-    for (const ext of ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif'])
+    for (const ext of ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg'])
       assert.ok(REMOTE_MEDIA_PATTERN.test(`/media/${HASH}.${ext}`), ext);
     for (const p of [
-      `/media/${HASH}.svg`,
+      `/media/${HASH}.svgz`,
       `/media/${HASH}.html`,
       `/media/${HASH.toUpperCase()}.png`,
       `/media/${HASH.slice(1)}.png`,
@@ -632,6 +632,23 @@ describe('server boundaries (fake fetch, loopback only)', () => {
       } finally {
         await dev.close();
       }
+    }
+  });
+
+  test('an SVG comes with the policy under which it runs and loads nothing, a picture of pixels without one', async () => {
+    const bytes = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    const typeOf = ({ pathname }) => (pathname.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
+    const dev = await startServer((url) => new Response(bytes, { headers: { 'Content-Type': typeOf(url) } }));
+    try {
+      const res = await dev.get(`/media/${HASH}.svg`);
+      assert.deepEqual([res.status, await res.text()], [200, bytes]);
+      assert.equal(res.headers.get('content-type'), 'image/svg+xml');
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      const policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+      assert.equal(res.headers.get('content-security-policy'), policy);
+      assert.equal((await dev.get(`/media/${HASH}.png`)).headers.get('content-security-policy'), null);
+    } finally {
+      await dev.close();
     }
   });
 

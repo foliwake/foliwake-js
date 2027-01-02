@@ -76,6 +76,16 @@ export function kindOf({ ext }: Pick<ItemFormat, 'ext'>): string {
   return DATA_FORMATS.find((format) => format.ext === `.${ext}`)?.kind ?? UNKNOWN_KIND;
 }
 
+/** The picture formats that the media catalog did not take from its beginning, as a message calls their files. */
+const LATER_PICTURES: Readonly<Record<string, string>> = { svg: 'SVG pictures' };
+
+/** What files of the format are called, when a server may be too old for it; null: every media catalog takes it. */
+export function laterFormatOf(format: Pick<ItemFormat, 'ext'>): string | null {
+  const kind = kindOf(format);
+  if (DATA_KINDS.some(({ id }) => id === kind)) return nounsOf(kind);
+  return Object.hasOwn(LATER_PICTURES, format.ext) ? LATER_PICTURES[format.ext]! : null;
+}
+
 /** Whether an item of the kind can have such a file; of a kind and a format that are unknown here the server judges. */
 export function isOfKind(kind: string, format: Pick<ItemFormat, 'ext'>): boolean {
   const own = kindOf(format);

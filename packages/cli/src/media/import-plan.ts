@@ -1,14 +1,15 @@
 // What an import does with each item of a list: `new` ones are made, `unfinished` ones of an earlier run are finished,
 // and every item of the site itself is left alone. Everything is looked at here, the files, the site and what the
 // server would refuse; nothing is sent.
+import { refusalOf } from '../files/local-check.js';
 import type { Catalog } from './add-item.js';
 import { type Planned, askCreatePlan, whyNotNew } from './create-plan.js';
 import { type ListedItem, formatOf, isUnnamed } from './export-list.js';
 import type { ImportRecord, Known, Left, Sent } from './import-record.js';
 import { isDownload } from './item-kinds.js';
 import { requireCatalogFiles } from './item-upload.js';
-import { digestIn } from './plain-file.js';
-import { olderThanKind } from './refused-format.js';
+import { digestIn, holdIn } from './plain-file.js';
+import { olderThanFormat } from './refused-format.js';
 import { eachOf } from './several.js';
 import { type SiteItem, type SiteNames, askNames, otherWords, showsPicture, trashedName } from './site-names.js';
 
@@ -34,13 +35,23 @@ export interface Decision {
   notes: string[];
 }
 
+const KEPT_AS_FILE = '`asset add <file> --as <name> --as-file` keeps the file as a download there.';
+
+/** Why the server would refuse the file of an item, as far as it is known here. */
+async function refusedHere(root: string, file: string, item: ListedItem): Promise<string | null> {
+  const held = await holdIn(root, file);
+  const refusal = held && (await refusalOf({ held, ext: formatOf(item).ext }));
+  return refusal && `${file}: ${refusal.message} ${KEPT_AS_FILE}`;
+}
+
 /** Why the file of an item cannot be used. */
-async function damageOf(root: string, { file, bytes, sha256 }: ListedItem): Promise<string | null> {
+async function damageOf(root: string, item: ListedItem): Promise<string | null> {
+  const { file, bytes, sha256 } = item;
   if (file === null) return 'the export has no file of it';
   const found = await digestIn(root, file, bytes).catch((error: unknown) => error as Error);
   if (found instanceof Error) return found.message;
   if (found === null) return `${file} is not in the folder`;
-  return found.sha256 === sha256 ? null : `${file} is not the file of the list`;
+  return found.sha256 === sha256 ? refusedHere(root, file, item) : `${file} is not the file of the list`;
 }
 
 function wordsNote(item: ListedItem, there: SiteItem): string[] {
@@ -115,13 +126,12 @@ async function withoutDownloads(catalog: Catalog, decisions: readonly Decision[]
   );
 }
 
-const KEPT_AS_FILE = '`asset add <file> --as <name> --as-file` keeps the file as a download there.';
-
 /** Why the server does not take the file of the list as a new item. */
 function whyRefused(catalog: Catalog, item: ListedItem, planned: Planned): string {
-  const code = planned.problem?.code ?? null;
-  const older = olderThanKind(catalog.files.origin, formatOf(item), code);
-  return older === null ? whyNotNew(catalog, planned) : `${code}: ${older} ${KEPT_AS_FILE}`;
+  const format = formatOf(item);
+  const why = whyNotNew(catalog, format, planned);
+  const isOlder = olderThanFormat(catalog.files.origin, format, planned.problem?.code ?? null) !== null;
+  return isOlder ? `${why} ${KEPT_AS_FILE}` : why;
 }
 
 /** What the server says of each new file; another item may show it: the list names both. */

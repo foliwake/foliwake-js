@@ -81,9 +81,9 @@ function sidesOf(request: ReviewRequest, session: ReviewSession) {
   return (seal: string, side: Side): SideFile => {
     const { entry = null, file = '', current: shown = null } = session.cardOf(seal) ?? {};
     if (entry === null) throw new OtherPicture('It changed since it was shown here');
-    if (side === 'draft') return { bytes: entry.bytes, read: () => draft(seal, file, entry.sha256) };
+    if (side === 'draft') return { bytes: entry.bytes, ext: entry.ext, read: () => draft(seal, file, entry.sha256) };
     if (shown === null) throw new OtherPicture('It replaces nothing');
-    return { bytes: shown.bytes, read: () => current(shown) };
+    return { bytes: shown.bytes, ext: shown.ext, read: () => current(shown) };
   };
 }
 

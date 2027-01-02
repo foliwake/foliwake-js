@@ -1,9 +1,8 @@
 // A file that the media catalog refused as one of its format, and may take as one that is only downloaded. Nothing is
 // ever turned into a download by itself: the command line has to say so.
-import { DATA_KINDS } from '../files/data-kinds.js';
 import { FilesApiError } from '../files/files-http.js';
 import { CoreFailure } from '../remote/core-failure.js';
-import { type ItemFormat, isDownload, kindOf, nounsOf } from './item-kinds.js';
+import { type ItemFormat, isDownload, laterFormatOf } from './item-kinds.js';
 
 /** The refusals that say something against a file as one of its format, and nothing against it as a download. */
 const ABOUT_FORMAT: ReadonlySet<string> = new Set([
@@ -28,17 +27,17 @@ export const hasWayOut = (error: unknown, format: ItemFormat): error is Error =>
 const UNKNOWN_FORMAT: ReadonlySet<string | null> = new Set(['FILE_FORMAT_UNKNOWN', 'MEDIA_KIND_UNSUPPORTED']);
 
 /**
- * That the server is older than the kind of the file, when that is why it refused it with `code`: it does not know the
- * format of a data kind that this command knows. Null for any other refusal.
+ * That the server is older than the format of the file, when that is why it refused it with `code`: it does not know
+ * one that this command knows. Null for any other refusal.
  */
-export function olderThanKind(origin: string, format: Pick<ItemFormat, 'ext'>, code: string | null): string | null {
-  const kind = kindOf(format);
-  if (!UNKNOWN_FORMAT.has(code) || !DATA_KINDS.some(({ id }) => id === kind)) return null;
-  return tooOldFor(origin, kind);
+export function olderThanFormat(origin: string, format: Pick<ItemFormat, 'ext'>, code: string | null): string | null {
+  const files = laterFormatOf(format);
+  return files === null || !UNKNOWN_FORMAT.has(code) ? null : tooOldFor(origin, files);
 }
 
-export const tooOldFor = (origin: string, kind: string): string =>
-  `${origin} does not know ${nounsOf(kind)}: its Foliwake engine is older than this command. Update the server.`;
+/** `files`: what the server does not know, such as "videos". */
+export const tooOldFor = (origin: string, files: string): string =>
+  `${origin} does not know ${files}: its Foliwake engine is older than this command. Update the server.`;
 
 /** The refusal, `cause`, with what the command line can say instead. */
 export class RefusedFormat extends Error {

@@ -163,11 +163,12 @@ describe('foliwake asset drafts', { timeout: 300_000 }, () => {
     'two dashes': [['a--b.png'], 'a--b', 'a--b.png'],
     'a dash at the end': [['a-.png'], 'a-', 'a-.png'],
     'a name that folds to it is another name': [['a--b.png', 'a-.png'], 'a-b', null],
-    'the exact file beside other spellings': [['A!b.png', 'a-b.png', 'a b.svg'], 'a-b', 'a-b.png'],
+    'the exact file beside other spellings': [['A!b.png', 'a-b.png', 'a b.svgz'], 'a-b', 'a-b.png'],
     'the exact folder beside another spelling': [['Set/p.png', 'set-1/p.png'], 'set-1/p', 'set-1/p.png'],
     'only another spelling': [['A b.png'], 'a-b', '!A b.png'],
     'two exact files beside another spelling': [['a-b.gif', 'a-b.png', 'A b.png'], 'a-b', '!a-b.gif'],
-    'a format no page shows beside a picture': [['a.png', 'a.svg'], 'a', '!a.png'],
+    'a format no page shows beside a picture': [['a.png', 'a.svgz'], 'a', '!a.png'],
+    'a drawing beside a picture of pixels': [['a.png', 'a.svg'], 'a', '!a.svg'],
     'no name can be made of it': [['стоп.png'], 'a', null],
   };
   for (const [what, [files, name, means]] of Object.entries(NAMED)) {

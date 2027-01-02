@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import type { Readable } from 'node:stream';
 
+import { SVG_TYPE } from '../lib/svg-headers.js';
 import type { DraftsFolder } from '../local-runtime.js';
 import type { FilesClient } from '../files/files-http.js';
 import { openDraft } from '../media/draft-states.js';
@@ -41,9 +42,10 @@ async function download(files: FilesClient, { item, version, sha256, bytes: size
   throw new OtherPicture(`The server sent other bytes than version ${version} has`);
 }
 
-/** A side of a card: how many bytes it has, and how to get them. */
+/** A side of a card: how many bytes of which format it has, and how to get them. */
 export interface SideFile {
   bytes: number;
+  ext: string;
   /** Throws OtherPicture when they are not those of the card. */
   read(): Promise<Buffer>;
 }
@@ -101,8 +103,12 @@ function isAvif(bytes: Buffer): boolean {
   return brands.includes('avif') || brands.includes('avis');
 }
 
-/** The media type that the first bytes say, of the formats that the catalog takes; null: it is none of them. */
-export function pictureTypeOf(bytes: Buffer): string | null {
+/**
+ * The media type that the first bytes say, of the formats that the catalog takes; null: it is none of them. An SVG has
+ * no such bytes: its extension says it, and a browser shows nothing of a file that is none.
+ */
+export function pictureTypeOf(bytes: Buffer, ext: string): string | null {
+  if (ext === 'svg') return SVG_TYPE;
   if (startsWith(bytes, '\x89PNG\r\n\x1a\n')) return 'image/png';
   if (startsWith(bytes, '\xff\xd8\xff')) return 'image/jpeg';
   if (startsWith(bytes, 'GIF87a') || startsWith(bytes, 'GIF89a')) return 'image/gif';

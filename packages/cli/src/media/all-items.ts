@@ -3,6 +3,7 @@ import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
 
 import { CoreFailure } from '../remote/core-failure.js';
 import type { Catalog } from './add-item.js';
+import { nounsOf } from './item-kinds.js';
 import { tooOldFor } from './refused-format.js';
 import { codeOf, readOnce } from './requests.js';
 
@@ -65,6 +66,6 @@ export async function itemsOfKind(catalog: Catalog, filters: Filters): Promise<I
     return await allItems(catalog, filters);
   } catch (error) {
     if (filters.kind === undefined || !isAboutKind(error)) throw error;
-    throw new Error(tooOldFor(catalog.files.origin, filters.kind));
+    throw new Error(tooOldFor(catalog.files.origin, nounsOf(filters.kind)));
   }
 }
