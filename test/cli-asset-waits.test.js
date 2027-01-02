@@ -57,6 +57,26 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
     return { error, ms: performance.now() - started };
   }
 
+  test('a request that the server limits holds up the others of the account, which would use up its turn', async () => {
+    const batches = [];
+    let limited;
+    const isLimited = new Promise((resolve) => (limited = resolve));
+    api.state.intercept = (request) => {
+      if (!request.endsWith('/batch')) return undefined;
+      batches.push(performance.now());
+      if (batches.length > 1) return undefined;
+      limited();
+      return refused(429, 'RATE_LIMITED'); // it names no pause: the first one is of 2 seconds
+    };
+    const first = upload();
+    await isLimited;
+    await sleep(200);
+    await Promise.all([first, upload(), upload()]);
+    assert.ok(batches.length >= 4);
+    const gaps = batches.slice(1).map((at) => Math.round(at - batches[0]));
+    assert.ok(Math.min(...gaps) >= 1_900, `none is sent within the pause: ${gaps} ms`);
+  });
+
   function assertWithinLimit({ ms }) {
     assert.ok(ms >= LIMIT_MS - 50, `gave up after ${ms} ms`);
     assert.ok(ms < LIMIT_MS + SLACK_MS, `waited ${ms} ms`);

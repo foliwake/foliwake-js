@@ -294,9 +294,27 @@ interface Retries {
   busy: Wait;
 }
 
+/**
+ * By account, until when none of its requests is sent, since the server limited one of them. It counts all of them
+ * together: uploads that go on beside a waiting one would use up what that waits for, until its tries are over.
+ */
+const heldUntil = new Map<string, number>();
+const accountOf = ({ origin, token }: FilesClient): string => `${origin} ${token}`;
+
+function holdAll(client: FilesClient, ms: number): void {
+  const account = accountOf(client);
+  heldUntil.set(account, Math.max(heldUntil.get(account) ?? 0, performance.now() + ms));
+}
+
+/** Waits while another request of the account waits for the rate limit. */
+async function waitWhileHeld(client: FilesClient, wait: Wait): Promise<void> {
+  const ms = (heldUntil.get(accountOf(client)) ?? 0) - performance.now();
+  if (ms > 0) await wait.pause(ms, client.signal);
+}
+
 /** A `429 RATE_LIMITED`: waited out, a bounded number of times; throws when it was tried enough. */
 async function waitForRate(
-  { signal }: FilesClient,
+  client: FilesClient,
   refusal: FilesApiError,
   asked: string | null,
   retries: Retries,
@@ -304,8 +322,9 @@ async function waitForRate(
   const pause = rateLimitPause(asked, retries.limitedTries);
   retries.limitedTries += 1;
   if (retries.limitedTries >= RATE_LIMIT_TRIES) throw rateLimited(refusal.detail, retries.limitedTries);
+  holdAll(client, pause);
   // Within a waiting phase the pause is no longer than the phase has left.
-  const isInTime = await retries.limited.pause(Math.min(pause, retries.busy.left()), signal);
+  const isInTime = await retries.limited.pause(Math.min(pause, retries.busy.left()), client.signal);
   if (!isInTime) throw rateLimited(refusal.detail, retries.limitedTries);
 }
 
@@ -339,6 +358,7 @@ export async function request<T>(
   const own = ownUrl(client, url);
   let last: FilesApiError | null = null;
   for (;;) {
+    await waitWhileHeld(client, busy);
     const result = await sendOnce(client, own, { ...outgoing, wait: busy }, tried).catch((error: unknown) => {
       // The last question was cut short by the end of the phase: what the server said before is the reason.
       throw last !== null && busy.left() === 0 ? last : error;
