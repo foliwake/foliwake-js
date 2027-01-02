@@ -21,6 +21,7 @@ another React app use `@foliwake/react` with `@foliwake/server`.
 | `@foliwake/next/handler` | `GET`, `HEAD`, `POST`, `createFoliwakeHandler`: every Foliwake route (code, media, hook, health) in one route file |
 | `@foliwake/next/routes` | `codeRoute`, `mediaRoute`: the code and media proxies |
 | `@foliwake/next/cache` | `readEnvelopeCached`: the cached live read alone; `setGenerationFloor` |
+| `@foliwake/next/full-page` | `createFullPageReader`: the full version of a page with closed blocks, for a member your app has checked |
 | `@foliwake/next/revalidate` | `foliwakeRevalidateHandler`: the route of the hook a Foliwake server calls after a change |
 | `@foliwake/next/client` | `'use client'`: everything of `@foliwake/react` |
 
@@ -213,6 +214,70 @@ export function recordGeneration(site: string, generation: number, kind: string)
   floors.set(site, kind === 'init' ? generation : Math.max(floor, generation)); // init starts a new history
 }
 ```
+
+### The full version of a page, for your members
+
+A page can have blocks that only the holders of a right see, for example `club.read`. Your app checks its own member
+and then reads the full page; everybody else gets the public page from the cache. Two files make a complete example:
+
+```tsx
+// app/lessons/[slug]/page.tsx
+import { Suspense } from 'react';
+import { cookies } from 'next/headers';
+import { FoliwakeServerPage } from '@foliwake/next';
+import { FoliwakePage } from '@foliwake/next/client';
+import { createFullPageReader } from '@foliwake/next/full-page';
+
+const readFull = createFullPageReader({
+  right: 'club.read',
+  issuer: 'club-app',
+  kid: 'club-app-2027-01',
+  privateKeyEnv: 'CLUB_READER_KEY', // the NAME of the variable with the private key
+});
+
+/** Your app's sign-in decides; this cookie check is only a placeholder. */
+async function isMember(): Promise<boolean> {
+  return (await cookies()).get('role')?.value === 'member';
+}
+
+async function readForMember(path: string) {
+  const page = await readFull(path);
+  if (page.version === 'single') console.warn(`${path} has no closed blocks any more`);
+  return page;
+}
+
+type Params = Promise<{ slug: string }>;
+
+export default function Page({ params }: { params: Params }) {
+  return <Suspense fallback={null}><Lesson params={params} /></Suspense>;
+}
+
+async function Lesson({ params }: { params: Params }) {
+  const path = `/lessons/${(await params).slug}`;
+  const read = (await isMember()) ? { read: readForMember } : {}; // without `read`: the public page, cached
+  return <FoliwakeServerPage path={path} {...read} render={(page) => <FoliwakePage page={page} />} />;
+}
+```
+
+```tsx
+// app/lessons/[slug]/error.tsx
+'use client';
+
+export default function LessonError() {
+  return <p>This lesson cannot be shown now. <button onClick={() => location.reload()}>Try again</button></p>;
+}
+```
+
+The Foliwake server lists the public key under the same `issuer` and `kid`
+([how to make the keys](https://docs.foliwake.org/guide/closed-blocks#apps)). A build does not need the private key.
+
+- **Check the member first, for each request.** Foliwake does not know who reads.
+- **The full page is for one reader.** It is read with each request and never stored, and the page becomes dynamic.
+  Inside `'use cache'`, `'use cache: private'` and `unstable_cache`, and in a route with `dynamic = 'force-static'`,
+  the read throws. Do not put the result into another cache of your own.
+- The read never falls back to the public page: it throws `FoliwakePageError`, whose `retryable` says whether trying
+  again may help. Next hides the message of a server error from the browser, so log it in your own code. Every kind of
+  error: [`@foliwake/server`](https://www.npmjs.com/package/@foliwake/server).
 
 ### Read the page yourself
 
@@ -808,6 +873,40 @@ type GenerationFloor = (site: string) => Promise<number | null>
 **Also exported** (documented where they are defined)
 
 - from `@foliwake/next`: `readEnvelopeCached`
+
+### `@foliwake/next/full-page`
+
+**Functions and components**
+
+#### `createFullPageReader()`
+
+A reader of the full version of pages with closed blocks: `createFullPageReader` of `@foliwake/server/full-page` with this app's config. Check the member first, for each request. Each read signs a grant of its own and asks the live site; the answer is the full page or an error, never the public page. Inside a cache function of Next it throws.
+
+```ts
+function createFullPageReader(options: FullPageReaderOptions): ReadFullPage
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `options` | `FullPageReaderOptions` | The right the app has checked, and who signs: `right`, `issuer`, `kid`, `privateKeyEnv`. |
+
+**Returns** `ReadFullPage`
+
+**Types**
+
+#### `ReadFullPage`
+
+Reads the full version of the live page at a path (`/lessons/a`); fits `read` of `<FoliwakeServerPage>`.
+
+```ts
+type ReadFullPage = (path: string) => Promise<FullPageEnvelope>
+```
+
+**Also exported** (documented where they are defined)
+
+- from `@foliwake/server/config`: `FoliwakeConfigError`
+- from `@foliwake/server/full-page`: `FullPageEnvelope`, `FullPageReaderOptions`, `FullPageVersion`
+- from `@foliwake/server/page`: `FoliwakePageError`, `GrantRefusal`, `PageErrorKind`
 
 ### `@foliwake/next/revalidate`
 

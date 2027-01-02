@@ -12,3 +12,4 @@ packages/create-foliwake/vendor.next/
 test/.client-types-*/
 test/.readme-examples-*/
 test/.block-kit-types-*/
+test/.next-app-*/
