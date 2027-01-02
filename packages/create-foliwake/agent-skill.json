@@ -1,11 +1,11 @@
 {
-  "source": "https://github.com/foliwake/foliwake/tree/753d487762ee8174858bbf1f3903e159fa608bd7/skills/foliwake-authoring",
-  "commit": "753d487762ee8174858bbf1f3903e159fa608bd7",
+  "source": "https://github.com/foliwake/foliwake/tree/9ac42fb8b07c840732f9f7498490b2065b6dfc69/skills/foliwake-authoring",
+  "commit": "9ac42fb8b07c840732f9f7498490b2065b6dfc69",
   "license": "Apache-2.0",
   "files": {
-    "SKILL.md": "735f87469cec848ee5f179afdb7394322dcc83809f299ee2756b78781c3812fd",
+    "SKILL.md": "8a5898977b4c125d3aebc38439b44bedb49fd9d3c8f8b4209ab01311329c7b5d",
     "references/blocks.md": "cf15d639fb26eaa8d68995743993cadfa5e8b30ee45db516401e25d198adf4d2",
-    "references/pages.md": "72663128994468e11195f5b1696df60d75f508ebb9a24f787a5c6f66f04443e8",
+    "references/pages.md": "3305e71b37df33baa9be43f30789a00460e099fb3bec441210377abc0758c8e0",
     "references/workflow.md": "b44648463a9f84ac5434f0cc8bc8765ceaa1a6dc470b854e573410e75eebc747"
   }
 }
