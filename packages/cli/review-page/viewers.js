@@ -4,7 +4,7 @@
 //   open(url, label)  → { element, ready }: `ready` settles with what the file is, once it can be seen; it fails with
 //                       the reason when it cannot
 //   factsText(facts)  → what the file is, in words
-//   differences(draft, current) → notes on what a person may not see at once
+//   differences(draft, current, card) → notes on what a person may not see at once
 import { el } from './dom.js';
 
 /** Why the file did not come, in the words of this computer's answer. */
@@ -33,9 +33,10 @@ const picture = {
     return { element, ready: decoded(element, url) };
   },
   factsText: ({ width, height }) => `${width} × ${height}`,
-  differences(draft, current) {
+  differences(draft, current, card) {
     if (!isSameShape(draft, current)) return ['Another shape than the current version: a page may crop it.'];
-    if (draft.width === current.width) return [];
+    // A drawing is sharp in any size: its pixels say nothing.
+    if ([card.ext, card.current.ext].includes('svg') || draft.width === current.width) return [];
     return [`${draft.width < current.width ? 'Fewer' : 'More'} pixels than the current version.`];
   },
 };

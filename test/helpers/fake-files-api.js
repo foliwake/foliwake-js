@@ -24,7 +24,7 @@ export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('he
 /** What the catalog refuses of the bytes of a file, as far as this server looks: a file that begins so is broken. */
 export const BROKEN = Buffer.from('broken:');
 
-const PICTURES = new Set(['jpg', 'png', 'webp', 'gif', 'avif']);
+const PICTURES = new Set(['jpg', 'png', 'webp', 'gif', 'avif', 'svg']);
 const FORMATS = new Set([...PICTURES, 'mp3', 'csv', 'json', 'txt', 'geojson', 'fwix', 'mp4', 'fwdl']);
 
 const refusal = (code, message, more = {}) => ({ error: { code, message, ...more } });

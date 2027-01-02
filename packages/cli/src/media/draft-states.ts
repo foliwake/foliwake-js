@@ -1,6 +1,7 @@
 // What each draft picture is beside the media catalog of the site, compared by SHA-256 and extension: the rules of
 // `foliwake dev` (the engine's src/catalog/local/draft-state.ts, foliwake/foliwake). Nothing is decoded here.
 import type { HeldFile } from '../files/held-file.js';
+import { refusalOf } from '../files/local-check.js';
 import type { DraftsFolder } from '../local-runtime.js';
 import { type NamedTarget, addCommand } from './add-command.js';
 import { type CatalogAnswer, type CatalogEntry, type VersionFile, type Whom, askCatalog } from './ask-versions.js';
@@ -101,8 +102,11 @@ export async function openDraft(
     const held = await holdDraft(drafts, file);
     if (held.size > ORIGINAL_MAX_BYTES) return TOO_LARGE;
     if (held.size === 0) return 'it is empty';
+    const ext = pictureFormatOf(file)!;
+    const refusal = await refusalOf({ held, ext });
+    if (refusal !== null) return refusal.detail.replace(/\.$/, '');
     const { sha256, size } = await held.digest();
-    return { picture: { sha256, ext: pictureFormatOf(file)!, bytes: size }, held };
+    return { picture: { sha256, ext, bytes: size }, held };
   } catch (error) {
     return obstacleOf(error);
   }

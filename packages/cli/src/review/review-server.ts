@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { pictureHeaders } from '../lib/svg-headers.js';
 import { isObject } from '../media/field-checks.js';
 import { Access, type Denied, START_PATH } from './access.js';
 import { OtherPicture, type SideFile, pictureTypeOf } from './picture-bytes.js';
@@ -286,17 +287,23 @@ export class ReviewServer {
     const file = this.options.sideOf(seal, side);
     await this.room.use(file.bytes, async () => {
       if (res.destroyed) return; // the page went on meanwhile
-      this.sendPicture(res, seal, side, await file.read());
+      const bytes = await file.read();
+      this.sendPicture(res, { seal, side }, bytes, pictureTypeOf(bytes, file.ext));
       await gone(res); // until then the bytes are in memory
     });
   }
 
-  private sendPicture(res: ServerResponse, seal: string, side: Side, bytes: Buffer): void {
-    const type = pictureTypeOf(bytes);
+  private sendPicture(
+    res: ServerResponse,
+    { seal, side }: { seal: string; side: Side },
+    bytes: Buffer,
+    type: string | null,
+  ): void {
     if (type === null) return sendText(res, 415, 'This is no picture that a page can show.');
     // Before the last byte, so that the page can never be ahead of this process.
     this.options.session.handOut(seal, side);
-    send(res, 200, type, bytes);
+    // No server has checked a draft yet: a browser runs and loads nothing of an SVG, also when it is opened by itself.
+    send(res, 200, type, bytes, pictureHeaders(type));
   }
 
   /** The page holds this connection as long as it is open. It hears of every change here. */

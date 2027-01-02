@@ -292,11 +292,49 @@ interface Retries {
   limitedTries: number;
   limited: Wait;
   busy: Wait;
+  /** Whose other requests wait too (budgetOf). */
+  budget: string;
+}
+
+/**
+ * Until when no request is sent, by what the server counts together, since it limited one of them. Uploads that went on
+ * beside a waiting one would use up what that waits for, until its tries are over.
+ */
+const heldUntil = new Map<string, number>();
+
+/** The requests that the server counts together: those of an account, apart for parts, originals and all others. */
+function budgetOf({ origin, token }: FilesClient, url: string): string {
+  const { pathname } = new URL(url, origin);
+  const kind = /\/(uploads|media\/items)\//.exec(pathname)?.[1] ?? 'files';
+  return `${kind} ${origin} ${token}`;
+}
+
+/** How long the requests of a budget are held from now on; 0: they may be sent. */
+function heldFor(budget: string): number {
+  const ms = (heldUntil.get(budget) ?? 0) - performance.now();
+  if (ms <= 0) heldUntil.delete(budget);
+  return Math.max(0, ms);
+}
+
+const holdAll = (budget: string, ms: number): void =>
+  void heldUntil.set(budget, performance.now() + Math.max(ms, heldFor(budget)));
+
+const NO_TURN =
+  'The server limits the file requests of this account, and the time to wait for it is over. Run the command again ' +
+  '(files stored so far stay stored).';
+
+/** Waits until a request may be sent, and never longer than its phase: once that is over, it is not sent. */
+async function waitForTurn(client: FilesClient, budget: string, wait: Wait, last: FilesApiError | null): Promise<void> {
+  // Looked at again after each pause: another request may have been limited meanwhile.
+  for (let ms = heldFor(budget); ms > 0; ms = heldFor(budget)) {
+    if (!(await wait.pause(ms, client.signal))) throw last ?? new FilesApiError(429, 'RATE_LIMITED', NO_TURN);
+  }
+  if (last !== null && wait.left() === 0) throw last;
 }
 
 /** A `429 RATE_LIMITED`: waited out, a bounded number of times; throws when it was tried enough. */
 async function waitForRate(
-  { signal }: FilesClient,
+  client: FilesClient,
   refusal: FilesApiError,
   asked: string | null,
   retries: Retries,
@@ -304,8 +342,9 @@ async function waitForRate(
   const pause = rateLimitPause(asked, retries.limitedTries);
   retries.limitedTries += 1;
   if (retries.limitedTries >= RATE_LIMIT_TRIES) throw rateLimited(refusal.detail, retries.limitedTries);
+  holdAll(retries.budget, pause);
   // Within a waiting phase the pause is no longer than the phase has left.
-  const isInTime = await retries.limited.pause(Math.min(pause, retries.busy.left()), signal);
+  const isInTime = await retries.limited.pause(Math.min(pause, retries.busy.left()), client.signal);
   if (!isInTime) throw rateLimited(refusal.detail, retries.limitedTries);
 }
 
@@ -331,14 +370,16 @@ export async function request<T>(
   read: (response: Response) => Promise<T>,
 ): Promise<T> {
   const busy = outgoing.wait ?? new Wait(maxWaitOf(client));
-  const retries: Retries = { limitedTries: 0, limited: new Wait(RATE_LIMIT_WAIT_MS), busy };
+  const own = ownUrl(client, url);
+  const budget = budgetOf(client, own);
+  const retries: Retries = { limitedTries: 0, limited: new Wait(RATE_LIMIT_WAIT_MS), busy, budget };
   const tried = async (response: Response): Promise<Tried<T>> => {
     if (response.ok) return { value: await read(response) };
     return { refusal: await refusalOf(client, response), retryAfter: response.headers.get('retry-after') };
   };
-  const own = ownUrl(client, url);
   let last: FilesApiError | null = null;
   for (;;) {
+    await waitForTurn(client, retries.budget, busy, last);
     const result = await sendOnce(client, own, { ...outgoing, wait: busy }, tried).catch((error: unknown) => {
       // The last question was cut short by the end of the phase: what the server said before is the reason.
       throw last !== null && busy.left() === 0 ? last : error;

@@ -10,6 +10,7 @@ const FORMATS: Readonly<Record<string, string>> = {
   '.webp': 'webp',
   '.gif': 'gif',
   '.avif': 'avif',
+  '.svg': 'svg',
 };
 
 /** The format of a picture file, by its name; null for any other file. */

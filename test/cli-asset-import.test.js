@@ -98,8 +98,14 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       assert.deepEqual([copy.state, copy.why], ['refused', 'line-copy.png is not in the folder']);
       assert.deepEqual([bread.state, stop.state], ['new', 'different']);
       assert.equal(writes(), 0);
-      await failed();
-      const { 'photos/bread': _made, ...others } = contentOf(to);
+      assert.match((await failed()).stderr, /Nothing can be imported: the files of 1 of 4 items are in the way/);
+      assert.deepEqual(contentOf(to), before);
+      const list = await listOf(folder);
+      list.items = list.items.filter(({ name }) => name !== 'line-copy');
+      await writeFile(inFolder('_media.json'), JSON.stringify(list));
+      await failed(); // another picture is under the name of one of them
+      const { 'photos/bread': made, ...others } = contentOf(to);
+      assert.ok(made, 'without that item the others are imported');
       assert.deepEqual(others, before);
     });
 
@@ -379,7 +385,7 @@ describe('foliwake asset import', { timeout: 280_000 }, () => {
       await edited((_, item) => (item.bytes = 1));
       const { items } = (await failed()).json;
       assert.deepEqual([items[0].state, items[0].why], ['refused', 'line.png is not the file of the list']);
-      assert.deepEqual(Object.keys(contentOf(to)), ['two']);
+      assert.deepEqual(Object.keys(contentOf(to)), [], 'nothing is imported beside it');
     });
 
     test('links, pipes and a list without an end are not read', async () => {

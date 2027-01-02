@@ -27,6 +27,7 @@ import { HTML_CONTRACT } from '@foliwake/site-check/formats/constants';
 import { DESCRIPTOR_PATH, shellStylesheets } from '@foliwake/site-check/formats/descriptor';
 import type { Diagnostic } from '@foliwake/site-check/formats/diagnostics';
 
+import { pictureHeaders } from '../lib/svg-headers.js';
 import { CLI_NAME } from '../typed-command.js';
 import { createLiveCodeWatcher } from './code-watcher.js';
 import { createDevChecker, descriptorDiagnostics, toProblem } from './dev-checks.js';
@@ -84,6 +85,7 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = {
   gif: 'image/gif',
   webp: 'image/webp',
   avif: 'image/avif',
+  svg: 'image/svg+xml',
 };
 
 const TAG = `[${CLI_NAME}]`;
@@ -561,6 +563,7 @@ export function createRemoteDevServer({
         'Content-Length': bytes.length,
         'Cache-Control': REMOTE_MEDIA_CACHE,
         'X-Foliwake-Remote': channel,
+        ...pictureHeaders(expected),
       },
       bytes,
       method,

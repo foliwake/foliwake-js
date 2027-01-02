@@ -11,7 +11,7 @@ export const BLOCK_CATALOG_PATH = '/_foliwake/blocks';
 const MISDIRECTED_TEXT = 'This listener answers only loopback host names (127.0.0.1, localhost, *.localhost).\n';
 
 /** Content-addressed images of the deployed origin. With REMOTE_FILE_PATTERN the only /media paths fetched. */
-export const REMOTE_MEDIA_PATTERN = /^\/media\/[0-9a-f]{64}\.(?:jpg|jpeg|png|gif|webp|avif)$/;
+export const REMOTE_MEDIA_PATTERN = /^\/media\/[0-9a-f]{64}\.(?:jpg|jpeg|png|gif|webp|avif|svg)$/;
 /** Its data files and the files that are only downloaded, passed on as they come (remote-files.ts). */
 export const REMOTE_FILE_PATTERN = new RegExp(
   `^/media/[0-9a-f]{64}\\.(?:${FILE_EXTENSIONS.map((extension) => extension.slice(1)).join('|')})$`,

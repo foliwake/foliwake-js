@@ -7,6 +7,7 @@ import type { NamedPictures } from '../local-runtime.js';
 import type { Catalog } from './add-item.js';
 import { isAboutKind } from './all-items.js';
 import { firstRequest } from './ask-versions.js';
+import { nounsOf } from './item-kinds.js';
 import { isItemId, isItemPath } from './names.js';
 import { tooOldFor } from './refused-format.js';
 import { codeOf, readPatiently } from './requests.js';
@@ -75,7 +76,7 @@ export async function askUnused({ core, site, files }: Catalog, filters: Filters
   try {
     return await readPatiently(() => core.media.unused({ ...filters, site }));
   } catch (error) {
-    if (filters.kind !== undefined && isAboutKind(error)) throw new Error(tooOldFor(origin, filters.kind));
+    if (filters.kind !== undefined && isAboutKind(error)) throw new Error(tooOldFor(origin, nounsOf(filters.kind)));
     if (codeOf(error) !== 'PROCEDURE_UNKNOWN') throw error;
     const why = 'cannot say which items no page shows: its Foliwake engine is older than this command';
     throw new Error(`${origin} ${why}. Update the server.`);

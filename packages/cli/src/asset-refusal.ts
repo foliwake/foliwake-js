@@ -5,7 +5,7 @@ import { NO_ROOM } from './files/file-end.js';
 import { type FilesClient, FilesApiError } from './files/files-http.js';
 import { FILES_GRANT } from './project-files.js';
 import { targetFlagsOf } from './media/restore-command.js';
-import { RefusedFormat, olderThanKind, withoutApiAdvice } from './media/refused-format.js';
+import { RefusedFormat, olderThanFormat, withoutApiAdvice } from './media/refused-format.js';
 import { ANSWER_UNAVAILABLE, Unanswered, codeOf } from './media/requests.js';
 import { type CoreError, CoreFailure } from './remote/core-failure.js';
 import { type Refused, isAboutSetting, settingHint } from './setting-hint.js';
@@ -158,7 +158,7 @@ async function unansweredLines(client: FilesClient, error: Unanswered, file: str
 /** A file refused as one of its format, and how to keep it as a download. */
 async function refusedFormatLines(client: FilesClient, error: RefusedFormat, about: About) {
   const { file, deferred } = about;
-  const older = olderThanKind(client.origin, error.format, codeOf(error));
+  const older = olderThanFormat(client.origin, error.format, codeOf(error));
   if (older !== null) return [file === undefined ? older : `${file}: ${older}`, error.advice];
   return [...(await failureLines(client, error.cause, file, deferred)).map(withoutApiAdvice), error.advice];
 }

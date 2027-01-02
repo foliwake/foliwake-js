@@ -1,22 +1,25 @@
 // `foliwake asset add <file>…` (file-layer §6.3): each file is read and hashed, uploaded unless the site's store has
 // it, and only then is `<file>.ptr` written beside it (and the file ignored in git). An interrupted add leaves no
 // pointer to a blob the store does not hold. A picture, and any file that --as names, goes into the site's media
-// catalog instead, and nothing is written here (media/add-item.ts).
+// catalog instead, and nothing is written here (media/add-item.ts); a folder stands for its pictures
+// (media/add-folder.ts).
+import { statSync } from 'node:fs';
 import path from 'node:path';
 
 import { Flags } from '@oclif/core';
 
 import { AssetCommand, UsageError } from '../../asset-command.js';
-import type { FileReport } from '../../asset-report.js';
+import { type FailedFile, type FileReport, problemOf } from '../../asset-report.js';
 import { NEEDS_ENGINE, localFlag } from '../../core-flags.js';
 import type { AddedAsset } from '../../files/assets.js';
-import type { FilesClient } from '../../files/files-http.js';
+import { type FilesClient, FilesApiError } from '../../files/files-http.js';
 import type { Tally } from '../../files/upload.js';
 import { localRuntime } from '../../local-runtime.js';
 import { type NamedTarget, addCommand } from '../../media/add-command.js';
 import type { AddedItem, ItemTexts, TextName } from '../../media/add-item.js';
 import { dataExtOf, isDownload, itemFormatOf, kindOf, nounOf } from '../../media/item-kinds.js';
-import { itemPathOf, pictureFormatOf } from '../../media/names.js';
+import { isItemPath, itemPathOf, pictureFormatOf } from '../../media/names.js';
+import type { FileProblem } from '../../media/preflight.js';
 
 const CONTENT = 'content';
 
@@ -30,22 +33,42 @@ const needsName = (file: string): string =>
   `${file} is not a data file of a kind Foliwake knows. Add it with --as <name> to keep it in the media catalog, ` +
   'only to be downloaded.';
 
-/** The name of a picture: the one given, else its path below content/. */
-function nameOf(file: string, given: string | undefined): string {
-  if (given !== undefined) return given;
-  const relative = path.relative(CONTENT, file);
-  const isInside = relative !== '' && relative.split(path.sep)[0] !== '..';
-  const name = isInside ? itemPathOf(relative) : null;
+/** A file of the command, and the name it is to get; null: it has none, or cannot have one. */
+interface ToAdd {
+  file: string;
+  name: string | null;
+}
+
+/** The path of a file or folder below content/, '' for that folder itself; null: it is not there. */
+function belowContent(place: string): string | null {
+  const relative = path.relative(CONTENT, place);
+  return relative.split(path.sep)[0] === '..' ? null : relative;
+}
+
+/** The name of a picture from its path below content/. */
+function nameByPath(file: string): string | null {
+  const relative = belowContent(file);
+  return relative === null ? null : itemPathOf(relative);
+}
+
+/** Whether the file becomes an item of the catalog; any other one gets a pointer. */
+const isForCatalog = ({ file, name }: ToAdd): boolean => name !== null || isPicture(file);
+
+/** The name that a file gets as an item; throws when it has none. */
+function requireName({ file, name }: ToAdd): string {
   if (name !== null) return name;
-  const why = isInside ? 'its path gives no name' : `it is not below ${CONTENT}/`;
-  throw new Error(`${file}: ${why}; name the picture with --as <name>.`);
+  throw nameless(file);
+}
+
+function nameless(file: string): Error {
+  const why = belowContent(file) === null ? `it is not below ${CONTENT}/` : 'its path gives no name';
+  return new Error(`${file}: ${why}; name the picture with --as <name>.`);
 }
 
 /** Refuses pictures whose paths give one name: each would become a version of the same item. */
-function refuseOneName(files: readonly string[]): void {
+function refuseOneName(adding: readonly ToAdd[]): void {
   const byName = new Map<string, string>();
-  for (const file of new Set(files)) {
-    const name = pictureFormatOf(file) === null ? null : itemPathOf(path.relative(CONTENT, file));
+  for (const { file, name } of adding) {
     if (name === null) continue;
     const other = byName.get(name);
     if (other !== undefined) {
@@ -65,6 +88,14 @@ function refuseFlags(files: readonly string[], given: readonly string[], named: 
     throw new UsageError('--alt says what a picture shows; give another file a --title.');
   }
 }
+
+const isFolder = (place: string): boolean => statSync(place, { throwIfNoEntry: false })?.isDirectory() ?? false;
+
+/** What is said of one file, and not of each picture of a folder. */
+const ONE_FILE_FLAGS = ['title', 'alt', 'as-file'] as const;
+
+const AS_DOWNLOAD =
+  'To keep one as it is, unchecked and only to be downloaded, add it by itself with --as <name> --as-file.';
 
 const TEXT_NAMES: Record<TextName, string> = { title: 'title', alt: 'alt text', tags: 'tags' };
 
@@ -86,8 +117,11 @@ export default class AssetAdd extends AssetCommand {
     'Put pictures, and any file you name, into the media catalog; upload data files and write a pointer beside each';
 
   static description =
-    'A picture (jpg, png, webp, gif or avif, still) becomes an item of the media catalog, named by its path below ' +
-    'content/ without the extension, or by --as; nothing is written in the project. Any other file becomes an item ' +
+    'A picture (jpg, png, webp, gif, avif or svg, still) becomes an item of the media catalog, named by its path ' +
+    'below content/ without the extension, or by --as; nothing is written in the project. A folder stands for every ' +
+    'picture in it, each named by its path, which begins with --as when that is given. An SVG is checked here before ' +
+    'it is sent: one with a script, an animation or the address of another file is refused, with the line. When one ' +
+    'of several files cannot be sent, all of these are named and nothing is sent. Any other file becomes an item ' +
     'when --as names it: a recording (mp3), a video (mp4) or a data file (geojson, csv, json, txt, fwix), which the ' +
     'server checks, or a file of any other type, which is only downloaded and which nobody checks. --as-file ' +
     'keeps a file of a known type as such a download too. A video needs a site that allows videos (files.allow); ' +
@@ -103,6 +137,7 @@ export default class AssetAdd extends AssetCommand {
 
   static examples = [
     '<%= config.bin %> asset add left-arm.png --as signs/left-arm --alt "A driver signals a left turn"',
+    '<%= config.bin %> asset add drawings --as signs',
     '<%= config.bin %> asset add manual.pdf --as manuals/engine --title "Engine manual"',
     '<%= config.bin %> asset add turn.mp4 --as video/turn --title "A left turn"',
     '<%= config.bin %> asset add content/maps/basemap.mp3',
@@ -142,30 +177,122 @@ export default class AssetAdd extends AssetCommand {
     if (flags.as !== undefined && files.length > 1) throw new UsageError('--as names one file; add them one by one.');
     const asDownload = flags['as-file'] ?? false;
     const given = ITEM_FLAGS.filter((name) => flags[name] !== undefined && flags[name] !== false);
-    refuseFlags(files, given, flags.as !== undefined, asDownload);
-    const paths: string[] = [];
-    for (const file of files) paths.push(await this.pathOf(file, flags));
-    if (flags.as === undefined) refuseOneName(paths);
+    const folders = files.filter(isFolder);
+    const single = files.filter((file) => !folders.includes(file));
+    refuseFlags(single, given, flags.as !== undefined, asDownload);
+    const ofOne = ONE_FILE_FLAGS.find((name) => flags[name] !== undefined && flags[name] !== false);
+    if (folders[0] !== undefined && ofOne !== undefined) {
+      throw new UsageError(`--${ofOne} is for one file, and ${folders[0]} is a folder; add its files one by one.`);
+    }
+    const named: ToAdd[] = [];
+    for (const file of files) {
+      if (folders.includes(file)) named.push(...(await this.picturesIn(file, flags.as)));
+      else named.push(await this.fileToAdd(file, flags));
+    }
+    const byFile = new Map(named.map((each) => [each.file, each])); // a file that is named twice is added once
+    const adding = [...byFile.values()];
+    refuseOneName(adding);
     const client = await this.filesClient(flags);
     const { title, alt, tag: tags, update, 'allow-duplicate': allowDuplicate } = flags;
     const options = { title, alt, tags, update, allowDuplicate };
     const report: FileReport<AddedAsset | AddedItem> = { added: [] };
     this.report = report;
-    await this.eachFile(paths, report, async (file, progress) => {
+    if (!(await this.mayAllBeSent(client, adding, asDownload, report))) return report;
+    const quiet = folders.length > 0;
+    await this.eachFile([...byFile.keys()], report, async (file, progress) => {
       if (flags.as === undefined && !isPicture(file)) return this.add(client, file, progress);
       const format = itemFormatOf(file, asDownload);
       if (kindOf(format) === 'video') await this.sayVideoNotes(file);
-      const how = { name: nameOf(file, flags.as), options, allPages: flags['all-pages'] ?? false, progress };
+      const name = requireName(byFile.get(file)!);
+      const how = { name, options, allPages: flags['all-pages'] ?? false, progress, quiet };
       const added = await this.addItem(client, { file, format }, how);
       const { server, site, config } = flags;
       for (const line of notSetLines(added, options, { server, site, config })) this.say(line);
       return added;
     });
     this.transfersDone();
+    if (quiet) this.sayItems(report, adding);
     if (report.failed === undefined) return report;
     this.sayDebugHint();
     process.exitCode = 1;
     return report;
+  }
+
+  private async fileToAdd(file: string, flags: NamedTarget & { as?: string | undefined }): Promise<ToAdd> {
+    const place = await this.pathOf(file, flags);
+    return { file: place, name: flags.as ?? (isPicture(place) ? nameByPath(place) : null) };
+  }
+
+  /** The pictures of a folder; nothing of it is added when one of them cannot have a name of its own. */
+  private async picturesIn(folder: string, as: string | undefined): Promise<ToAdd[]> {
+    const { picturesOfFolder } = await import('../../media/add-folder.js');
+    if (as !== undefined && !isItemPath(as)) {
+      throw new UsageError(`--as ${as}: a name in the catalog has small letters, digits, "-" and "_" between "/".`);
+    }
+    const place = await this.assetPath(folder);
+    const below = belowContent(place);
+    const under = as === undefined ? below !== null && { below } : { as };
+    if (!under) {
+      throw new UsageError(`${folder} is not below ${CONTENT}/; say where its pictures belong with --as <name>.`);
+    }
+    const { pictures, problems, others } = await picturesOfFolder(place, under);
+    if (problems.length > 0) throw new UsageError(`${problems.join('\n')}\nNothing was sent.`);
+    if (pictures.length === 0) throw new UsageError(`${folder} has no picture.`);
+    if (others > 0) this.say(`${folder}: ${others} file(s) that are no pictures are left alone.`);
+    return pictures.map(({ file, name }) => ({ file: file.path, name }));
+  }
+
+  /** How many items are there in the end; a file that got a pointer is none. */
+  private sayItems({ added }: FileReport<AddedAsset | AddedItem>, adding: readonly ToAdd[]): void {
+    const items = adding.filter(isForCatalog).length;
+    this.log(`${added.filter((each) => 'id' in each).length} of ${items} file(s) in the media catalog.`);
+  }
+
+  /**
+   * Whether the files can be sent, asked before the first of several: one that cannot be stops them all, and so does a
+   * format that the server is too old for. A file alone is refused in its turn.
+   */
+  private async mayAllBeSent(
+    client: FilesClient,
+    adding: readonly ToAdd[],
+    asDownload: boolean,
+    report: FileReport<unknown>,
+  ): Promise<boolean> {
+    if (adding.length < 2) return true;
+    const { filesOfOneItem, problemsHere, unknownFormatOf } = await import('../../media/preflight.js');
+    const sources = adding.map((each) => ({ ...each, format: itemFormatOf(each.file, asDownload) }));
+    const unnamed = adding.filter((each) => isForCatalog(each) && each.name === null);
+    const here = [
+      ...unnamed.map(({ file }) => ({ file, error: nameless(file) })),
+      ...(await problemsHere(sources.filter((each) => !unnamed.some(({ file }) => file === each.file)))),
+    ];
+    if (here.length > 0) return this.refuseAll(here, adding, report);
+    const catalog = await this.catalogOf(client);
+    const shared = await filesOfOneItem(catalog, sources);
+    if (shared.length > 0) return this.refuseAll(shared, adding, report);
+    const unknown = await unknownFormatOf(catalog, sources);
+    if (unknown === null) return true;
+    report.notTried = adding.map(({ file }) => file);
+    throw new Error(`${unknown.why} Nothing was sent.`);
+  }
+
+  /** Names every file that cannot be sent. None is, so the command is over. */
+  private async refuseAll(
+    problems: readonly FileProblem[],
+    adding: readonly ToAdd[],
+    report: FileReport<unknown>,
+  ): Promise<false> {
+    const failed: FailedFile[] = [];
+    for (const { file, error } of problems) {
+      failed.push({ file, ...problemOf(await this.sayFailure(error, file), error), sent: 0 });
+    }
+    const isFailed = new Set(failed.map(({ file }) => file));
+    Object.assign(report, { failed, notTried: adding.map(({ file }) => file).filter((file) => !isFailed.has(file)) });
+    const isAboutFormat = problems.some(({ error }) => error instanceof FilesApiError);
+    const count = `${failed.length} of ${adding.length} files cannot be added.`;
+    this.say(`Nothing was sent: ${count}${isAboutFormat ? ` ${AS_DOWNLOAD}` : ''}`);
+    process.exitCode = 1;
+    return false;
   }
 
   /** The path of a file in this folder, or of a picture in the drafts folder of the chosen project; else refused. */

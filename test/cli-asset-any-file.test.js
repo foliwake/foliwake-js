@@ -51,7 +51,7 @@ describe('what a file becomes in the catalog', () => {
     ['a.pdf', { ext: 'fwdl', original: 'pdf' }, 'file'],
     ['A.PDF', { ext: 'fwdl', original: 'pdf' }, 'file'],
     ['page.html', { ext: 'fwdl', original: 'html' }, 'file'],
-    ['a.svg', { ext: 'fwdl', original: 'svg' }, 'file'],
+    ['a.svgz', { ext: 'fwdl', original: 'svgz' }, 'file'],
     ['LICENSE', { ext: 'fwdl', original: 'bin' }, 'file'],
     ['.profile', { ext: 'fwdl', original: 'bin' }, 'file'],
     ['a.tar.gz', { ext: 'fwdl', original: 'gz' }, 'file'],
@@ -66,6 +66,7 @@ describe('what a file becomes in the catalog', () => {
     ['a.MP4', { ext: 'mp4' }, 'video'],
     ['a.mov', { ext: 'fwdl', original: 'mov' }, 'file'],
     ['a.jpeg', { ext: 'jpg' }, 'image'],
+    ['a.SVG', { ext: 'svg' }, 'image'],
   ];
   for (const [file, format, kind] of FORMATS) {
     test(`${file}: ${kind}`, () => {

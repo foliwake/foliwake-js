@@ -459,7 +459,8 @@ change with it.
 
 ## Pictures
 
-`foliwake asset` gives a picture (a still jpg, png, webp, gif or avif) a name in the site's media catalog, with versions.
+`foliwake asset` gives a picture (a still jpg, png, webp, gif, avif or svg) a name in the site's media catalog, with
+versions.
 [Files of any other type](#files-of-any-type) can have one too:
 
 ```sh
@@ -474,11 +475,19 @@ foliwake asset tag maneuvers/left-arm signals --remove draft
 foliwake asset show maneuvers/left-arm
 foliwake asset trash signs/old-map                        # out of the lists; nothing is removed
 foliwake asset restore signs/old-map                      # and back
+foliwake asset add drawings --as signs                    # every picture of a folder: signs/…
 foliwake asset push --images                              # every picture of content/
 ```
 
 - Without `--as` the name is the path below `content/` without the extension, in small letters: accents go, and other
   characters become `-` (`Signs/Left arm (final).png` is `signs/left-arm-final`). A picture elsewhere needs `--as`.
+- A folder stands for every picture in it: `add content/signs`, or `add drawings --as signs` for one elsewhere in the
+  project, whose names then begin with `signs/`. Hidden files and links are passed over, other files left alone.
+  `--tag`, `--update` and `--allow-duplicate` hold for all of them, `--title` and `--alt` for one file only.
+- A server takes some 60 new files a minute from one account. The command waits for it and goes on by itself, so a folder
+  of 300 takes about four minutes. Stopped and run again, it sends only what is not there yet.
+  Two commands at once do not know of each other: together they are no faster, and one of them may give up with
+  `RATE_LIMITED`. Run it again.
 - Nothing is written in the project. The bytes are sent only when the server does not have them.
 - The server is asked for the bytes also when the item shows this file already. When its storage has lost them, `add`
   and `push --images` send them again and say so (`storedAgain` in the row of `--json`); the item stays as it is. When
@@ -640,7 +649,7 @@ The extension decides what a file becomes; the command never looks at its bytes 
 
 | File | Item | Checked by the server |
 | --- | --- | --- |
-| `.jpg`, `.png`, `.webp`, `.gif`, `.avif` | `image` | yes |
+| `.jpg`, `.png`, `.webp`, `.gif`, `.avif`, `.svg` | `image` | yes |
 | `.mp3` | `audio` | yes |
 | `.mp4` | `video`, on a site that [allows videos](#videos) | yes |
 | `.csv`, `.json`, `.txt` | `text` | yes |
@@ -675,6 +684,33 @@ The extension decides what a file becomes; the command never looks at its bytes 
   the one in your folder. A download that broke off starts again from its beginning.
 - The server needs a Foliwake engine that takes such files. An older one is named as such; pictures go on working with it.
   `asset send` and `asset push --images` are for pictures only.
+
+#### SVG pictures
+
+An `.svg` file is a picture: `![A stop sign](asset:signs/stop)` shows it, sharp in every size. It is also a document
+that could run or load something, so it is checked on this computer before a byte is sent, and again by the server:
+
+```sh
+foliwake asset add drawings --as signs
+# Error: drawings/stop.svg: CONTENT_DATA_INVALID: The file cannot be a picture: it has a script (line 12). Export …
+# Nothing was sent: 1 of 300 files are refused. …
+```
+
+- Refused is a file with a script, an animation, a link or an address outside the file, a part of a web page
+  (`foreignObject`) or entities of its own; one that is not well-formed XML in UTF-8 (`.svgz` is compressed), that says
+  no size (`viewBox`, or `width` and `height`), or that is over 5 MB. The line is told where one place is in the way.
+- `asset add` of several files or of a folder names every refused file at once and sends nothing. So it does with a
+  broken video, an empty file, one that cannot be read, a name that is too long, and two files whose names lead to one
+  item. `push --images` names them and sends the others. `import` has them in its plan, and imports nothing as long as a
+  file of the folder is refused, missing or another one. A draft that is refused is `invalid`, so no list with it is sent.
+- The file is never changed: what the drawing program wrote into it, such as names of layers, stays readable in public.
+- **An older server** does not know SVG pictures, and the commands say to update it. `add` of several files and `send`
+  then send nothing; `push --images` and `import` leave the SVG pictures out and send the others. None makes a download of
+  one by itself; `--as-file` does. Update every Foliwake engine of the site before the first SVG picture: an older one
+  cannot read the catalog after that, also when a PNG replaced it, and that cannot be undone.
+- **An older command line** (up to 0.34) adds an `.svg` as a download, and does not export or import a catalog that has
+  an SVG picture: it stops with `item 1 has no usable "kind"`. Nothing is lost; update the command.
+- An `.svg` that was added as a download stays one. To show it, add it under another name.
 
 #### Videos
 
@@ -722,9 +758,11 @@ foliwake asset drafts
 - It exits 1 unless every draft matches. It sends and removes nothing. A match says that the catalog has a record of the
   same picture; it does not check that the stored file can be read, so keep your own copy of an original.
 - The name is the path below the folder without the extension, exactly as the catalog has it. Another spelling
-  (`Left arm.png`), two files of one name, a former name of an item, a format no page shows, an empty file, one over 64 MB and a
-  link are invalid. Hidden files and files that are no pictures (`.txt`, `.psd`) are passed over.
-- Pictures are not decoded: a broken or animated one is found by `foliwake dev` and refused when it is uploaded.
+  (`Left arm.png`), two files of one name, a former name of an item, a format no page shows, an SVG that is
+  [refused](#svg-pictures), an empty file, one over 64 MB and a link are invalid. Hidden files and files that are no
+  pictures (`.txt`, `.psd`) are passed over.
+- Pictures of pixels are not decoded: a broken or animated one is found by `foliwake dev` and refused when it is
+  uploaded.
 - After a preview, and before `foliwake publish` begins, one line on stderr says how many drafts are not in the catalog as
   here, or not verified. It stops nothing, and does not look at which pages use them.
 - New projects ignore `.foliwake/` in Git. A draft that is committed all the same goes wherever the Git history goes, also

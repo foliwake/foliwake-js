@@ -9,7 +9,7 @@ import { type LookedAt, lookAtPages, pagesNotListed } from './batch-pages.js';
 import { type Planned, askCreatePlan, whyNotNew } from './create-plan.js';
 import { type DraftFile, listDrafts } from './draft-files.js';
 import { readDraft } from './draft-states.js';
-import { aNounOf } from './item-kinds.js';
+import { aNounOf, laterFormatOf } from './item-kinds.js';
 import { ALL_PAGES } from './replace-guard.js';
 import { readPatiently } from './requests.js';
 import { eachOf } from './several.js';
@@ -139,20 +139,24 @@ export function refuseTwice(all: readonly CheckedEntry[]): void {
   }
 }
 
-function whyNotSent(catalog: Catalog, planned: Planned): string | null {
-  if (planned.outcome === 'new') return null;
-  if (planned.outcome !== 'duplicate') return whyNotNew(catalog, planned);
+function whyNotSent(catalog: Catalog, entry: BatchEntry, planned: Planned): string | null {
+  if (planned.outcome === 'new' || (isReplacing(entry) && planned.problem === null)) return null;
+  if (planned.outcome !== 'duplicate') return whyNotNew(catalog, entry, planned);
   return `the site has this picture as ${planned.item?.path ?? 'another item'}. ${SECOND_ITEM}`;
 }
 
-async function askAboutNew(catalog: Catalog, all: readonly CheckedEntry[]): Promise<void> {
-  const added = all.filter(({ state }) => state === 'new');
+/** What a server may refuse before it has the bytes: a new picture, and one of a format that it may not know yet. */
+const isAskedAbout = ({ state, entry }: CheckedEntry): boolean =>
+  state === 'new' || (state === 'replace' && laterFormatOf(entry) !== null);
+
+async function askTheServer(catalog: Catalog, all: readonly CheckedEntry[]): Promise<void> {
+  const asked = all.filter(isAskedAbout);
   const answers = await askCreatePlan(
     catalog,
-    added.map(({ entry }) => entry),
+    asked.map(({ entry }) => entry),
   );
-  for (const [at, checked] of added.entries()) {
-    const why = whyNotSent(catalog, answers[at]!);
+  for (const [at, checked] of asked.entries()) {
+    const why = whyNotSent(catalog, checked.entry, answers[at]!);
     if (why !== null) refuse(checked, why);
   }
 }
@@ -212,7 +216,7 @@ export async function checkBatch(
     if (bytes > maxBytes) refuse(checked, `it has ${sizeText(bytes)}, the site takes at most ${sizeText(maxBytes)}`);
   }
   if (isOneList) refuseTwice(all);
-  await askAboutNew(catalog, all);
+  await askTheServer(catalog, all);
   await eachOf(all.filter(isToBeSent), AT_ONCE, async (checked) => {
     if (isReplacing(checked.entry)) await lookAtUse(context, checked, checked.entry);
   });

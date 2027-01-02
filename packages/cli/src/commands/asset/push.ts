@@ -11,6 +11,8 @@ import type { AssetOutcome } from '../../files/ensure-blobs.js';
 import type { FilesClient } from '../../files/files-http.js';
 import type { Refused } from '../../setting-hint.js';
 import type { AddOptions, AddedItem } from '../../media/add-item.js';
+import type { FileProblem } from '../../media/preflight.js';
+import type { PicturePlan } from '../../media/push-pictures.js';
 
 /** The answer of --json, filled as the command works. */
 interface PushReport extends Pushed {
@@ -30,7 +32,8 @@ export default class AssetPush extends AssetCommand {
     'written only from bytes read again at that moment, and an upload reads what it sends: both are counted apart. ' +
     'With --images each picture of the folder also becomes an item of the media catalog, named by its path in the ' +
     'folder without the extension; a picture that is there already changes nothing, but is sent ' +
-    'again when the server has lost its file.';
+    'again when the server has lost its file. The pictures are looked at here first: each that cannot be sent is named, ' +
+    'an SVG with the line that is in the way, and the others go on.';
 
   static examples = [
     '<%= config.bin %> asset push',
@@ -124,7 +127,8 @@ export default class AssetPush extends AssetCommand {
   ): Promise<void> {
     const { folderFiles } = await import('../../files/local/folder.js');
     const { planPictures } = await import('../../media/push-pictures.js');
-    const { pictures, problems } = planPictures(await folderFiles(folder));
+    const plan = planPictures(await folderFiles(folder));
+    const { pictures, problems } = await this.withoutRefused(client, plan);
     const report: NonNullable<PushReport['pictures']> = { added: [], failed: [], problems };
     push.pictures = report;
     for (const problem of problems) this.say(problem);
@@ -133,9 +137,36 @@ export default class AssetPush extends AssetCommand {
       const { file, format, name } = byPath.get(path)!;
       const how = { name, options, allPages, progress, quiet: true };
       return this.addItem(client, { file: path, source: file.absolute, format: { ext: format } }, how);
-    }).finally(() => this.log(`${report.added.length} of ${pictures.length} picture(s) in the media catalog.`));
+    }).finally(() => this.log(`${report.added.length} of ${plan.pictures.length} picture(s) in the media catalog.`));
     this.transfersDone();
     if (report.failed!.length + problems.length > 0) process.exitCode = 1;
+  }
+
+  /** The plan without the pictures that cannot be sent, as it is known before the first: each is a problem. */
+  private async withoutRefused(client: FilesClient, { pictures, problems }: PicturePlan): Promise<PicturePlan> {
+    const { filesOfOneItem, problemsHere, unknownFormatOf } = await import('../../media/preflight.js');
+    const { problemLine } = await import('../../files/file-end.js');
+    const sources = pictures.map(({ file, format: ext, name }) => {
+      return { file: file.path, source: file.absolute, format: { ext }, name };
+    });
+    const without = (found: readonly FileProblem[]) => {
+      const files = new Set(found.map(({ file }) => file));
+      return ({ file }: { file: string }) => !files.has(file);
+    };
+    const here = await problemsHere(sources);
+    const readable = sources.filter(without(here));
+    const catalog = await this.catalogOf(client);
+    const shared = await filesOfOneItem(catalog, readable);
+    const sound = readable.filter(without(shared));
+    const unknown = await unknownFormatOf(catalog, sound);
+    const known = sound.filter(({ format }) => format.ext !== unknown?.format.ext);
+    const left = `${sound.length - known.length} .${unknown?.format.ext} file(s) not sent: ${unknown?.why}`;
+    const isKnown = new Set(known.map(({ file }) => file));
+    const told = [...here, ...shared].map(({ file, error }) => problemLine(file, error));
+    return {
+      pictures: pictures.filter(({ file }) => isKnown.has(file.path)),
+      problems: [...problems, ...told, ...(unknown === null ? [] : [left])],
+    };
   }
 
   private async sayProblems(pushed: Pushed, { folder, site }: { folder: string; site: string }): Promise<void> {

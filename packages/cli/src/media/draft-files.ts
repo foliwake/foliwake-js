@@ -20,7 +20,7 @@ export interface DraftFile {
 }
 
 /** Pictures for a person that no page shows. A file of any other type is no draft (a note, a layered source). */
-const NOT_TAKEN: ReadonlySet<string> = new Set(['.svg', '.heic', '.heif', '.tif', '.tiff', '.bmp', '.ico', '.jxl']);
+const NOT_TAKEN: ReadonlySet<string> = new Set(['.svgz', '.heic', '.heif', '.tif', '.tiff', '.bmp', '.ico', '.jxl']);
 
 const extensionOf = (file: string): string => path.posix.extname(file).toLowerCase();
 const isPicture = (file: string): boolean => pictureFormatOf(file) !== null || NOT_TAKEN.has(extensionOf(file));

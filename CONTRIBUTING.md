@@ -49,6 +49,10 @@
   `pnpm video-check:sync <engine checkout>`; never edit it here. One import is changed: a file is read through
   `files/held-file.ts`. `packages/cli/video-check.json` records the engine commit, the licence, the change and the
   checksums; `test/cli-video-check.test.js` checks them. Before a release, `--check` (RELEASING.md).
+- `packages/cli/src/files/svg-check/` is the engine's check of an SVG picture (with the file of its limits), copied by
+  `pnpm svg-check:sync <engine checkout>`; never edit it here. Nothing in it is changed. It reads the XML with `saxes`,
+  in the version the engine pins. `packages/cli/svg-check.json` records the engine commit, the licence and the checksums;
+  `test/cli-svg-check.test.js` checks them. Before a release, `--check` (RELEASING.md).
 - `packages/create-foliwake/skills/foliwake-authoring/` is the engine's agent skill for pages and blocks, which
   create-foliwake copies into every new project (`.agents/skills/`, with an `AGENTS.md`); never edit it here. A change
   is made in the engine (`skills/foliwake-authoring/`), then copied: `pnpm skill:sync <engine checkout> [ref]`, or

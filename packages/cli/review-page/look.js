@@ -195,7 +195,7 @@ export class LookView {
   compare(card) {
     const whatOf = (name) => this.panes.find(({ side }) => side.side === name)?.what;
     const [draft, current] = [whatOf('draft'), whatOf('current')];
-    if (draft && current) this.showNotes(card, viewerOf(card).differences(draft, current));
+    if (draft && current) this.showNotes(card, viewerOf(card).differences(draft, current, card));
   }
 
   /** Both sides show the same place, and a click goes to the point that was clicked. */

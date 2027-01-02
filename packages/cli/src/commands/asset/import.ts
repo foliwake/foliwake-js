@@ -44,6 +44,10 @@ const willBe = ({ state }: ItemReport): boolean => ['there', 'new', 'unfinished'
 
 const NOT_ASKED = 'Not a terminal: pass --yes to import without being asked, or --dry-run to see the plan.';
 
+const nothingImported = (damaged: number, all: number): string =>
+  `Nothing can be imported: the files of ${damaged} of ${all} items are in the way. Put the right ones there, or take ` +
+  `these items out of ${LIST_FILE}.`;
+
 /** What the server refuses in the plan. */
 const refusedOf = (decisions: readonly Decision[]): Refused[] =>
   decisions.flatMap(({ code, item }) => (code === undefined ? [] : [{ code, file: `${item.name}.${item.ext}` }]));
@@ -52,7 +56,8 @@ export default class AssetImport extends AssetCommand {
   static summary = 'Add the files of an export to the media catalog of a site, under the same names';
 
   static description =
-    'Reads a folder of `foliwake asset export`, checks it and shows a plan before anything is sent. It only adds: an ' +
+    'Reads a folder of `foliwake asset export`, checks it and shows a plan before anything is sent. When a file ' +
+    'of the folder is missing, another one or refused here, nothing is sent at all. It only adds: an ' +
     'item of the site that has one of the names is left as it is. New items get title, alt texts, tags and former ' +
     'names. After a stop the same command on this computer goes on with what nobody changed since. Exits 1 when a ' +
     'file of the list is not in the site under its name.';
@@ -86,12 +91,14 @@ export default class AssetImport extends AssetCommand {
     try {
       const decisions = await planImport(catalog, root, list.items, record);
       report.items = decisions.map((decision) => {
-        const { item, work: _work, ...said } = decision;
+        const { item, work: _work, isDamaged: _isDamaged, ...said } = decision;
         return { name: item.name, ...said, formerNames: formerNamesOf(decision) };
       });
       for (const line of planLines(list, decisions)) this.log(line);
       await this.sayHints(refusedOf(decisions));
-      if (!dryRun) await this.importAll(catalog, root, decisions, record, report.items, confirm);
+      const damaged = decisions.filter(({ isDamaged }) => isDamaged).length;
+      if (damaged > 0) this.say(nothingImported(damaged, decisions.length));
+      else if (!dryRun) await this.importAll(catalog, root, decisions, record, report.items, confirm);
     } finally {
       record.close();
     }

@@ -2,13 +2,16 @@
 // a person looks at in one go: by keys alone from the first draft to the written list, and what must not happen on the
 // way. Without Chrome these tests are skipped, but never in CI.
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 
-import { batchSite, fileOf } from './helpers/batch-project.js';
+import { DRAFTS, batchSite, fileOf } from './helpers/batch-project.js';
 import { launchBrowser } from './helpers/browser.js';
 import { sha256Of } from './helpers/fake-files-api.js';
 import { drawing, png } from './helpers/pictures.js';
 import { startReview } from './helpers/review-page.js';
+import { drawn } from './helpers/svg.js';
 
 const COUNT = 60;
 const WAIT = { timeout: 15_000 };
@@ -56,9 +59,9 @@ describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
     site.catalog.shown[name] = pages;
   }
 
-  /** Opens the review of these drafts, and writes down what the browser asked for and complained about. */
+  /** Opens the review of these drafts, or of a project that is there, and writes down what the browser asked for and complained about. */
   async function openPage(drafts, options = {}) {
-    const folder = await site.project(drafts);
+    const folder = drafts.cwd === undefined ? await site.project(drafts) : drafts;
     const started = { review: await startReview(folder) };
     open.push(started);
     started.context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
@@ -500,6 +503,24 @@ describe('the page of foliwake asset review', { timeout: 280_000 }, () => {
     await page.keyboard.press('c');
     await page.keyboard.press('x');
     await page.waitForSelector('text=Nothing is chosen yet', WAIT);
+  });
+
+  test('a drawing is shown and chosen as any picture, and its pixels are not counted', async () => {
+    put('signs/stop', plain(1, 400, 200), [{ id: 'a', live: true }]);
+    const folder = await site.project({ 'signs/other': plain(2) });
+    await writeFile(path.join(folder.cwd, DRAFTS, 'signs/stop.svg'), drawn(1));
+    const { page, problems } = await openPage(folder);
+    await startLooking(page);
+    await press(page, 'c');
+    await canChoose(page);
+    assert.equal(await title(page), 'signs/stop');
+    const sizes = await page.$$eval('.pane img', (images) => images.map(({ naturalWidth: width }) => width > 0));
+    assert.deepEqual(sizes, [true, true]);
+    assert.doesNotMatch(await page.textContent('.notes'), /pixels|shape/);
+    await page.keyboard.press('c');
+    await page.waitForSelector('.gallery', WAIT);
+    assert.match(await title(page), /^Write the list of 2 drafts\?/);
+    assert.deepEqual(problems, []);
   });
 
   test('a draft that changes is undecided again in every tab, and shown anew', async () => {

@@ -3,8 +3,9 @@
 import type { CoreInput, CoreOutput } from '@foliwake/core-contract';
 
 import type { Catalog } from './add-item.js';
+import type { ItemFormat } from './item-kinds.js';
 import { type StoredItemFile, namedFile } from './item-upload.js';
-import { withoutApiAdvice } from './refused-format.js';
+import { olderThanFormat, withoutApiAdvice } from './refused-format.js';
 import { readPatiently } from './requests.js';
 import { trashedName } from './site-names.js';
 
@@ -44,8 +45,11 @@ export async function askCreatePlan({ core, site }: Catalog, added: readonly New
   return planned;
 }
 
-/** Why a file cannot be a new item. */
-export function whyNotNew(catalog: Catalog, { outcome, item, problem }: Planned): string {
-  if (problem !== null) return `${problem.code}: ${withoutApiAdvice(problem.message)}`;
+/** Why a file of this format cannot be a new item. */
+export function whyNotNew(catalog: Catalog, format: ItemFormat, { outcome, item, problem }: Planned): string {
+  if (problem !== null) {
+    const older = olderThanFormat(catalog.files.origin, format, problem.code);
+    return `${problem.code}: ${older ?? withoutApiAdvice(problem.message)}`;
+  }
   return outcome === 'trashed' && item !== null ? trashedName(catalog, item) : 'another item has the name now';
 }
