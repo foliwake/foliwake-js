@@ -6,6 +6,7 @@ import { looksPersonal } from '../personal.js';
 import { displayFields } from './display.js';
 import type { Collection } from './collection.js';
 import { inFile, invalid, item, member, notPublic } from './json-reader.js';
+import { checkLookup, checkLookupTargets } from './lookup-output.js';
 import type { ModelField } from './model-field.js';
 import { fieldOf, fieldPath, type Model } from './model.js';
 import type { Output } from './outputs.js';
@@ -26,6 +27,41 @@ function fieldAtPath(model: Model, name: string, path: string): ModelField {
 
 function checkMapping(collection: Collection, model: Model): void {
   for (const name of Object.keys(collection.fields)) fieldAtPath(model, name, member('$.fields', name));
+}
+
+/** One mapping of a collection's documents: every name is a field of the right kind, and never the key. */
+function checkDocumentFields(mapping: 'metadata' | 'sections' | 'defaults', names: string[], model: Model): void {
+  for (const name of names) {
+    const at = member(`$.from.documents.${mapping}`, name);
+    const field = fieldAtPath(model, name, at);
+    if (name === model.key) throw invalid(at, 'the key comes from the record folder name');
+    if (mapping === 'sections' && !field.localized) throw invalid(at, 'a section maps to a localized field');
+    if (mapping !== 'sections' && field.localized) throw invalid(at, 'a shared field cannot be localized');
+  }
+}
+
+function checkDocumentMapping({ from: { documents } }: Collection, model: Model): void {
+  if (!documents) return;
+  if (model.key === null) throw invalid('$.from.documents', 'the model needs a key for the record folder name');
+  checkDocumentFields('metadata', Object.keys(documents.metadata), model);
+  checkDocumentFields('sections', Object.keys(documents.sections), model);
+  checkDocumentFields('defaults', Object.keys(documents.defaults), model);
+  for (const [name, source] of Object.entries(documents.metadata)) {
+    if (!fieldOf(model, name)!.public || !looksPersonal(source) || model.acknowledgePersonal.includes(name)) continue;
+    const why = `this source field looks like personal data (P4); list "${name}" in the model's acknowledgePersonal`;
+    throw notPublic(member('$.from.documents.metadata', name), why);
+  }
+}
+
+/** The folder of a collection's documents is its own: no other collection reads it or anything in it. */
+function checkDocumentRoot({ name, from }: Collection, collections: readonly Collection[]): void {
+  if (!from.documents) return;
+  const root = from.path.toLowerCase();
+  const isShared = collections.some((other) => {
+    const path = other.from.path.toLowerCase();
+    return other.name !== name && other.from.source === from.source && (path === root || path.startsWith(`${root}/`));
+  });
+  if (isShared) throw invalid('$.from.path', 'overlaps another collection input');
 }
 
 /** P4 on the source side: a public field read from a column whose name looks personal needs the acknowledgement. */
@@ -62,22 +98,24 @@ function outputPath(index: number): string {
   return item('$.outputs', index);
 }
 
-function checkOutput(output: Output, model: Model, path: string): void {
+function checkOutput(output: Output, collection: Collection, model: Model, path: string): void {
   output.fields.forEach((name, i) => {
     const at = item(member(path, 'fields'), i);
     if (!fieldAtPath(model, name, at).public)
       throw notPublic(at, `"${name}" is exported, so it must say "public": true`);
   });
+  if (output.format === 'lookup') checkLookup(output, collection, model, path);
 }
 
 function checkCollection(collection: Collection, models: ReadonlyMap<string, Model>): void {
   const model = models.get(collection.model);
   if (model === undefined) throw invalid('$.model', `there is no models/${collection.model}.json`);
   checkMapping(collection, model);
+  checkDocumentMapping(collection, model);
   checkPersonalColumns(collection, model);
   checkRows(collection, model);
   checkScope(collection, model);
-  collection.outputs.forEach((output, i) => checkOutput(output, model, outputPath(i)));
+  collection.outputs.forEach((output, i) => checkOutput(output, collection, model, outputPath(i)));
 }
 
 /** A `ref` field names a collection with keys and a display: a reference shows the target's display. */
@@ -139,8 +177,12 @@ export function checkCollectionSite(models: Model[], collections: Collection[]):
     collections: new Map(collections.map((collection) => [collection.name, collection])),
   };
   for (const collection of collections) {
-    inFile(`collections/${collection.name}.json`, () => checkCollection(collection, site.models));
+    inFile(`collections/${collection.name}.json`, () => {
+      checkCollection(collection, site.models);
+      checkDocumentRoot(collection, collections);
+    });
   }
+  checkLookupTargets(collections);
   for (const model of models) inFile(`models/${model.name}.json`, () => checkRefs(model, site));
   return site;
 }
