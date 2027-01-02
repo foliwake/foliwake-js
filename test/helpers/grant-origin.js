@@ -26,7 +26,8 @@ async function rightOf(grant, path) {
   try {
     const { payload } = await jwtVerify(grant, keys, expected);
     const isInTime = payload.exp - payload.iat <= 120 && payload.iat <= Date.now() / 1000 + 5;
-    return isInTime && payload.path === path ? payload.right : null;
+    const isForThis = payload.path === path && typeof payload.aud === 'string' && grant.length <= 2048;
+    return isInTime && isForThis ? payload.right : null;
   } catch {
     return null;
   }

@@ -44,9 +44,8 @@ function parsePrivateKey(text: string, source: SigningKeySource, where: string):
     throw new FoliwakeConfigError(`${where}: "alg" must be "ES256" when given.`);
   }
   if (key.kid !== undefined && key.kid !== source.kid) {
-    const found = String(key.kid).slice(0, 128);
     throw new FoliwakeConfigError(
-      `${where} has kid "${found}", but ${source.settings} names kid "${source.kid}": ` +
+      `${where} has another "kid" than ${source.settings} names ("${source.kid}"): ` +
         'the delivery would look up the wrong public key.',
     );
   }

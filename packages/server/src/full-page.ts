@@ -2,21 +2,26 @@
 // for each request, and the full page or an error. Never the public page in its place. Nothing is cached here.
 import type { PageEnvelope } from '@foliwake/blocks-contract/page';
 import { checkEnvName, type FoliwakeAppConfig } from './config.js';
-import { FoliwakeConfigError, FoliwakePageError, type GrantRefusal } from './errors.js';
+import { GRANT_RESULT_HEADER } from './constants.js';
+import { FoliwakeConfigError, FoliwakeGrantError, FoliwakePageError } from './errors.js';
 import type { OriginClient } from './origin.js';
 import { checkPagePath, discardBody, envelopeOf, plainPath, refuseStatus, requestPlainPage } from './plain-page.js';
 import { createPrivateKeyReader, signPathToken, type SigningKeySource } from './signing.js';
 
 export {
   FoliwakeConfigError,
+  FoliwakeGrantError,
   FoliwakePageError,
-  type GrantRefusal,
+  type GrantErrorReason,
   type PageErrorDetails,
   type PageErrorKind,
 } from './errors.js';
 
 const GRANT_HEADER = 'X-Foliwake-Grant';
-const RESULT_HEADER = 'X-Foliwake-Grant-Result';
+const SITE_HEADER = 'X-Foliwake-Site';
+
+/** The longest grant that a site reads. */
+const MAX_GRANT_LENGTH = 2048;
 
 /** Seconds from now that a grant is valid. */
 const GRANT_LIFETIME_SECONDS = 60;
@@ -58,7 +63,8 @@ export interface FullPageEnvelope extends PageEnvelope {
 export interface FullPageReader {
   /**
    * The full version of the live page at `path` (`/lessons/a`), read now with a grant of its own. Check the member
-   * first: this does not know who reads. Throws FoliwakePageError (see `kind`, `grantRefusal`, `retryable`), or
+   * first: this does not know who reads. The root page is `/`, never `/index`. Throws FoliwakeGrantError when the
+   * answer is not the full page (see `reason`), FoliwakePageError for every other failure (see `kind`, `retryable`), or
    * FoliwakeConfigError for a missing or wrong private key; it never falls back to the public page.
    */
   read(path: string): Promise<FullPageEnvelope>;
@@ -89,61 +95,67 @@ const keySourceOf = ({ privateKeyEnv, kid }: FullPageReaderOptions): SigningKeyS
   settings: 'createFullPageReader',
 });
 
-function refusalOf(response: Response): GrantRefusal | null {
-  const result = response.headers.get(RESULT_HEADER);
-  return result === 'refused' || result === 'other-right' ? result : null;
+/** A site answers its page `/index` at `/` too, and a grant cannot tell them apart: the one address here is `/`. */
+function refuseRootAlias(path: string): void {
+  if (path !== '/index') return;
+  throw new FoliwakePageError('not_allowed', '/index is another name of the root page: read "/".');
 }
 
-function refusalMessage(
-  refusal: GrantRefusal | null,
-  path: string,
-  { right, issuer, kid }: FullPageReaderOptions,
-): string {
-  if (refusal === 'other-right') return `${path} is closed by another right than "${right}".`;
-  if (refusal === 'refused') {
-    return (
-      `The live site refused the grant for ${path}: it must list the public key "${kid}" with the issuer "${issuer}" ` +
-      "for this site, and this server's clock must be right. The site's log names the reason."
-    );
-  }
-  return `The live site answered HTTP 403 for ${path} without a word on the grant: a proxy or a restriction refused.`;
-}
+const refusalMessages = {
+  refused: (path: string, { issuer, kid }: FullPageReaderOptions) =>
+    `The live site refused the grant for ${path}: it must list the public key "${kid}" with the issuer "${issuer}" ` +
+    "for this site, and this server's clock must be right. The site's log names the reason.",
+  'other-right': (path: string, { right }: FullPageReaderOptions) =>
+    `${path} is closed by another right than "${right}".`,
+};
 
-async function refuseForbidden(response: Response, path: string, options: FullPageReaderOptions): Promise<void> {
-  if (response.status !== 403) return;
-  const grantRefusal = refusalOf(response);
+/** A 403 with the site's word on the grant; one without it comes from a proxy or a restriction (refuseStatus). */
+async function refuseGrantRefusal(response: Response, path: string, options: FullPageReaderOptions): Promise<void> {
+  const result = response.headers.get(GRANT_RESULT_HEADER);
+  if (response.status !== 403 || (result !== 'refused' && result !== 'other-right')) return;
   await discardBody(response);
-  throw new FoliwakePageError('unauthorized', refusalMessage(grantRefusal, path, options), {
-    status: 403,
-    grantRefusal,
-  });
+  throw new FoliwakeGrantError(result, refusalMessages[result](path, options));
+}
+
+/** A server of several sites names the one that answered. */
+async function refuseOtherSite(response: Response, site: string): Promise<void> {
+  const answered = response.headers.get(SITE_HEADER);
+  if (answered === null || answered === site) return;
+  await discardBody(response);
+  throw new FoliwakeGrantError('not-full', `The answer comes from another site than ${site} (${SITE_HEADER}).`);
 }
 
 /** The version a 200 names. Without that word it may be the public page, a proxy's page or a cached one. */
 async function versionOf(response: Response, path: string): Promise<FullPageVersion> {
-  const result = response.headers.get(RESULT_HEADER);
+  const result = response.headers.get(GRANT_RESULT_HEADER);
   if (result === 'full' || result === 'single') return result;
   await discardBody(response);
-  throw new FoliwakePageError(
-    'not_full',
-    `The live site answered ${path} without a valid ${RESULT_HEADER}, so this may be the public page: the site has ` +
-      'no keys for grants, its server is too old, or a proxy or cache in between changed the answer.',
-    { status: 200 },
+  throw new FoliwakeGrantError(
+    'not-full',
+    `The live site answered ${path} without a valid ${GRANT_RESULT_HEADER}, so this may be the public page: the site ` +
+      'has no keys for grants, its server is too old, or a proxy or cache in between changed the answer.',
   );
 }
 
+function refuseEmpty({ html, path }: PageEnvelope): void {
+  if (html.trim() !== '') return;
+  throw new FoliwakePageError('invalid', `The live site answered ${path} with an empty body.`, { status: 200 });
+}
+
 /**
- * A reader of full pages for one right. Options are checked here; the private key is read at each `read`.
+ * A reader of full pages for one right. Options are checked and copied here: another right, issuer or `kid` needs
+ * another reader. The private key is read at each `read`.
  *
  * @param config - The app's config; its `live` endpoint is read, and only paths of `app.pages`.
  * @param client - The origin client of the same config. It adds the endpoint's own credential, and its timeout holds.
- * @param options - The right, and who signs.
+ * @param given - The right, and who signs.
  */
 export function createFullPageReader(
   config: FoliwakeAppConfig,
   client: OriginClient,
-  options: FullPageReaderOptions,
+  given: FullPageReaderOptions,
 ): FullPageReader {
+  const options = { ...given };
   checkOptions(options);
   const keySource = keySourceOf(options);
   const privateKeyOf = createPrivateKeyReader();
@@ -158,17 +170,24 @@ export function createFullPageReader(
       exp: seconds + GRANT_LIFETIME_SECONDS,
       claims: { path: plainPath(path), right: options.right },
     };
-    return signPathToken(options, token, key);
+    const grant = await signPathToken(options, token, key);
+    if (grant.length <= MAX_GRANT_LENGTH) return grant;
+    throw new FoliwakeConfigError(
+      `createFullPageReader: a grant would be longer than ${MAX_GRANT_LENGTH} characters; shorten "issuer" or "kid".`,
+    );
   }
 
   async function read(path: string): Promise<FullPageEnvelope> {
     checkPagePath(config, path);
+    refuseRootAlias(path);
     const headers = { [GRANT_HEADER]: await grantFor(path) };
     const response = await requestPlainPage(client, 'live', path, { headers, cache: 'no-store' });
-    await refuseForbidden(response, path, options);
+    await refuseGrantRefusal(response, path, options);
     await refuseStatus(response, 'live', path);
+    await refuseOtherSite(response, config.site);
     const version = await versionOf(response, path);
     const envelope = await envelopeOf(response, { client, site: config.site, channel: 'live', path });
+    refuseEmpty(envelope);
     return { ...envelope, version };
   }
 

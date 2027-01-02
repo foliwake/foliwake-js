@@ -88,8 +88,9 @@ describe('service-token signing', () => {
       [{ [PRIVATE_KEY_ENV]: JSON.stringify({ ...current.privateJwk, alg: 'RS256' }) }, /"alg" must be "ES256"/],
       [
         { [PRIVATE_KEY_ENV]: JSON.stringify(previous.privateJwk) },
-        /has kid "app-2026-05", but the config names kid "app-2026-11"/,
+        /has another "kid" than the config names \("app-2026-11"\)/,
       ],
+      [{ [PRIVATE_KEY_ENV]: JSON.stringify({ ...current.privateJwk, kid: d }) }, /has another "kid"/],
       [{ [PRIVATE_KEY_ENV]: JSON.stringify({ ...current.privateJwk, x: 'AAAA' }) }, /could not be read/],
     ];
     for (const [env, pattern] of cases) {

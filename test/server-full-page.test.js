@@ -5,10 +5,10 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
-import { decodeJwt, decodeProtectedHeader } from 'jose';
+import { decodeJwt, decodeProtectedHeader, importJWK, jwtVerify } from 'jose';
 import { build } from 'vite';
 import { FoliwakeConfigError, parseFoliwakeConfig } from '@foliwake/server/config';
-import { FoliwakePageError, createFullPageReader } from '@foliwake/server/full-page';
+import { FoliwakeGrantError, FoliwakePageError, createFullPageReader } from '@foliwake/server/full-page';
 import { createOriginClient } from '@foliwake/server/origin';
 import { preparePage, readEnvelope } from '@foliwake/server/page';
 import { FULL, OPEN, PLAIN, PUBLIC, RESULT, RIGHT, startGrantOrigin } from './helpers/grant-origin.js';
@@ -39,6 +39,9 @@ const ANSWERS = {
   'two-words': { headers: { ...PLAIN, [RESULT]: 'full, full' }, body: PUBLIC },
   'refusal-with-200': { headers: { ...PLAIN, [RESULT]: 'refused' }, body: PUBLIC },
   'proxy-page': { headers: { 'content-type': 'text/html' }, body: '<h1>Sign in</h1>' },
+  'other-site': { headers: { ...GRANTED, 'x-foliwake-site': 'other' }, body: FULL },
+  'this-site': { headers: { ...GRANTED, 'x-foliwake-site': SITE }, body: FULL },
+  empty: { headers: GRANTED, body: ' \n' },
   'proxy-403': { status: 403, headers: { 'content-type': 'text/html' }, body: '<h1>No</h1>' },
   'proxy-401': { status: 401, headers: { 'www-authenticate': 'Basic' } },
   redirect: { status: 302, headers: { ...GRANTED, location: '/lessons/open.plain.html' } },
@@ -64,15 +67,13 @@ before(async () => {
 });
 after(() => site?.close());
 
-function configOf(url, live = {}) {
-  return parseFoliwakeConfig(
-    JSON.stringify({ version: 2, site: SITE, live: { url, ...live }, app: { pages: ['/', '/lessons/**'] } }),
-  );
+function configOf(url, live = {}, pages = ['/', '/lessons/**']) {
+  return parseFoliwakeConfig(JSON.stringify({ version: 2, site: SITE, live: { url, ...live }, app: { pages } }));
 }
 
 /** A reader of the stub site. `client`: options of the origin client; the rest are options of the reader. */
 function readerOf({ client = {}, env = envOf(current.privateJwk), config: own = config, ...options } = {}) {
-  const origin = createOriginClient(own, { SITE_PASSWORD: 'pw' }, client);
+  const origin = createOriginClient(own, { SITE_PASSWORD: 'pw', ...env }, client);
   const named = { right: RIGHT, issuer: ISSUER, kid: KID, privateKeyEnv: KEY_ENV };
   return createFullPageReader(own, origin, { ...named, env, ...options });
 }
@@ -112,15 +113,19 @@ async function bundle(text, { ssr = false } = {}) {
 }
 
 /** What an app decides by. */
-const factsOf = ({ name, kind, status, retryable, grantRefusal }) => ({ name, kind, status, retryable, grantRefusal });
+const factsOf = ({ name, kind, status, retryable, reason }) => ({ name, kind, status, retryable, reason });
 const pageError = (kind, status, more = {}) => ({
   name: 'FoliwakePageError',
   kind,
   status,
   retryable: false,
-  grantRefusal: null,
+  reason: undefined,
   ...more,
 });
+const grantError = (reason) =>
+  reason === 'not-full'
+    ? pageError('invalid', 200, { name: 'FoliwakeGrantError', reason })
+    : pageError('unauthorized', 403, { name: 'FoliwakeGrantError', reason });
 
 describe('the full page', () => {
   test('the version for members, with the facts of the page; preparePage takes it as it is', async () => {
@@ -157,6 +162,35 @@ describe('the full page', () => {
     assert.equal(headers.Authorization, `Basic ${Buffer.from('app:pw').toString('base64')}`);
   });
 
+  test('a server of several sites names this one', async () => {
+    assert.equal((await readerOf().read('/lessons/this-site')).version, 'full');
+  });
+
+  test('beside a service token: two tokens of one key, and neither is the other', async () => {
+    const auth = { type: 'service-token', issuer: ISSUER, kid: KID, privateKeyEnv: 'SITE_KEY' };
+    const own = configOf(site.origin, { auth });
+    const env = { ...envOf(current.privateJwk), SITE_KEY: JSON.stringify(current.privateJwk) };
+    const before = site.requests.length;
+    const reader = readerOf({ config: own, env });
+    await Promise.all([reader.read(PAGE), reader.read('/lessons/open')]);
+    const publicKey = await importJWK(current.publicJwk, 'ES256');
+    for (const request of site.requests.slice(before)) {
+      const token = request.headers.authorization.replace(/^Bearer /, '');
+      const { payload: opens } = await jwtVerify(token, publicKey, { audience: `site:${SITE}` });
+      const { payload: asks } = await jwtVerify(grantOf(request), publicKey, { audience: `reader:live:${SITE}` });
+      assert.deepEqual([opens.path, asks.path], [request.path, request.path]);
+      assert.deepEqual([opens.right, asks.right], [undefined, RIGHT]);
+    }
+  });
+
+  test('the cacheable read refuses an answer to a grant, whatever its word', async () => {
+    for (const word of ['full', 'single', 'refused', '']) {
+      const fetch = async () => new Response(FULL, { headers: { ...PLAIN, [RESULT]: word } });
+      const read = readEnvelope(config, createOriginClient(config, {}, { fetch }), SITE, 'live', PAGE);
+      assert.deepEqual(factsOf(await errorOf(read)), pageError('invalid', 200), word);
+    }
+  });
+
   test('the cacheable read sends neither a grant nor a cache mode', async () => {
     const sent = [];
     const fetch = async (_url, init) => {
@@ -186,6 +220,28 @@ describe('the grant', () => {
     });
   });
 
+  test('one that the site would not read for its size is not sent', async () => {
+    const before = site.requests.length;
+    const long = '\u0001'.repeat(128); // six characters each in JSON
+    const named = { issuer: long, kid: long };
+    const env = envOf({ ...current.privateJwk, kid: long });
+    const error = await errorOf(readerOf({ ...named, env }).read(PAGE));
+    assert.ok(error instanceof FoliwakeConfigError);
+    assert.match(error.message, /longer than 2048/);
+    assert.equal((await errorOf(readerOf().read(`/lessons/${'a'.repeat(192)}`))).kind, 'not_found');
+    assert.equal(site.requests.length, before);
+    assert.equal((await errorOf(readerOf().read(`/lessons/${'a'.repeat(191)}`))).status, 404);
+    assert.equal(site.requests.length, before + 1, '200 characters are a page path');
+  });
+
+  test('options changed after the reader was made change nothing', async () => {
+    const options = { right: RIGHT, issuer: ISSUER, kid: KID, privateKeyEnv: KEY_ENV };
+    const given = { ...options, env: envOf(current.privateJwk) };
+    const reader = createFullPageReader(config, createOriginClient(config, {}), given);
+    Object.assign(given, { right: 'gold.read', issuer: 'x', kid: 'y', privateKeyEnv: 'OTHER_KEY', env: {} });
+    assert.equal((await reader.read(PAGE)).version, 'full');
+  });
+
   test('every read signs and asks again, also many at once', async () => {
     const before = site.requests.length;
     const reader = readerOf();
@@ -201,7 +257,7 @@ describe('the grant', () => {
     const shifted = (seconds) => readerOf({ now: () => Date.now() + seconds * 1000 });
     for (const seconds of [9, -60]) assert.equal((await shifted(seconds).read(PAGE)).version, 'full', String(seconds));
     for (const seconds of [15, -70]) {
-      assert.equal((await errorOf(shifted(seconds).read(PAGE))).grantRefusal, 'refused', String(seconds));
+      assert.equal((await errorOf(shifted(seconds).read(PAGE))).reason, 'refused', String(seconds));
     }
   });
 });
@@ -210,7 +266,7 @@ describe('the private key', () => {
   test('it is read at each request and parsed once: a new value signs the next grant', async () => {
     const env = envOf(stranger.privateJwk);
     const reader = readerOf({ env });
-    assert.equal((await errorOf(reader.read(PAGE), stranger.privateJwk)).grantRefusal, 'refused');
+    assert.equal((await errorOf(reader.read(PAGE), stranger.privateJwk)).reason, 'refused');
     env[KEY_ENV] = JSON.stringify(current.privateJwk);
     const { importKey } = crypto.subtle;
     let parsed = 0;
@@ -235,7 +291,11 @@ describe('the private key', () => {
       [envOf(publicJwk), /must be an ES256 private key/],
       [envOf({ ...privateJwk, crv: 'P-384' }), /must be an ES256 private key/],
       [envOf({ ...privateJwk, alg: 'RS256' }), /"alg" must be "ES256"/],
-      [envOf({ ...privateJwk, kid: previous.privateJwk.kid }), /createFullPageReader names kid "app-2026-11"/],
+      [
+        envOf({ ...privateJwk, kid: previous.privateJwk.kid }),
+        /another "kid" than createFullPageReader names \("app-2026-11"\)/,
+      ],
+      [envOf({ ...privateJwk, kid: privateJwk.d }), /another "kid"/],
       [envOf({ ...privateJwk, x: 'AAAA' }), /could not be read/],
       [envOf({ ...privateJwk, key_ops: ['verify'] }), /could not be read/],
     ];
@@ -281,11 +341,13 @@ describe('the private key', () => {
 
 describe('every other answer is an error that says what to do', () => {
   const failures = {
-    'no-header': pageError('not_full', 200),
-    'unknown-word': pageError('not_full', 200),
-    'two-words': pageError('not_full', 200),
-    'refusal-with-200': pageError('not_full', 200),
-    'proxy-page': pageError('not_full', 200),
+    'no-header': grantError('not-full'),
+    'unknown-word': grantError('not-full'),
+    'two-words': grantError('not-full'),
+    'refusal-with-200': grantError('not-full'),
+    'proxy-page': grantError('not-full'),
+    'other-site': grantError('not-full'),
+    empty: pageError('invalid', 200),
     'proxy-403': pageError('unauthorized', 403),
     'proxy-401': pageError('unauthorized', 401),
     redirect: pageError('origin', 302),
@@ -308,6 +370,7 @@ describe('every other answer is an error that says what to do', () => {
       const client = name === 'stalled' || name === 'silent' ? { timeoutMs: 300 } : {};
       const error = await errorOf(readerOf({ client }).read(`/lessons/${name}`));
       assert.ok(error instanceof FoliwakePageError);
+      assert.equal(error instanceof FoliwakeGrantError, expected.reason !== undefined);
       assert.deepEqual(factsOf(error), expected);
       assert.equal(site.requests.length, before + 1, 'asked once, nothing followed or tried again');
     });
@@ -315,10 +378,10 @@ describe('every other answer is an error that says what to do', () => {
 
   test('a refused grant and another right are told apart', async () => {
     const refused = await errorOf(readerOf({ env: envOf(stranger.privateJwk) }).read(PAGE), stranger.privateJwk);
-    assert.deepEqual(factsOf(refused), pageError('unauthorized', 403, { grantRefusal: 'refused' }));
+    assert.deepEqual(factsOf(refused), grantError('refused'));
     assert.match(refused.message, /refused the grant for \/lessons\/a: .*"app-2026-11".*"my-app"/);
     const other = await errorOf(readerOf({ right: 'gold.read' }).read(PAGE));
-    assert.deepEqual(factsOf(other), pageError('unauthorized', 403, { grantRefusal: 'other-right' }));
+    assert.deepEqual(factsOf(other), grantError('other-right'));
     assert.match(other.message, /closed by another right than "gold\.read"/);
   });
 
@@ -331,6 +394,11 @@ describe('every other answer is an error that says what to do', () => {
     const before = site.requests.length;
     const reader = readerOf({ env: {} });
     assert.equal((await errorOf(reader.read('/drafts/x'))).kind, 'not_allowed');
+    const alias = await errorOf(readerOf({ config: configOf(site.origin, {}, ['/**']) }).read('/index'));
+    assert.deepEqual(
+      [alias.kind, alias.message],
+      ['not_allowed', '/index is another name of the root page: read "/".'],
+    );
     for (const wrong of ['/lessons/../x', '/lessons/a?x=1', 'lessons/a', undefined]) {
       assert.equal((await errorOf(reader.read(wrong))).kind, 'not_found', String(wrong));
     }

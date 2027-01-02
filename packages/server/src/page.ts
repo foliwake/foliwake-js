@@ -3,19 +3,28 @@
 import { createHash } from 'node:crypto';
 import type { ChannelName, CodeReleaseId, FoliwakePageData, PageEnvelope } from '@foliwake/blocks-contract/page';
 import { appOf, type FoliwakeAppConfig } from './config.js';
+import { GRANT_RESULT_HEADER } from './constants.js';
 import { FoliwakePageError } from './errors.js';
 import { checkBody, componentNames, elements, serialize, type HtmlNode } from './html.js';
 import { firstHeading } from './page-title.js';
 import { mediaRewriter } from './media-rewrite.js';
 import type { OriginClient } from './origin.js';
-import { checkPagePath, envelopeOf, refuseStatus, requestPlainPage } from './plain-page.js';
+import { checkPagePath, discardBody, envelopeOf, refuseStatus, requestPlainPage } from './plain-page.js';
 
-export { FoliwakePageError, type GrantRefusal, type PageErrorDetails, type PageErrorKind } from './errors.js';
+export { FoliwakePageError, type PageErrorDetails, type PageErrorKind } from './errors.js';
 export { plainPath } from './plain-page.js';
 export { pageImportMap } from '@foliwake/blocks-contract/import-map';
 export type { PageEnvelope, FoliwakePageData } from '@foliwake/blocks-contract/page';
 
 const MODE = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** This read sends no grant. An answer to one is a member's page that a cache or a proxy gave to the wrong reader. */
+async function refuseGrantAnswer(response: Response, path: string): Promise<void> {
+  if (!response.headers.has(GRANT_RESULT_HEADER)) return;
+  await discardBody(response);
+  const message = `The answer for ${path} belongs to a signed grant, which this read does not send: a cache mixes readers.`;
+  throw new FoliwakePageError('invalid', message, { status: response.status });
+}
 
 /**
  * Reads `<path>.plain.html` from the channel's origin. Primitive inputs only, no callbacks and no signal
@@ -31,6 +40,7 @@ export async function readEnvelope(config: FoliwakeAppConfig, client: OriginClie
   checkPagePath(config, path);
   const response = await requestPlainPage(client, channel, path);
   await refuseStatus(response, channel, path);
+  await refuseGrantAnswer(response, path);
   return envelopeOf(response, { client, site, channel, path });
 }
 
