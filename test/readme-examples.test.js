@@ -34,8 +34,12 @@ function guidePages() {
     .map((name) => path.join(dir, name)));
 }
 
+/** The module that the examples leave to the app: `import { isMember } from './members'`. */
+const APP_MODULE = 'export const isMember = async (): Promise<boolean> => false;\n';
+
 /** Writes each block to its own module under `dir` and returns the type errors of all of them. */
 function typecheck(dir, blocks) {
+  writeFileSync(path.join(dir, 'members.ts'), APP_MODULE);
   const files = blocks.map(({ id, lang, code }) => {
     const file = path.join(dir, `${id}.${lang}`);
     writeFileSync(file, code);

@@ -2,19 +2,14 @@
 // is built with `next build` against a stub site and started, and a site page, a code file and the health route
 // are requested from it (slow: about a minute; run before a merge, not on every push).
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { rm } from 'node:fs/promises';
-import net from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { runInit } from '../packages/next/dist/init/run.js';
 import { CD, startStubOrigin } from './helpers/stub-origin.js';
+import { EXAMPLE, freePort, next, nextBuild, waitForServer } from './helpers/next-app.js';
 import { discoveryDoc } from './fixtures/discovery.js';
 
-const EXAMPLE = fileURLToPath(new URL('../examples/next-minimal', import.meta.url));
-const NEXT_BIN = path.join(EXAMPLE, 'node_modules/next/dist/bin/next');
 const BLOCKS = 'entry="scripts/blocks.js", contract=2, prefix="demo"';
 const BODY = '<h1>Light signals</h1><div data-component="question"><p>Which light?</p></div>';
 const SMOKE = process.env.FOLIWAKE_NEXT_SMOKE === '1';
@@ -52,43 +47,13 @@ test('the example is what init writes (a dry run changes nothing but .env.local)
   );
 });
 
-async function freePort() {
-  const server = net.createServer().listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address();
-  server.close();
-  return port;
-}
-
-/** Runs `next <args>` in the example; resolves with its output when it exits with 0. */
-function next(args, env) {
-  const child = spawn(process.execPath, [NEXT_BIN, ...args], { cwd: EXAMPLE, env: { ...process.env, ...env } });
-  let output = '';
-  child.stdout.on('data', (chunk) => (output += chunk));
-  child.stderr.on('data', (chunk) => (output += chunk));
-  return { child, output: () => output };
-}
-
-async function waitForServer(url, run) {
-  for (let i = 0; i < 100; i += 1) {
-    try {
-      return await fetch(url);
-    } catch {
-      if (run.child.exitCode !== null) throw new Error(`next start exited:\n${run.output()}`);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-  }
-  throw new Error(`next start did not answer:\n${run.output()}`);
-}
-
 describe('next build and start against a stub site', { skip: !SMOKE && 'set FOLIWAKE_NEXT_SMOKE=1' }, () => {
   let server;
   let origin;
   before(async () => {
     const env = { FOLIWAKE_URL: site.origin, NEXT_TELEMETRY_DISABLED: '1' };
-    const build = next(['build'], env);
-    const [code] = await once(build.child, 'exit');
-    assert.equal(code, 0, build.output());
+    const { code, output } = await nextBuild(env);
+    assert.equal(code, 0, output);
     const port = await freePort();
     origin = `http://127.0.0.1:${port}`;
     server = next(['start', '--port', String(port), '--hostname', '127.0.0.1'], env);

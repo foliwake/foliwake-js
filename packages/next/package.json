@@ -21,6 +21,7 @@
     "./handler": { "types": "./dist/handler.d.ts", "default": "./dist/handler.js" },
     "./routes": { "types": "./dist/routes.d.ts", "default": "./dist/routes.js" },
     "./cache": { "types": "./dist/cache.d.ts", "default": "./dist/cache.js" },
+    "./full-page": { "types": "./dist/full-page.d.ts", "default": "./dist/full-page.js" },
     "./revalidate": { "types": "./dist/revalidate.d.ts", "default": "./dist/revalidate.js" },
     "./schemas/remote-2.schema.json": "./schemas/remote-2.schema.json",
     "./schemas/remote-3.schema.json": "./schemas/remote-3.schema.json",
