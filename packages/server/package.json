@@ -16,6 +16,13 @@
     "./config": { "types": "./dist/config.d.ts", "default": "./dist/config.js" },
     "./origin": { "types": "./dist/origin.d.ts", "default": "./dist/origin.js" },
     "./page": { "types": "./dist/page.d.ts", "default": "./dist/page.js" },
+    "./full-page": {
+      "types": "./dist/full-page.d.ts",
+      "workerd": "./dist/full-page.js",
+      "edge-light": "./dist/full-page.js",
+      "browser": "./dist/not-in-browsers.js",
+      "default": "./dist/full-page.js"
+    },
     "./handlers": { "types": "./dist/handlers.d.ts", "default": "./dist/handlers.js" },
     "./html": { "types": "./dist/html.d.ts", "default": "./dist/html.js" },
     "./csp": { "types": "./dist/csp.d.ts", "default": "./dist/csp.js" },
