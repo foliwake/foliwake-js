@@ -7,6 +7,22 @@ minor release may break; breaking changes are marked **BREAKING**.
 
 Entries are written from the changesets of each pull request (`.changeset/`, CONTRIBUTING.md), newest first.
 
+## 0.35.0
+
+### Minor Changes
+
+- 8292466: `@foliwake/next/full-page`: `createFullPageReader({ right, issuer, kid, privateKeyEnv })` gives a reader of the full
+  version of a page with closed blocks, for a member the app has checked. Pass it as `read` to `<FoliwakeServerPage>`. It
+  reads for each request and makes the page dynamic; inside a cache function of Next, or in a route with
+  `dynamic = 'force-static'`, it throws.
+
+### Patch Changes
+
+- Updated dependencies [b2cb388]
+  - @foliwake/server@0.35.0
+  - @foliwake/blocks-contract@0.35.0
+  - @foliwake/react@0.35.0
+
 ## 0.34.0
 
 ### Patch Changes
