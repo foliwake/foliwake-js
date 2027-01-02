@@ -12,13 +12,14 @@ import { AssetCommand, UsageError } from '../../asset-command.js';
 import { type FailedFile, type FileReport, problemOf } from '../../asset-report.js';
 import { NEEDS_ENGINE, localFlag } from '../../core-flags.js';
 import type { AddedAsset } from '../../files/assets.js';
-import type { FilesClient } from '../../files/files-http.js';
+import { type FilesClient, FilesApiError } from '../../files/files-http.js';
 import type { Tally } from '../../files/upload.js';
 import { localRuntime } from '../../local-runtime.js';
 import { type NamedTarget, addCommand } from '../../media/add-command.js';
 import type { AddedItem, ItemTexts, TextName } from '../../media/add-item.js';
 import { dataExtOf, isDownload, itemFormatOf, kindOf, nounOf } from '../../media/item-kinds.js';
 import { isItemPath, itemPathOf, pictureFormatOf } from '../../media/names.js';
+import type { FileProblem } from '../../media/preflight.js';
 
 const CONTENT = 'content';
 
@@ -50,11 +51,18 @@ function nameByPath(file: string): string | null {
   return relative === null ? null : itemPathOf(relative);
 }
 
+/** Whether the file becomes an item of the catalog; any other one gets a pointer. */
+const isForCatalog = ({ file, name }: ToAdd): boolean => name !== null || isPicture(file);
+
 /** The name that a file gets as an item; throws when it has none. */
 function requireName({ file, name }: ToAdd): string {
   if (name !== null) return name;
+  throw nameless(file);
+}
+
+function nameless(file: string): Error {
   const why = belowContent(file) === null ? `it is not below ${CONTENT}/` : 'its path gives no name';
-  throw new Error(`${file}: ${why}; name the picture with --as <name>.`);
+  return new Error(`${file}: ${why}; name the picture with --as <name>.`);
 }
 
 /** Refuses pictures whose paths give one name: each would become a version of the same item. */
@@ -63,7 +71,7 @@ function refuseOneName(adding: readonly ToAdd[]): void {
   for (const { file, name } of adding) {
     if (name === null) continue;
     const other = byName.get(name);
-    if (other !== undefined && other !== file) {
+    if (other !== undefined) {
       throw new UsageError(`${other} and ${file} would both be "${name}"; add them one by one with --as <name>.`);
     }
     byName.set(name, file);
@@ -113,7 +121,7 @@ export default class AssetAdd extends AssetCommand {
     'below content/ without the extension, or by --as; nothing is written in the project. A folder stands for every ' +
     'picture in it, each named by its path, which begins with --as when that is given. An SVG is checked here before ' +
     'it is sent: one with a script, an animation or the address of another file is refused, with the line. When one ' +
-    'of several files is refused here, all of these are named and nothing is sent. Any other file becomes an item ' +
+    'of several files cannot be sent, all of these are named and nothing is sent. Any other file becomes an item ' +
     'when --as names it: a recording (mp3), a video (mp4) or a data file (geojson, csv, json, txt, fwix), which the ' +
     'server checks, or a file of any other type, which is only downloaded and which nobody checks. --as-file ' +
     'keeps a file of a known type as such a download too. A video needs a site that allows videos (files.allow); ' +
@@ -176,9 +184,13 @@ export default class AssetAdd extends AssetCommand {
     if (folders[0] !== undefined && ofOne !== undefined) {
       throw new UsageError(`--${ofOne} is for one file, and ${folders[0]} is a folder; add its files one by one.`);
     }
-    const adding: ToAdd[] = [];
-    for (const folder of folders) adding.push(...(await this.picturesIn(folder, flags.as)));
-    for (const file of single) adding.push(await this.fileToAdd(file, flags));
+    const named: ToAdd[] = [];
+    for (const file of files) {
+      if (folders.includes(file)) named.push(...(await this.picturesIn(file, flags.as)));
+      else named.push(await this.fileToAdd(file, flags));
+    }
+    const byFile = new Map(named.map((each) => [each.file, each])); // a file that is named twice is added once
+    const adding = [...byFile.values()];
     refuseOneName(adding);
     const client = await this.filesClient(flags);
     const { title, alt, tag: tags, update, 'allow-duplicate': allowDuplicate } = flags;
@@ -186,7 +198,6 @@ export default class AssetAdd extends AssetCommand {
     const report: FileReport<AddedAsset | AddedItem> = { added: [] };
     this.report = report;
     if (!(await this.mayAllBeSent(client, adding, asDownload, report))) return report;
-    const byFile = new Map(adding.map((each) => [each.file, each]));
     const quiet = folders.length > 0;
     await this.eachFile([...byFile.keys()], report, async (file, progress) => {
       if (flags.as === undefined && !isPicture(file)) return this.add(client, file, progress);
@@ -200,7 +211,7 @@ export default class AssetAdd extends AssetCommand {
       return added;
     });
     this.transfersDone();
-    if (quiet) this.log(`${report.added.length} of ${byFile.size} file(s) in the media catalog.`);
+    if (quiet) this.sayItems(report, adding);
     if (report.failed === undefined) return report;
     this.sayDebugHint();
     process.exitCode = 1;
@@ -219,8 +230,9 @@ export default class AssetAdd extends AssetCommand {
       throw new UsageError(`--as ${as}: a name in the catalog has small letters, digits, "-" and "_" between "/".`);
     }
     const place = await this.assetPath(folder);
-    const under = as ?? belowContent(place);
-    if (under === null) {
+    const below = belowContent(place);
+    const under = as === undefined ? below !== null && { below } : { as };
+    if (!under) {
       throw new UsageError(`${folder} is not below ${CONTENT}/; say where its pictures belong with --as <name>.`);
     }
     const { pictures, problems, others } = await picturesOfFolder(place, under);
@@ -230,9 +242,15 @@ export default class AssetAdd extends AssetCommand {
     return pictures.map(({ file, name }) => ({ file: file.path, name }));
   }
 
+  /** How many items are there in the end; a file that got a pointer is none. */
+  private sayItems({ added }: FileReport<AddedAsset | AddedItem>, adding: readonly ToAdd[]): void {
+    const items = adding.filter(isForCatalog).length;
+    this.log(`${added.filter((each) => 'id' in each).length} of ${items} file(s) in the media catalog.`);
+  }
+
   /**
-   * Whether the files can be sent, asked before the first of several: one that is refused here stops them all, and so
-   * does a format that the server is too old for. A file alone is refused in its turn.
+   * Whether the files can be sent, asked before the first of several: one that cannot be stops them all, and so does a
+   * format that the server is too old for. A file alone is refused in its turn.
    */
   private async mayAllBeSent(
     client: FilesClient,
@@ -241,19 +259,38 @@ export default class AssetAdd extends AssetCommand {
     report: FileReport<unknown>,
   ): Promise<boolean> {
     if (adding.length < 2) return true;
-    const { refusedHere, unknownFormatOf } = await import('../../media/check-pictures.js');
+    const { filesOfOneItem, problemsHere, unknownFormatOf } = await import('../../media/preflight.js');
     const sources = adding.map((each) => ({ ...each, format: itemFormatOf(each.file, asDownload) }));
+    const unnamed = adding.filter((each) => isForCatalog(each) && each.name === null);
+    const here = [
+      ...unnamed.map(({ file }) => ({ file, error: nameless(file) })),
+      ...(await problemsHere(sources.filter((each) => !unnamed.some(({ file }) => file === each.file)))),
+    ];
+    if (here.length > 0) return this.refuseAll(here, adding, report);
+    const catalog = await this.catalogOf(client);
+    const shared = await filesOfOneItem(catalog, sources);
+    if (shared.length > 0) return this.refuseAll(shared, adding, report);
+    const unknown = await unknownFormatOf(catalog, sources);
+    if (unknown === null) return true;
+    report.notTried = adding.map(({ file }) => file);
+    throw new Error(`${unknown.why} Nothing was sent.`);
+  }
+
+  /** Names every file that cannot be sent. None is, so the command is over. */
+  private async refuseAll(
+    problems: readonly FileProblem[],
+    adding: readonly ToAdd[],
+    report: FileReport<unknown>,
+  ): Promise<false> {
     const failed: FailedFile[] = [];
-    for (const { file, refusal } of await refusedHere(sources)) {
-      failed.push({ file, ...problemOf(await this.sayFailure(refusal, file), refusal), sent: 0 });
+    for (const { file, error } of problems) {
+      failed.push({ file, ...problemOf(await this.sayFailure(error, file), error), sent: 0 });
     }
-    const unknown = failed.length > 0 ? null : await unknownFormatOf(await this.catalogOf(client), sources);
-    if (failed.length === 0 && unknown === null) return true;
     const isFailed = new Set(failed.map(({ file }) => file));
-    report.notTried = adding.map(({ file }) => file).filter((file) => !isFailed.has(file));
-    if (unknown !== null) throw new Error(`${unknown.why} Nothing was sent.`);
-    report.failed = failed;
-    this.say(`Nothing was sent: ${failed.length} of ${adding.length} files are refused. ${AS_DOWNLOAD}`);
+    Object.assign(report, { failed, notTried: adding.map(({ file }) => file).filter((file) => !isFailed.has(file)) });
+    const isAboutFormat = problems.some(({ error }) => error instanceof FilesApiError);
+    const count = `${failed.length} of ${adding.length} files cannot be added.`;
+    this.say(`Nothing was sent: ${count}${isAboutFormat ? ` ${AS_DOWNLOAD}` : ''}`);
     process.exitCode = 1;
     return false;
   }

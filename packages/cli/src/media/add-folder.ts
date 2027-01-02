@@ -11,13 +11,20 @@ export interface FolderPictures extends PicturePlan {
   others: number;
 }
 
-/** The pictures of `folder`, their paths from where the command runs; `under`: the folder in the catalog, '' for none. */
-export async function picturesOfFolder(folder: string, under: string): Promise<FolderPictures> {
-  const found = await folderFiles(folder);
-  const files = found.map((file): FolderFile => ({ ...file, path: path.posix.join(shown(folder), file.path) }));
-  const nameOf = (file: string) => itemPathOf(`${under}/${path.posix.relative(shown(folder), file)}`);
-  const others = files.filter((file) => pictureFormatOf(file.path) === null).length;
-  return { ...planPictures(files, nameOf), others };
+/** Where the names of a folder begin: its path below content/, folded as they are, or what --as says, as it is. */
+export type FolderName = { below: string } | { as: string };
+
+function nameIn(under: FolderName, file: string): string | null {
+  if ('below' in under) return itemPathOf(`${under.below}/${file}`);
+  const name = itemPathOf(file);
+  return name === null ? null : `${under.as}/${name}`;
 }
 
-const shown = (folder: string): string => folder.split(path.sep).join('/');
+/** The pictures of `folder`, their paths from where the command runs. */
+export async function picturesOfFolder(folder: string, under: FolderName): Promise<FolderPictures> {
+  const shown = folder.split(path.sep).join('/');
+  const found = await folderFiles(folder);
+  const files = found.map((file): FolderFile => ({ ...file, path: path.posix.join(shown, file.path) }));
+  const others = files.filter((file) => pictureFormatOf(file.path) === null).length;
+  return { ...planPictures(files, (file) => nameIn(under, path.posix.relative(shown, file))), others };
+}

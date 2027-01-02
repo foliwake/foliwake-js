@@ -486,6 +486,8 @@ foliwake asset push --images                              # every picture of con
   `--tag`, `--update` and `--allow-duplicate` hold for all of them, `--title` and `--alt` for one file only.
 - A server takes some 60 new files a minute from one account. The command waits for it and goes on by itself, so a folder
   of 300 takes about four minutes. Stopped and run again, it sends only what is not there yet.
+  Two commands at once do not know of each other: together they are no faster, and one of them may give up with
+  `RATE_LIMITED`. Run it again.
 - Nothing is written in the project. The bytes are sent only when the server does not have them.
 - The server is asked for the bytes also when the item shows this file already. When its storage has lost them, `add`
   and `push --images` send them again and say so (`storedAgain` in the row of `--json`); the item stays as it is. When
@@ -698,12 +700,14 @@ foliwake asset add drawings --as signs
   (`foreignObject`) or entities of its own; one that is not well-formed XML in UTF-8 (`.svgz` is compressed), that says
   no size (`viewBox`, or `width` and `height`), or that is over 5 MB. The line is told where one place is in the way.
 - `asset add` of several files or of a folder names every refused file at once and sends nothing. So it does with a
-  broken video. `push --images` names them and sends the others, and the plan of `import` has them as refused. A draft
-  that is refused is `invalid`, so no list with it is sent.
+  broken video, an empty file, one that cannot be read, a name that is too long, and two files whose names lead to one
+  item. `push --images` names them and sends the others. `import` has them in its plan, and imports nothing as long as a
+  file of the folder is refused, missing or another one. A draft that is refused is `invalid`, so no list with it is sent.
 - The file is never changed: what the drawing program wrote into it, such as names of layers, stays readable in public.
-- **An older server** does not know SVG pictures. The commands say so once, and to update it, and send none. They never
-  make a download of one by themselves; `--as-file` does. Update every Foliwake engine of the site before the first SVG
-  picture: an older one cannot read the catalog after that, and that cannot be undone.
+- **An older server** does not know SVG pictures, and the commands say to update it. `add` of several files and `send`
+  then send nothing; `push --images` and `import` leave the SVG pictures out and send the others. None makes a download of
+  one by itself; `--as-file` does. Update every Foliwake engine of the site before the first SVG picture: an older one
+  cannot read the catalog after that, also when a PNG replaced it, and that cannot be undone.
 - **An older command line** (up to 0.34) adds an `.svg` as a download, and does not export or import a catalog that has
   an SVG picture: it stops with `item 1 has no usable "kind"`. Nothing is lost; update the command.
 - An `.svg` that was added as a download stays one. To show it, add it under another name.

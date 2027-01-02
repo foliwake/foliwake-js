@@ -2,7 +2,7 @@
 // refused here with their lines before a byte is sent, a server that is older than SVG pictures, drafts, and a copy of
 // a catalog that has them. The check itself is test/cli-svg-check.test.js.
 import assert from 'node:assert/strict';
-import { rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
@@ -18,6 +18,8 @@ const SCRIPT = HARMFUL['a script'][0];
 const LINK = HARMFUL['a link to another site'][0];
 const AS_FILE = 'To keep the file as it is, unchecked and only to be downloaded, add it with';
 const DRAFTS = '.foliwake/drafts';
+/** The owner of a system, and Windows, read a file whatever its rights are. */
+const CANNOT_READ = { skip: process.platform === 'win32' || process.getuid?.() === 0 };
 const olderAt = (origin) =>
   `${origin} does not know SVG pictures: its Foliwake engine is older than this command. Update the server.`;
 
@@ -117,7 +119,7 @@ describe('foliwake asset, SVG pictures', { timeout: 300_000 }, () => {
         if (line !== null) assert.ok(told.includes(`(line ${line})`), told);
       }
       const all = broken.length + 3;
-      assert.ok(run.stderr.includes(`Nothing was sent: ${broken.length} of ${all} files are refused.`), run.stderr);
+      assert.ok(run.stderr.includes(`Nothing was sent: ${broken.length} of ${all} files cannot be added.`), run.stderr);
       assert.equal(run.stderr.split('--as-file').length, 2, 'the way to keep one is told once');
       assert.deepEqual([run.json.added, run.json.failed.length, run.json.notTried.length], [[], broken.length, 3]);
       assert.deepEqual(api.state.requests, [], 'the server is not even asked');
@@ -127,9 +129,62 @@ describe('foliwake asset, SVG pictures', { timeout: 300_000 }, () => {
       const project = await home.folder({ 'content/a.svg': ONE, 'content/turn.mp4': cutVideo() });
       const run = await ran(project, ['add', 'content/a.svg', 'content/turn.mp4'], 1);
       assert.match(run.stderr, /turn\.mp4: CONTENT_DATA_INVALID: The file is cut off/);
-      assert.match(run.stderr, /Nothing was sent: 1 of 2 files are refused\./);
+      assert.match(run.stderr, /Nothing was sent: 1 of 2 files cannot be added\./);
       nothingSent();
       assert.equal(await project.has('content/turn.mp4.ptr'), false);
+    });
+
+    test('--as is taken as it is written, and not folded as the names of files are', async () => {
+      catalog().put('road--signs-/left', [{ sha256: sha256Of(ONE), ext: 'svg' }]);
+      catalog().put('road-signs/left', [{ sha256: sha256Of(ONE), ext: 'svg' }]);
+      const project = await home.folder({ 'drawings/Left.svg': TWO });
+      await ran(project, ['add', 'drawings', '--as', 'road--signs-', '--update']);
+      const versions = ['road--signs-/left', 'road-signs/left'].map((name) => catalog().find(name).current);
+      assert.deepEqual(versions, [2, 1]);
+    });
+
+    test('two files of one item, by its former name too: nothing is sent, however often it is run', async () => {
+      catalog().put('signs/new', [{ sha256: sha256Of(png(1)), ext: 'png' }], { aliases: ['signs/old'] });
+      const project = await home.folder({ 'd/a.svg': drawn(3), 'd/new.svg': ONE, 'd/old.svg': TWO });
+      for (const _run of [1, 2]) {
+        const run = await ran(project, ['add', 'd', '--as', 'signs', '--update', '--json'], 1);
+        assert.match(run.stderr, /d\/new\.svg: "signs\/new" and "signs\/old" are names of one item/);
+        assert.match(run.stderr, /d\/old\.svg: "signs\/new" and "signs\/old" are names of one item/);
+        assert.deepEqual([run.json.failed.length, run.json.notTried], [2, ['d/a.svg']]);
+      }
+      assert.deepEqual([sent(), catalog().find('signs/new').current, pathsNow()], [[], 1, ['signs/new']]);
+    });
+
+    test('an empty file and a name that is too deep are found before the first is sent, also of pixels', async () => {
+      const deep = `drawings/${'x/'.repeat(10)}deep.png`;
+      const project = await home.folder({ 'drawings/a.png': png(1), 'drawings/b.png': '', [deep]: png(2) });
+      const run = await ran(project, ['add', 'drawings', '--as', 'signs', '--json'], 1);
+      assert.match(run.stderr, /^Error: drawings\/b\.png is empty\.$/m);
+      assert.match(run.stderr, /deep\.png cannot be "signs\/x\/.*": a name has at most 200 characters and 10 parts/);
+      assert.match(run.stderr, /^Nothing was sent: 2 of 3 files cannot be added\.$/m);
+      assert.deepEqual(run.json.notTried, ['drawings/a.png']);
+      assert.deepEqual(api.state.requests, []);
+    });
+
+    test('a file that cannot be read, and one that has no name of its own', CANNOT_READ, async () => {
+      const project = await home.folder({ 'content/a.png': png(1), 'content/b.png': png(2), 'other.png': png(3) });
+      await chmod(path.join(project.cwd, 'content/b.png'), 0);
+      const run = await ran(project, ['add', 'content/a.png', 'content/b.png', 'other.png'], 1);
+      assert.match(run.stderr, /EACCES.*b\.png/);
+      assert.match(run.stderr, /other\.png: it is not below content\/; name the picture with --as <name>/);
+      assert.deepEqual(api.state.requests, []);
+    });
+
+    test('beside a data file: that gets a pointer and is no item; the files go in the order they are named', async () => {
+      const files = { 'content/z.svg': ONE, 'content/data.csv': 'a,b\n1,2\n', 'content/signs/stop.svg': TWO };
+      const project = await home.folder(files);
+      const run = await ran(project, ['add', 'content/z.svg', 'content/data.csv', 'content/signs', '--json']);
+      const names = run.json.added.map(({ file, path: name }) => name ?? file);
+      assert.deepEqual([names[0], names[2]], ['z', 'signs/stop']);
+      const again = await ran(project, ['add', 'content/z.svg', 'content/data.csv', 'content/signs']);
+      assert.match(again.stdout, /^2 of 2 file\(s\) in the media catalog\.$/m);
+      const twice = await ran(project, ['add', 'content/signs', 'content/signs/stop.svg', './content/signs']);
+      assert.equal(twice.stdout, '1 of 1 file(s) in the media catalog.\n', 'a file that is named twice is one');
     });
 
     const WRONG = {
@@ -174,8 +229,8 @@ describe('foliwake asset, SVG pictures', { timeout: 300_000 }, () => {
       await ran(project, ['add', 'drawings', '--as', 'signs']);
       const again = { ms: Math.round(performance.now() - beganAgain), requests: api.state.requests.length };
       context.diagnostic(`300 drawings: ${JSON.stringify({ first, again })}`);
-      assert.ok(first.requests <= 5 * 300 + 2, `${first.requests} requests`);
-      assert.ok(again.requests <= 2 * 300 + 2, `${again.requests} requests`);
+      assert.ok(first.requests <= 5 * 300 + 10, `${first.requests} requests`);
+      assert.ok(again.requests <= 2 * 300 + 10, `${again.requests} requests`);
       assert.ok(first.ms < 60_000, `${first.ms} ms`);
     });
   });
@@ -191,6 +246,39 @@ describe('foliwake asset, SVG pictures', { timeout: 300_000 }, () => {
       assert.match(c, /^c\.svg: CONTENT_DATA_INVALID: .*\(line 2\)/);
       assert.match(run.stderr, /^b\.svg: /m);
     });
+
+    test(
+      'one that cannot be read, an empty one and two of one item are named, and the others go on',
+      CANNOT_READ,
+      async () => {
+        catalog().put('new', [{ sha256: sha256Of(png(1)), ext: 'png' }], { aliases: ['old'] });
+        const own = {
+          'a.svg': ONE,
+          'closed.svg': TWO,
+          'empty.png': '',
+          'new.png': png(2),
+          'old.png': png(3),
+          'z.png': png(4),
+        };
+        const project = await home.folder(Object.fromEntries(Object.entries(own).map(([n, b]) => [`content/${n}`, b])));
+        await chmod(path.join(project.cwd, 'content/closed.svg'), 0);
+        const run = await ran(project, ['push', '--images', '--update', '--json'], 1);
+        const { added, problems } = run.json.pictures;
+        assert.deepEqual(
+          added.map(({ path: name }) => name),
+          ['a', 'z'],
+        );
+        const reasons = [
+          /^closed\.svg: EACCES/,
+          /^empty\.png is empty/,
+          /^new\.png: .*one item/,
+          /^old\.png: .*one item/,
+        ];
+        assert.equal(problems.length, reasons.length);
+        for (const [at, reason] of reasons.entries()) assert.match(problems[at], reason);
+        assert.equal(catalog().find('new').current, 1);
+      },
+    );
   });
 
   describe('a server older than SVG pictures', () => {
@@ -213,7 +301,7 @@ describe('foliwake asset, SVG pictures', { timeout: 300_000 }, () => {
       assert.match(run.json.error.problem, /Update the server\. Nothing was sent\.$/);
       assert.equal(run.json.notTried.length, 31);
       assert.doesNotMatch(run.stderr, /fwdl|as-file/);
-      assert.equal(api.state.requests.length, 1);
+      assert.equal(api.state.requests.length, 2, 'what the names are, and what it says of one drawing');
       nothingSent();
     });
 
@@ -232,7 +320,10 @@ describe('foliwake asset, SVG pictures', { timeout: 300_000 }, () => {
         run.json.items.map(({ name, state, why }) => [name, state, why.split(';')[0]]),
         ['a', 'b'].map((name) => [name, 'refused', `MEDIA_KIND_UNSUPPORTED: ${olderAt(api.origin)}`]),
       );
-      assert.deepEqual(sent(), []);
+      const { json } = await ran(project, ['send', '--list', 'batch.json', '--dry-run', '--json'], 1);
+      const tried = await ran(project, ['send', '--list', 'batch.json', '--approved', json.digest], 1);
+      assert.match(tried.stderr, /Nothing is sent: 2 of 2 pictures refused/);
+      assert.deepEqual([sent(), catalog().find('b').current, pathsNow()], [[], 1, ['b']]);
     });
   });
 
@@ -260,6 +351,8 @@ describe('foliwake asset, SVG pictures', { timeout: 300_000 }, () => {
       await ran(project, ['send', '--list', 'batch.json', '--approved', json.digest]);
       assert.deepEqual(pathsNow().sort(), ['signs/a', 'signs/b']);
       assert.ok(catalog().items.every(({ kind }) => kind === 'image'));
+      const stored = [ONE, TWO].map((bytes) => api.state.stored.get(`${sha256Of(bytes)}.svg`));
+      assert.deepEqual(stored, [ONE, TWO]);
     });
   });
 });
@@ -312,16 +405,28 @@ describe('export and import of SVG pictures', { timeout: 200_000 }, () => {
     assert.equal(download.outcome, 'done');
   });
 
-  test('a file that the check refuses is refused in the plan, with its line', async () => {
-    const list = await listOf(folder);
-    const item = list.items.find(({ name }) => name === 'signs/stop');
-    Object.assign(item, { sha256: sha256Of(SCRIPT), bytes: SCRIPT.length });
-    await writeFile(path.join(folder, 'signs/stop.svg'), SCRIPT);
-    await rm(path.join(folder, '_media.json'));
-    await writeFile(path.join(folder, '_media.json'), JSON.stringify(list));
-    const run = await sites.to.run(['import', folder, '--dry-run', '--json']);
-    assert.equal(run.code, 1);
-    assert.match(run.json.items[1].why, /^signs\/stop\.svg: CONTENT_DATA_INVALID: .* it has a script \(line 3\)/);
-    assert.equal(sites.to.asked('PUT'), 0);
-  });
+  for (const [what, ext, bytes, why] of [
+    [
+      'an SVG with a script',
+      'svg',
+      Buffer.from(SCRIPT),
+      /^x\.svg: CONTENT_DATA_INVALID: .* it has a script \(line 3\)/,
+    ],
+    ['a broken video', 'mp4', cutVideo(), /^x\.mp4: CONTENT_DATA_INVALID: The file is cut off/],
+  ]) {
+    test(`${what} is found in the plan, and nothing at all is imported`, async () => {
+      sites.from.put('x', [bytes], { format: { ext } });
+      const other = await sites.newFolder();
+      assert.equal((await sites.from.run(['export', other])).code, 0);
+      for (const more of [['--dry-run'], ['--yes']]) {
+        const run = await sites.to.run(['import', other, ...more, '--json']);
+        assert.equal(run.code, 1);
+        const { state, why: said } = run.json.items.find(({ name }) => name === 'x');
+        assert.equal(state, 'refused');
+        assert.match(said, why);
+        assert.match(run.stderr, /Nothing can be imported: the files of 1 of 4 items are in the way\./);
+      }
+      assert.deepEqual([sites.to.asked('PUT'), sites.to.catalog.items], [0, []]);
+    });
+  }
 });

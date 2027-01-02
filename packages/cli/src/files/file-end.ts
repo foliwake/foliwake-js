@@ -68,6 +68,10 @@ export function endsCommand(thrown: unknown): boolean {
   return error instanceof TypeError || !(error instanceof Error);
 }
 
+/** Why something is the matter with a file, which is named once. */
+export const problemLine = (file: string, { message }: Error): string =>
+  message.startsWith(file) ? message : `${file}: ${message}`;
+
 /** The line of a file whose work failed on this computer; throws what ends the command. */
 export function fileProblem(file: string, error: unknown): string {
   if (endsCommand(error)) throw error;

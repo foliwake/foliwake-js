@@ -1,14 +1,15 @@
 // What an import does with each item of a list: `new` ones are made, `unfinished` ones of an earlier run are finished,
 // and every item of the site itself is left alone. Everything is looked at here, the files, the site and what the
 // server would refuse; nothing is sent.
-import { refusalOf } from '../files/local-check.js';
+import { FilesApiError } from '../files/files-http.js';
 import type { Catalog } from './add-item.js';
 import { type Planned, askCreatePlan, whyNotNew } from './create-plan.js';
 import { type ListedItem, formatOf, isUnnamed } from './export-list.js';
 import type { ImportRecord, Known, Left, Sent } from './import-record.js';
 import { isDownload } from './item-kinds.js';
 import { requireCatalogFiles } from './item-upload.js';
-import { digestIn, holdIn } from './plain-file.js';
+import { holdIn } from './plain-file.js';
+import { problemOfFile } from './preflight.js';
 import { olderThanFormat } from './refused-format.js';
 import { eachOf } from './several.js';
 import { type SiteItem, type SiteNames, askNames, otherWords, showsPicture, trashedName } from './site-names.js';
@@ -31,28 +32,30 @@ export interface Decision {
   why?: string;
   /** The code of the server's refusal, for what gets past it. */
   code?: string;
+  /** The file in the folder is in the way: nothing at all is imported. */
+  isDamaged?: true;
   /** What is not as in the list. */
   notes: string[];
 }
 
 const KEPT_AS_FILE = '`asset add <file> --as <name> --as-file` keeps the file as a download there.';
 
-/** Why the server would refuse the file of an item, as far as it is known here. */
-async function refusedHere(root: string, file: string, item: ListedItem): Promise<string | null> {
+/** Why the file of an item cannot be used: it is another one than the list says, or known here to be refused. */
+async function damageOf(root: string, item: ListedItem & { file: string }): Promise<string | null> {
+  const { file, bytes, sha256 } = item;
   const held = await holdIn(root, file);
-  const refusal = held && (await refusalOf({ held, ext: formatOf(item).ext }));
-  return refusal && `${file}: ${refusal.message} ${KEPT_AS_FILE}`;
+  if (held === null) return `${file} is not in the folder`;
+  if (held.size !== bytes || (await held.digest()).sha256 !== sha256) return `${file} is not the file of the list`;
+  const problem = await problemOfFile(held, file, formatOf(item));
+  if (problem === null) return null;
+  return problem instanceof FilesApiError ? `${file}: ${problem.message} ${KEPT_AS_FILE}` : problem.message;
 }
 
-/** Why the file of an item cannot be used. */
-async function damageOf(root: string, item: ListedItem): Promise<string | null> {
-  const { file, bytes, sha256 } = item;
-  if (file === null) return 'the export has no file of it';
-  const found = await digestIn(root, file, bytes).catch((error: unknown) => error as Error);
-  if (found instanceof Error) return found.message;
-  if (found === null) return `${file} is not in the folder`;
-  return found.sha256 === sha256 ? refusedHere(root, file, item) : `${file} is not the file of the list`;
-}
+const hasFile = (item: ListedItem): item is ListedItem & { file: string } => item.file !== null;
+
+/** The same for a file that cannot be read. */
+const damageNamed = (root: string, item: ListedItem): Promise<string | null> | null =>
+  hasFile(item) ? damageOf(root, item).catch((error: unknown) => (error as Error).message) : null;
 
 function wordsNote(item: ListedItem, there: SiteItem): string[] {
   const differs = otherWords(item, there);
@@ -91,7 +94,8 @@ function decide(
   if (known !== null && 'why' in known) return refused(known.why);
   const { left, again } = known ?? { left: null, again: null };
   const ownId = left?.id ?? again?.leaves.id;
-  if (left === null && damage !== null) return refused(damage);
+  if (left === null && !hasFile(item)) return refused('the export has no file of it');
+  if (left === null && damage !== null) return { ...refused(damage), isDamaged: true };
   const others = item.formerNames.filter((name) => names.has(name) && names.get(name)!.id !== ownId);
   const same = others.map((name) => names.get(name)!).find((there) => isThere(there, item));
   if (same) return refused(`the site has this file as ${same.path}; it is left alone`);
@@ -162,7 +166,7 @@ export async function planImport(
   record: ImportRecord,
 ): Promise<Decision[]> {
   const damage = new Map<ListedItem, string | null>();
-  await eachOf(items, FILES_AT_ONCE, async (item) => void damage.set(item, await damageOf(root, item)));
+  await eachOf(items, FILES_AT_ONCE, async (item) => void damage.set(item, await damageNamed(root, item)));
   const known = new Map<ListedItem, Known | null>();
   await eachOf(items, FILES_AT_ONCE, async (item) => void known.set(item, await record.recall(item.name)));
   const asked = items.flatMap(({ name, formerNames }) => [name, ...formerNames]);
