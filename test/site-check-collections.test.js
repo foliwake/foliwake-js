@@ -358,3 +358,48 @@ describe('a JSON path read against the file', () => {
     ]);
   });
 });
+
+describe('collections for apps', () => {
+  const RECIPE = {
+    schema: 'foliwake-model/1',
+    key: 'id',
+    fields: [
+      { name: 'id', type: 'string', public: true },
+      { name: 'title', type: 'string', required: true, public: true, localized: true },
+      { name: 'minutes', type: 'int', public: true },
+      { name: 'note', type: 'string' },
+    ],
+  };
+  const sections = { title: { en: { heading: 'Title', depth: 1 }, de: { heading: 'Titel', depth: 1 } } };
+  const documents = { primaryLanguage: 'en', languages: ['en', 'de'], metadata: { minutes: 'minutes' }, sections };
+  const lookup = {
+    format: 'lookup',
+    target: '/data/recipes',
+    fields: ['title', 'minutes'],
+    languages: ['en', 'de'],
+    defaultLanguage: 'en',
+  };
+  const recipes = (output = {}) => ({
+    schema: 'foliwake-collection/1',
+    model: 'recipe',
+    from: { path: 'recipes', documents },
+    rows: { acknowledge: 'every row of recipes is public' },
+    outputs: [{ ...lookup, ...output }],
+  });
+  const check = (output) =>
+    checkCollections(filesOf({ 'models/recipe.json': RECIPE, 'collections/recipes.json': recipes(output) }));
+
+  test('records from documents and a lookup are accepted', () => {
+    const result = check();
+    assert.deepEqual(shown(result), []);
+    assert.notEqual(result.site, null);
+  });
+
+  test('a lookup with a private field is refused at that field', () => {
+    const result = check({ fields: ['title', 'note'] });
+    assert.equal(result.site, null);
+    assert.equal(result.diagnostics.length, 1, JSON.stringify(shown(result)));
+    assert.equal(result.diagnostics[0].file, 'collections/recipes.json');
+    assert.match(result.diagnostics[0].message, /note/);
+  });
+});
