@@ -11,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ensureBlobs } from '../packages/cli/dist/files/ensure-blobs.js';
 import { HeldFile } from '../packages/cli/dist/files/held-file.js';
 import { uploadFile } from '../packages/cli/dist/files/upload.js';
+import { versionFile } from '../packages/cli/dist/media/version-file.js';
 import { PART_BYTES, SITE, TOKEN, sha256Of, startFilesApi } from './helpers/fake-files-api.js';
 
 const LIMIT_MS = 600;
@@ -57,24 +58,90 @@ describe('the waits of the files API client', { timeout: 120_000 }, () => {
     return { error, ms: performance.now() - started };
   }
 
-  test('a request that the server limits holds up the others of the account, which would use up its turn', async () => {
-    const batches = [];
-    let limited;
-    const isLimited = new Promise((resolve) => (limited = resolve));
-    api.state.intercept = (request) => {
-      if (!request.endsWith('/batch')) return undefined;
-      batches.push(performance.now());
-      if (batches.length > 1) return undefined;
-      limited();
-      return refused(429, 'RATE_LIMITED'); // it names no pause: the first one is of 2 seconds
+  describe('the limit of requests that the server counts together', () => {
+    const LIMITED = refused(429, 'RATE_LIMITED'); // it names no pause: the first is of 2 seconds, the next of 4
+    const fileOf = async (number) => {
+      const bytes = Buffer.from(`file ${number}`);
+      const place = path.join(root, `f${number}.mp3`);
+      await writeFile(place, bytes);
+      return { path: place, sha256: sha256Of(bytes), bytes: bytes.length, ext: 'mp3', held: await HeldFile.at(place) };
     };
-    const first = upload();
-    await isLimited;
-    await sleep(200);
-    await Promise.all([first, upload(), upload()]);
-    assert.ok(batches.length >= 4);
-    const gaps = batches.slice(1).map((at) => Math.round(at - batches[0]));
-    assert.ok(Math.min(...gaps) >= 1_900, `none is sent within the pause: ${gaps} ms`);
+    const askedFor = (request, body) =>
+      request.endsWith('/batch') ? JSON.parse(body.toString('utf8')).objects[0].sha256 : request.split(/[/.]/).at(-2);
+
+    test('one that waits holds up the others, also when it is limited again while they sleep', async () => {
+      const began = performance.now();
+      const now = () => performance.now() - began;
+      const [slow, quick, third] = await Promise.all([1, 2, 3].map(fileOf));
+      const passed = [];
+      let isQuickLimited = false;
+      let isSlowLimited = false;
+      api.state.intercept = async (request, body) => {
+        const sha256 = askedFor(request, body);
+        if (sha256 === slow.sha256 && !isSlowLimited) {
+          isSlowLimited = true;
+          await sleep(1_000); // it was sent before the other was limited, and is limited after that
+          return LIMITED;
+        }
+        if (sha256 === quick.sha256 && !isQuickLimited) {
+          isQuickLimited = true;
+          return LIMITED;
+        }
+        passed.push(now());
+        return undefined;
+      };
+      const uploads = [slow, quick].map((each) => uploadFile(clientWith(), each));
+      await sleep(300);
+      await Promise.all([...uploads, uploadFile(clientWith(), third)]);
+      assert.ok(passed.length >= 6);
+      assert.ok(Math.min(...passed) >= 2_900, `the second pause ends after 3 s: ${passed.map(Math.round)}`);
+    });
+
+    test('a file is not starved by others that use up what it waits for', async () => {
+      const [starved, ...others] = await Promise.all(Array.from({ length: 120 }, (_, at) => fileOf(10 + at)));
+      let lastOther = 0;
+      let refusals = 0;
+      api.state.intercept = async (request, body) => {
+        if (askedFor(request, body) !== starved.sha256) {
+          await sleep(60);
+          lastOther = performance.now();
+          return undefined;
+        }
+        if (performance.now() - lastOther > 1_000) return undefined;
+        refusals += 1;
+        return LIMITED;
+      };
+      const inTurn = async (files) => {
+        for (const each of files) await uploadFile(clientWith(), each);
+      };
+      const beside = [inTurn(others.slice(0, 60)), inTurn(others.slice(60))];
+      await sleep(200);
+      await uploadFile(clientWith(), starved);
+      const isFirst = refusals === 1;
+      await Promise.all(beside);
+      assert.ok(isFirst, `it was limited ${refusals} times`);
+    });
+
+    test('a request is not sent once its time is over, and another budget does not wait', async () => {
+      const [first, second] = await Promise.all([200, 201].map(fileOf));
+      let isLimited = false;
+      api.state.intercept = (request, body) => {
+        if (askedFor(request, body) !== first.sha256 || isLimited) return undefined;
+        isLimited = true;
+        return LIMITED;
+      };
+      const waiting = uploadFile(clientWith(), first);
+      await sleep(200);
+      const before = api.state.requests.length;
+      const { error, ms } = await timed(uploadFile(clientWith({ maxWaitMs: 300 }), second));
+      assert.equal(error?.code, 'RATE_LIMITED');
+      assert.ok(ms >= 250 && ms < 1_500, `${ms} ms`);
+      assert.equal(api.state.requests.length, before, 'nothing was sent');
+      const original = await timed(versionFile(clientWith(), { id: 'as_1', version: 1 }));
+      assert.equal(original.error.code, 'MEDIA_VERSION_UNKNOWN');
+      assert.ok(original.ms < 1_000, `${original.ms} ms`);
+      await waiting;
+    });
   });
 
   function assertWithinLimit({ ms }) {
