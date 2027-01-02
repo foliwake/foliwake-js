@@ -47,6 +47,12 @@ export const CODE_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 /** A Foliwake page path: `/` or segments of lower-case letters and digits joined by single `-` or `_` (engine PATH_PATTERN). */
 export const PAGE_PATH_PATTERN = /^\/(?:[a-z0-9]+(?:[-_][a-z0-9]+)*(?:\/[a-z0-9]+(?:[-_][a-z0-9]+)*)*)?$/;
 
+/** The longest page path of the engine (release-formats `PATH_MAX_LENGTH`). */
+export const PAGE_PATH_MAX_LENGTH = 200;
+
+/** The header in which a site says what it did with a grant (./full-page). */
+export const GRANT_RESULT_HEADER = 'X-Foliwake-Grant-Result';
+
 /** Limits (bytes, ms). */
 export const LIMITS = Object.freeze({
   body: 2 * 1024 * 1024,

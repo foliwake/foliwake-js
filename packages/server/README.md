@@ -17,6 +17,7 @@ directly with another server framework (a Vite or Remix server, Hono, Express wi
 | `@foliwake/server/config` | `loadFoliwakeConfig`, `parseFoliwakeConfig`, `clientSettings`, `pageAllowed`, `FoliwakeConfigError` |
 | `@foliwake/server/origin` | `createOriginClient`: the only place a password is read (per request, from the variable the config names) |
 | `@foliwake/server/page` | `readEnvelope` (primitive inputs: safe inside a cache function), `preparePage`, `FoliwakePageError` |
+| `@foliwake/server/full-page` | `createFullPageReader`: the full version of a page with closed blocks, asked for with a signed grant |
 | `@foliwake/server/handlers` | `codeHandler`, `mediaHandler`: the code and media proxies |
 | `@foliwake/server/html` | the strict body check: `checkPlainBody`, `checkBody`, `serialize`, `srcsetCandidates` |
 | `@foliwake/server/csp` | `foliwakeCsp` |
@@ -35,7 +36,7 @@ The packages are published on npm (npmjs.com) under the `@foliwake` scope; no re
 needed. Install an exact version, the same for every `@foliwake/*` package:
 
 ```bash
-pnpm add @foliwake/server@0.3.0
+pnpm add --save-exact @foliwake/server
 ```
 
 The config file sits in the app's root and holds no secrets, only the names of the variables with passwords or keys:
@@ -158,6 +159,84 @@ The signature is `t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")
 the app's clock. Answer 2xx only once the change is handled: anything else is sent again. Limit the body to
 64 KiB (`HOOK_BODY_LIMIT`) and check that `payload.site` is yours.
 
+### The full version of a page, for your members
+
+A page can have blocks that only the holders of a right see, for example `club.read`. Your app checks its own member
+and asks for the full page with a **grant**: a token, signed for one page and one minute, that this module makes for
+each request. The answer is the full page or an error, never the public page in its place.
+
+A complete small app with [Hono](https://hono.dev). On Node, Hono needs its adapter `@hono/node-server`, as here; the
+example was written for Node and is not compiled in this repository. It shows the page's HTML without mounting its
+interactive blocks; for those see `@foliwake/client`.
+
+```js
+// server.js
+import { serve } from '@hono/node-server';
+import { Hono } from 'hono';
+import { loadFoliwakeConfig } from '@foliwake/server/config';
+import { FoliwakePageError, createFullPageReader } from '@foliwake/server/full-page';
+import { createOriginClient } from '@foliwake/server/origin';
+import { preparePage, readEnvelope } from '@foliwake/server/page';
+import { isMember } from './members.js'; // yours: checks the session on the server, (request) => Promise<boolean>
+
+const config = await loadFoliwakeConfig();
+const client = createOriginClient(config);
+const members = createFullPageReader(config, client, {
+  right: 'club.read',
+  issuer: 'club-app',
+  kid: 'club-app-2027-01',
+  privateKeyEnv: 'CLUB_READER_KEY', // the NAME of the variable with the private key
+});
+
+const app = new Hono();
+
+app.get('/lessons/:slug', async (c) => {
+  const path = `/lessons/${c.req.param('slug')}`;
+  const member = await isMember(c.req.raw); // always first: Foliwake does not know who reads
+  const page = member ? await members.read(path) : await readEnvelope(config, client, config.site, 'live', path);
+  if (page.version === 'single') console.warn(`${path} has no closed blocks any more`);
+  return c.html(preparePage(config, page).html, 200, { 'Cache-Control': 'private, no-store' });
+});
+
+app.onError((error, c) => {
+  const headers = { 'Cache-Control': 'no-store' };
+  if (!(error instanceof FoliwakePageError)) return c.text('Something went wrong.', 500, headers);
+  if (error.kind === 'not_found' || error.kind === 'not_allowed') return c.text('Not found', 404, headers);
+  console.error(error.kind, error.reason, error.message);
+  return error.retryable
+    ? c.text('Please try again in a minute.', 503, headers)
+    : c.text('This page cannot be shown now.', 502, headers);
+});
+
+serve({ fetch: app.fetch, port: 3000 });
+```
+
+The Foliwake server lists the public key under the same `issuer` and `kid`
+([how to make the keys](https://docs.foliwake.org/guide/closed-blocks#apps)). The variable holds the private key as JWK
+JSON text; use a pair of its own for each environment.
+
+- `page.version` is `full`, or `single` for a page without closed blocks. Everybody gets that one version, so if you
+  expect a closed block, somebody has removed it.
+- **Never put the result into a cache that several readers share**: not the envelope, not the prepared page, not your
+  own answer. The module stores nothing and asks with `cache: 'no-store'`; it cannot see a cache around it.
+- The root page is `/`. `/index` is another name of it at the site, and `read('/index')` is refused.
+- Options are copied when the reader is made. Another `right`, `issuer` or `kid` needs another reader.
+- Only the live site is read. An error tells you what happened. An answer to the grant that is not the full page is a
+  `FoliwakeGrantError` with a `reason`; it is a `FoliwakePageError` too, as all others are:
+
+| `error.kind` | `error.reason` | What to do |
+| --- | --- | --- |
+| `origin` | | No whole answer in time, or HTTP 429 or 5xx, when `error.retryable` is true: try again. Calling `read` again signs a new grant. Else a redirect or another status: check the site's address |
+| `invalid` | `not-full` | HTTP 200 without the word that this is the full page, or from another site: the site has no keys for grants, its server is too old, or a proxy or cache changed the answer |
+| `unauthorized` | `refused` | The key, `issuer`, `kid`, site or clock is wrong. The site's log names the reason |
+| `unauthorized` | `other-right` | The page is closed by another right than the one you sign |
+| `unauthorized` | | The credential of the site's address is wrong, or a proxy refused |
+| `not_found`, `not_allowed` | | No such page, or a path outside `app.pages` |
+| `invalid`, `too_large` | | The body was refused, or is empty |
+
+A missing or wrong private key is a `FoliwakeConfigError`. This server's clock may be up to 10 seconds ahead of the
+site's, or a minute behind.
+
 ### Code and media proxies
 
 Mount the handlers under the prefixes of `app.proxies` and pass them the path segments after the prefix. They
@@ -230,6 +309,10 @@ Changes per version, breaking ones marked: `CHANGELOG.md` in the package
   rotated secret works without a restart. A private key whose own `kid` differs from the config's is refused.
 - Rotating the hook secret: give the app the new secret as the previous one too (both accepted), switch the
   server to it, then drop the old one.
+- A bundle for browsers cannot be built with `@foliwake/server/full-page`: import it in server code only.
+- Rotating the key for grants: list the new public key on the Foliwake server beside the old one, then switch the
+  app's private key and `kid`, then remove the old public key. A new `kid` needs a new reader, so deploy or restart the
+  app; a new key under the same `kid` is read at the next request.
 - Rotating a service-token key: add the new public key to the delivery's key set first (both `kid`s listed),
   then switch the app's `kid` and private key, then remove the old public key.
 - `preparePage` leaves `page.preload` empty; `preloadHints` fills it from the release's
@@ -592,6 +675,7 @@ interface OriginRequestOptions
 | `method?` | `'GET' \| 'HEAD'` |  |
 | `signal?` | `AbortSignal` |  |
 | `headers?` | `Record<string, string>` | Only these headers are sent (never a browser's). |
+| `cache?` | `'no-store'` | The fetch cache mode; `no-store` for an answer that is meant for one reader. Absent: the runtime's default. |
 
 ### `@foliwake/server/page`
 
@@ -683,10 +767,7 @@ A page that cannot be shown. `status`: the origin's HTTP status when there was o
 
 ```ts
 class FoliwakePageError extends Error
-new FoliwakePageError(kind: PageErrorKind, message: string, opts?: {
-        status?: number;
-        cause?: unknown;
-    })
+new FoliwakePageError(kind: PageErrorKind, message: string, opts?: PageErrorDetails)
 ```
 
 | Member | Type | Description |
@@ -694,8 +775,22 @@ new FoliwakePageError(kind: PageErrorKind, message: string, opts?: {
 | `name` | `string` |  |
 | `readonly kind` | `PageErrorKind` |  |
 | `readonly status?` | `number` |  |
+| `readonly retryable` | `boolean` | Whether the same read may succeed a little later. False: something has to be changed first. |
 
 **Interfaces**
+
+#### `PageErrorDetails`
+
+What is known of the failure besides its kind.
+
+```ts
+interface PageErrorDetails
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `status?` | `number` |  |
+| `cause?` | `unknown` |  |
 
 #### `PrepareOptions`
 
@@ -725,6 +820,108 @@ type PageErrorKind = 'not_found' | 'not_allowed' | 'origin' | 'invalid' | 'unaut
 
 - from `@foliwake/blocks-contract/import-map`: `pageImportMap`
 - from `@foliwake/blocks-contract/page`: `FoliwakePageData`, `PageEnvelope`
+
+### `@foliwake/server/full-page`
+
+**Functions and components**
+
+#### `createFullPageReader()`
+
+A reader of full pages for one right. Options are checked and copied here: another right, issuer or `kid` needs another reader. The private key is read at each `read`.
+
+```ts
+function createFullPageReader(config: FoliwakeAppConfig, client: OriginClient, given: FullPageReaderOptions): FullPageReader
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `config` | `FoliwakeAppConfig` | The app's config; its `live` endpoint is read, and only paths of `app.pages`. |
+| `client` | `OriginClient` | The origin client of the same config. It adds the endpoint's own credential, and its timeout holds. |
+| `given` | `FullPageReaderOptions` | The right, and who signs. |
+
+**Returns** `FullPageReader`
+
+**Classes**
+
+#### `FoliwakeGrantError`
+
+An answer to a grant that is not the full page. `kind` is `unauthorized`, or `invalid` for `not-full`.
+
+```ts
+class FoliwakeGrantError extends FoliwakePageError
+new FoliwakeGrantError(reason: GrantErrorReason, message: string)
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `name` | `string` |  |
+| `readonly reason` | `GrantErrorReason` |  |
+
+**Interfaces**
+
+#### `FullPageEnvelope`
+
+The page as `preparePage` takes it, and which version it is. For one reader: never put it in a shared cache.
+
+```ts
+interface FullPageEnvelope extends PageEnvelope
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `version` | `FullPageVersion` |  |
+
+#### `FullPageReader`
+
+Reads full pages.
+
+```ts
+interface FullPageReader
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `read()` | `(path: string) => Promise<FullPageEnvelope>` | The full version of the live page at `path` (`/lessons/a`), read now with a grant of its own. Check the member first: this does not know who reads. The root page is `/`, never `/index`. Throws FoliwakeGrantError when the answer is not the full page (see `reason`), FoliwakePageError for every other failure (see `kind`, `retryable`), or FoliwakeConfigError for a missing or wrong private key; it never falls back to the public page. |
+
+#### `FullPageReaderOptions`
+
+Options of `createFullPageReader`. They hold the NAME of the variable with the private key, never the key.
+
+```ts
+interface FullPageReaderOptions
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `right` | `string` | The right the app has checked, as the site's code names it (`readers.right`), for example `club.read`. |
+| `issuer` | `string` | The `issuer` that the Foliwake server lists for the site. |
+| `kid` | `string` | The key id (`kid`) that the public key is listed under. |
+| `privateKeyEnv` | `string` | The NAME of the variable that holds the ES256 private key as JWK JSON text. |
+| `env?` | `NodeJS.ProcessEnv` | Where the key is read, at each request; default `process.env`. |
+| `now?` | `() => number` | The clock of grants, in milliseconds (tests); default Date.now. |
+
+**Types**
+
+#### `FullPageVersion`
+
+`full`: the version for the holders of the right. `single`: the page has no closed blocks, and everybody gets this one version. An app that expects a closed block can notice here that somebody removed it.
+
+```ts
+type FullPageVersion = 'full' | 'single'
+```
+
+#### `GrantErrorReason`
+
+Why an answer to a grant is not the full page. `refused`: the grant is not valid at the site. `other-right`: the page is closed by another right. `not-full`: HTTP 200, and nothing says that this is the full page of this site.
+
+```ts
+type GrantErrorReason = 'refused' | 'other-right' | 'not-full'
+```
+
+**Also exported** (documented where they are defined)
+
+- from `@foliwake/server/config`: `FoliwakeConfigError`
+- from `@foliwake/server/page`: `FoliwakePageError`, `PageErrorDetails`, `PageErrorKind`
 
 ### `@foliwake/server/handlers`
 
