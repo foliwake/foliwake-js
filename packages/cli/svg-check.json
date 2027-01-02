@@ -1,0 +1,16 @@
+{
+  "source": "https://github.com/foliwake/foliwake/tree/9ac42fb8b07c840732f9f7498490b2065b6dfc69/src/files",
+  "commit": "9ac42fb8b07c840732f9f7498490b2065b6dfc69",
+  "license": "Apache-2.0",
+  "changes": [],
+  "modules": {
+    "limits.ts": "67fd7addfc4bdd6d682513f482102f9129ce559ee0b4816d0df8c5ee5abf4392",
+    "svg/decode.ts": "8a6f77af80d074a5cdc2934ceed78aefcc760c6684fba066ff8f3383c44ac08a",
+    "svg/parts.ts": "6d61880326c9c52e30df66434df63b81a15cc4b3f43f5069c8c1cb8df1cefa17",
+    "svg/read-svg.ts": "aa12b4f8d1a9608f3e102940a62f717b88a6ce78af5bb9470d69eb59a8d03fe6",
+    "svg/refusal.ts": "fd8eafd53468eccfb8f23b4a1df46cf0c32b48021c26c9da5e87cef620350954",
+    "svg/rules.ts": "f5184f4f018e4991956e2a44f32c76999598b1fb438be4533322346bbe3539e2",
+    "svg/size.ts": "1eb9ae558b632282ccd7ce72c0a6385572aec6fe81733ad4e4a38ea6620e6532",
+    "svg/xml.ts": "f6354f9d3a3242f3f3bfb777a646e88f0f298bf164e37e55b10a0c3aa2093e0b"
+  }
+}

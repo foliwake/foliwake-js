@@ -1,6 +1,6 @@
 // Modules of the engine that a package has as copies, for the tools that make them (asset-files-sync.mjs,
-// video-check-sync.mjs): the files, and a record of the engine commit, its licence, the changes made here and the
-// SHA-256 of every file at that commit.
+// video-check-sync.mjs, svg-check-sync.mjs): the files, and a record of the engine commit, its licence, the changes made
+// here and the SHA-256 of every file at that commit.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -32,7 +32,11 @@ export function engineCopy({ name, source, dir: ownDir, record, modules, rewrite
   function write(engine) {
     rmSync(ownDir, { recursive: true, force: true });
     mkdirSync(ownDir, { recursive: true });
-    for (const [file, text] of engine.texts) writeFileSync(path.join(ownDir, file), textHere(file, text));
+    for (const [file, text] of engine.texts) {
+      const place = path.join(ownDir, file);
+      mkdirSync(path.dirname(place), { recursive: true });
+      writeFileSync(place, textHere(file, text));
+    }
     writeFileSync(record, `${JSON.stringify(recordOf(engine), null, 2)}\n`);
     console.log(`${name}: ${engine.texts.length} modules from ${engine.commit}`);
   }

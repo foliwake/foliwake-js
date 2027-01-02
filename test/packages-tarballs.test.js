@@ -109,6 +109,19 @@ test("hygiene: create-foliwake's copy of the engine skill may cite the engine's 
   refused(skill, `${contract} Fixed after review of #117.`, /cites a pull request number/);
 });
 
+test("hygiene: only @foliwake/cli's dist/files/svg-check/ may cite the engine's contracts there", () => {
+  const text = '// The rules: docs/contracts/media-catalog.md §8.3.';
+  const problemsIn = (name, path) =>
+    tarballProblems([{ path: 'package.json', text: JSON.stringify({ name }) }, ...clean().slice(1), { path, text }]);
+  assert.deepEqual(problemsIn('@foliwake/cli', 'dist/files/svg-check/svg/read-svg.js'), []);
+  for (const [name, path] of [
+    ['@foliwake/server', 'dist/files/svg-check/svg/read-svg.js'],
+    ['@foliwake/cli', 'dist/files/local-check.js'],
+  ]) {
+    assert.match(problemsIn(name, path).join('\n'), /cites a private planning document/, `${name} ${path}`);
+  }
+});
+
 test("hygiene: only @foliwake/site-check's dist/engine/ may cite the engine's contracts there", () => {
   const contract = '// The rule: docs/contracts/structured-content.md §2.';
   const file = { path: 'dist/engine/tabular-core/structured/model.js', text: contract };
