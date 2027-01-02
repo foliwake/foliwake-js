@@ -223,10 +223,10 @@ and then reads the full page; everybody else gets the public page from the cache
 ```tsx
 // app/lessons/[slug]/page.tsx
 import { Suspense } from 'react';
-import { cookies } from 'next/headers';
 import { FoliwakeServerPage } from '@foliwake/next';
 import { FoliwakePage } from '@foliwake/next/client';
 import { createFullPageReader } from '@foliwake/next/full-page';
+import { isMember } from './members'; // yours: () => Promise<boolean>, checks the session on the server
 
 const readFull = createFullPageReader({
   right: 'club.read',
@@ -234,11 +234,6 @@ const readFull = createFullPageReader({
   kid: 'club-app-2027-01',
   privateKeyEnv: 'CLUB_READER_KEY', // the NAME of the variable with the private key
 });
-
-/** Your app's sign-in decides; this cookie check is only a placeholder. */
-async function isMember(): Promise<boolean> {
-  return (await cookies()).get('role')?.value === 'member';
-}
 
 async function readForMember(path: string) {
   const page = await readFull(path);
@@ -271,10 +266,15 @@ export default function LessonError() {
 The Foliwake server lists the public key under the same `issuer` and `kid`
 ([how to make the keys](https://docs.foliwake.org/guide/closed-blocks#apps)). A build does not need the private key.
 
-- **Check the member first, for each request.** Foliwake does not know who reads.
-- **The full page is for one reader.** It is read with each request and never stored, and the page becomes dynamic.
+- **Check the member first, for each request.** Foliwake does not know who reads. `isMember` must ask your sign-in
+  service, or verify a signed session: a visitor can set any cookie to any value.
+- **The full page is for one reader.** It is read with each request, and the page becomes dynamic.
   Inside `'use cache'`, `'use cache: private'` and `unstable_cache`, and in a route with `dynamic = 'force-static'`,
   the read throws. Do not put the result into another cache of your own.
+- `next dev` keeps every answer that the server fetched in its own memory, to render faster after a change of code,
+  also with `no-store`. No other read gets it, since each has a grant of its own, but the text stays there until the
+  server stops. `next start` keeps nothing.
+- The root page is `/`; reading `/index` is refused. Another `right`, `issuer` or `kid` needs another reader.
 - The read never falls back to the public page: it throws `FoliwakePageError`, whose `retryable` says whether trying
   again may help. Next hides the message of a server error from the browser, so log it in your own code. Every kind of
   error: [`@foliwake/server`](https://www.npmjs.com/package/@foliwake/server).
@@ -905,8 +905,8 @@ type ReadFullPage = (path: string) => Promise<FullPageEnvelope>
 **Also exported** (documented where they are defined)
 
 - from `@foliwake/server/config`: `FoliwakeConfigError`
-- from `@foliwake/server/full-page`: `FullPageEnvelope`, `FullPageReaderOptions`, `FullPageVersion`
-- from `@foliwake/server/page`: `FoliwakePageError`, `GrantRefusal`, `PageErrorKind`
+- from `@foliwake/server/full-page`: `FoliwakeGrantError`, `FullPageEnvelope`, `FullPageReaderOptions`, `FullPageVersion`, `GrantErrorReason`
+- from `@foliwake/server/page`: `FoliwakePageError`, `PageErrorKind`
 
 ### `@foliwake/next/revalidate`
 

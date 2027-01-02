@@ -5,7 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { discoveryDoc } from './fixtures/discovery.js';
-import { FULL, startGrantOrigin } from './helpers/grant-origin.js';
+import { FULL, PLAIN, RESULT, startGrantOrigin } from './helpers/grant-origin.js';
 import { nextApp, nextBuild, nextStart } from './helpers/next-app.js';
 import { ISSUER, KID, SITE, current } from './helpers/service-token-fixture.js';
 
@@ -31,6 +31,17 @@ async function Body() {
 }
 export default function Page() {
   return <Suspense fallback={null}><Body /></Suspense>;
+}
+`;
+
+/** One render that reads the same page twice, in two components. */
+const TWICE = `import { Suspense } from 'react';
+import { readFull } from '../../lib/members';
+async function Copy() {
+  return <div dangerouslySetInnerHTML={{ __html: (await readFull('/lessons/numbered')).html }} />;
+}
+export default function Page() {
+  return <Suspense fallback={null}><Copy /><Copy /></Suspense>;
 }
 `;
 
@@ -69,6 +80,7 @@ const APP = {
   'lib/members.ts': READER,
   'app/members/[slug]/page.tsx': MEMBERS_PAGE,
   'app/always/page.tsx': pageOf("const read = () => readFull('/lessons/a');"),
+  'app/twice/page.tsx': TWICE,
   'app/private-cache/page.tsx': pageOf(PRIVATE_CACHE),
   'app/unstable-cache/page.tsx': pageOf(UNSTABLE_CACHE.read, UNSTABLE_CACHE),
   'app/api/full/route.ts': ROUTE,
@@ -94,23 +106,49 @@ export default function Page() {
 }
 `;
 
-/** Files under `dir` that hold `text`. */
+/** `text` as it is, and as it stands inside base64 at each of the three places a byte can have. */
+function formsOf(text) {
+  const inside = [0, 1, 2].map((offset) => {
+    const encoded = Buffer.from(`${' '.repeat(offset)}${text}`).toString('base64');
+    return encoded.slice(offset === 0 ? 0 : 4, -4);
+  });
+  return [text, ...inside];
+}
+
+/** Files under `dir` that hold `text`, plain or inside base64. */
 async function filesWith(dir, text) {
+  const forms = formsOf(text);
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
   const found = [];
   for (const entry of entries.filter((one) => one.isFile())) {
     const file = path.join(entry.parentPath, entry.name);
-    if ((await readFile(file)).includes(text)) found.push(file);
+    const bytes = await readFile(file);
+    if (forms.some((form) => bytes.includes(form))) found.push(file);
   }
   return found;
 }
+
+test('the search of the next test finds a text inside base64', () => {
+  for (const before of ['', 'a', 'ab', 'abc']) {
+    const stored = Buffer.from(`${before}${FULL}`).toString('base64');
+    assert.ok(
+      formsOf(MEMBERS_TEXT).some((form) => stored.includes(form)),
+      before,
+    );
+  }
+});
 
 describe('the full page in Next', { skip: !SMOKE && 'set FOLIWAKE_NEXT_SMOKE=1' }, () => {
   let site;
   let env;
   const grants = () => site.requests.map(({ headers }) => headers['x-foliwake-grant']).filter(Boolean);
   before(async () => {
+    let copies = 0;
     site = await startGrantOrigin({
+      '/lessons/numbered.plain.html': (_req, res) => {
+        copies += 1;
+        res.writeHead(200, { ...PLAIN, [RESULT]: 'full' }).end(`<p>${MEMBERS_TEXT}, copy ${copies}.</p>`);
+      },
       '/.well-known/foliwake.json': (_req, res) => {
         const doc = discoveryDoc({ site: SITE, live: { url: site.origin }, preview: null, media: null });
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(doc));
@@ -122,8 +160,13 @@ describe('the full page in Next', { skip: !SMOKE && 'set FOLIWAKE_NEXT_SMOKE=1' 
 
   test('it is read for each request, for members only, and nothing of it is stored', async (t) => {
     const dir = await nextApp(t, 'good', APP);
-    const built = await nextBuild(env, dir); // without the private key: a build needs none
-    assert.equal(built.code, 0, built.output);
+    // Without the private key, since a build needs none; then with it, to look for it in what was built.
+    for (const buildEnv of [env, { ...env, ...KEY }]) {
+      const built = await nextBuild(buildEnv, dir);
+      assert.equal(built.code, 0, built.output);
+      assert.ok(!built.output.includes(current.privateJwk.d));
+    }
+    assert.deepEqual(await filesWith(path.join(dir, '.next'), current.privateJwk.d), []);
     assert.deepEqual(grants(), [], 'a build asks for no full page');
     const { origin, output } = await nextStart(t, { ...env, ...KEY }, dir);
     const visit = async (address, cookie = '') => {
@@ -148,6 +191,15 @@ describe('the full page in Next', { skip: !SMOKE && 'set FOLIWAKE_NEXT_SMOKE=1' 
     assert.equal(grants().length, 6);
     assert.equal(new Set(grants()).size, 6, 'each with a grant of its own');
 
+    const copiesIn = (text) => [...new Set([...text.matchAll(/, copy (\d+)/g)].map(([, copy]) => copy))];
+    const numbered = '/members/numbered';
+    const together = await Promise.all(Array.from({ length: 8 }, () => visit(numbered, 'role=member')));
+    const seen = together.map(({ text }) => copiesIn(text));
+    assert.ok(seen.every(({ length }) => length === 1));
+    assert.equal(new Set(seen.flat()).size, 8, 'members at the same moment do not share an answer');
+    assert.equal(copiesIn((await visit('/twice')).text).length, 2, 'two reads in one render are two requests');
+    assert.equal(new Set(grants()).size, 16);
+
     // A build can pass with these two, since the page waits for a request; then each request fails.
     const refusals = {
       '/private-cache': /used `connection\(\)` inside "use cache: private"/,
@@ -157,7 +209,8 @@ describe('the full page in Next', { skip: !SMOKE && 'set FOLIWAKE_NEXT_SMOKE=1' 
       assert.ok(!(await visit(address, 'role=member')).text.includes(MEMBERS_TEXT), address);
       assert.match(output(), says);
     }
-    assert.equal(grants().length, 6, 'a cache function asks for nothing');
+    assert.equal(grants().length, 16, 'a cache function asks for nothing');
+    assert.ok(!output().includes(current.privateJwk.d), 'the log has no key');
 
     assert.deepEqual(await filesWith(path.join(dir, '.next'), MEMBERS_TEXT), []);
     assert.deepEqual(await filesWith(path.join(dir, '.next'), current.privateJwk.d), []);

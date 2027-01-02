@@ -13,11 +13,12 @@ import { foliwakeConfig, originClient } from './server.js';
 
 export {
   FoliwakeConfigError,
+  FoliwakeGrantError,
   FoliwakePageError,
   type FullPageEnvelope,
   type FullPageReaderOptions,
   type FullPageVersion,
-  type GrantRefusal,
+  type GrantErrorReason,
   type PageErrorKind,
 } from '@foliwake/server/full-page';
 
