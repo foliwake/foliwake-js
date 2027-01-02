@@ -3,7 +3,7 @@
 import type { ChannelName, CodeReleaseId, PageEnvelope } from '@foliwake/blocks-contract/page';
 import { BLOCKS_HEADER, parseBlocksHeader } from './blocks-header.js';
 import { isLoopbackName, pageAllowed, type FoliwakeAppConfig } from './config.js';
-import { CODE_ID_PATTERN, LIMITS, PAGE_PATH_PATTERN } from './constants.js';
+import { CODE_ID_PATTERN, LIMITS, PAGE_PATH_MAX_LENGTH, PAGE_PATH_PATTERN } from './constants.js';
 import { FoliwakePageError } from './errors.js';
 import { checkBody } from './html.js';
 import type { OriginClient, OriginRequestOptions } from './origin.js';
@@ -21,7 +21,7 @@ export function plainPath(pagePath: string): string {
 
 /** Refuses what is not a page path, and a path outside `app.pages`. */
 export function checkPagePath(config: FoliwakeAppConfig, path: string): void {
-  if (typeof path !== 'string' || !PAGE_PATH_PATTERN.test(path)) {
+  if (typeof path !== 'string' || path.length > PAGE_PATH_MAX_LENGTH || !PAGE_PATH_PATTERN.test(path)) {
     throw new FoliwakePageError('not_found', 'Not a page path.');
   }
   if (!pageAllowed(config, path)) {
