@@ -9,16 +9,18 @@ import { rewritten, sha256 } from './indexed-file-sync.mjs';
 
 /**
  * One set of copied modules. `name`: that of the tool; `source`: the folder in the engine; `dir`: the folder here,
- * which holds nothing else; `record`: the file of the record; `rewrites`: the only differences from the engine's files.
+ * which holds nothing else; `record`: the file of the record; `rewrites`: the only differences from the engine's files;
+ * `excerpts`: by module, what gives the part of its text that is taken, for a module that is not taken whole.
  */
-export function engineCopy({ name, source, dir: ownDir, record, modules, rewrites }) {
+export function engineCopy({ name, source, dir: ownDir, record, modules, rewrites, excerpts = {} }) {
   const textHere = (file, text) => rewritten(file, text, rewrites);
 
   /** The engine's texts at `ref`: the commit, and each module's name and text. */
   function engineFiles(checkout, ref) {
     const git = (...args) => execFileSync('git', ['-C', checkout, ...args], { maxBuffer: 64 << 20 }).toString('utf8');
     const commit = git('rev-parse', '--verify', `${ref}^{commit}`).trim();
-    return { commit, texts: modules.map((file) => [file, git('show', `${commit}:${source}/${file}`)]) };
+    const takenOf = (file, text) => excerpts[file]?.(text) ?? text;
+    return { commit, texts: modules.map((file) => [file, takenOf(file, git('show', `${commit}:${source}/${file}`))]) };
   }
 
   const recordOf = ({ commit, texts }) => ({
@@ -26,6 +28,7 @@ export function engineCopy({ name, source, dir: ownDir, record, modules, rewrite
     commit,
     license: 'Apache-2.0',
     changes: rewrites,
+    ...(Object.keys(excerpts).length === 0 ? {} : { excerpts: Object.keys(excerpts) }),
     modules: Object.fromEntries(texts.map(([file, text]) => [file, sha256(text)])),
   });
 

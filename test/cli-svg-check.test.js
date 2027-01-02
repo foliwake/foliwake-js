@@ -18,10 +18,12 @@ import { HARMFUL, drawn, svg } from './helpers/svg.js';
 test('the copied modules are the ones of the recorded engine commit, never edited by hand', () => {
   const record = readRecord();
   assert.match(record.commit, /^[0-9a-f]{40}$/);
-  assert.deepEqual([record.license, record.changes], ['Apache-2.0', []]);
+  assert.deepEqual([record.license, record.changes, record.excerpts], ['Apache-2.0', [], ['limits.ts']]);
   assert.deepEqual(Object.keys(record.modules), [...MODULES]);
   const entries = readdirSync(SVG_DIR, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
-  const here = entries.map((entry) => path.relative(SVG_DIR, path.join(entry.parentPath, entry.name)));
+  const here = entries.map((entry) => {
+    return path.relative(SVG_DIR, path.join(entry.parentPath, entry.name)).split(path.sep).join('/');
+  });
   assert.deepEqual(here.sort(), [...MODULES].sort());
   const texts = MODULES.map((file) => [file, readFileSync(path.join(SVG_DIR, file), 'utf8')]);
   for (const [file, text] of texts) assert.equal(sha256(text), record.modules[file], file);
